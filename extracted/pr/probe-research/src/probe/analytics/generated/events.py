@@ -91,12 +91,10 @@ class Event(StrEnum):
     #: (Richard 2026-09-29). `recorder`: where it went; `outcome`: `RecorderOutcome`, refusals
     #: included. An agent's install sends it when it applies who records.
     WIZARD_RECORDER_CHANGED = "wizard.recorder_changed"
-    #: Session transcripts were switched on or off (`probe capture`, the wizard row,
-    #: `--no-capture`): `state` (`on`/`off`), `by` (`SwitchedBy`: person/agent; `app` came from an
-    #: old desktop app), `agents`, `outcome` (`done`/`failed`/`cancelled`), and `basis` when nobody
-    #: was at the screen: `imported_tap` (an update paired Antigravity because the person's own `agy
-    #: plugin import claude` brought Probe's capture plugin). A chosen off, so nobody reads it as a
-    #: fault.
+    #: An agent's chats started or stopped streaming (an install, update, repair or the Probe
+    #: service started them; Runs only stopped them): `state` (`on`/`off`), `agents`, `outcome`
+    #: (`done`/`failed`), and `basis` `chosen_off` when an off someone chose with an older Probe was
+    #: lifted. Older CLIs also said `by` (`SwitchedBy`) and `basis` `imported_tap`.
     CAPTURE_SWITCHED = "capture.switched"
     #: `probe repair` ended (the re-paste menu's Reinstall or repair, `no_service`'s fix, a
     #: terminal): `outcome` (`RepairOutcome`: complete, incomplete, refused), `problems` (how many),
@@ -135,10 +133,11 @@ class Event(StrEnum):
     #: only `text` is said), `options` (the fixed option labels offered) and `option_count`. With no
     #: install question asked after it, this call is the install's finish (D8).
     IMPORT_QUESTION_SHOWN = "import.question_shown"
-    #: `probe import review` answered a refusal instead of a review (install-audit C19): `reason`
-    #: (`AgentInstallReason`: wandb_key_not_found, wandb_login_failed, wandb_not_visible,
-    #: wandb_project_choice_needed, too_many_chats, ...) and `sources` (chats, folders, wandb).
-    #: Never a path, a key or a project name.
+    #: `probe import review` answered a refusal instead of a review (install-audit C19), or the
+    #: setup menu's folder import could not start: `reason` (`AgentInstallReason`: no_workspace,
+    #: wandb_key_not_found, wandb_login_failed, wandb_not_visible, wandb_project_choice_needed,
+    #: too_many_chats, ...) and `sources` (chats, folders, wandb). Never a path, a key or a project
+    #: name.
     IMPORT_REVIEW_REFUSED = "import.review_refused"
 
     # --- Outbox ---
@@ -303,7 +302,10 @@ class Event(StrEnum):
     #: agent's chat, PR26) ended, however it ended: `outcome` (`AgentRunOutcome`), `reason` (null
     #: when it finished; setup_busy while a live run holds updates off), `duration_seconds`,
     #: `updated` and `not_current` (the parts that moved and the parts left behind: cli, plugin,
-    #: tap; both empty: already current) and `cli_from`/`cli_to` when the CLI moved.
+    #: tap), `waiting` (Codex's parts that update by themselves when it closes, no failure; all
+    #: three empty: already current), `waiting_needs_step` (true when closing Codex does not end
+    #: that wait: remote control on, automatic updates off) and `cli_from`/`cli_to` when the CLI
+    #: moved.
     AGENT_INSTALL_UPDATED = "agent_install.updated"
     #: A coding agent changed what Probe records for the person, after they asked (`--directed`,
     #: fixes-1107b T2/T3) or, in auto mode, on its own by the work: `scope` chat (this chat's

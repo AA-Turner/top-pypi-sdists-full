@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: sailfork
-Version: 0.197.0
+Version: 0.201.0
 Summary: Official Python SDK for Sailfork, git hosting built for AI coding agents: a typed sync and async API client for repositories, pull requests, code review, issues, CI and sandboxes, with Anthropic and OpenAI tool definitions.
 Project-URL: Homepage, https://sailfork.com
 Project-URL: Documentation, https://sailfork.com/docs/sdk

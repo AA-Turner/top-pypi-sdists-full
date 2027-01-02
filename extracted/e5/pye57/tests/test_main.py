@@ -581,6 +581,18 @@ def test_read_color_absent(e57_path):
         data = e57.read_scan(0, colors=True)
 
 
+def test_read_scan_without_invalid_state(temp_e57_write):
+    points = np.arange(30.0).reshape(10, 3)
+    data = {name: points[:, i] for i, name in enumerate(["cartesianX", "cartesianY", "cartesianZ"])}
+    with pye57.E57(temp_e57_write, mode="w") as f:
+        f.write_scan_raw(data)
+    with pye57.E57(temp_e57_write) as f:
+        read = f.read_scan(0)
+    assert sorted(read) == sorted(data)
+    for name, values in data.items():
+        np.testing.assert_array_equal(read[name], values)
+
+
 def test_scan_position(e57_path):
     e57 = pye57.E57(e57_path)
     assert np.allclose(e57.scan_position(3), np.array([[3.01323456e+05, 5.04260184e+06, 1.56040279e+01]]))
@@ -727,3 +739,25 @@ def test_write_e57_with_rowindex_and_columnindex_omiting_low_values(temp_e57_wri
             assert False
     
     assert os.path.isfile(temp_e57_write)
+
+
+@pytest.mark.parametrize("angle", [0, 45, 90])
+def test_write_cartesian_bounds_in_local_coordinates(temp_e57_write, angle):
+    data = {
+        "cartesianX": np.array([0.0, 1.0, 0.0]),
+        "cartesianY": np.array([0.0, 0.0, 2.0]),
+        "cartesianZ": np.array([0.0, 3.0, 0.0]),
+    }
+    half = np.radians(angle) / 2
+    rotation = np.array([np.cos(half), 0, 0, np.sin(half)])  # around z
+    translation = np.array([10.0, 20.0, 30.0])
+    with pye57.E57(temp_e57_write, mode="w") as e57:
+        e57.write_scan_raw(data, rotation=rotation, translation=translation)
+
+    with pye57.E57(temp_e57_write) as e57:
+        header = e57.get_header(0)
+        points = e57.read_scan(0, transform=False)
+        for axis in "xyz":
+            values = points["cartesian" + axis.upper()]
+            assert getattr(header, axis + "Minimum") == values.min()
+            assert getattr(header, axis + "Maximum") == values.max()

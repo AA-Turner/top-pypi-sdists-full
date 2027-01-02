@@ -13,7 +13,6 @@ __lazy_modules__ = (
     "itertools",
     "nab_candidates.admission",
     "nab_provider._provider.listings.cache",
-    "nab_provider._provider.listings.candidate_views",
     "nab_provider._provider.listings.record_counts",
     "nab_provider.conflict_kind",
     "nab_provider.errors",
@@ -40,19 +39,14 @@ from enum import Enum
 from functools import partial
 from itertools import chain, islice
 from types import MappingProxyType
-from typing import TYPE_CHECKING, TypeVar, cast
+from typing import TYPE_CHECKING, TypeVar
 
 from packaging.markers import prepare_environment
 from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 
 from nab_candidates.admission import UnavailableMetadataError
-from nab_candidates.lookahead import (
-    LOOKAHEAD_ABORT_THRESHOLD,
-    MAX_FORCE_BACKTRACKS_PER_PACKAGE,
-    queue_blocker,
-    scan_release_batch,
-)
+from nab_candidates.lookahead import queue_blocker, scan_release_batch
 from nab_resolver import priority as decision_priority
 from nab_resolver.diagnostics import DiagnosticMessage, Suggestion
 from nab_resolver.types import IncompatibilityCause
@@ -66,7 +60,6 @@ from ._provider.listings import diagnostics as _diagnosis
 from ._provider.listings import filtering as _listing
 from ._provider.listings import prefetch as _prefetch
 from ._provider.listings.cache import ListingFilterCache, get_listing_index
-from ._provider.listings.candidate_views import CandidateView
 from ._provider.listings.record_counts import RecordCounter
 from .conflict_kind import EMPTY_MEMBERSHIP_SETS
 from .errors import (
@@ -141,6 +134,7 @@ if TYPE_CHECKING:
 
     from nab_resolver.types import Incompatibility, RangeProtocol
 
+    from ._provider.listings.candidate_views import CandidateView
     from .diagnostics import Diagnostic
     from .fetch_port import FetchPort, Waitable
     from .index.store import WheelMetadataContext
@@ -437,26 +431,6 @@ class Provider:
     # Per-call cap on decision-aware look-ahead rejections so tight version
     # clusters do not emit a flood of redundant grouped binary clauses.
     _BROAD_LA_REJECT_CAP: int = 64
-
-    # When the scan accumulates this many rejections, all sharing the same
-    # ``(blocker_pkg, blocker_version)`` (no range/root/metadata blocks),
-    # abandon look-ahead for this scan: drop its pending clauses, return
-    # the first candidate unchecked, and let the resolver decide it.
-    # ``get_dependencies`` will then add the real dep-range clause, which
-    # pubgrub's conflict resolution can use to back-jump the offending
-    # blocker decision.  Look-ahead's grouped binary clauses are too narrow
-    # to drive that back-jump on their own
-    # (``docs/analysis/nab_lookahead_monolithic_backjump.md``).
-    #
-    # Set low because the trigger is conservative: a unique
-    # ``(blocker_pkg, blocker_version)`` repeating across every rejection
-    # is already a strong signal.
-    _LOOKAHEAD_ABORT_THRESHOLD = LOOKAHEAD_ABORT_THRESHOLD
-
-    # Max force-backtracks one blocker can drive per resolution.
-    # One-shot misses sustained culprits; unlimited oscillates on
-    # blockers that are also the right pin.
-    _MAX_FORCE_BACKTRACKS_PER_PKG = MAX_FORCE_BACKTRACKS_PER_PACKAGE
 
     TIER_AFFECTED = decision_priority.TIER_AFFECTED
     TIER_NORMAL = decision_priority.TIER_NORMAL
@@ -774,7 +748,7 @@ class Provider:
         self._widened_ranges: dict[tuple[str, Version], VersionRange] = {}
         self._gap_widened_ranges: dict[tuple[str, Version], VersionRange] = {}
 
-        self.solution_ranges: Mapping[str, VersionRange] = {}
+        self.solution_ranges: Mapping[str, RangeProtocol[Version]] = {}
         self.solution_decisions: Mapping[str, Version] = {}
         self.pending_clauses: list[Incompatibility[str, Version]] = []
         self.pending_blocks: defaultdict[tuple[str, str, Version], list[Version]] = (
@@ -829,18 +803,9 @@ class Provider:
             str, dict[tuple[str, VersionRange, VersionRange], dict[Version, None]]
         ] = {}
 
-        # Blocker packages queued for force back-track by the resolver after
-        # the next ``choose_version`` returns.  Populated by the look-ahead
-        # abort path; drained by ``consume_force_backtrack_targets``.  uv-style
-        # signal: when the scan rejects many candidates all blamed on the same
-        # blocker decision, we have strong evidence the blocker is the culprit
-        # and ask the resolver to back-jump it now rather than burn a full
-        # natural-path conflict cycle.
+        # When one decision blocks several releases, ask the resolver to revisit
+        # it after this choice. Each blocker has one budget for the whole solve.
         self._force_backtrack_targets: list[str] = []
-
-        # Per-blocker fire count for force-backtrack. Each abort that
-        # names the blocker bumps the count. The abort path stops
-        # queueing once ``_MAX_FORCE_BACKTRACKS_PER_PKG`` is reached.
         self._force_backtrack_counts: dict[str, int] = {}
 
         # Set while ``has_satisfying_version`` probes.  Both look-ahead
@@ -920,7 +885,7 @@ class Provider:
 
     def _prefetch_root_listings(self) -> None:
         """Request remote roots after publishing their speculative version filters."""
-        remote_roots = []
+        remote_roots: defaultdict[str, list[VersionRange]] = defaultdict(list)
         for package, version_range in self.root_requirements.items():
             _, _, normalized = self.split_and_normalize(package)
             if (
@@ -929,22 +894,24 @@ class Provider:
                 or normalized in self.archive_sources
             ):
                 continue
-            remote_roots.append((normalized, version_range))
+            remote_roots[normalized].append(version_range)
 
         if isinstance(self.coordinator, MetadataPrefetchHints):
-            # Constraints also apply to transitive listings when they arrive.
-            # Only roots start listing requests below.
-            bounds = {
-                name: [constraint] for name, constraint in self.constraints.items()
-            }
-            for normalized, version_range in remote_roots:
-                bounds.setdefault(normalized, []).append(version_range)
+            # Constraints can limit later metadata reads without requesting a listing.
+            bounds = remote_roots.copy()
+            for name, constraint in self.constraints.items():
+                bounds[name].append(constraint)
 
             self.coordinator.set_metadata_prefetch_filters(
                 {name: _prefetch_filter(ranges) for name, ranges in bounds.items()}
             )
 
-        for normalized, _ in remote_roots:
+        # The original declarations already prove the conflict. Do not
+        # start unrelated requests while the solver builds its explanation.
+        if any(required.is_empty for required in self.root_requirements.values()):
+            return
+
+        for normalized in remote_roots:
             self.coordinator.request_listing(normalized)
 
     @property
@@ -1667,21 +1634,24 @@ class Provider:
         """Select candidates from the exact page returned for this read."""
         if not isinstance(source, ListingSnapshot):
             return self.filter_distributions(normalized, source)
-        if not self.prepare_candidate_views:
+
+        cache = self.listing_filter_cache
+        if not self.prepare_candidate_views or cache is None:
             return self.filter_distributions(normalized, source.complete())
 
         self._observe_listing(normalized, source)
-        key = self._file_filter_key(normalized, source)
+        tags = self.wheel_tags
+        if tags is None:
+            return self._filter_distributions(normalized, source)
+
+        key = self._file_filter_key(normalized, source, tags)
         if key is None:
             return self._filter_distributions(normalized, source)
 
-        saved = source.lookup(key, tags=self.wheel_tags)
-        if saved is not None:
-            self.prepared_listings[normalized] = CandidateView(
-                saved.files,
-                saved.tag_exclusions,
-                saved.counters.excluded_versions_no_compatible_wheel,
-            )
+        restored = cache.lookup_saved(normalized, source, key, tags)
+        if restored is not None:
+            saved, view = restored
+            self.prepared_listings[normalized] = view
             self.stats.replay_file_filter(saved.counters)
             for version, count in saved.tag_exclusions:
                 tally = normalized, version
@@ -1700,12 +1670,11 @@ class Provider:
         return result
 
     def _file_filter_key(
-        self, package: str, source: ListingSnapshot
+        self, package: str, source: ListingSnapshot, tags: TagSet
     ) -> FileFilterKey | None:
         """Describe a whole-page or single-release filter with native policy."""
         if (
             not self.defer_yanked
-            or self.wheel_tags is None
             or self.target is None
             or self.has_listing_overrides(package, self.serving_index(package))
         ):
@@ -1723,7 +1692,7 @@ class Provider:
 
             selected = str(preferred)
 
-        target_key = self.target.file_filter_identity(self.wheel_tags)
+        target_key = self.target.file_filter_identity(tags)
         if target_key is None:
             return None
 
@@ -2122,18 +2091,19 @@ class Provider:
     ) -> bool:
         """Report whether a usable version exists without affecting later decisions.
 
-        Runs the real ``choose_version`` so look-ahead rejections count, then
-        clears its clauses, pending blocks, and force-backtrack state. The
-        probed package's no-versions reason and permanent metadata-ban evidence
-        may remain because they affect only failure diagnostics.
+        Run ``choose_version`` so look-ahead rejections count. Discard the probe's
+        clauses, preserving pending results from earlier choices.
+        Keep the probed package's failure reason and permanent rejection evidence
+        for diagnostics.
 
         Candidate-specific integrity, metadata, policy, and format failures
         count as unsatisfied. Transport failures propagate. Decision-affecting
         state is restored either way.
         """
-        saved_counts = dict(self._force_backtrack_counts)
-        saved_reasons = dict(self._no_versions_reasons)
-
+        # A probe never runs the reconsideration callback, so it cannot spend
+        # the backtrack budget or change the queue. It can still learn clauses.
+        saved_clauses = self.pending_clauses
+        self.pending_clauses = []
         self._probing_satisfiable = True
         try:
             return self.choose_version(package, version_range) is not None
@@ -2141,16 +2111,8 @@ class Provider:
             return False
         finally:
             self._probing_satisfiable = False
-            self.consume_pending_clauses()
-            self.consume_force_backtrack_targets()
+            self.pending_clauses = saved_clauses
             _lookahead.reset_pending_blocks(self)
-            self._force_backtrack_counts = saved_counts
-
-            # Restore the snapshot but keep the probe's own blocker reason.
-            probed_reason = self._no_versions_reasons.get(package)
-            self._no_versions_reasons = saved_reasons
-            if probed_reason is not None:
-                self._no_versions_reasons[package] = probed_reason
 
     def _run_full_scan(
         self,
@@ -2166,21 +2128,15 @@ class Provider:
 
         After the first rejection, draw only the batches needed for prefetch.
         """
-        broad_rejections = 0
         if self._look_ahead_ok(normalized, first, check_decisions=True):
             self._flush_selection_blocks(normalized)
             return first
+
         self.stats.look_ahead_rejections += 1
-        broad_rejections += 1
 
         try:
             found = self._scan_candidates_pipelined(
-                normalized,
-                rest,
-                wheel_by_version,
-                broad_rejections,
-                version_range,
-                first_candidate=first,
+                normalized, first, rest, wheel_by_version, version_range
             )
         except YankAdmissionRequiredError as exc:
             if (
@@ -2210,33 +2166,24 @@ class Provider:
     def _scan_candidates_pipelined(
         self,
         normalized: str,
+        first: Version,
         remaining: Iterator[Version],
         wheel_by_version: Mapping[Version, DistFile],
-        broad_rejections: int,
         version_range: VersionRange,
-        *,
-        first_candidate: Version | None = None,
     ) -> Version | None:
-        """Scan the remaining versions while fetching the next batch of metadata.
+        """Scan the remaining releases while fetching the next batch of metadata.
 
-        Returns the first ``_look_ahead_ok`` version, or ``first_candidate``
-        if the scan trips the monolithic-rejection abort, or ``None`` when
-        every candidate was rejected.  Caller flushes pending blocks on
-        every return path.
-
-        Abort semantics: when ``broad_rejections`` crosses
-        ``_LOOKAHEAD_ABORT_THRESHOLD`` and every queued rejection for
-        ``normalized`` shares one ``(blocker_pkg, blocker_version)``,
-        discard the misleading pending decision blocks for
-        ``normalized`` and return ``first_candidate``.  The resolver then
-        decides that candidate tentatively, ``get_dependencies`` emits the
-        actual dep-range clause, and pubgrub back-jumps the offending
-        blocker on its own.  Sound because no clause is emitted by the
-        abort path.
+        After repeated conflicts with the same decision, return the first
+        candidate so the solver can learn the dependency that blocked it.
+        An availability probe needs a usable version and checks every decision.
         """
-        # Front-load deep metadata so a walk past the first batch hits cache.
-        self._prefetch_walk_ahead(normalized, version_range)
+        # Count the rejection that started this scan.
+        rejections = 1
+        probing = self._probing_satisfiable
+        decision_limit = None if probing else self._BROAD_LA_REJECT_CAP
+        reconsider = None if probing else self._try_abort_lookahead
 
+        self._prefetch_walk_ahead(normalized, version_range)
         batch = list(islice(remaining, self.PREFETCH_BATCH))
         submitted = (
             self._prefetch_batch(normalized, batch, wheel_by_version) if batch else []
@@ -2250,58 +2197,36 @@ class Provider:
                 else []
             )
             self._await_metadata_batch(normalized, submitted)
-            outcome, broad_rejections = self._scan_batch(
-                normalized, batch, broad_rejections, first_candidate
-            )
-            if outcome is not None:
-                return outcome
 
-            batch, submitted = next_batch, next_submitted
+            selected, rejections, reconsidered = scan_release_batch(
+                normalized,
+                batch,
+                self._look_ahead_ok,
+                decision_rejections=rejections,
+                decision_limit=decision_limit,
+                reconsider=reconsider,
+                stats=self.stats,
+            )
+            if reconsidered:
+                return first
+
+            if selected is None:
+                batch, submitted = next_batch, next_submitted
+                continue
+
+            # Only live selections need to start fetching their dependencies.
+            if (
+                self.settle_listings
+                and not probing
+                and not self.checking_aligned_releases
+            ):
+                deps = self.deps_cache.get((normalized, selected))
+                if deps:
+                    self.prefetch_new_deps(deps)
+
+            return selected
 
         return None
-
-    def _scan_batch(
-        self,
-        normalized: str,
-        batch: list[Version],
-        broad_rejections: int,
-        first_candidate: Version | None,
-    ) -> tuple[Version | None, int]:
-        """Look-ahead-check each version. Return (winner, new_rejection_count).
-
-        Winner is the first compatible candidate, or ``first_candidate``
-        when the abort fires, or None to keep scanning further batches.
-        """
-        selected, broad_rejections, reconsidered = scan_release_batch(
-            normalized,
-            batch,
-            self._look_ahead_ok,
-            decision_rejections=broad_rejections,
-            decision_limit=None
-            if self._probing_satisfiable
-            else self._BROAD_LA_REJECT_CAP,
-            reconsider_after=self._LOOKAHEAD_ABORT_THRESHOLD,
-            reconsider=(
-                None
-                if first_candidate is None or self._probing_satisfiable
-                else self._try_abort_lookahead
-            ),
-            stats=self.stats,
-        )
-
-        # Only the chosen release needs dependency lookups. Other releases in
-        # the batch may have been rejected or never examined.
-        if (
-            selected is not None
-            and self.settle_listings
-            and not self._probing_satisfiable
-            and not self.checking_aligned_releases
-        ):
-            deps = self.deps_cache.get((normalized, selected))
-            if deps:
-                self.prefetch_new_deps(deps)
-
-        return (first_candidate if reconsidered else selected), broad_rejections
 
     def _discard_shared_range_block(self) -> bool:
         """Whether the first live candidate can expose the sole propagated blocker."""
@@ -2320,21 +2245,15 @@ class Provider:
         return True
 
     def _try_abort_lookahead(self, normalized: str) -> bool:
-        """Run the monolithic-rejection abort. Return True when it fires.
-
-        Firing queues the blocker for force-backtrack, up to the per-blocker
-        cap; the caller then falls back to its first candidate.
-        """
+        """Ask the solver to reconsider a decision shared by every rejection."""
         blocker = self._should_abort_lookahead(normalized)
         if blocker is None:
             return False
+
         self._discard_pending_decision_blocks(normalized)
         blocker_pkg, _ = blocker
         queue_blocker(
-            blocker_pkg,
-            self._force_backtrack_counts,
-            self._force_backtrack_targets,
-            limit=self._MAX_FORCE_BACKTRACKS_PER_PKG,
+            blocker_pkg, self._force_backtrack_counts, self._force_backtrack_targets
         )
         return True
 
@@ -2590,21 +2509,22 @@ class Provider:
                 )
             )
 
-        for cand, dep_range in self.pending_self_blocks:
-            if cand != normalized:
+        for candidate, required in self.pending_self_blocks:
+            if (
+                candidate != normalized
+                or (positive := self.solution_ranges.get(candidate)) is None
+            ):
                 continue
 
-            # The proof names the rejected self requirements. Leave room for
-            # a listing diagnosis if a different release could repair the edge.
-            held = self.solution_ranges.get(cand)
-            if (
-                held is not None
-                and dep_range.is_disjoint(held)
-                and not _listing.dropped_release_in_range(self, cand, held)
+            # A dropped release might still explain the failure. That listing
+            # check needs the positive range's PEP 440 prerelease policy.
+            held = require_version_range(candidate, positive)
+            if required.is_disjoint(held) and not _listing.dropped_release_in_range(
+                self, candidate, held
             ):
                 out.append(
                     _diagnosis.Blocker(
-                        _diagnosis.BlockerKind.HELD, cand, (dep_range,), held
+                        _diagnosis.BlockerKind.HELD, candidate, (required,), held
                     )
                 )
 
@@ -3038,11 +2958,9 @@ class Provider:
         derivations because backjumping a decision also undoes its derivations.
 
         Both maps are read-only and pinned to the moment the caller took them,
-        so storing the references is enough. The resolver builds its ranges
-        from the :class:`VersionRange` values this provider hands it, which
-        the cast records.
+        so storing the references is enough.
         """
-        self.solution_ranges = cast("Mapping[str, VersionRange]", positive_ranges)
+        self.solution_ranges = positive_ranges
         self.solution_decisions = decisions
 
     def _look_ahead_ok(

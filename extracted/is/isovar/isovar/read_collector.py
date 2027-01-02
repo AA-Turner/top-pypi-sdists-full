@@ -72,6 +72,12 @@ from .read_end_profiles import LibraryCalibration, resolve_read_end_profile
 from .contig_resolution import (
     AlignmentContigCache, require_resolved_contig, resolve_reference_contig, variant_reference_name, variant_source_contig,
 )
+from .parakeet_read_collection import (
+    PARAKEET_MIN_BATCH_READS,
+    collect_windowed_batch_with_parakeet,
+    parakeet_alignment_available,
+    resolve_use_parakeet,
+)
 
 logger = get_logger(__name__)
 
@@ -733,6 +739,7 @@ class ReadCollector:
         match_mitochondrion_by_length=MATCH_MITOCHONDRION_BY_LENGTH,
         soft_clips=SOFT_CLIPS,
         clip_reference=None,
+        use_parakeet="auto",
     ):
         """
         Parameters
@@ -801,6 +808,14 @@ class ReadCollector:
             before merging or segment building. No platform tags are decoded
             unless the predicate requests them. Missing-tag policy belongs to
             the caller; exceptions propagate rather than silently losing reads.
+
+        use_parakeet : bool or {"auto"}, optional
+            Optional Parakeet-compiled columnar acceleration policy (#1088).
+            ``"auto"`` (default) uses compiled ``parakeet.alignment`` kernels on
+            large fetched alignment windows when ``parakeet>=2.3`` is installed;
+            ``True`` forces compiled Parakeet kernels on ``pysam.AlignedSegment``
+            batches (raising ``ImportError`` if ``parakeet>=2.3`` is unavailable);
+            ``False`` always executes the pure-Python path.
         """
         self.use_secondary_alignments = use_secondary_alignments
         self.use_duplicate_reads = use_duplicate_reads
@@ -811,6 +826,7 @@ class ReadCollector:
         )
         self.merge_overlapping_fragments = merge_overlapping_fragments
         self.use_reads_without_base_qualities = use_reads_without_base_qualities
+        self.use_parakeet = resolve_use_parakeet(use_parakeet)
         if read_end_profile is not None and read_end_profile != "auto":
             if isinstance(read_end_profile, (str, bytes)):
                 raise ValueError(
@@ -851,6 +867,8 @@ class ReadCollector:
             self._auto_profile_handle_cache = weakref.WeakKeyDictionary()
         if "adapter_inference_report" not in self.__dict__:
             self.adapter_inference_report = None
+        if "use_parakeet" not in self.__dict__:
+            self.use_parakeet = "auto"
 
     def resolve_for_alignment(
         self,
@@ -926,6 +944,7 @@ class ReadCollector:
             match_mitochondrion_by_length=self.match_mitochondrion_by_length,
             soft_clips=self.soft_clips,
             clip_reference=self.clip_reference,
+            use_parakeet=self.use_parakeet,
         )
         resolved.adapter_inference_report = report
         if use_handle_cache:
@@ -3252,6 +3271,13 @@ class ReadCollector:
             )
             return evidence, LocusReadActivity(max_read_length=max_len)
 
+        if self._should_try_parakeet_for_alignment(alignment_file):
+            return self.collect_single_variant_evidence_with_optional_parakeet(
+                variant=variant,
+                alignment_file=alignment_file,
+                library_id=library_id,
+                collect_activity=True,
+            )
         accumulator = LocusActivityAccumulator()
         locus_reads = self._locus_reads_overlapping_variant(
             alignment_file=alignment_file,
@@ -3289,10 +3315,118 @@ class ReadCollector:
             The original variant name has no unique target in the alignment
             header. This is unmeasured RNA support, not an empty ReadEvidence.
         """
+        if self._should_try_parakeet_for_alignment(alignment_file):
+            if self.read_end_profile == "auto":
+                return self.resolve_for_alignment(alignment_file).read_evidence_for_variant(
+                    variant=variant,
+                    alignment_file=alignment_file,
+                    library_id=library_id,
+                )
+            evidence, _ = self.collect_single_variant_evidence_with_optional_parakeet(
+                variant=variant,
+                alignment_file=alignment_file,
+                library_id=library_id,
+                collect_activity=False,
+            )
+            return evidence
         allele_reads = self.allele_reads_overlapping_variant(
             variant=variant, alignment_file=alignment_file, library_id=library_id
         )
         return ReadEvidence.from_variant_and_allele_reads(variant, allele_reads)
+
+    def collect_single_variant_evidence_with_optional_parakeet(
+        self,
+        *,
+        variant: Variant,
+        alignment_file: AlignmentFile,
+        library_id: str | None = None,
+        collect_activity: bool = False,
+    ) -> tuple[ReadEvidence, LocusReadActivity]:
+        """Collect single-variant ``ReadEvidence`` (and optional activity) with optional Parakeet."""
+        require_literal_variant(variant)
+        resolution = self.resolve_variant_contig(variant, alignment_file)
+        chromosome = require_resolved_contig(resolution, alignment_file)
+        logger.info(
+            "Gathering reads for %s",
+            getattr(variant, "short_description", None)
+            or "%s:%s %s>%s" % (variant.contig, variant.start, variant.ref, variant.alt),
+        )
+        locus = LiteralVariantLocus.from_variant(variant)
+        args = locus.collection_arguments()
+        v_before = max(0, args["base0_start_inclusive"] - 1)
+        v_after = args["base0_end_exclusive"] + 1
+        splice_clip_targets = (
+            _LazyClipTarget(_annotated_splice_clip_targets_for_variant, variant)
+            if self.soft_clips == "auto"
+            else None
+        )
+        variant_clip_target = (
+            _LazyClipTarget(variant_clip_target_for_variant, variant)
+            if self.soft_clips != "none"
+            else None
+        )
+        indel_reference_resolver = (
+            _reference_slice_resolver_for_variant(variant, clip_reference=self.clip_reference)
+            if len(args["trimmed_ref"]) != len(args["trimmed_alt"])
+            else None
+        )
+
+        reject_mask = (
+            0x4
+            | 0x200
+            | (0 if self.use_duplicate_reads else 0x400)
+            | (0 if self.use_secondary_alignments else 0x100)
+        )
+        min_mapq = self.min_mapping_quality
+        accumulator = LocusActivityAccumulator() if collect_activity else None
+        mapped_segments = []
+        for seg in alignment_file.fetch(chromosome, v_before, v_after):
+            seg_flag = getattr(seg, "flag", 0)
+            if seg_flag & 0x4:
+                if accumulator is not None:
+                    self.observe_unmapped_activity(accumulator, seg)
+                continue
+            if (seg_flag & reject_mask) or getattr(seg, "mapping_quality", 0) < min_mapq:
+                continue
+            mapped_segments.append(seg)
+
+        mode = getattr(self, "use_parakeet", "auto")
+        if mode is True or len(mapped_segments) >= PARAKEET_MIN_BATCH_READS:
+            references = tuple(getattr(alignment_file, "references", ()) or ()) or None
+            parakeet_out = collect_windowed_batch_with_parakeet(
+                self,
+                [(variant, v_before, v_after, args)],
+                mapped_segments,
+                references=references,
+                library_id=library_id,
+                per_variant_qnames=None,
+                per_variant_splice_targets=[splice_clip_targets],
+                per_variant_clip_targets=[variant_clip_target],
+                per_variant_indel_resolvers=[indel_reference_resolver],
+                per_variant_activity=[accumulator] if accumulator is not None else None,
+                include_consensus_clips=True,
+            )
+            if parakeet_out is not None:
+                entry = parakeet_out[0]
+                if accumulator is not None:
+                    return entry[1], entry[2]
+                return entry[1], LocusReadActivity()
+
+        locus_reads = self.collect_locus_reads_with_optional_compaction(
+            alignment_file=alignment_file,
+            chromosome=chromosome,
+            compact=True,
+            library_id=library_id,
+            splice_clip_targets=splice_clip_targets,
+            variant_clip_target=variant_clip_target,
+            records=mapped_segments,
+            indel_reference_resolver=indel_reference_resolver,
+            locus_activity_accumulator=accumulator,
+            **args,
+        )
+        allele_reads = allele_reads_from_locus_reads(locus_reads)
+        evidence = ReadEvidence.from_variant_and_allele_reads(variant, allele_reads)
+        return evidence, (accumulator.freeze() if accumulator is not None else LocusReadActivity())
 
     def allele_reads_supporting_variant(self, variant: Variant, alignment_file: AlignmentFile) -> list[AlleleRead]:
         """
@@ -3331,6 +3465,98 @@ class ReadCollector:
             )
         )
 
+    def _should_try_parakeet_for_alignment(self, alignment_file) -> bool:
+        """Return whether columnar Parakeet read collection is eligible for ``alignment_file``."""
+        mode = getattr(self, "use_parakeet", "auto")
+        if mode is False:
+            return False
+        if not self.supports_windowed_evidence_fetch():
+            return False
+        if (
+            type(self).alignment_filter_reason is not ReadCollector.alignment_filter_reason
+            or "alignment_filter_reason" in self.__dict__
+        ):
+            return False
+        if not isinstance(alignment_file, AlignmentFile):
+            return False
+        if mode is True:
+            if not parakeet_alignment_available():
+                raise ImportError(
+                    "ReadCollector(use_parakeet=True) requires parakeet>=2.3 "
+                    "with parakeet.alignment (install via 'pip install isovar[parakeet]')"
+                )
+            return True
+        return parakeet_alignment_available()
+
+    def finalize_windowed_variant_reads(self, variant, reads, pending_clips):
+        """Merge overlapping fragments, apply consensus soft clips, and build ``ReadEvidence``."""
+        if self.merge_overlapping_fragments:
+            reads = self._merge_overlapping_locus_reads(reads)
+        if pending_clips:
+            self._apply_consensus_soft_clips(reads, pending_clips)
+        allele_reads = allele_reads_from_locus_reads(reads)
+        return ReadEvidence.from_variant_and_allele_reads(variant, allele_reads)
+
+    def build_compact_locus_read_from_predecoded(
+        self,
+        pysam_aligned_segment,
+        *,
+        name,
+        sequence,
+        base_qualities,
+        reference_blocks,
+        splice_junctions,
+        insertions,
+        source_alignments,
+        is_primary,
+        is_secondary,
+        base0_start_inclusive,
+        base0_end_exclusive,
+        trimmed_base1_start=None,
+        trimmed_ref=None,
+        trimmed_alt=None,
+        splice_clip_targets=None,
+        variant_clip_target=None,
+        pending_clips=None,
+        precomputed_view=None,
+        clip_screen_cache=None,
+        indel_reference_resolver=None,
+        precomputed_locus_span=None,
+        has_soft_clips=None,
+        precomputed_bounds=None,
+        allele_matches_alt=None,
+        has_sa_tag=None,
+    ):
+        """Build a ``CompactLocusRead`` reusing per-read decoded CIGAR/sequence/qualities (#89, #1088)."""
+        return self._compact_locus_read_from_predecoded(
+            pysam_aligned_segment,
+            name=name,
+            sequence=sequence,
+            base_qualities=base_qualities,
+            reference_blocks=reference_blocks,
+            splice_junctions=splice_junctions,
+            insertions=insertions,
+            source_alignments=source_alignments,
+            is_primary=is_primary,
+            is_secondary=is_secondary,
+            base0_start_inclusive=base0_start_inclusive,
+            base0_end_exclusive=base0_end_exclusive,
+            trimmed_base1_start=trimmed_base1_start,
+            trimmed_ref=trimmed_ref,
+            trimmed_alt=trimmed_alt,
+            splice_clip_targets=splice_clip_targets,
+            variant_clip_target=variant_clip_target,
+            pending_clips=pending_clips,
+            precomputed_view=precomputed_view,
+            clip_screen_cache=clip_screen_cache,
+            indel_reference_resolver=indel_reference_resolver,
+            precomputed_locus_span=precomputed_locus_span,
+            has_soft_clips=has_soft_clips,
+            precomputed_bounds=precomputed_bounds,
+            allele_matches_alt=allele_matches_alt,
+            has_sa_tag=has_sa_tag,
+        )
+
     def _compact_locus_read_from_predecoded(
         self,
         pysam_aligned_segment,
@@ -3356,6 +3582,10 @@ class ReadCollector:
         clip_screen_cache=None,
         indel_reference_resolver=None,
         precomputed_locus_span=None,
+        has_soft_clips=None,
+        precomputed_bounds=None,
+        allele_matches_alt=None,
+        has_sa_tag=None,
     ):
         """Build a ``CompactLocusRead`` reusing per-read decoded CIGAR/sequence/qualities (#89)."""
         reference_interval_size = base0_end_exclusive - base0_start_inclusive
@@ -3400,23 +3630,33 @@ class ReadCollector:
                 ins_end=None if ins_span is None else ins_span[1],
             )
 
+        if missing_anchor and has_soft_clips is False:
+            return None
+
         out_blocks = reference_blocks
         out_junctions = splice_junctions
         should_try_clip_rescue = (
-            missing_anchor
-            or read_base0_start_inclusive is None
-            or (
-                self.soft_clips != "none"
-                and variant_clip_target is not None
-                and normalized_indel_interval is None
-                and (reference_interval_size > 0 or ins_span is None)
-                and trimmed_alt is not None
-                and (
-                    pysam_aligned_segment.query_alignment_start >= MIN_CLIP_RESCUE_BASES
-                    or (len(sequence) - pysam_aligned_segment.query_alignment_end) >= MIN_CLIP_RESCUE_BASES
+            has_soft_clips is not False
+            and (
+                missing_anchor
+                or read_base0_start_inclusive is None
+                or (
+                    self.soft_clips != "none"
+                    and variant_clip_target is not None
+                    and normalized_indel_interval is None
+                    and (reference_interval_size > 0 or ins_span is None)
+                    and trimmed_alt is not None
+                    and (
+                        pysam_aligned_segment.query_alignment_start >= MIN_CLIP_RESCUE_BASES
+                        or (len(sequence) - pysam_aligned_segment.query_alignment_end) >= MIN_CLIP_RESCUE_BASES
+                    )
+                    and (
+                        not allele_matches_alt
+                        if allele_matches_alt is not None
+                        else sequence[read_base0_start_inclusive:read_base0_end_exclusive].upper()
+                        != trimmed_alt.upper()
+                    )
                 )
-                and sequence[read_base0_start_inclusive:read_base0_end_exclusive].upper()
-                != trimmed_alt.upper()
             )
         )
         if should_try_clip_rescue:
@@ -3458,11 +3698,15 @@ class ReadCollector:
             None if normalized_indel_interval is None else normalized_indel_interval[1],
         )
 
-        bounds = self._retained_read_bounds_with_limits(
-            pysam_aligned_segment,
-            len(sequence),
-            query_interval,
-            precomputed_view=precomputed_view,
+        bounds = (
+            precomputed_bounds
+            if precomputed_bounds is not None
+            else self._retained_read_bounds_with_limits(
+                pysam_aligned_segment,
+                len(sequence),
+                query_interval,
+                precomputed_view=precomputed_view,
+            )
         )
         if bounds is None:
             return None
@@ -3560,8 +3804,13 @@ class ReadCollector:
             source_read_count=1,
             splice_junctions=out_junctions,
             source_alignments=source_alignments,
-            source_alignment_paths=source_alignment_paths_from_pysam(
-                pysam_aligned_segment, source_alignments, query_interval),
+            source_alignment_paths=(
+                ()
+                if has_sa_tag is False
+                else source_alignment_paths_from_pysam(
+                    pysam_aligned_segment, source_alignments, query_interval
+                )
+            ),
             source_read_views=() if view is None else ((source_alignments[0], view),),
             source_allele_qualities=() if footprint is None else (footprint,),
             is_primary=is_primary,
@@ -3623,8 +3872,54 @@ class ReadCollector:
             if per_variant_qnames is not None and all(q is not None for q in per_variant_qnames)
             else None
         )
+        fetched_records = alignment_file.fetch(chromosome, win_start, win_end)
+        if self._should_try_parakeet_for_alignment(alignment_file):
+            reject_mask = (
+                0x4
+                | 0x200
+                | (0 if self.use_duplicate_reads else 0x400)
+                | (0 if self.use_secondary_alignments else 0x100)
+            )
+            min_mapq = self.min_mapping_quality
+            mapped_segments = []
+            for seg in fetched_records:
+                if batch_qnames is not None and seg.query_name not in batch_qnames:
+                    continue
+                seg_flag = getattr(seg, "flag", 0)
+                if seg_flag & 0x4:
+                    if per_variant_activity is not None:
+                        seg_start = getattr(seg, "reference_start", None)
+                        if seg_start is not None:
+                            for idx, (_variant, v_before, v_after, _args) in enumerate(batch):
+                                if v_before <= seg_start < v_after:
+                                    self.observe_unmapped_activity(per_variant_activity[idx], seg)
+                    continue
+                if (seg_flag & reject_mask) or getattr(seg, "mapping_quality", 0) < min_mapq:
+                    continue
+                mapped_segments.append(seg)
+            mode = getattr(self, "use_parakeet", "auto")
+            if mode is True or len(mapped_segments) >= PARAKEET_MIN_BATCH_READS:
+                references = tuple(getattr(alignment_file, "references", ()) or ()) or None
+                parakeet_out = collect_windowed_batch_with_parakeet(
+                    self,
+                    batch,
+                    mapped_segments,
+                    references=references,
+                    library_id=library_id,
+                    per_variant_qnames=per_variant_qnames,
+                    per_variant_splice_targets=per_variant_splice_targets,
+                    per_variant_clip_targets=per_variant_clip_targets,
+                    per_variant_indel_resolvers=per_variant_indel_resolvers,
+                    per_variant_activity=per_variant_activity,
+                    include_consensus_clips=include_consensus_clips,
+                )
+                if parakeet_out is not None:
+                    yield from parakeet_out
+                    return
+            fetched_records = mapped_segments
+
         cigar_cache = {}
-        for aligned_segment in alignment_file.fetch(chromosome, win_start, win_end):
+        for aligned_segment in fetched_records:
             if batch_qnames is not None and aligned_segment.query_name not in batch_qnames:
                 continue
             seg_start = getattr(aligned_segment, "reference_start", None)

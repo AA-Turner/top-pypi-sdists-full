@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: scitex-str
-Version: 0.1.14
+Version: 0.1.15
 Summary: Text processing utilities for scientific workflows — LaTeX formatting, colored output, string parsing, and plot text helpers
 Project-URL: Homepage, https://github.com/ywatanabe1989/scitex-str
 Project-URL: Documentation, https://scitex-str.readthedocs.io
@@ -32,9 +32,10 @@ Requires-Dist: matplotlib; extra == 'all'
 Requires-Dist: pandas; extra == 'all'
 Requires-Dist: xarray; extra == 'all'
 Provides-Extra: dev
+Requires-Dist: coverage[toml]>=7.13.0; extra == 'dev'
 Requires-Dist: myst-parser>=2.0; extra == 'dev'
 Requires-Dist: pre-commit>=3.5.0; extra == 'dev'
-Requires-Dist: pytest-cov>=4.0.0; extra == 'dev'
+Requires-Dist: pytest-cov>=7.0.0; extra == 'dev'
 Requires-Dist: pytest-xdist>=3.0.0; extra == 'dev'
 Requires-Dist: pytest>=7.0.0; extra == 'dev'
 Requires-Dist: sphinx-autodoc-typehints>=1.25; extra == 'dev'
@@ -53,7 +54,7 @@ Description-Content-Type: text/markdown
 
 <p align="center">
   <a href="https://scitex.ai">
-    <img src="docs/scitex-logo-blue-cropped.png" alt="SciTeX" width="400">
+    <img src="docs/scitex-icon-navy-inverted.png" alt="SciTeX" width="80">
   </a>
 </p>
 
@@ -111,7 +112,7 @@ scitex_str/
 │   ├── _printc.py / _print_block.py / _print_debug.py
 │   └── ...
 ├── _mask/                                           # sanitization
-│   ├── _mask_api.py / _mask_api_key.py
+│   ├── _mask_api.py
 │   └── ...
 ├── _case/                                           # case transforms
 │   ├── _title_case.py / _decapitalize.py
@@ -129,7 +130,7 @@ flowchart LR
     Tmpl[Template parsing] --> C[parse / grep / search / replace]
     Fmt[Numeric formatting] --> D[readable_bytes<br/>factor_out_digits]
     Plot[Plot text] --> E[format_plot_text]
-    Sanit[Sanitization] --> F[mask_api_key]
+    Sanit[Sanitization] --> F[mask_api]
 ```
 
 <p align="center"><sub><b>Figure 1.</b> Module layout. Each helper is a single-file leaf — boring on purpose, consistent across 33 ecosystem packages.</sub></p>
@@ -142,34 +143,38 @@ flowchart LR
 <br>
 
 ```python
+from scitex_str import axis_label
+
+print(axis_label("reaction_time", "ms"))
+```
+
+It prints:
+
+```text
+Reaction Time (ms)
+```
+
+### More functions
+
+```python
 import scitex_str as ss
 
-# LaTeX-style formatting (with safe fallback)
-ss.to_latex_style("theta")              # r"$\theta$"
-ss.safe_to_latex_style("unknown")       # "unknown" (no error)
-
-# Colored terminal output
-ss.printc("Success!", color="green")
-ss.ct("Warning", color="yellow")        # returns colored string
-
-# Parse structured paths
-ss.parse("./data/Patient_23/Hour_12",
-         "./data/Patient_{id}/Hour_{hour}")  # {'id': 23, 'hour': 12}
-
-# Plot text formatting
-ss.format_plot_text("amplitude_mv")     # "Amplitude [mV]"
-
-# Numeric formatting
-ss.readable_bytes(1_500_000)            # "1.43 MB"
+ss.to_latex_style("theta")
+ss.safe_to_latex_style("unknown")
+ss.printc("Success!", c="green")
+ss.ct("Warning", c="yellow")
+ss.parse("./data/Sample_23/Hour_12", "./data/Sample_{id}/Hour_{hour}")
+ss.format_plot_text("amplitude_mv")
+ss.readable_bytes(1_500_000)            # "1.4 MiB"
 ss.factor_out_digits([1000, 2000, 3000])
 
-# Misc
-ss.grep(pattern, lines)
-ss.search(...)
-ss.replace(...)
-ss.mask_api_key("sk-...")
+# text: an ANSI-colored string; lines: a list of strings to search.
+ss.grep(lines, "trial")
+ss.search(["trial"], lines)
+ss.replace("{unit}", {"unit": "ms"})
+ss.mask_api("abc123")                  # "****"
 ss.remove_ansi(text)
-ss.squeeze_space("a  b   c")            # "a b c"
+ss.squeeze_spaces("a  b   c")
 ss.title_case("hello world")
 ss.decapitalize("Hello")
 ```
@@ -196,7 +201,8 @@ ss.parse("./data/Patient_23/Hour_12",
 ss.readable_bytes(1_500_000)               # → "1.43 MB"
 
 # 5) Mask credentials before logging
-ss.mask_api_key("sk-abcdef1234567890")     # → "sk-***7890"
+ss.mask_api("abcdefghijklmnopqrstuvwxyz012345")  # "abcd****2345"
+ss.mask_api("abc123")                             # "****"
 ```
 
 ```mermaid
@@ -205,7 +211,7 @@ flowchart LR
     B -- bytes --> RB[readable_bytes]
     B -- path --> P[parse]
     B -- math --> L[safe_to_latex_style]
-    B -- secret --> M[mask_api_key]
+    B -- secret --> M[mask_api]
     B -- log line --> PC[printc]
     RB --> O[Pretty output]
     P --> O
@@ -223,7 +229,7 @@ flowchart LR
 the umbrella with `pip install scitex[str]` to use as
 `scitex.str` (Python) or `scitex str ...` (CLI).
 
->Four Freedoms for Research
+>Four Freedoms for Scientific Research
 >
 >0. The freedom to **run** your research anywhere — your machine, your terms.
 >1. The freedom to **study** how every step works — from raw data to final manuscript.

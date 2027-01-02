@@ -9,6 +9,7 @@ from __future__ import annotations
 from enum import Enum
 
 __all__ = [
+    "RetiredSettingKey",
     "SetBy",
     "SettingKey",
 ]
@@ -22,16 +23,21 @@ class _StrEnum(str, Enum):
 
 
 class SettingKey(_StrEnum):
-    """A setting in `settings.json`. Transcripts and who records hold one value per coding agent."""
+    """A setting in `settings.json`. Who records holds one value per coding agent."""
 
     SESSION_DEFAULT = "session_default"
     AUTO_UPDATE = "auto_update"
-    TRANSCRIPTS = "transcripts"
     RECORDER = "recorder"
     WORKSPACE = "workspace"
     PROFILE = "profile"
     SESSION_CONTROL = "session_control"
     AGENT_FEEDBACK = "agent_feedback"
+
+
+class RetiredSettingKey(_StrEnum):
+    """A setting an older Probe still obeys: deleted from `settings.json` where found, never written."""
+
+    TRANSCRIPTS = "transcripts"
 
 
 class SetBy(_StrEnum):

@@ -43,10 +43,12 @@ class TimelineEvent(Record):
     outcome: Annotated[str | None, FieldFacts("Outcome", ValueType.CHOICE, is_public=True, home=Key("attributes", "outcome"))] = None
     reason: Annotated[str | None, FieldFacts("Reason", ValueType.TEXT, home=Key("attributes", "reason"))] = None
     exit_code: Annotated[int | None, FieldFacts("Exit code", ValueType.NUMBER, is_public=True, home=Key("attributes", "exit_code"))] = None
+    exit_via: Annotated[str | None, FieldFacts("How the process ended", ValueType.CHOICE, is_public=True, home=Key("attributes", "via"))] = None
     exception: Annotated[list[dict], FieldFacts("Error", ValueType.BLOCK, is_public=True, public_cut="app.accounts.sharing.public.machines.timeline_events:cut_exception", is_list=True, home=Key("attributes", "exception"))] = Field(default_factory=list)
     context: Annotated[dict | None, FieldFacts("Error happened during", ValueType.BLOCK, home=Key("attributes", "context"))] = None
     extra: Annotated[dict | None, FieldFacts("More about the error", ValueType.BLOCK, home=Key("attributes", "extra"))] = None
     role: Annotated[str | None, FieldFacts("Role", ValueType.CHOICE, is_public=True, home=Key("attributes", "role"))] = None
+    writer_id: Annotated[UUID | None, FieldFacts("Process that sent it", ValueType.LINK, home=Key("attributes", "writer_id"))] = None
     argv: Annotated[list[str], FieldFacts("Command", ValueType.TEXT, is_list=True, home=Key("attributes", "argv"))] = Field(default_factory=list)
     environment: Annotated[dict | None, FieldFacts("Environment", ValueType.BLOCK, is_public=True, public_cut="app.accounts.sharing.public.machines.timeline_events:cut_environment", home=Key("attributes", "environment"))] = None
     attempt: Annotated[int | None, FieldFacts("Attempt of the run", ValueType.NUMBER, home=Key("attributes", "write_epoch"))] = None

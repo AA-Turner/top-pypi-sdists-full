@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from packaging.markers import Marker
@@ -20,7 +21,9 @@ from nab_project.lockfile.model import (
     IndexPin,
     LocalPin,
     LockInput,
+    PinShape,
     Provenance,
+    SdistArtifact,
     TargetLock,
     WheelArtifact,
 )
@@ -32,6 +35,7 @@ from nab_project.lockfile.native.uv import write_uv_lock
 from nab_project.lockfile.preferences import read_lock_preferences
 from nab_provider.targets.model import ResolveTarget
 from nab_provider.targets.tags import PlatformSpec
+from nab_test_support.lockfiles import command_line, nab_settings
 
 _HASH = (("sha256", "ab" * 32),)
 
@@ -56,12 +60,9 @@ def test_native_content_hash_rejects_dates_in_unselected_groups(
     ],
 )
 def test_native_solution_requires_package_identities(row: object, message: str) -> None:
-    solution = {
-        "reusable": True,
-        "local-files": {},
-        "requires-python": "",
-        "targets": [],
-    }
+    solution = toml_io.loads(
+        'reusable=true\nlocal-files={}\nrequires-python=""\ntargets=[]\n'
+    )
 
     with pytest.raises(TypeError, match=message):
         decode_native_solution({"package": [row]}, solution)
@@ -71,6 +72,9 @@ def test_native_solution_requires_package_identities(row: object, message: str) 
     ("field", "value", "message", "error"),
     [
         pytest.param("reusable", 1, "reusable must be a boolean", TypeError, id="flag"),
+        pytest.param(
+            "local-files", {"demo": 1}, "must be a string", TypeError, id="hash-type"
+        ),
         pytest.param(
             "requires-python",
             3,
@@ -115,12 +119,8 @@ def test_native_solution_refuses_invalid_fields(
 
 @pytest.mark.parametrize("format_name", ["pdm", "poetry", "uv"])
 def test_remote_saved_lock_checks_bounds_and_consumer_freshness(
-    tmp_path: Path, format_name: str
+    tmp_path: Path, format_name: Literal["pdm", "poetry", "uv"]
 ) -> None:
-    writer = {"pdm": write_pdm_lock, "poetry": write_poetry_lock, "uv": write_uv_lock}[
-        format_name
-    ]
-
     project = tmp_path / "pyproject.toml"
     project.write_text(
         '[project]\nname="app"\nversion="1"\nrequires-python=">=3.12"\ndependencies=["demo"]\n'
@@ -143,12 +143,18 @@ def test_remote_saved_lock_checks_bounds_and_consumer_freshness(
         validation_inputs=current,
     )
     dest = tmp_path / (format_name + ".lock")
-    writer(value, doc, project_dir=tmp_path, output_path=dest)
-    previous = dest.read_bytes()
+    if format_name == "uv":
+        write_uv_lock(value, doc, project_dir=tmp_path, output_path=dest)
+    elif format_name == "poetry":
+        write_poetry_lock(value, doc, project_dir=tmp_path, output_path=dest)
+    else:
+        write_pdm_lock(value, doc, project_dir=tmp_path, output_path=dest)
 
+    previous = dest.read_bytes()
     check_saved_lock(
         dest, project, current, inputs, [target], native_format=format_name
     )
+
     assert can_reuse_saved_lock(
         dest, project, current, inputs, [target], native_format=format_name
     )
@@ -214,7 +220,7 @@ def test_local_file_hashes_and_nonindex_hints(tmp_path: Path) -> None:
     archive.write_bytes(b"archive")
     archive_hashes = (("sha256", hashlib.sha256(archive.read_bytes()).hexdigest()),)
 
-    pins = {
+    pins: dict[str, PinShape] = {
         "demo": IndexPin(
             "demo",
             "1",
@@ -283,6 +289,123 @@ def test_native_lock_reuses_the_pins_for_the_selected_fork(tmp_path: Path) -> No
         assert saved.fixed_versions(entry.target, entry.target.selection) == {
             "demo": Version(entry.pins["demo"].version)
         }
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("sha256", id="missing-separator"),
+        pytest.param("sha256:", id="empty"),
+        pytest.param("sha256:" + "zz" * 32, id="non-hex"),
+        pytest.param("md5:" + "ab" * 16, id="unsupported"),
+        pytest.param("sha256:" + "ab" * 31, id="short-sha256"),
+        pytest.param("sha384:" + "ab" * 49, id="long-sha384"),
+        pytest.param("sha512:" + "ab" * 32, id="wrong-algorithm"),
+    ],
+)
+def test_native_solution_rejects_invalid_local_hashes(value: str) -> None:
+    data = toml_io.loads("package = []")
+    solution = toml_io.loads('reusable=false\nrequires-python=""\ntargets=[]')
+    solution["local-files"] = {"demo": value}
+
+    with pytest.raises(LockConsistencyError, match="invalid native lock digest"):
+        decode_native_solution(data, solution)
+
+
+@pytest.mark.parametrize(
+    ("scheme", "reusable"), [("https", True), ("http", True), ("ftp", False)]
+)
+def test_native_reuse_requires_http_artifacts(
+    tmp_path: Path, scheme: str, *, reusable: bool
+) -> None:
+    project = tmp_path / "pyproject.toml"
+    project.write_text('[project]\nname="app"\nversion="1"\n')
+    target = ResolveTarget.for_host()
+    inputs = ResolveInputs()
+    snapshot = snapshot_inputs(project, inputs, [target])
+    filename = "demo-1-py3-none-any.whl"
+    wheel = WheelArtifact(filename, f"{scheme}://example.org/{filename}", _HASH)
+    pin = IndexPin("demo", "1", "https://pypi.org/simple", wheels=(wheel,))
+    lock = LockInput(
+        targets={target.label: TargetLock(target, {"demo": pin})},
+        validation_inputs=snapshot,
+    )
+    output = tmp_path / "pdm.lock"
+
+    write_pdm_lock(
+        lock, toml_io.load_path(project), project_dir=tmp_path, output_path=output
+    )
+    check_saved_lock(output, project, snapshot, inputs, [target], native_format="pdm")
+
+    assert (
+        can_reuse_saved_lock(
+            output, project, snapshot, inputs, [target], native_format="pdm"
+        )
+        is reusable
+    )
+
+
+@pytest.mark.parametrize("archive_first", [False, True])
+@pytest.mark.parametrize("change", ["case", "digest", "algorithm", "truncated"])
+def test_native_lock_requires_consistent_hashes_for_one_local_file(
+    tmp_path: Path, change: str, *, archive_first: bool
+) -> None:
+    project = tmp_path / "pyproject.toml"
+    project.write_text('[project]\nname="app"\nversion="1"\n')
+    target = ResolveTarget.for_host()
+    inputs = ResolveInputs()
+    snapshot = snapshot_inputs(project, inputs, [target])
+
+    source = tmp_path / "demo-1.tar.gz"
+    data = b"shared archive"
+    source.write_bytes(data)
+    digest = hashlib.sha256(data).hexdigest()
+    sdist = SdistArtifact(
+        source.name, source.as_uri(), (("sha256", digest),), local_path=source
+    )
+    index = IndexPin("demo", "1", tmp_path.as_uri(), sdist=sdist)
+
+    # These two URLs resolve to the same file in the local record.
+    archive_url = source.as_uri().replace("file:///", "file://localhost/")
+    algorithm = "sha384" if change == "algorithm" else "sha256"
+    recorded = (
+        "a" * 64
+        if change == "digest"
+        else hashlib.new(algorithm, data).hexdigest().upper()
+    )
+    if change == "truncated":
+        recorded = recorded[:-2]
+
+    archive = ArchivePin(
+        "other", "1", archive_url, ((algorithm, recorded),), subdirectory="other"
+    )
+    pins: dict[str, PinShape] = {"demo": index, "other": archive}
+    if archive_first:
+        pins = dict(reversed(pins.items()))
+
+    lock = LockInput(
+        targets={target.label: TargetLock(target, pins)}, validation_inputs=snapshot
+    )
+    document = toml_io.load_path(project)
+    output = tmp_path / "pdm.lock"
+    output.write_bytes(b"keep previous lock")
+
+    if change != "case":
+        problem = "invalid" if change == "truncated" else "conflicting hashes"
+        with pytest.raises(LockValidationError, match=problem):
+            write_pdm_lock(lock, document, project_dir=tmp_path, output_path=output)
+
+        assert output.read_bytes() == b"keep previous lock"
+        return
+
+    write_pdm_lock(lock, document, project_dir=tmp_path, output_path=output)
+    check_saved_lock(output, project, snapshot, inputs, [target], native_format="pdm")
+
+    source.write_bytes(b"changed")
+    with pytest.raises(LockConsistencyError, match="local artifact changed"):
+        check_saved_lock(
+            output, project, snapshot, inputs, [target], native_format="pdm"
+        )
 
 
 def test_native_file_reproduction_reads_without_writing(tmp_path: Path) -> None:
@@ -370,8 +493,9 @@ def test_target_specific_preference_and_altered_evidence(tmp_path: Path) -> None
         solution.fixed_versions(other, ())
 
     document = toml_io.load_path(output)
-    document["tool"]["nab"]["solution"]["local-files"].clear()
+    nab_settings(document, "solution", "local-files").clear()
     output.write_text(toml_writer.dumps(document))
+
     assert read_lock_preferences(output, native_format="pdm") is None
     with pytest.raises(ValueError, match="saved selections changed"):
         check_saved_lock(
@@ -394,5 +518,6 @@ def test_native_provenance_only_output(tmp_path: Path) -> None:
 
     output = tmp_path / "pdm.lock"
     write_pdm_lock(lock, {}, project_dir=tmp_path, output_path=output)
-    assert toml_io.load_path(output)["tool"]["nab"]["command-line"] == ["nab", "lock"]
+
+    assert command_line(toml_io.load_path(output)) == ["nab", "lock"]
     assert read_lock_preferences(output, native_format="pdm") is None

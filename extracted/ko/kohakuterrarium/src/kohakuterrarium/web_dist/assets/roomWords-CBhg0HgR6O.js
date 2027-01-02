@@ -1,0 +1,1 @@
+import{ma as e}from"./session-D1FFurudb8.js";import{ki as t}from"./pages-CYHNqLPEZO.js";import{Tp as n}from"./startup-DBqbYJPrNA.js";function r(){let r=n();return n=>e(n,(e,n)=>t(r.locale,e,n))}export{r as useLine};

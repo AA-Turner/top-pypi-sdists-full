@@ -5,13 +5,15 @@ import errno
 import json
 import os
 import shutil
-from collections.abc import AsyncIterator
+import threading
+from collections.abc import AsyncIterator, Callable
 from contextlib import suppress
 from dataclasses import dataclass, replace
+from enum import Enum
 from functools import partial
 from logging import getLogger
 from pathlib import Path
-from stat import S_ISDIR
+from stat import S_ISDIR, S_ISLNK
 from typing import Any, BinaryIO, cast
 from uuid import uuid4
 
@@ -25,15 +27,18 @@ from asgi_webdav.constants import (
     DAV_RESERVED_FILE_SUFFIX_EXTENSION_LEGACY,
     DAV_RESERVED_FILE_SUFFIX_TEMPORARY,
     DAV_RESERVED_FILE_SUFFIXES,
+    DAV_SYMLINK_CONTENT_TYPE,
     DEFAULT_PROVIDER_MAX_DEPTH,
     RESPONSE_DATA_BLOCK_SIZE,
     DAVDepth,
+    DAVMethod,
     DAVPath,
     DAVResponseBodyStream,
     DAVResponseContentRange,
     DAVTime,
 )
 from asgi_webdav.exceptions import (
+    DAVExceptionForbidden,
     DAVExceptionPropfindFiniteDepth,
     DAVExceptionProviderInitFailed,
 )
@@ -59,6 +64,7 @@ from asgi_webdav.provider.common import (
     get_response_content_range,
 )
 from asgi_webdav.request import DAVRequest
+from asgi_webdav.response import DAVResponse
 
 logger = getLogger(__name__)
 
@@ -75,6 +81,498 @@ def _is_reserved_file(name: str) -> bool:
     """reserved files: the property sidecar (.davext) and the upload
     temporary (.davtmp)"""
     return name.endswith(DAV_RESERVED_FILE_SUFFIXES)
+
+
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+_IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+
+
+class _FsSymlinkState(Enum):
+    NONE = "none"
+    INTERMEDIATE = "intermediate"
+    FINAL = "final"
+    HOME_LINK = "home_link"
+    ERROR = "error"
+
+
+@dataclass(frozen=True, slots=True)
+class _FsRelativePath:
+    parts: tuple[str, ...]
+    home_component_count: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _FsPathCheck:
+    state: _FsSymlinkState
+    final_stat: os.stat_result | None = None
+
+    @property
+    def is_blocked(self) -> bool:
+        return self.state is not _FsSymlinkState.NONE
+
+    @property
+    def blocks_components(self) -> bool:
+        return self.state in (
+            _FsSymlinkState.HOME_LINK,
+            _FsSymlinkState.INTERMEDIATE,
+            _FsSymlinkState.ERROR,
+        )
+
+
+class _FsTransferMode(Enum):
+    COPY = "copy"
+    MOVE = "move"
+
+
+@dataclass(frozen=True, slots=True)
+class _FsTransferPrecheck:
+    status: int | None = None
+    src_is_dir: bool = False
+    dst_existed: bool = False
+    dst_is_dir: bool = False
+
+
+def _stat_is_junction(stat_result: os.stat_result) -> bool:
+    file_attributes = getattr(stat_result, "st_file_attributes", 0)
+    reparse_tag = getattr(stat_result, "st_reparse_tag", 0)
+    return bool(file_attributes & _FILE_ATTRIBUTE_REPARSE_POINT) and (
+        reparse_tag == _IO_REPARSE_TAG_MOUNT_POINT
+    )
+
+
+def _lstat_is_symlink_or_junction(path: Path, stat_result: os.stat_result) -> bool:
+    if S_ISLNK(stat_result.st_mode):
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    if callable(is_junction):
+        try:
+            return bool(is_junction())
+        except OSError:
+            return True
+    return _stat_is_junction(stat_result)
+
+
+def _entry_is_symlink_or_junction(entry: os.DirEntry[str]) -> bool:
+    try:
+        if entry.is_symlink():
+            return True
+        is_junction = getattr(entry, "is_junction", None)
+        if callable(is_junction):
+            return bool(is_junction())
+        if os.name == "nt":
+            return _stat_is_junction(entry.stat(follow_symlinks=False))
+        return False
+    except OSError:
+        return True
+
+
+def _is_symlink_or_junction_path_sync(path: Path) -> bool:
+    try:
+        stat_result = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return _lstat_is_symlink_or_junction(path, stat_result)
+
+
+def _check_path_symlinks_sync(
+    root_path: Path,
+    relative_path: _FsRelativePath,
+) -> _FsPathCheck:
+    current = root_path
+    last_index = len(relative_path.parts) - 1
+    for index, part in enumerate(relative_path.parts):
+        current = current.joinpath(part)
+        try:
+            stat_result = os.lstat(current)
+        except (FileNotFoundError, NotADirectoryError):
+            return _FsPathCheck(_FsSymlinkState.NONE)
+        except OSError:
+            return _FsPathCheck(_FsSymlinkState.ERROR)
+        if _lstat_is_symlink_or_junction(current, stat_result):
+            if index < relative_path.home_component_count:
+                return _FsPathCheck(_FsSymlinkState.HOME_LINK, stat_result)
+            if index == last_index:
+                return _FsPathCheck(_FsSymlinkState.FINAL, stat_result)
+            return _FsPathCheck(_FsSymlinkState.INTERMEDIATE)
+    return _FsPathCheck(_FsSymlinkState.NONE)
+
+
+def _tree_has_symlink_sync(
+    path: Path, max_depth: int | None = None, _depth: int = 1
+) -> bool:
+    try:
+        with os.scandir(path) as scanned_entries:
+            for entry in scanned_entries:
+                try:
+                    if _entry_is_symlink_or_junction(entry):
+                        return True
+                    stat_result = entry.stat(follow_symlinks=False)
+                except OSError:
+                    return True
+                if S_ISDIR(stat_result.st_mode) and (
+                    max_depth is None or _depth < max_depth
+                ):
+                    if _tree_has_symlink_sync(
+                        path.joinpath(entry.name), max_depth, _depth + 1
+                    ):
+                        return True
+    except OSError:
+        return True
+    return False
+
+
+def _has_temporary_upload_suffix(name: str) -> bool:
+    return name.endswith(DAV_RESERVED_FILE_SUFFIX_TEMPORARY)
+
+
+def _tree_has_destination_symlink_sync(
+    src_path: Path,
+    dst_path: Path,
+    *,
+    max_depth: int | None = None,
+) -> bool:
+    try:
+        with os.scandir(src_path) as scanned_entries:
+            for entry in scanned_entries:
+                if _has_temporary_upload_suffix(entry.name):
+                    continue
+                dst_entry_path = dst_path.joinpath(entry.name)
+                if _is_symlink_or_junction_path_sync(dst_entry_path):
+                    return True
+                if _entry_is_symlink_or_junction(entry):
+                    return True
+                if max_depth == 1:
+                    continue
+                try:
+                    stat_result = entry.stat(follow_symlinks=False)
+                except OSError:
+                    return True
+                if S_ISDIR(stat_result.st_mode):
+                    if _tree_has_destination_symlink_sync(
+                        src_path.joinpath(entry.name), dst_entry_path
+                    ):
+                        return True
+    except OSError:
+        return True
+    return False
+
+
+def _copy_move_preflight_sync(
+    root_path: Path,
+    src_rel: _FsRelativePath,
+    dst_rel: _FsRelativePath,
+    depth: DAVDepth,
+    overwrite: bool,
+    mode: _FsTransferMode,
+) -> _FsTransferPrecheck:
+    src_check = _check_path_symlinks_sync(root_path, src_rel)
+    dst_check = _check_path_symlinks_sync(root_path, dst_rel)
+    if src_check.blocks_components or dst_check.blocks_components:
+        return _FsTransferPrecheck(status=403)
+
+    src_fs = root_path.joinpath(*src_rel.parts)
+    dst_fs = root_path.joinpath(*dst_rel.parts)
+
+    try:
+        src_stat = os.lstat(src_fs)
+    except (FileNotFoundError, NotADirectoryError):
+        return _FsTransferPrecheck(status=404)
+    except OSError:
+        return _FsTransferPrecheck(status=403)
+
+    try:
+        os.lstat(dst_fs.parent)
+    except (FileNotFoundError, NotADirectoryError):
+        return _FsTransferPrecheck(status=409)
+    except OSError:
+        return _FsTransferPrecheck(status=403)
+
+    try:
+        dst_stat: os.stat_result | None = os.lstat(dst_fs)
+    except FileNotFoundError:
+        dst_stat = None
+    except OSError:
+        return _FsTransferPrecheck(status=403)
+
+    dst_existed = dst_stat is not None
+    if not overwrite and dst_existed:
+        return _FsTransferPrecheck(status=412)
+
+    src_is_dir = S_ISDIR(src_stat.st_mode)
+    dst_is_dir = dst_stat is not None and S_ISDIR(dst_stat.st_mode)
+    if (
+        src_check.state is _FsSymlinkState.FINAL
+        or dst_check.state is _FsSymlinkState.FINAL
+    ):
+        return _FsTransferPrecheck(status=403)
+    if _is_symlink_or_junction_path_sync(_get_fs_properties_path(src_fs)):
+        return _FsTransferPrecheck(status=403)
+    if _is_symlink_or_junction_path_sync(_get_fs_properties_path(dst_fs)):
+        return _FsTransferPrecheck(status=403)
+
+    result = _FsTransferPrecheck(
+        src_is_dir=src_is_dir,
+        dst_existed=dst_existed,
+        dst_is_dir=dst_is_dir,
+    )
+    if mode is _FsTransferMode.MOVE:
+        if src_is_dir and _tree_has_symlink_sync(src_fs):
+            return _FsTransferPrecheck(status=403)
+        if dst_is_dir and _tree_has_symlink_sync(dst_fs):
+            return _FsTransferPrecheck(status=403)
+        return result
+
+    if not src_is_dir:
+        actual_dst = dst_fs.joinpath(src_fs.name) if dst_is_dir else dst_fs
+        if _is_symlink_or_junction_path_sync(actual_dst):
+            return _FsTransferPrecheck(status=403)
+        if actual_dst != dst_fs and _is_symlink_or_junction_path_sync(
+            _get_fs_properties_path(actual_dst)
+        ):
+            return _FsTransferPrecheck(status=403)
+        return result
+
+    if depth == DAVDepth.INFINITY:
+        if _tree_has_symlink_sync(src_fs):
+            return _FsTransferPrecheck(status=403)
+        if dst_is_dir and _tree_has_destination_symlink_sync(src_fs, dst_fs):
+            return _FsTransferPrecheck(status=403)
+    elif depth == DAVDepth.ONE:
+        if _tree_has_symlink_sync(src_fs, 1):
+            return _FsTransferPrecheck(status=403)
+        if dst_is_dir and _tree_has_destination_symlink_sync(
+            src_fs, dst_fs, max_depth=1
+        ):
+            return _FsTransferPrecheck(status=403)
+    return result
+
+
+def _unlink_symlink_sync(path: Path) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        if os.name == "nt":
+            os.rmdir(path)
+        else:
+            raise
+
+
+def _safe_delete_tree_sync(path: Path) -> None:
+    with os.scandir(path) as scanned_entries:
+        for entry in scanned_entries:
+            entry_path = path.joinpath(entry.name)
+            is_link = _entry_is_symlink_or_junction(entry)
+            stat_result = entry.stat(follow_symlinks=False)
+            if is_link or S_ISLNK(stat_result.st_mode):
+                _unlink_symlink_sync(entry_path)
+            elif S_ISDIR(stat_result.st_mode):
+                _safe_delete_tree_sync(entry_path)
+            else:
+                os.unlink(entry_path)
+    os.rmdir(path)
+
+
+@dataclass(frozen=True, slots=True)
+class _TreePermissionScanResult:
+    ok: bool
+    paths: list[DAVPath]
+
+
+def _collect_tree_descendants_sync(
+    fs_dir: Path,
+    dist_dir: DAVPath,
+    *,
+    recursive: bool,
+    allow_symlinks: bool,
+    ancestors: frozenset[tuple[int, int]],
+) -> list[DAVPath] | None:
+    result: list[DAVPath] = []
+    try:
+        with os.scandir(fs_dir) as scanned_entries:
+            for entry in scanned_entries:
+                if _is_reserved_file(entry.name):
+                    continue
+                try:
+                    child_dist = dist_dir.add_child(entry.name)
+                except ValueError:
+                    return None
+                result.append(child_dist)
+                if _entry_is_symlink_or_junction(entry):
+                    if not allow_symlinks:
+                        continue
+                    try:
+                        stat_result = entry.stat(follow_symlinks=True)
+                    except OSError:
+                        return None
+                else:
+                    try:
+                        stat_result = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        return None
+                if recursive and S_ISDIR(stat_result.st_mode):
+                    key = (stat_result.st_dev, stat_result.st_ino)
+                    if key in ancestors:
+                        return None
+                    descendants = _collect_tree_descendants_sync(
+                        fs_dir.joinpath(entry.name),
+                        child_dist,
+                        recursive=recursive,
+                        allow_symlinks=allow_symlinks,
+                        ancestors=ancestors | {key},
+                    )
+                    if descendants is None:
+                        return None
+                    result.extend(descendants)
+    except OSError:
+        return None
+    return result
+
+
+def _dist_path_components_blocked(root_path: Path, dist_path: DAVPath) -> bool:
+    return _check_path_symlinks_sync(
+        root_path, _FsRelativePath(tuple(dist_path.parts))
+    ).blocks_components
+
+
+def _collect_tree_permission_paths_sync(
+    root_path: Path,
+    src_dist: DAVPath,
+    dst_dist: DAVPath | None,
+    method: DAVMethod,
+    depth: DAVDepth,
+    allow_symlinks: bool,
+) -> _TreePermissionScanResult:
+    src_fs = root_path.joinpath(*src_dist.parts)
+    if not allow_symlinks and _dist_path_components_blocked(root_path, src_dist):
+        return _TreePermissionScanResult(False, [])
+    try:
+        src_lstat = os.lstat(src_fs)
+    except (FileNotFoundError, NotADirectoryError):
+        return _TreePermissionScanResult(True, [])
+    except OSError:
+        return _TreePermissionScanResult(False, [])
+
+    src_is_link = _lstat_is_symlink_or_junction(src_fs, src_lstat)
+    if src_is_link and allow_symlinks:
+        try:
+            src_stat = os.stat(src_fs)
+        except (FileNotFoundError, NotADirectoryError):
+            return _TreePermissionScanResult(True, [])
+        except OSError:
+            return _TreePermissionScanResult(False, [])
+    else:
+        src_stat = src_lstat
+    src_is_dir = S_ISDIR(src_stat.st_mode)
+
+    if method == DAVMethod.DELETE:
+        paths = [src_dist]
+        if src_is_dir:
+            ancestors = frozenset({(src_stat.st_dev, src_stat.st_ino)})
+            descendants = _collect_tree_descendants_sync(
+                src_fs,
+                src_dist,
+                recursive=True,
+                allow_symlinks=allow_symlinks,
+                ancestors=ancestors,
+            )
+            if descendants is None:
+                return _TreePermissionScanResult(False, [])
+            paths.extend(descendants)
+        return _TreePermissionScanResult(True, paths)
+
+    if dst_dist is None:
+        return _TreePermissionScanResult(True, [])
+
+    if not allow_symlinks and _dist_path_components_blocked(root_path, dst_dist):
+        return _TreePermissionScanResult(False, [])
+
+    dst_fs = root_path.joinpath(*dst_dist.parts)
+    try:
+        os.lstat(dst_fs.parent)
+    except (FileNotFoundError, NotADirectoryError):
+        return _TreePermissionScanResult(True, [])
+    except OSError:
+        return _TreePermissionScanResult(False, [])
+
+    try:
+        dst_stat: os.stat_result | None = os.lstat(dst_fs)
+    except (FileNotFoundError, NotADirectoryError):
+        dst_stat = None
+    except OSError:
+        return _TreePermissionScanResult(False, [])
+
+    if (
+        dst_stat is not None
+        and allow_symlinks
+        and _lstat_is_symlink_or_junction(dst_fs, dst_stat)
+    ):
+        try:
+            dst_stat = os.stat(dst_fs)
+        except (FileNotFoundError, NotADirectoryError):
+            dst_stat = None
+        except OSError:
+            return _TreePermissionScanResult(False, [])
+    dst_is_dir = dst_stat is not None and S_ISDIR(dst_stat.st_mode)
+
+    # Affected paths: source tree (COPY depth or full MOVE tree), mapped
+    # destination paths, existing destination subtree on overwrite, and
+    # file-into-collection target path.
+    source_paths = [src_dist]
+    if src_is_dir:
+        src_depth = depth if method == DAVMethod.COPY else DAVDepth.INFINITY
+        if src_depth != DAVDepth.ZERO:
+            ancestors = frozenset({(src_stat.st_dev, src_stat.st_ino)})
+            descendants = _collect_tree_descendants_sync(
+                src_fs,
+                src_dist,
+                recursive=src_depth == DAVDepth.INFINITY,
+                allow_symlinks=allow_symlinks,
+                ancestors=ancestors,
+            )
+            if descendants is None:
+                return _TreePermissionScanResult(False, [])
+            source_paths.extend(descendants)
+
+    paths = list(source_paths)
+    if src_is_dir:
+        for path in source_paths:
+            relative = path.get_child(src_dist)
+            paths.append(dst_dist.add_child(relative))
+    else:
+        paths.append(dst_dist)
+        if dst_is_dir:
+            paths.append(dst_dist.add_child(src_dist.name))
+
+    if dst_stat is not None:
+        paths.append(dst_dist)
+        if dst_is_dir:
+            ancestors = frozenset({(dst_stat.st_dev, dst_stat.st_ino)})
+            dst_descendants = _collect_tree_descendants_sync(
+                dst_fs,
+                dst_dist,
+                recursive=True,
+                allow_symlinks=allow_symlinks,
+                ancestors=ancestors,
+            )
+            if dst_descendants is None:
+                return _TreePermissionScanResult(False, [])
+            paths.extend(dst_descendants)
+
+    return _TreePermissionScanResult(True, paths)
+
+
+_lstat_async = aiofiles.os.wrap(os.lstat)
+_check_path_symlinks_async = aiofiles.os.wrap(_check_path_symlinks_sync)
+_is_symlink_or_junction_path_async = aiofiles.os.wrap(_is_symlink_or_junction_path_sync)
+_tree_has_symlink_async = aiofiles.os.wrap(_tree_has_symlink_sync)
+_copy_move_preflight_async = aiofiles.os.wrap(_copy_move_preflight_sync)
+_unlink_symlink_async = aiofiles.os.wrap(_unlink_symlink_sync)
+_safe_delete_tree_async = aiofiles.os.wrap(_safe_delete_tree_sync)
+_collect_tree_permission_paths_async = aiofiles.os.wrap(
+    _collect_tree_permission_paths_sync
+)
 
 
 _PUT_TMP_OPEN_ATTEMPTS = 3  # uuid4 collisions are ~2^-122; bounded anyway
@@ -173,7 +671,28 @@ class _PutStream:
     target_exists: bool
 
 
-def _put_start_write(fs_path: Path, first_chunk: bytes, is_last: bool) -> _PutStream:
+@dataclass
+class _ClosableFd:
+    current: int | None
+
+    def take(self) -> int | None:
+        fd = self.current
+        self.current = None
+        return fd
+
+
+def _close_fd_quiet(fd: int | None) -> None:
+    if fd is None:
+        return
+    with suppress(OSError):
+        os.close(fd)
+
+
+def _put_start_write(
+    fs_path: Path,
+    first_chunk: bytes,
+    is_last: bool,
+) -> _PutStream:
     """precheck + O_EXCL temp + write the first chunk (+ close and
     replace when the body is a single chunk) in ONE worker-thread hop —
     the whole PUT for single-chunk bodies.  Every failure path cleans up
@@ -189,10 +708,13 @@ def _put_start_write(fs_path: Path, first_chunk: bytes, is_last: bool) -> _PutSt
             _put_error_status(e, fs_path), -1, None, precheck.target_exists
         )
 
+    open_fd = _ClosableFd(fd)
     try:
-        _write_all(fd, first_chunk)
+        current_fd = cast("int", open_fd.current)
+        _write_all(current_fd, first_chunk)
         if is_last:
-            os.close(fd)
+            closing_fd = cast("int", open_fd.take())
+            os.close(closing_fd)
             os.replace(tmp_path, fs_path)
             return _PutStream(
                 204 if precheck.target_exists else 201,
@@ -200,17 +722,15 @@ def _put_start_write(fs_path: Path, first_chunk: bytes, is_last: bool) -> _PutSt
                 None,
                 precheck.target_exists,
             )
-        return _PutStream(None, fd, tmp_path, precheck.target_exists)
+        return _PutStream(None, current_fd, tmp_path, precheck.target_exists)
     except OSError as e:
-        with suppress(OSError):
-            os.close(fd)
+        _close_fd_quiet(open_fd.take())
         _remove_tmp_quiet(tmp_path)
         return _PutStream(
             _put_error_status(e, fs_path), -1, None, precheck.target_exists
         )
     except BaseException:
-        with suppress(OSError):
-            os.close(fd)
+        _close_fd_quiet(open_fd.take())
         _remove_tmp_quiet(tmp_path)
         raise
 
@@ -227,80 +747,346 @@ def _put_stream_chunk(
     replaces the target in the same hop (returns the response status),
     otherwise returns None (write still in progress).  Failures clean up
     and return the mapped status."""
+    open_fd = _ClosableFd(fd)
     try:
-        _write_all(fd, chunk)
+        current_fd = cast("int", open_fd.current)
+        _write_all(current_fd, chunk)
         if is_last:
-            os.close(fd)
+            closing_fd = cast("int", open_fd.take())
+            os.close(closing_fd)
             os.replace(tmp_path, fs_path)
             return 204 if target_exists else 201
         return None
     except OSError as e:
-        with suppress(OSError):
-            os.close(fd)
+        _close_fd_quiet(open_fd.take())
         _remove_tmp_quiet(tmp_path)
         return _put_error_status(e, fs_path)
-
-
-def _put_discard_tmp(fd: int, tmp_path: Path) -> None:
-    # best effort: idempotent for an already-closed descriptor
-    with suppress(OSError):
-        os.close(fd)
-    _remove_tmp_quiet(tmp_path)
-
-
-# aiofiles.os.wrap is aiofiles' public run_in_executor wrapper (same
-# mechanism and default executor as every other aiofiles call)
-_put_start_write_async = aiofiles.os.wrap(_put_start_write)
-_put_stream_chunk_async = aiofiles.os.wrap(_put_stream_chunk)
-_put_discard_tmp_async = aiofiles.os.wrap(_put_discard_tmp)
-
-
-async def _run_put_start(
-    fs_path: Path, first_chunk: bytes, is_last: bool
-) -> _PutStream:
-    """run the PUT start hop with cancellation drainage: the executor
-    item completes even after the await is cancelled, and the reaper
-    discards whatever stream it produced however many cancellations land
-    on the drain (precedent: _run_probe).  A single-chunk body
-    (is_last=True) is self-contained — the write already happened and
-    the completed rename stands, mirroring the atomic buffered write it
-    replaces."""
-    inner_task = asyncio.ensure_future(
-        _put_start_write_async(fs_path, first_chunk, is_last)
-    )
-    try:
-        return await asyncio.shield(inner_task)
-    except asyncio.CancelledError:
-
-        def _reap_discard(task: asyncio.Future[_PutStream]) -> None:
-            if task.cancelled() or task.exception() is not None:
-                return
-            stream = task.result()
-            if stream.fd >= 0 and stream.tmp_path is not None:
-                asyncio.get_running_loop().run_in_executor(
-                    None, _put_discard_tmp, stream.fd, stream.tmp_path
-                )
-
-        inner_task.add_done_callback(_reap_discard)
-        with suppress(BaseException):
-            drained = await asyncio.shield(inner_task)
-            if drained.fd >= 0:
-                await asyncio.shield(
-                    _put_discard_tmp_async(drained.fd, drained.tmp_path)
-                )
+    except BaseException:
+        _close_fd_quiet(open_fd.take())
+        _remove_tmp_quiet(tmp_path)
         raise
 
 
-async def _discard_stream(stream: _PutStream) -> None:
-    # ensure_future is synchronous: once created the discard work item
-    # can not be cancelled out of the executor queue
-    if stream.tmp_path is None:
-        return
-    discard_task = asyncio.ensure_future(
-        _put_discard_tmp_async(stream.fd, stream.tmp_path)
+def _put_discard_tmp(fd: int, tmp_path: Path) -> None:
+    # single-use cleanup; the caller owns the fd and never passes it twice
+    try:
+        with suppress(OSError):
+            os.close(fd)
+    finally:
+        _remove_tmp_quiet(tmp_path)
+
+
+_PUT_OP_REVOKED = object()
+
+
+@dataclass(frozen=True)
+class _PutOpOutcome:
+    result: Any = None
+    error: BaseException | None = None
+    submit_error: BaseException | None = None
+    cancelled: bool = False
+    revoked: bool = False
+
+
+def _wake_put_waiters(waiters: list[asyncio.Future[None]]) -> None:
+    for waiter in waiters:
+        if not waiter.done():
+            waiter.set_result(None)
+
+
+class _PutOpGate:
+    """One-shot claim record shared by the request and its executor hop."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+        self._lock = threading.Lock()
+        self._claimed = False
+        self._revoked = False
+        self._done = False
+        self._result: Any = None
+        self._error: BaseException | None = None
+        self._waiters: list[asyncio.Future[None]] = []
+
+    def run(self, func: Callable[..., Any], args: tuple[Any, ...]) -> Any:
+        with self._lock:
+            if self._revoked:
+                return _PUT_OP_REVOKED
+            self._claimed = True
+        try:
+            result = func(*args)
+        except BaseException as exc:
+            self._publish(None, exc)
+            raise
+        else:
+            self._publish(result, None)
+            return result
+
+    def revoke(self) -> bool:
+        with self._lock:
+            if not self._claimed and not self._done:
+                self._revoked = True
+                return True
+            return False
+
+    def _publish(self, result: Any, error: BaseException | None) -> None:
+        with self._lock:
+            self._result = result
+            self._error = error
+            self._done = True
+            waiters = self._waiters
+            self._waiters = []
+        if waiters:
+            with suppress(RuntimeError):
+                self._loop.call_soon_threadsafe(_wake_put_waiters, waiters)
+
+    def is_done(self) -> bool:
+        with self._lock:
+            return self._done
+
+    def outcome(self) -> tuple[Any, BaseException | None]:
+        with self._lock:
+            return self._result, self._error
+
+    def add_waiter(self) -> asyncio.Future[None] | None:
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            if self._done:
+                return None
+            waiter: asyncio.Future[None] = loop.create_future()
+            self._waiters.append(waiter)
+            return waiter
+
+
+async def _wait_gate(gate: _PutOpGate) -> bool:
+    cancelled = False
+    waiter = gate.add_waiter()
+    if waiter is None:
+        return cancelled
+    while not waiter.done():
+        try:
+            await asyncio.wait({waiter})
+        except asyncio.CancelledError:
+            cancelled = True
+    return cancelled
+
+
+async def _wait_put_future_once(future: asyncio.Future[Any]) -> bool:
+    if future.done():
+        return False
+    try:
+        await asyncio.wait({future})
+    except asyncio.CancelledError:
+        return True
+    return False
+
+
+async def _wait_put_future_complete(future: asyncio.Future[Any]) -> bool:
+    cancelled = False
+    while not future.done():
+        try:
+            await asyncio.wait({future})
+        except asyncio.CancelledError:
+            cancelled = True
+    return cancelled
+
+
+def _take_put_future_outcome(
+    future: asyncio.Future[Any],
+) -> tuple[Any, BaseException | None]:
+    if future.cancelled():
+        return None, asyncio.CancelledError()
+    try:
+        return future.result(), None
+    except BaseException as exc:
+        return None, exc
+
+
+def _consume_put_future(future: asyncio.Future[Any]) -> None:
+    if not future.cancelled():
+        future.exception()
+
+
+async def _settle_put_future(
+    gate: _PutOpGate,
+    future: asyncio.Future[Any],
+    *,
+    cancelled: bool,
+    cancel_first: bool,
+) -> _PutOpOutcome:
+    result, error = _take_put_future_outcome(future)
+    if error is None:
+        return _PutOpOutcome(result=result, cancelled=cancelled)
+    submit_error = None if cancel_first else error
+    if gate.is_done():
+        gate_result, gate_error = gate.outcome()
+        if gate_error is not None:
+            return _PutOpOutcome(error=gate_error, cancelled=cancelled)
+        return _PutOpOutcome(
+            result=gate_result,
+            submit_error=submit_error,
+            cancelled=cancelled,
+        )
+    if gate.revoke():
+        return _PutOpOutcome(
+            submit_error=submit_error,
+            cancelled=cancelled,
+            revoked=True,
+        )
+    cancelled = await _wait_gate(gate) or cancelled
+    gate_result, gate_error = gate.outcome()
+    return _PutOpOutcome(
+        result=gate_result,
+        error=gate_error,
+        submit_error=submit_error,
+        cancelled=cancelled,
     )
-    with suppress(BaseException):
-        await asyncio.shield(discard_task)
+
+
+async def _run_put_op(
+    func: Callable[..., Any],
+    args: tuple[Any, ...],
+    *,
+    revoke_on_cancel: bool,
+) -> _PutOpOutcome:
+    loop = asyncio.get_running_loop()
+    gate = _PutOpGate(loop)
+    try:
+        future = loop.run_in_executor(None, gate.run, func, args)
+    except BaseException as submit_error:
+        if gate.revoke():
+            return _PutOpOutcome(submit_error=submit_error, revoked=True)
+        cancelled = await _wait_gate(gate)
+        result, error = gate.outcome()
+        return _PutOpOutcome(
+            result=result,
+            error=error,
+            submit_error=submit_error,
+            cancelled=cancelled,
+        )
+
+    cancelled = await _wait_put_future_once(future)
+    if cancelled:
+        if revoke_on_cancel and gate.revoke():
+            future.add_done_callback(_consume_put_future)
+            return _PutOpOutcome(cancelled=True, revoked=True)
+        cancelled = await _wait_put_future_complete(future) or cancelled
+        return await _settle_put_future(
+            gate, future, cancelled=cancelled, cancel_first=True
+        )
+    return await _settle_put_future(gate, future, cancelled=False, cancel_first=False)
+
+
+class _PutUpload:
+    """Own one active PUT temp stream between worker hops."""
+
+    def __init__(self, fs_path: Path, stream: _PutStream) -> None:
+        assert stream.status is None
+        assert stream.fd >= 0
+        assert stream.tmp_path is not None
+        self._fs_path = fs_path
+        self._fd = stream.fd
+        self._tmp_path = stream.tmp_path
+        self._target_exists = stream.target_exists
+        self._finished = False
+        self._close_task: asyncio.Future[None] | None = None
+
+    async def write_chunk(self, chunk: bytes, is_last: bool) -> int | None:
+        assert not self._finished and self._close_task is None
+        outcome = await _run_put_op(
+            _put_stream_chunk,
+            (
+                self._fs_path,
+                self._fd,
+                self._tmp_path,
+                chunk,
+                is_last,
+                self._target_exists,
+            ),
+            revoke_on_cancel=True,
+        )
+        if outcome.error is not None or isinstance(outcome.result, int):
+            self._finished = True
+        if outcome.submit_error is not None:
+            raise outcome.submit_error
+        if outcome.cancelled:
+            raise asyncio.CancelledError
+        if outcome.error is not None:
+            raise outcome.error
+        return cast("int | None", outcome.result)
+
+    async def aclose(self) -> None:
+        if self._close_task is None:
+            if self._finished:
+                return
+            self._close_task = asyncio.ensure_future(self._close())
+        close_task = self._close_task
+        cancelled = False
+        while not close_task.done():
+            try:
+                await asyncio.wait({close_task})
+            except asyncio.CancelledError:
+                cancelled = True
+        with suppress(BaseException):
+            close_task.result()
+        if cancelled:
+            raise asyncio.CancelledError
+
+    async def _close(self) -> None:
+        try:
+            self._finished = True
+            outcome = await _run_put_op(
+                _put_discard_tmp,
+                (self._fd, self._tmp_path),
+                revoke_on_cancel=False,
+            )
+            if outcome.revoked:
+                logger.warning(
+                    f"PUT discard submit failed, cleaning inline: "
+                    f"{outcome.submit_error}"
+                )
+                _put_discard_tmp(self._fd, self._tmp_path)
+            elif outcome.submit_error is not None or outcome.error is not None:
+                logger.warning(
+                    f"PUT discard failed: " f"{outcome.submit_error or outcome.error}"
+                )
+        except BaseException as exc:
+            logger.warning(f"PUT cleanup failed: {exc}")
+
+
+async def _run_put_start(
+    fs_path: Path,
+    first_chunk: bytes,
+    is_last: bool,
+) -> _PutStream:
+    """run the PUT start hop with cancellation drainage: the executor
+    item completes even after the await is cancelled, and a still-active
+    stream is discarded once through its owner."""
+    outcome = await _run_put_op(
+        _put_start_write,
+        (fs_path, first_chunk, is_last),
+        revoke_on_cancel=False,
+    )
+    stream = cast("_PutStream | None", outcome.result)
+    cleanup_cancelled = False
+    if (
+        stream is not None
+        and stream.status is None
+        and stream.fd >= 0
+        and stream.tmp_path is not None
+        and (outcome.submit_error is not None or outcome.cancelled)
+    ):
+        try:
+            await _PutUpload(fs_path, stream).aclose()
+        except asyncio.CancelledError:
+            cleanup_cancelled = True
+    if outcome.submit_error is not None:
+        raise outcome.submit_error
+    if outcome.cancelled or cleanup_cancelled:
+        raise asyncio.CancelledError
+    if outcome.error is not None:
+        raise outcome.error
+    assert stream is not None
+    return stream
 
 
 @dataclass(frozen=True)
@@ -471,15 +1257,42 @@ def _get_fs_properties_path(path: Path) -> Path:
 
 
 def _load_extra_property_for_policy(
-    fs_path: Path, policy: PropfindPolicy
+    fs_path: Path,
+    policy: PropfindPolicy,
+    *,
+    detect_symlinks: bool = False,
 ) -> tuple[dict[DAVPropertyIdentity, str], list[DAVPropertyIdentity]]:
-    source = (
-        _load_extra_property_sync(_get_fs_properties_path(fs_path))
-        if policy.fetch_extra
-        else None
+    sidecar_path = _get_fs_properties_path(fs_path)
+    read_sidecar = policy.fetch_extra and not (
+        detect_symlinks and _is_symlink_or_junction_path_sync(sidecar_path)
     )
+    source = _load_extra_property_sync(sidecar_path) if read_sidecar else None
     result = select_propfind_extra(policy, source)
     return result.data, result.not_found
+
+
+def _create_symlink_placeholder_sync(
+    href_path: DAVPath,
+    stat_result: os.stat_result,
+    policy: PropfindPolicy,
+) -> DAVProperty:
+    basic_data = DAVPropertyBasicData(
+        is_collection=False,
+        display_name=href_path.name,
+        creation_date=DAVTime(stat_result.st_ctime),
+        last_modified=DAVTime(stat_result.st_mtime),
+        content_type=DAV_SYMLINK_CONTENT_TYPE,
+        content_length=0,
+    )
+    extra = select_propfind_extra(policy, None)
+    return DAVProperty(
+        href_path=href_path,
+        is_collection=False,
+        basic_data=basic_data,
+        extra_data=extra.data,
+        extra_not_found=extra.not_found,
+        is_symlink=True,
+    )
 
 
 def _create_dav_property_sync(
@@ -487,6 +1300,8 @@ def _create_dav_property_sync(
     fs_path: Path,
     stat_result: os.stat_result,
     policy: PropfindPolicy,
+    *,
+    detect_symlinks: bool = False,
 ) -> DAVProperty:
     is_collection = S_ISDIR(stat_result.st_mode)
     need_content_type = policy.needs_content_type
@@ -531,7 +1346,9 @@ def _create_dav_property_sync(
         is_collection=is_collection,
         basic_data=basic_data,
     )
-    extra_data, extra_not_found = _load_extra_property_for_policy(fs_path, policy)
+    extra_data, extra_not_found = _load_extra_property_for_policy(
+        fs_path, policy, detect_symlinks=detect_symlinks
+    )
     dav_property.extra_data = extra_data
     dav_property.extra_not_found = extra_not_found
     return dav_property
@@ -542,6 +1359,7 @@ class _ScannedEntry:
     href_path: DAVPath
     fs_path: Path
     stat_result: os.stat_result
+    is_symlink: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -552,6 +1370,25 @@ class _PropfindScanResult:
     entries: tuple[_ScannedEntry, ...] = ()
 
 
+def _create_scanned_entry_property_sync(
+    entry: _ScannedEntry,
+    policy: PropfindPolicy,
+    *,
+    detect_symlinks: bool = False,
+) -> DAVProperty:
+    if entry.is_symlink:
+        return _create_symlink_placeholder_sync(
+            entry.href_path, entry.stat_result, policy
+        )
+    return _create_dav_property_sync(
+        entry.href_path,
+        entry.fs_path,
+        entry.stat_result,
+        policy,
+        detect_symlinks=detect_symlinks,
+    )
+
+
 def _scan_child_entries_sync(
     entries: list[_ScannedEntry],
     href_dir: DAVPath,
@@ -560,6 +1397,7 @@ def _scan_child_entries_sync(
     *,
     depth: DAVDepth,
     child_depth: int,
+    detect_symlinks: bool = False,
 ) -> tuple[bool, list[_ScannedEntry]]:
     if child_depth > policy.max_depth:
         # still inspect the directory: an empty / reserved-only collection
@@ -586,19 +1424,33 @@ def _scan_child_entries_sync(
                     continue
 
                 try:
-                    stat_result = entry.stat(follow_symlinks=True)
+                    entry_is_symlink = detect_symlinks and (
+                        _entry_is_symlink_or_junction(entry)
+                    )
+                    stat_result = entry.stat(follow_symlinks=not entry_is_symlink)
                 except OSError as e:
                     logger.warning("stat entry failed: %s, %s", entry.path, e)
                     continue
 
+                try:
+                    href_path = href_dir.add_child(entry.name)
+                except ValueError as e:
+                    logger.warning("skip invalid entry: %s, %s", entry.path, e)
+                    continue
+
                 scanned_entry = _ScannedEntry(
-                    href_path=href_dir.add_child(entry.name),
+                    href_path=href_path,
                     fs_path=fs_dir.joinpath(entry.name),
                     stat_result=stat_result,
+                    is_symlink=entry_is_symlink,
                 )
                 entries.append(scanned_entry)
 
-                if depth == DAVDepth.INFINITY and S_ISDIR(stat_result.st_mode):
+                if (
+                    not entry_is_symlink
+                    and depth == DAVDepth.INFINITY
+                    and S_ISDIR(stat_result.st_mode)
+                ):
                     subdirs.append(scanned_entry)
     except OSError as e:
         logger.warning("scandir failed: %s, %s", fs_dir, e)
@@ -612,15 +1464,31 @@ def _scan_propfind_sync(
     fs_root: Path,
     policy: PropfindPolicy,
     depth: DAVDepth,
+    *,
+    detect_symlinks: bool = False,
 ) -> _PropfindScanResult:
-    try:
-        root_stat = os.stat(fs_root)
-    except OSError:
-        return _PropfindScanResult(missing=True)
+    if detect_symlinks:
+        try:
+            root_stat = os.lstat(fs_root)
+        except OSError:
+            return _PropfindScanResult(missing=True)
+        root_is_symlink = _lstat_is_symlink_or_junction(fs_root, root_stat)
+        root_is_dir = not root_is_symlink and S_ISDIR(root_stat.st_mode)
+    else:
+        try:
+            root_stat = os.stat(fs_root)
+        except OSError:
+            return _PropfindScanResult(missing=True)
+        root_is_symlink = False
+        root_is_dir = S_ISDIR(root_stat.st_mode)
 
-    root_is_dir = S_ISDIR(root_stat.st_mode)
     entries: list[_ScannedEntry] = [
-        _ScannedEntry(href_path=href_root, fs_path=fs_root, stat_result=root_stat)
+        _ScannedEntry(
+            href_path=href_root,
+            fs_path=fs_root,
+            stat_result=root_stat,
+            is_symlink=root_is_symlink,
+        )
     ]
     if depth != DAVDepth.ZERO and root_is_dir:
         ok, subdirs = _scan_child_entries_sync(
@@ -630,6 +1498,7 @@ def _scan_propfind_sync(
             policy,
             depth=depth,
             child_depth=1,
+            detect_symlinks=detect_symlinks,
         )
         if not ok:
             return _PropfindScanResult(depth_exceeded=True)
@@ -656,6 +1525,7 @@ def _scan_propfind_sync(
                     policy,
                     depth=depth,
                     child_depth=child_depth,
+                    detect_symlinks=detect_symlinks,
                 )
                 if not ok:
                     return _PropfindScanResult(depth_exceeded=True)
@@ -666,8 +1536,8 @@ def _scan_propfind_sync(
     if len(entries) < PROPFIND_FANOUT_THRESHOLD:
         return _PropfindScanResult(
             properties={
-                entry.href_path: _create_dav_property_sync(
-                    entry.href_path, entry.fs_path, entry.stat_result, policy
+                entry.href_path: _create_scanned_entry_property_sync(
+                    entry, policy, detect_symlinks=detect_symlinks
                 )
                 for entry in entries
             }
@@ -678,10 +1548,12 @@ def _scan_propfind_sync(
 def _build_properties_sync(
     entries: tuple[_ScannedEntry, ...],
     policy: PropfindPolicy,
+    *,
+    detect_symlinks: bool = False,
 ) -> list[DAVProperty]:
     return [
-        _create_dav_property_sync(
-            entry.href_path, entry.fs_path, entry.stat_result, policy
+        _create_scanned_entry_property_sync(
+            entry, policy, detect_symlinks=detect_symlinks
         )
         for entry in entries
     ]
@@ -889,10 +1761,63 @@ class FileSystemProvider(DAVProvider):
             return f"file://{self.root_path}"
 
     def _get_fs_path(self, path: DAVPath, username: str | None) -> Path:
-        if self.home_dir and username:
-            return self.root_path.joinpath(username, *path.parts)
+        home_username = self.resolve_home_username(username)
+        if home_username is not None:
+            return self.root_path.joinpath(home_username, *path.parts)
 
         return self.root_path.joinpath(*path.parts)
+
+    def _get_fs_relative_path(
+        self, path: DAVPath, username: str | None
+    ) -> _FsRelativePath:
+        home_username = self.resolve_home_username(username)
+        if home_username is not None:
+            return _FsRelativePath((home_username, *path.parts), 1)
+        return _FsRelativePath(tuple(path.parts), 0)
+
+    async def _check_fs_path_symlinks(
+        self, path: DAVPath, username: str | None
+    ) -> _FsPathCheck:
+        if self.allow_symlinks:
+            return _FsPathCheck(_FsSymlinkState.NONE)
+        relative_path = self._get_fs_relative_path(path, username)
+        return await _check_path_symlinks_async(self.root_path, relative_path)
+
+    async def _path_has_forbidden_symlink(
+        self, path: DAVPath, username: str | None
+    ) -> bool:
+        check = await self._check_fs_path_symlinks(path, username)
+        return check.is_blocked
+
+    async def check_tree_permission(self, request: DAVRequest) -> bool:
+        if not self.tree_permission_required(request):
+            return True
+
+        dst_dist: DAVPath | None = getattr(request, "dist_dst_path", None)
+        try:
+            result = await _collect_tree_permission_paths_async(
+                self.root_path,
+                request.dist_src_path,
+                dst_dist,
+                request.method,
+                request.depth,
+                self.allow_symlinks,
+            )
+        except Exception:
+            logger.exception("Tree permission scan failed")
+            return False
+
+        if not result.ok:
+            return False
+        return all(
+            self.check_dist_path_permission(request, path) for path in result.paths
+        )
+
+    async def _home_link_forbidden(self, path: DAVPath, username: str | None) -> bool:
+        if self.allow_symlinks:
+            return False
+        check = await self._check_fs_path_symlinks(path, username)
+        return check.state is _FsSymlinkState.HOME_LINK
 
     def _request_targets_reserved(self, request: DAVRequest) -> bool:
         # reserved files (the property sidecar and the upload temporary) —
@@ -910,7 +1835,18 @@ class FileSystemProvider(DAVProvider):
         )
 
     async def _get_res_etag(self, request: DAVRequest) -> str:
-        fs_path = self._get_fs_path(request.dist_src_path, request.user.username)
+        return await self._get_fs_etag_for_path(
+            request.dist_src_path, request.user.username
+        )
+
+    async def _get_fs_etag_for_path(self, path: DAVPath, username: str | None) -> str:
+        fs_path = self._get_fs_path(path, username)
+        if not self.allow_symlinks:
+            check = await self._check_fs_path_symlinks(path, username)
+            if check.state is _FsSymlinkState.FINAL and check.final_stat is not None:
+                return generate_etag(0, check.final_stat.st_mtime)
+            if check.is_blocked:
+                raise FileNotFoundError(fs_path)
         stat_result = await aiofiles.os.stat(fs_path)
         return generate_etag(stat_result.st_size, stat_result.st_mtime)
 
@@ -918,6 +1854,17 @@ class FileSystemProvider(DAVProvider):
         self, request: DAVRequest, parent_dist_path: DAVPath
     ) -> bool:
         fs_path = self._get_fs_path(parent_dist_path, request.username)
+        if not self.allow_symlinks:
+            check = await self._check_fs_path_symlinks(
+                parent_dist_path, request.username
+            )
+            if check.is_blocked:
+                return False
+            try:
+                stat_result = await _lstat_async(fs_path)
+            except OSError:
+                return False
+            return S_ISDIR(stat_result.st_mode)
         try:
             stat_result = await aiofiles.os.stat(fs_path)
         except FileNotFoundError:
@@ -928,6 +1875,19 @@ class FileSystemProvider(DAVProvider):
         self, request: DAVRequest, target_dist_path: DAVPath
     ) -> bool:
         fs_path = self._get_fs_path(target_dist_path, request.username)
+        if not self.allow_symlinks:
+            check = await self._check_fs_path_symlinks(
+                target_dist_path, request.username
+            )
+            if check.state is _FsSymlinkState.FINAL:
+                return True
+            if check.is_blocked:
+                return False
+            try:
+                await _lstat_async(fs_path)
+            except OSError:
+                return False
+            return True
         try:
             await aiofiles.os.stat(fs_path)
         except FileNotFoundError:
@@ -937,9 +1897,7 @@ class FileSystemProvider(DAVProvider):
     async def _get_res_etag_from_res_dist_path(
         self, res_dist_path: DAVPath, username: str | None = None
     ) -> str:
-        fs_path = self._get_fs_path(res_dist_path, username)
-        stat_result = await aiofiles.os.stat(fs_path)
-        return generate_etag(stat_result.st_size, stat_result.st_mtime)
+        return await self._get_fs_etag_for_path(res_dist_path, username)
 
     @staticmethod
     def _get_fs_properties_path(path: Path) -> Path:
@@ -957,10 +1915,21 @@ class FileSystemProvider(DAVProvider):
         policy = self.build_propfind_policy(request)
         if not fetch_extra:
             policy = replace(policy, fetch_extra=False)
+        detect_symlinks = not self.allow_symlinks
         if not fetch_extra and not policy.charset_detect_enabled:
-            return _create_dav_property_sync(href_path, fs_path, stat_result, policy)
+            return _create_dav_property_sync(
+                href_path,
+                fs_path,
+                stat_result,
+                policy,
+                detect_symlinks=detect_symlinks,
+            )
         return await aiofiles.os.wrap(_create_dav_property_sync)(
-            href_path, fs_path, stat_result, policy
+            href_path,
+            fs_path,
+            stat_result,
+            policy,
+            detect_symlinks=detect_symlinks,
         )
 
     async def _get_dav_property_d0(
@@ -986,8 +1955,13 @@ class FileSystemProvider(DAVProvider):
             max_depth=clamp_propfind_depth(depth_limit, policy.max_depth),
         )
         depth = DAVDepth.INFINITY if infinity else DAVDepth.ONE
+        detect_symlinks = not self.allow_symlinks
         result = await _scan_propfind_sync_async(
-            href_path_base, fs_path_base, policy, depth
+            href_path_base,
+            fs_path_base,
+            policy,
+            depth,
+            detect_symlinks=detect_symlinks,
         )
         if result.missing:
             return
@@ -996,7 +1970,9 @@ class FileSystemProvider(DAVProvider):
         if result.properties is not None:
             properties = result.properties
         else:
-            built = await _build_properties_sync_async(result.entries, policy)
+            built = await _build_properties_sync_async(
+                result.entries, policy, detect_symlinks=detect_symlinks
+            )
             properties = {prop.href_path: prop for prop in built}
         for path, dav_property in properties.items():
             if path == href_path_base:
@@ -1014,10 +1990,18 @@ class FileSystemProvider(DAVProvider):
             tuple(entries[index : index + chunk_size])
             for index in range(0, len(entries), chunk_size)
         )
+        detect_symlinks = not self.allow_symlinks
         try:
             chunk_results = await asyncio.gather(
                 *(
-                    run_bounded_executor(partial(_build_properties_sync, chunk, policy))
+                    run_bounded_executor(
+                        partial(
+                            _build_properties_sync,
+                            chunk,
+                            policy,
+                            detect_symlinks=detect_symlinks,
+                        )
+                    )
                     for chunk in chunks
                 )
             )
@@ -1025,17 +2009,32 @@ class FileSystemProvider(DAVProvider):
             logger.warning(
                 "PROPFIND shard build failed, falling back to single worker: %s", e
             )
-            return await _build_properties_sync_async(entries, policy)
+            return await _build_properties_sync_async(
+                entries, policy, detect_symlinks=detect_symlinks
+            )
         return [prop for chunk_result in chunk_results for prop in chunk_result]
 
     async def _do_propfind(self, request: DAVRequest) -> dict[DAVPath, DAVProperty]:
         if self._request_targets_reserved(request):
             return dict()
 
+        if not self.allow_symlinks:
+            check = await self._check_fs_path_symlinks(
+                request.dist_src_path, request.username
+            )
+            if check.state is _FsSymlinkState.HOME_LINK:
+                raise DAVExceptionForbidden("symlink access is disabled")
+            if check.blocks_components:
+                return dict()
+
         base_fs_path = self._get_fs_path(request.dist_src_path, request.username)
         policy = self.build_propfind_policy(request)
         result = await _scan_propfind_sync_async(
-            request.src_path, base_fs_path, policy, request.depth
+            request.src_path,
+            base_fs_path,
+            policy,
+            request.depth,
+            detect_symlinks=not self.allow_symlinks,
         )
         if result.depth_exceeded:
             raise DAVExceptionPropfindFiniteDepth("PROPFIND depth limit exceeded")
@@ -1046,15 +2045,35 @@ class FileSystemProvider(DAVProvider):
         built = await self._build_propfind_properties_sharded(result.entries, policy)
         return {prop.href_path: prop for prop in built}
 
+    async def do_lock(self, request: DAVRequest) -> DAVResponse:
+        if await self._home_link_forbidden(request.dist_src_path, request.username):
+            return DAVResponse(403)
+        return await super().do_lock(request)
+
+    async def do_unlock(self, request: DAVRequest) -> DAVResponse:
+        if await self._home_link_forbidden(request.dist_src_path, request.username):
+            return DAVResponse(403)
+        return await super().do_unlock(request)
+
     async def _do_proppatch(self, request: DAVRequest) -> int:
         if self._request_targets_reserved(request):
             return 404
 
-        if self.ignore_property_extra:
-            return 207
+        if not self.allow_symlinks and await self._path_has_forbidden_symlink(
+            request.dist_src_path, request.user.username
+        ):
+            return 403
 
         fs_path = self._get_fs_path(request.dist_src_path, request.user.username)
         properties_path = self._get_fs_properties_path(fs_path)
+        if not self.allow_symlinks and await _is_symlink_or_junction_path_async(
+            properties_path
+        ):
+            return 403
+
+        if self.ignore_property_extra:
+            return 207
+
         if not await aiofiles.ospath.exists(fs_path):
             return 404
 
@@ -1070,17 +2089,22 @@ class FileSystemProvider(DAVProvider):
         if self._request_targets_reserved(request):
             return 404
 
+        if not self.allow_symlinks and await self._path_has_forbidden_symlink(
+            request.dist_src_path, request.user.username
+        ):
+            return 403
+
         fs_path = self._get_fs_path(request.dist_src_path, request.user.username)
 
         try:
             await aiofiles.os.mkdir(fs_path)
 
         except FileExistsError:
-            logger.debug(f"directory already exists: {fs_path}")
+            logger.warning(f"directory already exists: {fs_path}")
             return 405
 
         except FileNotFoundError:
-            logger.debug(f"miss parent path: {fs_path.parent}")
+            logger.warning(f"miss parent path: {fs_path.parent}")
             return 409
 
         return 201
@@ -1093,6 +2117,11 @@ class FileSystemProvider(DAVProvider):
     ]:
         if self._request_targets_reserved(request):
             return 404, None, None, None
+
+        if not self.allow_symlinks and await self._path_has_forbidden_symlink(
+            request.dist_src_path, request.user.username
+        ):
+            return 403, None, None, None
 
         fs_path = self._get_fs_path(request.dist_src_path, request.user.username)
         ranged = len(request.ranges) > 0
@@ -1168,6 +2197,11 @@ class FileSystemProvider(DAVProvider):
         if self._request_targets_reserved(request):
             return 404, None
 
+        if not self.allow_symlinks and await self._path_has_forbidden_symlink(
+            request.dist_src_path, request.user.username
+        ):
+            return 403, None
+
         fs_path = self._get_fs_path(request.dist_src_path, request.user.username)
         try:
             # TODO macOS 不区分大小写
@@ -1180,25 +2214,45 @@ class FileSystemProvider(DAVProvider):
         )
         return 200, dav_property.basic_data
 
+    async def _remove_sidecar_quiet(self, properties_path: Path) -> None:
+        try:
+            await aiofiles.os.remove(properties_path)
+        except FileNotFoundError:
+            pass
+
     async def _fs_delete(self, path: DAVPath, username: str | None) -> int:
         fs_path = self._get_fs_path(path, username)
         properties_path = self._get_fs_properties_path(fs_path)
+        if not self.allow_symlinks:
+            check = await self._check_fs_path_symlinks(path, username)
+            if check.state is _FsSymlinkState.FINAL:
+                await _unlink_symlink_async(fs_path)
+                await self._remove_sidecar_quiet(properties_path)
+                return 204
+            if check.blocks_components:
+                return 403
+            try:
+                stat_result = await _lstat_async(fs_path)
+            except FileNotFoundError:
+                return 404
+            except OSError:
+                return 403
+            if S_ISDIR(stat_result.st_mode):
+                await _safe_delete_tree_async(fs_path)
+            else:
+                await aiofiles.os.remove(fs_path)
+            await self._remove_sidecar_quiet(properties_path)
+            return 204
+
         if not await aiofiles.ospath.exists(fs_path):
             return 404
 
         if await aiofiles.ospath.isdir(fs_path):
             shutil.rmtree(fs_path)  # TODO aiofile
-            try:
-                await aiofiles.os.remove(properties_path)
-            except FileNotFoundError:
-                pass
-
+            await self._remove_sidecar_quiet(properties_path)
         else:
             await aiofiles.os.remove(fs_path)
-            try:
-                await aiofiles.os.remove(properties_path)
-            except FileNotFoundError:
-                pass
+            await self._remove_sidecar_quiet(properties_path)
 
         return 204
 
@@ -1216,6 +2270,13 @@ class FileSystemProvider(DAVProvider):
     async def _do_put(self, request: DAVRequest) -> int:
         if self._request_targets_reserved(request):
             return 404
+
+        if not self.allow_symlinks:
+            check = await self._check_fs_path_symlinks(
+                request.dist_src_path, request.user.username
+            )
+            if check.is_blocked:
+                return 403
 
         fs_path = self._get_fs_path(request.dist_src_path, request.user.username)
 
@@ -1235,6 +2296,8 @@ class FileSystemProvider(DAVProvider):
         if stream.status is not None:
             return stream.status
 
+        upload = _PutUpload(fs_path, stream)
+        propagating: BaseException | None = None
         try:
             while True:
                 # the http scope only ever yields these two event types
@@ -1243,7 +2306,6 @@ class FileSystemProvider(DAVProvider):
                 )
                 if request_data["type"] == "http.disconnect":
                     # client went away mid-upload — persist nothing
-                    await _discard_stream(stream)
                     return 400
 
                 is_last = not request_data["more_body"]
@@ -1252,25 +2314,18 @@ class FileSystemProvider(DAVProvider):
                     # empty mid-stream event: nothing to write
                     continue
 
-                status = await _put_stream_chunk_async(
-                    fs_path,
-                    stream.fd,
-                    stream.tmp_path,
-                    chunk,
-                    is_last,
-                    stream.target_exists,
-                )
+                status = await upload.write_chunk(chunk, is_last)
                 if status is not None:
-                    stream = _PutStream(status, -1, None, stream.target_exists)
                     return status
-
+        except BaseException as exc:
+            propagating = exc
+            raise
         finally:
-            # task cancellation (or any unexpected exit): close the
-            # descriptor and remove the partial temp — the disconnect
-            # path above already discarded, the fd guard makes this a
-            # no-op there
-            if stream.fd >= 0:
-                await _discard_stream(stream)
+            try:
+                await upload.aclose()
+            except asyncio.CancelledError:
+                if propagating is None:
+                    raise
 
     @staticmethod
     def _copy_dir_depth0(
@@ -1284,12 +2339,54 @@ class FileSystemProvider(DAVProvider):
 
         return True
 
+    @staticmethod
+    def _copy_dir_depth1(
+        src_path: Path, dst_path: Path, overwrite: bool = False
+    ) -> bool:
+        ignore_temporary = shutil.ignore_patterns(
+            f"*{DAV_RESERVED_FILE_SUFFIX_TEMPORARY}"
+        )
+
+        def ignore(directory: str, names: list[str]) -> set[str]:
+            if Path(directory) != src_path:
+                return set(names)
+            return ignore_temporary(directory, names)
+
+        try:
+            shutil.copytree(
+                src_path,
+                dst_path,
+                dirs_exist_ok=overwrite,
+                ignore=ignore,
+            )
+        except (FileExistsError, FileNotFoundError):
+            return False
+
+        return True
+
+    async def _sidecar_transfer_allowed(
+        self, property_src_path: Path, property_des_path: Path
+    ) -> bool:
+        if self.allow_symlinks:
+            return await aiofiles.ospath.exists(property_src_path)
+        if await _is_symlink_or_junction_path_async(
+            property_src_path
+        ) or await _is_symlink_or_junction_path_async(property_des_path):
+            return False
+        try:
+            await _lstat_async(property_src_path)
+        except OSError:
+            return False
+        return True
+
     async def _copy_property_file(self, src_path: Path, des_path: Path) -> None:
         property_src_path = self._get_fs_properties_path(src_path)
-        if not await aiofiles.ospath.exists(property_src_path):
+        property_des_path = self._get_fs_properties_path(des_path)
+        if not await self._sidecar_transfer_allowed(
+            property_src_path, property_des_path
+        ):
             return
 
-        property_des_path = self._get_fs_properties_path(des_path)
         if await aiofiles.ospath.exists(property_des_path):
             await aiofiles.os.remove(property_des_path)
 
@@ -1308,30 +2405,46 @@ class FileSystemProvider(DAVProvider):
             else:
                 return 201
 
-        # check src_path
         src_fs_path = self._get_fs_path(request.dist_src_path, request.user.username)
-        if not await aiofiles.ospath.exists(src_fs_path):
-            return 404
-
-        # check dst_path
         dst_fs_path = self._get_fs_path(request.dist_dst_path, request.user.username)
-        if not await aiofiles.ospath.exists(dst_fs_path.parent):
-            return 409
-        dst_existed = await aiofiles.ospath.exists(dst_fs_path)
-        if not request.overwrite and dst_existed:
-            return 412
+        if self.allow_symlinks:
+            # check src_path
+            if not await aiofiles.ospath.exists(src_fs_path):
+                return 404
 
-        # below ---
-        # overwrite or not dst_fs_path.exists()
+            # check dst_path
+            if not await aiofiles.ospath.exists(dst_fs_path.parent):
+                return 409
+            dst_existed = await aiofiles.ospath.exists(dst_fs_path)
+            if not request.overwrite and dst_existed:
+                return 412
+            src_is_dir = await aiofiles.ospath.isdir(src_fs_path)
+        else:
+            precheck = await _copy_move_preflight_async(
+                self.root_path,
+                self._get_fs_relative_path(
+                    request.dist_src_path, request.user.username
+                ),
+                self._get_fs_relative_path(
+                    request.dist_dst_path, request.user.username
+                ),
+                request.depth,
+                request.overwrite,
+                _FsTransferMode.COPY,
+            )
+            if precheck.status is not None:
+                return precheck.status
+            dst_existed = precheck.dst_existed
+            src_is_dir = precheck.src_is_dir
 
         # copy file
-        if not await aiofiles.ospath.isdir(src_fs_path):
+        if not src_is_dir:
             shutil.copy2(src_fs_path, dst_fs_path)  # TODO aiofile
             await self._copy_property_file(src_fs_path, dst_fs_path)
             return success_return(dst_existed)
 
         # copy dir
-        if request.depth != DAVDepth.ZERO:  # TODO .d1 .infinity
+        if request.depth == DAVDepth.INFINITY:
             # TODO aiofile
             shutil.copytree(
                 src_fs_path,
@@ -1343,7 +2456,12 @@ class FileSystemProvider(DAVProvider):
             await self._copy_property_file(src_fs_path, dst_fs_path)
             return success_return(dst_existed)
 
-        if self._copy_dir_depth0(src_fs_path, dst_fs_path, request.overwrite):
+        copied = (
+            self._copy_dir_depth1(src_fs_path, dst_fs_path, request.overwrite)
+            if request.depth == DAVDepth.ONE
+            else self._copy_dir_depth0(src_fs_path, dst_fs_path, request.overwrite)
+        )
+        if copied:
             await self._copy_property_file(src_fs_path, dst_fs_path)
             return success_return(dst_existed)
 
@@ -1351,10 +2469,12 @@ class FileSystemProvider(DAVProvider):
 
     async def _move_property_file(self, src_path: Path, des_path: Path) -> None:
         property_src_path = self._get_fs_properties_path(src_path)
-        if not await aiofiles.ospath.exists(property_src_path):
+        property_des_path = self._get_fs_properties_path(des_path)
+        if not await self._sidecar_transfer_allowed(
+            property_src_path, property_des_path
+        ):
             return
 
-        property_des_path = self._get_fs_properties_path(des_path)
         if await aiofiles.ospath.exists(property_des_path):
             await aiofiles.os.remove(property_des_path)
 
@@ -1373,6 +2493,40 @@ class FileSystemProvider(DAVProvider):
             else:
                 return 201
 
+        src_fs_path = self._get_fs_path(request.dist_src_path, request.user.username)
+        dst_fs_path = self._get_fs_path(request.dist_dst_path, request.user.username)
+        if self.allow_symlinks:
+            src_exists = await aiofiles.ospath.exists(src_fs_path)
+            dst_exists = await aiofiles.ospath.exists(dst_fs_path)
+            dst_is_dir = await aiofiles.ospath.isdir(dst_fs_path)
+
+            # check src_path
+            if not src_exists:
+                return 404
+
+            # check dst_path
+            if not await aiofiles.ospath.exists(dst_fs_path.parent):
+                return 409
+            if not request.overwrite and dst_exists:
+                return 412
+        else:
+            precheck = await _copy_move_preflight_async(
+                self.root_path,
+                self._get_fs_relative_path(
+                    request.dist_src_path, request.user.username
+                ),
+                self._get_fs_relative_path(
+                    request.dist_dst_path, request.user.username
+                ),
+                request.depth,
+                request.overwrite,
+                _FsTransferMode.MOVE,
+            )
+            if precheck.status is not None:
+                return precheck.status
+            dst_exists = precheck.dst_existed
+            dst_is_dir = precheck.dst_is_dir
+
         # https://tools.ietf.org/html/rfc4918#page-58
         # If a resource exists at the destination and the Overwrite header is
         #    "T", then prior to performing the move, the server MUST perform a
@@ -1380,29 +2534,8 @@ class FileSystemProvider(DAVProvider):
         # if overwrite:
         #     self._fs_delete(dst_path)
 
-        src_fs_path = self._get_fs_path(request.dist_src_path, request.user.username)
-        dst_fs_path = self._get_fs_path(request.dist_dst_path, request.user.username)
-        src_exists = await aiofiles.ospath.exists(src_fs_path)
-        # src_is_dir = await aiofiles.ospath.isdir(src_fs_path)
-        dst_exists = await aiofiles.ospath.exists(dst_fs_path)
-        dst_is_dir = await aiofiles.ospath.isdir(dst_fs_path)
-
-        # check src_path
-        if not src_exists:
-            return 404
-
-        # check dst_path
-        if not await aiofiles.ospath.exists(dst_fs_path.parent):
-            return 409
-        if not request.overwrite and dst_exists:
-            return 412
-
         # below ---
         # overwrite is True or dst_absolute_path.exists() is False
-
-        # move it
-        # if not overwrite and dst_exists and (src_is_dir != dst_is_dir):
-        #     return 999
 
         if dst_exists:
             if dst_is_dir:

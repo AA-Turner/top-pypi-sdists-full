@@ -789,8 +789,13 @@ _SLOT_ENGINE_ERROR = (
 )
 
 
+_REMOVAL_ENGINE_ERROR = (
+    "It needs a local Podman 6.2.0 overlay/SQLite store."
+)
+
+
 @contextlib.contextmanager
-def slot_engine(box):
+def slot_engine(box, unsupported=_SLOT_ENGINE_ERROR):
     """Open the audited local Podman store engine with fixed, secret-free errors."""
     if __package__:
         from . import guarded_discard
@@ -811,7 +816,7 @@ def slot_engine(box):
         AttributeError,
         subprocess.SubprocessError,
     ):
-        raise box.BoxError(_SLOT_ENGINE_ERROR) from None
+        raise box.BoxError(unsupported) from None
     try:
         yield entered
     finally:
@@ -835,6 +840,20 @@ def check_slot_engine(box):
     """Verify the audited local Podman store before creating slot resources."""
     with slot_engine(box):
         pass
+
+
+def purge_blocker(box):
+    """Why a guarded workspace could not be removed on this computer, or "".
+
+    Guarded purge, discard and cleanup all need the audited Podman store, and
+    the guard cannot be switched off again.
+    """
+    try:
+        with slot_engine(box, _REMOVAL_ENGINE_ERROR):
+            pass
+    except box.BoxError as exc:
+        return str(exc)
+    return ""
 
 
 @dataclass
@@ -1064,39 +1083,46 @@ class Admission:
                     ),
                 )
                 self._unchanged(box)
-                if self.require_current_start_token:
-                    if not workspace_control.mark_uncertain_if_current(
-                        self.path, self.stop_token
-                    ):
-                        self._unchanged(box)
-                        raise box.BoxError("The guarded start token changed.")
-                else:
-                    workspace_control.mark_uncertain(self.path)
-                box.podman(
-                    *prefix,
-                    "start",
-                    self.record.container,
-                    capture=True,
-                    private=True,
-                    timeout=15,
-                    **engine_options,
-                )
-                info = box.inspect_owned(
-                    {**data, "container": self.record.container},
-                    **({"local_only": True} if local else {}),
-                    **engine_options,
-                )
-                self.require_live(box, data, running=True)
-                if (
-                    entrypoint_migration.RETIRE in data
-                    and not entrypoint_migration.running_replacement(info)
-                ):
-                    raise box.BoxError(
-                        "Could not verify the staged replacement running; the original is retained."
-                    )
-                if verify_transition is not None:
-                    verify_transition()
-                workspace_control.finish_transition(self.path)
+                # A start cut off here would leave the fence set, and a guarded
+                # workspace cannot be started while it is.
+                with workspace_control.finish_despite_interrupt():
+                    if self.require_current_start_token:
+                        if not workspace_control.mark_uncertain_if_current(
+                            self.path, self.stop_token
+                        ):
+                            self._unchanged(box)
+                            raise box.BoxError("The guarded start token changed.")
+                    else:
+                        workspace_control.mark_uncertain(self.path)
+                    with history_recovery.fresh_budget(15):
+                        box.podman(
+                            *prefix,
+                            "start",
+                            self.record.container,
+                            capture=True,
+                            private=True,
+                            timeout=15,
+                            **engine_options,
+                        )
+                    # One engine read more than the checks before the start, so a
+                    # speed that passed those within 20 seconds also fits here.
+                    with history_recovery.fresh_budget(30):
+                        info = box.inspect_owned(
+                            {**data, "container": self.record.container},
+                            **({"local_only": True} if local else {}),
+                            **engine_options,
+                        )
+                        self.require_live(box, data, running=True)
+                        if (
+                            entrypoint_migration.RETIRE in data
+                            and not entrypoint_migration.running_replacement(info)
+                        ):
+                            raise box.BoxError(
+                                "Could not verify the staged replacement running; the original is retained."
+                            )
+                        if verify_transition is not None:
+                            verify_transition()
+                    workspace_control.finish_transition(self.path)
                 self._unchanged(box)
             # A restored base image may not have Python before bootstrap.
             # This passive check uses no forwarded credentials or native CLI.
@@ -1405,6 +1431,30 @@ def bind_client(box, path, data, connection, *, engine_env=None):
     return engine_env
 
 
+def _require_removable(box, data, converting):
+    """Refuse an optional enrollment that this computer could never purge."""
+    reason = purge_blocker(box)
+    if not reason:
+        return
+    if (
+        converting
+        or entrypoint_migration.RETIRE in data
+        or entrypoint_migration.RECEIPT in data
+    ):
+        # Refusing would leave a legacy workspace with no way to start.
+        print(
+            "oc-box: Note: this replacement switches on the runtime guard, and "
+            f"oc-box cannot purge a guarded workspace on this computer. {reason}",
+            file=sys.stderr,
+        )
+        return
+    raise box.BoxError(
+        "The runtime guard was not switched on, because oc-box could not "
+        f"purge a guarded workspace on this computer. {reason} "
+        "Start without --runtime-guard."
+    )
+
+
 @contextlib.contextmanager
 def admit(
     box,
@@ -1632,6 +1682,9 @@ def admit(
         raise box.BoxError(
             "Container OS rebuild is available only after a verified snapshot failure."
         )
+    if previous is None and target_layout != native_runtime_guard.SLOT_LAYOUT:
+        # Slot workspaces were checked when their resources were created.
+        _require_removable(box, data, converting)
     if previous and (previous.container, previous.volume) != (
         resources[0],
         data["home_volume"],

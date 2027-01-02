@@ -216,15 +216,12 @@ class HomeAssistantWebSocketClient(CommandCollectingMixin):
             self._last_connect_error = f"{type(e).__name__}: {e}"
             self._last_connect_exception = e
             if is_ssl_error(e) and self.verify_ssl:
-                logger.error(
-                    "WebSocket TLS verification failed for %s: %s. "
+                self._last_connect_error = (
+                    f"TLS verification failed for {self.ws_url}: {e}. "
                     "If this is a self-signed certificate or hostname "
-                    "mismatch, set HA_VERIFY_SSL=false to skip verification.",
-                    self.ws_url,
-                    e,
+                    "mismatch, set HA_VERIFY_SSL=false to skip verification."
                 )
-            else:
-                logger.error(f"WebSocket connection failed: {e}")
+            logger.error(f"WebSocket connection failed: {self._last_connect_error}")
             await self.disconnect()
             return False
 
@@ -242,23 +239,23 @@ class HomeAssistantWebSocketClient(CommandCollectingMixin):
             raise
 
     async def disconnect(self) -> None:
-        """Disconnect from WebSocket."""
-        if self.background_task:
-            self.background_task.cancel()
-            try:
-                await self.background_task
-            except asyncio.CancelledError:
-                # Expected: we just cancelled the task above; swallow the
-                # propagated CancelledError so disconnect can finish cleanly.
-                pass
-            finally:
-                self.background_task = None
-
-        if self.websocket:
-            await self.websocket.close()
+        """Close the connection, or drop it when the caller stops waiting."""
+        try:
+            if self.background_task:
+                self.background_task.cancel()
+                # gather() raises only our caller's cancellation, not the task's.
+                await asyncio.gather(self.background_task, return_exceptions=True)
+            if self.websocket:
+                await self.websocket.close()
+        except asyncio.CancelledError:
+            if self.websocket:
+                self.websocket.transport.abort()
+                await self.websocket.wait_closed()
+            raise
+        finally:
+            self.background_task = None
             self.websocket = None
-
-        self._state.mark_disconnected()
+            self._state.mark_disconnected()
         logger.info("WebSocket disconnected")
 
     async def _send_auth(self) -> None:

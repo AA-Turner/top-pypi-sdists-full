@@ -109,7 +109,9 @@ impl<X: Backend> Engine<X> {
         // this only needs to be empty, not seeded.
         self.vba.call_stack.clear();
         self.vba.typed_locals.clear();
+        self.vba.array_defaults.clear();
         self.vba.option_base = program.option_base;
+        self.vba.option_explicit = program.option_explicit;
         self.vba.option_compare = self.vba.effective_compare(program.option_compare);
         self.vba.option_compare_by_module.clear();
         if let Some(module) = program.module_name.as_deref() {
@@ -224,12 +226,14 @@ impl<X: Backend> Engine<X> {
             .ok_or_else(|| format!("Sub '{}' not found", sub_name))?
             .clone();
         X::excel_before_entry(self);
-        let result = if args.is_empty() {
-            self.call_sub_def(&sub, &[])
-        } else {
-            self.call_sub_with_values(&sub, args)
-        }
-        .and_then(|()| X::excel_after_entry(self));
+        let result = self.with_fresh_locals(|engine| {
+            if args.is_empty() {
+                engine.call_sub_def(&sub, &[])
+            } else {
+                engine.call_sub_with_values(&sub, args)
+            }
+            .and_then(|()| X::excel_after_entry(engine))
+        });
         self.capture_runtime_failure(&result);
         self.reclaim_unreachable_collections();
         result
@@ -377,6 +381,7 @@ impl<X: Backend> Engine<X> {
             .iter()
             .map(|(name, program)| (name.to_lowercase(), program.option_compare))
             .collect();
+        self.vba.option_explicit = modules.iter().any(|(_, p)| p.option_explicit);
         self.vba.option_compare = modules
             .first()
             .map(|(_, program)| program.option_compare)
@@ -480,10 +485,51 @@ impl<X: Backend> Engine<X> {
             }
         }
 
-        let result = entry(self, &modules);
+        let result = self.with_fresh_locals(|engine| entry(engine, &modules));
         self.capture_runtime_failure(&result);
         self.reclaim_unreachable_collections();
         result
+    }
+
+    /// Runs an entry procedure without the locals earlier runs left in the
+    /// top-level maps, which stay readable until then. An event handler only
+    /// hides the earlier run's values, so that they are still there after it.
+    fn with_fresh_locals<T>(&mut self, entry: impl FnOnce(&mut Self) -> T) -> T {
+        let event = self.vba.event_dispatch_depth > 0;
+        let mut hidden = Vec::new();
+        for name in std::mem::take(&mut self.vba.run_locals) {
+            if let Some(value) = self.variables.remove(&name) {
+                hidden.push((name.clone(), value));
+            }
+            if !event {
+                self.vba.object_variables.remove(&name);
+                self.vba.object_variable_types.remove(&name);
+                self.vba.object_arrays.remove(&name);
+            }
+        }
+        let before: HashSet<String> = self.local_names().cloned().collect();
+        let result = entry(self);
+        let created: HashSet<String> = self
+            .local_names()
+            .filter(|name| !before.contains(*name))
+            .cloned()
+            .collect();
+        self.vba.run_locals = created;
+        for (name, value) in hidden {
+            if event {
+                self.variables.entry(name.clone()).or_insert(value);
+                self.vba.run_locals.insert(name);
+            }
+        }
+        result
+    }
+
+    fn local_names(&self) -> impl Iterator<Item = &String> {
+        self.variables
+            .keys()
+            .chain(self.vba.object_variables.keys())
+            .chain(self.vba.object_variable_types.keys())
+            .chain(self.vba.object_arrays.keys())
     }
 
     #[doc(hidden)]

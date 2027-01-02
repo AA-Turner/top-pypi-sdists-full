@@ -13,7 +13,7 @@ from typing import Any, Iterator
 from probe.foundation.durable.durable import now_iso
 from probe.sdk import errors
 from probe.sdk.delivery.outbox.held import HeldCause, is_never_all_sent, is_waiting_for_outputs, is_waiting_for_run
-from probe.sdk.session_marker import SIGN_IN_HINT
+from probe.foundation.agent_command import SIGN_IN_HINT
 
 
 #: Ops looked at per parallel window, as a multiple of the worker count. Bounded because a

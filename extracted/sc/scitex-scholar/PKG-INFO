@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: scitex-scholar
-Version: 1.38.1
+Version: 1.39.1
 Summary: Scientific paper search, enrichment, download, and management for the SciTeX ecosystem
 Project-URL: Homepage, https://github.com/scitex-ai/scitex-scholar
 Project-URL: Documentation, https://scitex-scholar.readthedocs.io
@@ -34,6 +34,7 @@ Requires-Dist: httpx>=0.24.0
 Requires-Dist: matplotlib>=3.5.0
 Requires-Dist: mcp
 Requires-Dist: nest-asyncio>=1.5.0
+Requires-Dist: networkx>=3.0
 Requires-Dist: pandas>=1.5.0
 Requires-Dist: playwright>=1.40.0
 Requires-Dist: pydantic>=2.0.0
@@ -41,7 +42,7 @@ Requires-Dist: pyyaml>=6.0.0
 Requires-Dist: requests>=2.28.0
 Requires-Dist: scitex-browser>=0.1.15
 Requires-Dist: scitex-dev>=0.62.6
-Requires-Dist: scitex-io>=0.7.2
+Requires-Dist: scitex-io>=0.16.4
 Requires-Dist: scitex-logging>=0.2.1
 Requires-Dist: scitex-session>=0.1.5
 Requires-Dist: scitex-web>=0.3.1
@@ -144,6 +145,29 @@ Description-Content-Type: text/markdown
 | 2 | **BibTeX gaps** — real-world BibTeX lacks DOIs, abstracts and impact factors, and manuscript prep wastes hours filling them in. | **Enrichment** — `scitex-scholar bibtex import` resolves DOIs, fetches abstracts and citation counts, adds impact factors and normalizes the file. |
 | 3 | **Paywalled PDFs** — every journal needs an institutional login; manual login, download and rename is the bottleneck. | **Authenticated download** — a persistent browser profile with OpenAthens / EZProxy / Shibboleth SSO; `scitex-scholar paper fetch --doi ...` gets the PDF end to end. |
 
+## Try the Gaia citation map
+
+Download the titles, abstracts, and citations of about 47 astronomy papers
+selected on 2027-01-02 from the public OpenAlex Works API (CC0 1.0).
+You need an internet connection for the download.
+Search titles and abstracts or draw the saved sample offline.
+SciTeX Scholar 1.39.1 includes citation-map support in the standard install.
+
+```bash
+pip install scitex-scholar
+scitex-scholar fetch-sample --to gaia-sample --yes
+scitex-scholar search "black hole" --sample gaia-sample
+scitex-scholar plot-citation-map --sample gaia-sample --output gaia-citations.svg
+```
+
+In Python, `from scitex_scholar import fetch_sample` followed by
+`fetch_sample("gaia-sample")` downloads the same sample. Use `--dry-run`
+to see the plan and choose a new or empty folder. The list of DOIs is fixed,
+and OpenAlex may update the records. For the full index, use
+`scitex-scholar search` online without `--sample`. The
+[OpenAlex snapshot](https://help.openalex.org/access/snapshot/) takes about
+675 GB compressed for works alone and several terabytes when unpacked.
+
 ## Quick Start
 
 ```bash
@@ -178,6 +202,11 @@ library; Playwright browser automation included). `[all]` adds the GUI server,
 MCP server, PDF text extraction, XLSX export, the library watcher and
 scitex-clew PDF hashing. Requires Python >= 3.10.
 
+Scholar sends no contact address by default. Set `SCHOLAR_EMAIL` or pass
+your email to an engine to supply your own contact details. Basic requests to
+PubMed, PMC, Crossref, and OpenAlex work without an email. Unpaywall requires
+one, so Scholar skips those lookups until you provide an address.
+
 ## Architecture
 
 ```mermaid
@@ -210,6 +239,11 @@ flowchart TB
 `Scholar` (enrich, download, save, library), `Paper` / `Papers` (records and
 export), `ScholarSearchEngine` (federated search), `to_bibtex` / `to_ris` /
 `to_endnote` (formats), `CitationGraphBuilder` (citation graph).
+
+[Find papers that cite a DOI](src/scitex_scholar/citation_graph/README.md#find-papers-citing-a-doi-with-openalex)
+using the public OpenAlex API. For citation-similarity analysis with
+`CitationGraphBuilder`, set up a
+[running crossref-local server](src/scitex_scholar/citation_graph/README.md#backend).
 `scitex-scholar list-python-apis -v` prints the full surface.
 
 **[Full API reference](https://scitex-scholar.readthedocs.io/en/latest/api/index.html)**

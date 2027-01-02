@@ -2,15 +2,17 @@ import logging
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Final, Literal, cast
+from typing import Annotated, Final, Literal, cast
 
 import anyio
 from httpx2 import HTTPStatusError, RequestError
+from mcp.server.elicitation import ElicitationResult
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import (
     ResourceNotFoundError,
     ToolError,
 )
+from mcp.server.mcpserver.resolve import Resolve
 from mcp.shared.exceptions import MCPError
 from mcp.types import INTERNAL_ERROR, ToolAnnotations
 from nextcloud_client import NextcloudClient
@@ -71,6 +73,12 @@ from nextcloud_mcp_server.models.deck import (
 )
 from nextcloud_mcp_server.observability.metrics import instrument_tool
 from nextcloud_mcp_server.request_context import current_context
+from nextcloud_mcp_server.server.confirm_writes import (
+    WriteConfirmation,
+    confirmed_write,
+    cut_content,
+    write_resolver,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -721,21 +729,9 @@ async def _resolve_note_attach_path(client, note_id: int) -> str:
     notes location — that bug is exactly what this helper exists to make
     testable.
     """
-    async with anyio.create_task_group() as tg:
-        settings_holder: list[dict] = []
-        note_holder: list[dict] = []
-
-        async def _get_settings() -> None:
-            settings_holder.append(await client.notes.get_settings())
-
-        async def _get_note() -> None:
-            note_holder.append(await client.notes.get_note(note_id))
-
-        tg.start_soon(_get_settings)
-        tg.start_soon(_get_note)
-
-    settings = settings_holder[0]
-    note = note_holder[0]
+    settings, note = await anyio.gather(
+        client.notes.get_settings(), client.notes.get_note(note_id)
+    )
     notes_folder = settings.get("notesPath") or "Notes"
     return _resolve_note_path(
         notes_folder=notes_folder,
@@ -857,25 +853,16 @@ async def deck_get_stacks(
     # archived endpoint concurrently, then merge archived cards onto each
     # stack by id before filtering. The active endpoint omits archived
     # cards, so without this merge status="archived"/"all" would drop them.
-    stacks_holder: list[list[DeckStack]] = []
-    archived_by_stack: dict[int, list[DeckCard]] = {}
-    merge_archived = include_cards and status in _ARCHIVED_STATUSES
-
-    async def _get_active() -> None:
-        stacks_holder.append(await client.deck.get_stacks(board_id))
-
-    async def _get_archived() -> None:
-        archived_by_stack.update(await _archived_cards_by_stack(client, board_id))
-
+    archived = None
     async with anyio.create_task_group() as tg:
-        tg.start_soon(_get_active)
-        if merge_archived:
-            tg.start_soon(_get_archived)
+        active = tg.start_soon(client.deck.get_stacks, board_id)
+        if include_cards and status in _ARCHIVED_STATUSES:
+            archived = tg.start_soon(_archived_cards_by_stack, client, board_id)
 
-    stacks = stacks_holder[0]
-    if merge_archived:
+    stacks = active.return_value
+    if archived is not None:
         for stack in stacks:
-            extra = archived_by_stack.get(stack.id)
+            extra = archived.return_value.get(stack.id)
             if extra:
                 _append_archived_cards(stack, extra)
 
@@ -955,32 +942,27 @@ async def deck_get_stack(
         # archived cards concurrently when status="all" needs both sets.
         # With cards, read the board-level listing: the single-stack endpoint
         # returns cards without labels or comment counts (issue #2291).
-        stack_holder: list[DeckStack | None] = []
-        archived_by_stack: dict[int, list[DeckCard]] = {}
-        merge_archived = include_cards and status == "all"
-
-        async def _get_active() -> None:
+        async def _get_active() -> DeckStack | None:
             if include_cards:
-                found = await _get_enriched_stack(client, board_id, stack_id)
-            else:
-                found = await client.deck.get_stack(board_id, stack_id)
-            stack_holder.append(found)
+                return await _get_enriched_stack(client, board_id, stack_id)
+            return await client.deck.get_stack(board_id, stack_id)
 
-        async def _get_archived() -> None:
-            archived_by_stack.update(await _archived_cards_by_stack(client, board_id))
-
+        archived_cards = None
         async with anyio.create_task_group() as tg:
-            tg.start_soon(_get_active)
-            if merge_archived:
-                tg.start_soon(_get_archived)
+            active = tg.start_soon(_get_active)
+            if include_cards and status == "all":
+                archived_cards = tg.start_soon(
+                    _archived_cards_by_stack, client, board_id
+                )
 
         # Raised after the task group exits so the caller sees a plain
         # ToolError rather than one wrapped in an ExceptionGroup.
-        stack = stack_holder[0]
+        stack = active.return_value
         if stack is None:
             raise _stack_not_on_board(board_id, stack_id)
-        extra = archived_by_stack.get(stack_id)
-        if extra:
+        if archived_cards is not None and (
+            extra := archived_cards.return_value.get(stack_id)
+        ):
             _append_archived_cards(stack, extra)
     return _apply_stack_filters(
         stack,
@@ -1103,31 +1085,20 @@ async def deck_get_cards(
     # merge. "open"/"done" need only the active stack (no extra call).
     active_cards: list[DeckCard] = []
     archived_cards: list[DeckCard] = []
-    need_active = status != "archived"
-    need_archived = status in _ARCHIVED_STATUSES
-    stack_found = True
-
-    async def _get_active() -> None:
-        nonlocal stack_found
-        stack = await _get_enriched_stack(client, board_id, stack_id)
-        if stack is None:
-            stack_found = False
-            return
-        active_cards.extend(cast(list[DeckCard], stack.cards or []))
-
-    async def _get_archived() -> None:
-        by_stack = await _archived_cards_by_stack(client, board_id)
-        archived_cards.extend(by_stack.get(stack_id, []))
-
+    active = archived = None
     async with anyio.create_task_group() as tg:
-        if need_active:
-            tg.start_soon(_get_active)
-        if need_archived:
-            tg.start_soon(_get_archived)
+        if status != "archived":
+            active = tg.start_soon(_get_enriched_stack, client, board_id, stack_id)
+        if status in _ARCHIVED_STATUSES:
+            archived = tg.start_soon(_archived_cards_by_stack, client, board_id)
 
-    # Raised after the task group exits so the caller sees a plain ToolError.
-    if not stack_found:
-        raise _stack_not_on_board(board_id, stack_id)
+    if active is not None:
+        # Raised after the task group exits so the caller sees a plain ToolError.
+        if (stack := active.return_value) is None:
+            raise _stack_not_on_board(board_id, stack_id)
+        active_cards = cast(list[DeckCard], stack.cards or [])
+    if archived is not None:
+        archived_cards = archived.return_value.get(stack_id, [])
 
     cards = _shape_cards(
         active_cards + archived_cards,
@@ -1178,35 +1149,22 @@ async def deck_get_board_overview(
     _validate_positive_length(description_preview_length, "description_preview_length")
     client = await get_client(ctx)
 
-    board_holder: list[DeckBoard] = []
-    stacks_holder: list[list[DeckStack]] = []
-    archived_by_stack: dict[int, list[DeckCard]] = {}
-    merge_archived = status in _ARCHIVED_STATUSES
-
-    async def _get_board() -> None:
-        board_holder.append(await client.deck.get_board(board_id))
-
-    async def _get_stacks() -> None:
-        stacks_holder.append(await client.deck.get_stacks(board_id))
-
-    async def _get_archived() -> None:
-        archived_by_stack.update(await _archived_cards_by_stack(client, board_id))
-
+    archived = None
     async with anyio.create_task_group() as tg:
-        tg.start_soon(_get_board)
-        tg.start_soon(_get_stacks)
-        if merge_archived:
-            tg.start_soon(_get_archived)
+        board_task = tg.start_soon(client.deck.get_board, board_id)
+        stacks_task = tg.start_soon(client.deck.get_stacks, board_id)
+        if status in _ARCHIVED_STATUSES:
+            archived = tg.start_soon(_archived_cards_by_stack, client, board_id)
 
-    board = board_holder[0]
-    stacks = stacks_holder[0]
+    board = board_task.return_value
+    stacks = stacks_task.return_value
 
     stack_overviews: list[StackOverview] = []
     total_cards = 0
     for stack in stacks:
         cards = cast(list[DeckCard], stack.cards or [])
-        if merge_archived:
-            cards = cards + archived_by_stack.get(stack.id, [])
+        if archived is not None:
+            cards = cards + archived.return_value.get(stack.id, [])
         summaries = [
             _summarize_card(c, description_preview_length)
             for c in _filter_cards(
@@ -1677,9 +1635,109 @@ async def deck_delete_stack(
     )
 
 
+def _confirmation(tool: str, build):
+    return Resolve(write_resolver("deck.write", tool, build))
+
+
+async def _board_and_list(ctx: Context, board_id: int, stack_id: int) -> str:
+    client = await get_client(ctx)
+    board = await client.deck.get_board(board_id)
+    stack = await client.deck.get_stack(board_id, stack_id)
+    return f"Board: {board.title}\nList: {stack.title}\n"
+
+
+async def _ask_create_card(
+    ctx: Context,
+    board_id: int,
+    stack_id: int,
+    title: str,
+    description: str | None,
+    duedate: str | None,
+    startdate: str | None,
+    color: str | None,
+) -> str:
+    lines = [f"Title: {title}"]
+    for label, value in (
+        ("Due date", duedate),
+        ("Start date", startdate),
+        ("Color", color),
+    ):
+        if value is not None:
+            lines.append(f"{label}: {value}")
+    if description is not None:
+        lines.append(f"\nDescription:\n{cut_content(description)}")
+    return (
+        "Create Card: create a new card?\n"
+        + await _board_and_list(ctx, board_id, stack_id)
+        + "\n".join(lines)
+    )
+
+
+def _shown(value: object) -> str:
+    if value == "":
+        return "(cleared)"
+    if isinstance(value, str):
+        return cut_content(value)
+    return str(value)
+
+
+async def _ask_update_card(
+    ctx: Context,
+    board_id: int,
+    stack_id: int,
+    card_id: int,
+    title: str | None,
+    description: str | None,
+    type: str | None,
+    owner: str | None,
+    order: int | None,
+    duedate: str | None,
+    archived: bool | None,
+    done: str | None,
+    startdate: str | None,
+    color: str | None,
+) -> str:
+    where = await _board_and_list(ctx, board_id, stack_id)
+    client = await get_client(ctx)
+    card = await client.deck.get_card(board_id, stack_id, card_id)
+    changes = []
+    for label, field, value in (
+        ("Title", "title", title),
+        ("Description", "description", description),
+        ("Type", "type", type),
+        ("Owner", "owner", owner),
+        ("Order", "order", order),
+        ("Due date", "duedate", duedate),
+        ("Archived", "archived", archived),
+        ("Done", "done", done),
+        ("Start date", "startdate", startdate),
+        ("Color", "color", color),
+    ):
+        if value is not None and value != getattr(card, field, None):
+            changes.append(f"{label}: {_shown(value)}")
+    body = "\n".join(changes) if changes else "No field changes."
+    return (
+        "Update Card: change this card?\n"
+        + where
+        + f"Card: {card.title}\n"
+        + f"\nChanges:\n{body}"
+    )
+
+
+async def _ask_create_card_comment(ctx: Context, card_id: int, message: str) -> str:
+    client = await get_client(ctx)
+    card = await client.deck.get_card_by_id(card_id)
+    return (
+        "Comment on Card: post this comment?\n"
+        f"Card: {card.title}\n"
+        f"\nComment:\n{cut_content(message)}"
+    )
+
+
 @require_scopes("deck.write")
 @with_links
 @instrument_tool
+@confirmed_write()
 async def deck_create_card(
     ctx: Context,
     board_id: int,
@@ -1691,6 +1749,10 @@ async def deck_create_card(
     duedate: str | None = None,
     startdate: str | None = None,
     color: str | None = None,
+    confirmation: Annotated[
+        ElicitationResult[WriteConfirmation],
+        _confirmation("deck_create_card", _ask_create_card),
+    ] = None,  # type: ignore[assignment]  # ty: ignore[invalid-parameter-default]
 ) -> CreateCardResponse:
     """Create a new card in a Nextcloud Deck stack
 
@@ -1728,6 +1790,7 @@ async def deck_create_card(
 @require_scopes("deck.write")
 @with_links
 @instrument_tool
+@confirmed_write()
 async def deck_update_card(
     ctx: Context,
     board_id: int,
@@ -1743,6 +1806,10 @@ async def deck_update_card(
     done: str | None = None,
     startdate: str | None = None,
     color: str | None = None,
+    confirmation: Annotated[
+        ElicitationResult[WriteConfirmation],
+        _confirmation("deck_update_card", _ask_update_card),
+    ] = None,  # type: ignore[assignment]  # ty: ignore[invalid-parameter-default]
 ) -> CardOperationResponse:
     """Update a Nextcloud Deck card
 
@@ -2251,12 +2318,17 @@ async def deck_get_card_comments(
 
 @require_scopes("deck.write")
 @instrument_tool
+@confirmed_write()
 async def deck_create_card_comment(
     ctx: Context,
     card_id: int,
     message: str,
     parent_id: int | None = None,
     overflow: CommentOverflow = "error",
+    confirmation: Annotated[
+        ElicitationResult[WriteConfirmation],
+        _confirmation("deck_create_card_comment", _ask_create_card_comment),
+    ] = None,  # type: ignore[assignment]  # ty: ignore[invalid-parameter-default]
 ) -> CardCommentResponse:
     """Create a comment on a Nextcloud Deck card.
 

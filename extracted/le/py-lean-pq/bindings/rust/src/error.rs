@@ -135,8 +135,8 @@ pub enum Error {
     #[error("this leanPCS commitment is already opened")]
     LeanpcsOpened,
 
-    /// A leanPCS statement was asked for over no claim or more than 16.
-    #[error("a leanPCS statement takes 1 to 16 claims, got {count}")]
+    /// A leanPCS statement was asked for over no claim or more than 64.
+    #[error("a leanPCS statement takes 1 to 64 claims, got {count}")]
     LeanpcsClaimCount {
         /// The number of claims supplied.
         count: usize,
@@ -147,6 +147,20 @@ pub enum Error {
     InvalidLeanpcsInput {
         /// Position of the opening proof in `leanpcs_opening_proofs`.
         index: usize,
+    },
+
+    /// `log_inv_rate` is not 1 to 4.
+    #[error("log_inv_rate takes 1 to 4, got {log_inv_rate}")]
+    InvalidLogInvRate {
+        /// The `log_inv_rate` asked for.
+        log_inv_rate: usize,
+    },
+
+    /// A blob matrix was asked for over no blob or more than 32.
+    #[error("a blob matrix takes 1 to 32 blobs, got {count}")]
+    BlobCount {
+        /// The number of blobs supplied.
+        count: usize,
     },
 
     /// One aggregation was given more children than one proof can recurse over.
@@ -160,7 +174,7 @@ pub enum Error {
 
     /// The prover refused to aggregate, and says why.
     ///
-    /// Empty input and too many signers for one proof both land here.
+    /// A node past the size budget and a requested claim the inputs do not cover both land here.
     #[error("aggregation failed: {reason}")]
     Aggregation {
         /// The prover's reason.
@@ -182,7 +196,7 @@ pub enum Error {
     #[error("the aggregate does not prove the given claims")]
     AggregateRejected,
 
-    /// The thread that proves or verifies an aggregate did not start.
+    /// A thread that proves or verifies did not start: the library's, or one of the prover's pool.
     #[error("cannot start a thread: {reason}")]
     Thread {
         /// The operating system's reason.
@@ -214,6 +228,8 @@ pub enum Encoding {
     SphincsSignature,
     /// A leanPCS point: 24 bytes for each of the `n` variables of its commitment.
     LeanpcsPoint,
+    /// A 131072-byte data-availability blob.
+    Blob,
 }
 
 impl fmt::Display for Encoding {
@@ -227,6 +243,7 @@ impl fmt::Display for Encoding {
             Self::SphincsSecretKey => "leanSPHINCS secret key",
             Self::SphincsSignature => "leanSPHINCS signature",
             Self::LeanpcsPoint => "leanPCS point",
+            Self::Blob => "blob",
         })
     }
 }

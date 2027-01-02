@@ -58,6 +58,11 @@ from pydantic import (
 )
 
 from ..scaffold.names import SCENARIO_NAME_PATTERN
+
+# A placement's side: ``route.model.PLACEMENT_SIDES``, a ``Literal`` read by
+# the static check, kept with the sides named by the traffic
+# (``traffic_side``; test_route_traffic_names holds the two together).
+from ..traffic_side import PlacementSide as PlacementSide
 from .document_migrations import document_format, migrate_document, readable_format
 from .parameters import is_expression
 
@@ -274,6 +279,18 @@ def _refuse_bool(value: Any) -> Any:
     """
     if isinstance(value, bool):
         raise ValueError("must be a number, not a boolean")
+    return value
+
+
+def _refuse_ego_u_turn(value: Any) -> Any:
+    """Refuse ``u_turn`` for the ego's own way through a junction (#3608):
+    another vehicle's path takes it (:class:`JunctionPath`), as the route
+    search refuses it (``route.model.parse_route_search``)."""
+    if value == "u_turn":
+        raise ValueError(
+            "the ego does not make a U-turn; u_turn is for another vehicle's "
+            "path through the junction (paths: [{approach: ..., turn: u_turn}])"
+        )
     return value
 
 
@@ -1707,6 +1724,11 @@ class MapRef(_Node):
 
     ``directory`` names a map directory on this machine instead, read in place
     -- the framework's ``map.directory``.
+
+    A map named by ``source`` or ``directory`` is run through a group of its
+    own that the export ships (:func:`~.hydra_config.own_map_group`), so
+    ``group`` says nothing there and may be left empty (``""``): a group
+    left on the default would read as the map being that group's.
     """
 
     group: str = "nishishinjuku"
@@ -1990,7 +2012,10 @@ class JunctionPath(_Node):
     """
 
     approach: Literal["same", "left", "right", "opposite", "kerb", "offside"]
-    turn: Literal["left", "right", "straight", "kerb", "offside"]
+    #: ``u_turn``: a path the map has that turns round (#3608): its heading
+    #: turns by at least 165 degrees along it, summed and net (a loop does
+    #: not), whichever road it leads onto.
+    turn: Literal["left", "right", "straight", "kerb", "offside", "u_turn"]
     before: LengthRange = Field(default_factory=LengthRange)
     after: LengthRange = Field(default_factory=LengthRange)
     path: Optional[int] = Field(default=None, ge=1)
@@ -2013,6 +2038,7 @@ class JunctionSegment(_Node):
     """
 
     kind: Literal["junction"] = "junction"
+    #: Never ``u_turn``: the ego does not turn round (#3608).
     turn: Literal["any", "left", "right", "straight", "kerb", "offside"] = "any"
     traffic_light: Tristate = "any"
     traffic_light_arrow: Tristate = "any"
@@ -2058,6 +2084,9 @@ class JunctionSegment(_Node):
         "private",
         mode="before",
     )(classmethod(lambda cls, v: _tristate_from_yaml(v)))
+    _no_u_turn = field_validator("turn", mode="before")(
+        classmethod(lambda cls, v: _refuse_ego_u_turn(v))
+    )
 
     def summary(self) -> str:
         """One line for the editor: what this segment asks for."""
@@ -2140,12 +2169,6 @@ def _range_text(
 RouteSegment = Annotated[
     Union[LaneSegment, JunctionSegment], Field(discriminator="kind")
 ]
-
-
-#: A placement's side: ``route.model.PLACEMENT_SIDES``, spelled out because a
-#: ``Literal`` is read by the static check (test_route_traffic_names holds
-#: the two together).
-PlacementSide = Literal["left", "right", "kerb", "opposite"]
 
 
 def _validate_placement_side(value: Any) -> str:
@@ -2335,6 +2358,20 @@ class RouteSearch(_Node):
         kerb_pass: A road user passing the ego on its kerb side, and the
             room a match must have for it (:class:`KerbPass`); needs
             *ego_width_m*.  ``None`` checks no room.
+        ego_minimum_turning_radius_m: How tight the ego turns (m): the
+            circle its outer front wheel's centre draws at full lock, a
+            specified ego's ``minimum_turning_radius_m``.  A match whose
+            route bends tighter, between the ego's spawn and its goal,
+            junctions included, than the ego's rear axle's centre can follow
+            is skipped, as one too narrow for it is.  ``None`` checks no
+            bend.
+        ego_wheelbase_m: The ego's wheelbase (m), a specified ego's
+            ``wheelbase_m``: with *ego_wheel_tread_m*, what turns
+            *ego_minimum_turning_radius_m* into the rear axle's circle
+            (``sqrt(R^2 - L^2) - T / 2``); without them the search holds
+            the route to *ego_minimum_turning_radius_m* itself.
+        ego_wheel_tread_m: The ego's front track (m), a specified ego's
+            ``wheel_tread_m``; given with *ego_wheelbase_m* or not at all.
         kerb_offset: Whether each case is given the kerb's largest distance
             from the route's centreline over the route's first segment, from
             the ego's spawn to the segment's end, as
@@ -2343,6 +2380,13 @@ class RouteSearch(_Node):
             ``scenario.route.segment_ends``, whose elements
             (``scenario.route.segment_ends[0]``) a relation may read to keep
             a drawn distance within the road the case's route found.
+        speed_limit: Whether each case is given the lowest posted speed
+            limit (km/h) of the road the ego starts on, from its spawn along
+            the route's first segment to the first junction or the
+            segment's end, as ``scenario.route.speed_limit_kmh``, for
+            ``sweep.relations`` to bound the ego's initial speed by
+            (``ve_ms * 3.6 <= scenario.route.speed_limit_kmh``).  A match
+            with no posted limit there is skipped.
     """
 
     segments: list[RouteSegment] = Field(default_factory=list)
@@ -2361,7 +2405,15 @@ class RouteSearch(_Node):
     road_user_width_m: Optional[PositiveNumberOrExpression] = None
     ego_length_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
     kerb_pass: Optional[KerbPass] = None
+    ego_minimum_turning_radius_m: Optional[float] = Field(
+        default=None, gt=0.0, allow_inf_nan=False
+    )
+    ego_wheelbase_m: Optional[float] = Field(default=None, gt=0.0, allow_inf_nan=False)
+    ego_wheel_tread_m: Optional[float] = Field(
+        default=None, gt=0.0, allow_inf_nan=False
+    )
     kerb_offset: bool = False
+    speed_limit: bool = False
 
     @field_validator(
         "match_index", "max_matches", "seed", "ego_spawn_d_lane", mode="before"
@@ -2382,6 +2434,9 @@ class RouteSearch(_Node):
         "ego_width_m",
         "road_user_width_m",
         "ego_length_m",
+        "ego_minimum_turning_radius_m",
+        "ego_wheelbase_m",
+        "ego_wheel_tread_m",
         mode="before",
     )(_refuse_bool)
     _read_side = field_validator("ego_spawn_side", mode="before")(
@@ -3113,10 +3168,11 @@ class ScenarioDocument(_Node):
         and kerb pass's, its route vertices' and route poses' (a routing
         card's along the route, an arrive-together card's, a spawn or zone
         card's, a condition's place), and its route conditions' (route
-        progress, route arrival time).  A card left out (``enabled``
-        false, or an action of an entity so; :meth:`disabled_action_ids`) is
-        not read, nor are its trigger and waypoint conditions; the
-        assertions are always read.  Read on the document as written, an
+        progress, route arrival time), a selector's ``where`` too.  A card
+        left out (``enabled`` false, or an action of an entity so;
+        :meth:`disabled_action_ids`) is not read, nor are its trigger and
+        waypoint conditions; the assertions and the selectors are always
+        read.  Read on the document as written, an
         ``enabled`` expression (``${on}``) is not false: its card is read in
         every case, as the expansion's ``sweep.route`` and a run that is not
         expanded read it alike (:meth:`route_search_dict`).  A route row
@@ -3202,6 +3258,8 @@ class ScenarioDocument(_Node):
         roots.extend(gate.condition for a in kept for gate in a.advance_conditions)
         for _verdict, conditions in self.assertions.by_verdict():
             roots.extend(conditions)
+        # The selectors' where trees are checked every tick of every run.
+        roots.extend(s.where for s in self.selectors if s.where is not None)
         for root in roots:
             for node in root.walk():
                 take_rows(node.params.get("route_pose"))

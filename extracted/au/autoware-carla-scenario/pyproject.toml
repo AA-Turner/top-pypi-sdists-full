@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "37.40.0"
+version = "37.61.19"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -18,9 +18,9 @@ classifiers = [
     "Topic :: Scientific/Engineering",
 ]
 dependencies = [
-    "typesafe-carla==1.8.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
-    "mini-carla==1.8.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
-    "roadgen>=0.69.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "typesafe-carla==1.8.3; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "mini-carla==1.8.3; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "roadgen>=0.77.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "lxml>=5.0",
     "pillow>=10.0",
     "numpy>=1.21",
@@ -40,7 +40,7 @@ dependencies = [
     "packaging>=23.0",
     "tomli>=1.1.0; python_version < '3.11'",
     "pydantic>=2.0.0",
-    "carla-driver-interface>=2.14.0,<3",
+    "carla-driver-interface>=2.14.1,<3",
     "grpcio>=1.60; sys_platform != 'emscripten'",
     "t4scene>=1.1.0,<2",
     "protobuf>=4.25.0,<8",
@@ -69,10 +69,10 @@ sumo = [
     "libsumo>=1.23",
     "sumolib>=1.23",
     "traci>=1.23",
-    "roadgen>=0.69.2",
+    "roadgen>=0.77.0",
     "rtree>=1.0",
 ]
-map = ["roadgen>=0.69.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
+map = ["roadgen>=0.77.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
 ros2 = ["cyclonedds>=11.0.1; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version < '3.14'"]
 rerun = [
     "autoware-carla-scenario-rerun>=0.6.1,<0.7",
@@ -104,7 +104,7 @@ agent = [
     "websockets>=14",
 ]
 viewer = ["autoware-carla-scenario-rerun[viewer]>=0.6.1,<0.7"]
-mini-carla = ["mini-carla==1.8.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
+mini-carla = ["mini-carla==1.8.3; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
 
 [project.scripts]
 scenario = "autoware_carla_scenario.examples.run:main"

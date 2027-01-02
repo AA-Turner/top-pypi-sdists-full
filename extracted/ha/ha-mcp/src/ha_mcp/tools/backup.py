@@ -26,16 +26,20 @@ from pydantic import Field
 from ha_mcp._vendor.fastmcp import Context
 from ha_mcp._vendor.fastmcp.exceptions import ToolError
 
-from ..backup_manager import (
-    LEGACY_PREFIX,
-    PREVIOUS_PREFIX,
-    BackupManager,
+from ..backup_engine.errors import (
     BackupRestoreError,
     MandatoryBackupError,
     SnapshotInUseError,
-    get_backup_manager,
-    previous_default_dir,
     restore_error_code,
+)
+from ..backup_engine.storage import (
+    LEGACY_PREFIX,
+    PREVIOUS_PREFIX,
+    previous_default_dir,
+)
+from ..backup_manager import (
+    BackupManager,
+    get_backup_manager,
 )
 from ..backup_todo import TodoListNotLoaded
 from ..client.rest_client import HomeAssistantClient
@@ -97,7 +101,7 @@ def register_backup_tools(
 | `edits` | `list` | List per-entity auto-backups (lightweight). Filter by `domain` and/or `entity_id`. |
 | `edits` | `view` | Read one auto-backup file by name; returns YAML and parsed `config`. |
 | `edits` | `diff` | Compare one auto-backup against the entity's current config. RFC 6902 JSON-Patch + add/remove/replace counts; bounded output. Read-only — fetches the live config, makes no changes. |
-| `edits` | `restore` | Re-apply one auto-backup. Existing flow helpers (template, group, utility_meter, …), config subentries and integration config entries require a fresh per-entity backup; other domains follow auto-backup settings and may proceed without one. A deleted flow helper is recreated with a new config-entry ID and its saved entity IDs are restored if unoccupied; a deleted subentry is recreated with a new subentry ID. An integration config entry's snapshot holds its metadata, its enabled state and its options, which are kept only when the ha_mcp_tools component serves the read, its `secrets.yaml` scrub ran, and no value is a redaction placeholder; a restore re-enables the entry first when needed, then puts back differing options through its options flow, and reports options it cannot put back (none kept, or empty ones) as not restored. It holds neither the entry's data nor its subentries, so a deleted integration config entry cannot be recreated. **No HA restart.** |
+| `edits` | `restore` | Re-apply one auto-backup. Existing flow helpers (template, group, utility_meter, …), config subentries and integration config entries require a fresh per-entity backup; other domains follow auto-backup settings and may proceed without one. A deleted flow helper is recreated with a new config-entry ID and its saved entity IDs are restored if unoccupied; a deleted subentry comes back under its own ID, or a new one when only its create flow can restore it (a backup from an earlier ha-mcp or integration version): the result names it. An integration config entry's snapshot holds its metadata, its enabled state and its options, which are kept only when the ha_mcp_tools component serves the read, its `secrets.yaml` scrub ran, and no value is a redaction placeholder; a restore re-enables the entry first when needed, then puts back differing options, and reports options it cannot put back (none kept, or empty ones in such an older backup) as not restored. It holds neither the entry's data nor its subentries, so a deleted integration config entry cannot be recreated. **No HA restart.** |
 | `edits` | `delete` | Delete one auto-backup by `backup_name`, or bulk-delete by filter. |
 | `settings` | `export` | Return this server's settings file (tool settings, security policy, entity visibility, feature and backup settings, File & YAML Tools permissions), the file the settings page's Export button downloads. Never carries a connection. |
 | `settings` | `import` | Apply a settings file from `export` or a settings page (`settings_file`), as the Import button does. Keeps this server's human-only settings; changing the security policy, its on/off switch, entity visibility or File & YAML Tools permissions also needs `dev_tools_security_policy_access`. May ask for a restart. |
@@ -937,7 +941,7 @@ async def _edits_delete(
             )
         return {"success": True, "data": {"deleted": [backup_name]}}
     # Bulk
-    if domain is None and entity_id is None and older_than_days is None:
+    if not domain and not entity_id and older_than_days is None:
         raise_tool_error(
             create_error_response(
                 ErrorCode.VALIDATION_INVALID_PARAMETER,

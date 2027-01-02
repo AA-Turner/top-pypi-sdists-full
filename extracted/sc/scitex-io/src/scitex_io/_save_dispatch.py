@@ -45,7 +45,7 @@ def _save(
     handler = _resolve_save_handler(spath)
     # The image wrapper historically returns before imports on a direct dry run.
     if handler is not handle_image_with_csv or not dry_run:
-        _preflight_save_handler(handler, spath, kwargs)
+        _preflight_save_handler(handler, spath, kwargs, obj=obj)
     _execute_save_handler(
         handler,
         obj,
@@ -69,13 +69,12 @@ def _resolve_save_handler(spath):
     if spath.endswith(".pkl.gz"):
         ext = ".pkl.gz"
 
-    # Compound extensions contributed by optional providers (e.g.
-    # figrecipe's .fig.zip / .plt.zip) — match the full suffix so they
-    # dispatch on their own handler instead of the bare ".zip".
+    # Match archive formats on their full suffix before the bare ".zip".
+    from ._builtin_handlers import ZARR_ZIP_EXT
     from ._optional_providers import OPTIONAL_COMPOUND_EXTS
 
     _spath_lower = spath.lower()
-    for _compound in OPTIONAL_COMPOUND_EXTS:
+    for _compound in (ZARR_ZIP_EXT, *OPTIONAL_COMPOUND_EXTS):
         if _spath_lower.endswith(_compound):
             ext = _compound
             break
@@ -107,11 +106,17 @@ def _resolve_save_handler(spath):
     return handler
 
 
-def _preflight_save_handler(handler, spath, kwargs):
+def _preflight_save_handler(handler, spath, kwargs, *, obj):
     """Check only the genuinely selected builtin; custom savers stay independent."""
     # A resolved registry callable keeps its real globals even if a caller
     # later removes the module-cache entry. Do not import unrelated builtins.
     namespace = handler.__globals__ if isinstance(handler, _FunctionType) else {}
+    if namespace.get(
+        "__name__"
+    ) == __package__ + "._save_modules._matlab" and handler is namespace.get(
+        "_save_matlab"
+    ):
+        namespace["_validate_matlab_fields"](obj)
     if namespace.get(
         "__name__"
     ) == __package__ + "._save_modules._hdf5" and handler is namespace.get(
@@ -136,8 +141,22 @@ def _preflight_save_handler(handler, spath, kwargs):
 _ONE_FILE_SAVERS = {
     f"{__package__}._save_modules._{name}"
     for name in (
-        "bibtex", "catboost", "csv", "excel", "feather", "html", "joblib", "json",
-        "matlab", "numpy", "parquet", "pickle", "tex", "text", "torch", "yaml",
+        "bibtex",
+        "catboost",
+        "csv",
+        "excel",
+        "feather",
+        "html",
+        "joblib",
+        "json",
+        "matlab",
+        "numpy",
+        "parquet",
+        "pickle",
+        "tex",
+        "text",
+        "torch",
+        "yaml",
     )
 }
 
@@ -154,9 +173,11 @@ def _writes_one_whole_file(handler, spath, kwargs):
     if module.endswith("._csv") and _os.path.exists(spath):
         if not _os.access(spath, _os.W_OK):
             return False  # refused, as before
+    mode = str(kwargs.get("mode", "w"))
+    create_csv = module.endswith("._csv") and mode.startswith("x")
     return (
         not kwargs.get("append")
-        and str(kwargs.get("mode", "w")).startswith("w")
+        and (mode.startswith("w") or create_csv)
         and kwargs.get("include_plotlyjs") != "directory"  # a second file
     )
 
@@ -190,10 +211,9 @@ def _execute_save_handler(
     elif _writes_one_whole_file(handler, spath, kwargs):
         from ._path_modules._old_file import new_beside
 
-        # Readers and other savers of this file see the earlier or the new one,
-        # never a part. As before, only CSV is written through a link.
         is_csv = handler.__module__.endswith("._csv")
-        with new_beside(spath, follow_links=is_csv) as new:
+        exclusive = str(kwargs.get("mode", "w")).startswith("x")
+        with new_beside(spath, follow_links=is_csv, exclusive=exclusive) as new:
             handler(obj, new, **kwargs)
     else:
         handler(obj, spath, **kwargs)

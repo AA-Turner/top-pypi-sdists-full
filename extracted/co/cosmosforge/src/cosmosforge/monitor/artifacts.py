@@ -8,6 +8,7 @@ from itertools import islice
 from pathlib import Path
 from stat import S_ISREG
 
+from cosmosforge.core.internal_analysis import ANALYSES, MODEL_CHECKS
 from .source import backend, epoch
 
 def _http_status(codes):
@@ -46,7 +47,7 @@ _CATEGORIES = (
                 r"no internet route|network is unreachable|connection_failed"),
 )
 _PATTERNS = [(label, re.compile(pattern, re.IGNORECASE)) for label, pattern in _CATEGORIES]
-_CHECKS = {"format", "rubrics", "tbs-analyze", "trace-audit", "ngrams", "oracle-nop", "oracle", "nop"}
+_CHECKS = {"format", *MODEL_CHECKS, "ngrams", "oracle-nop", "oracle", "nop"}
 
 
 def error_category(message):
@@ -88,7 +89,7 @@ def active_task(root, row):
     )
     if row["attempt_id"]:
         attempt = task_root(root, row) / str(row["attempt_id"])
-        if out["workload"] in {"review", "trace-audit"}:
+        if row["kind"] == "eval":
             review = read_json(attempt / "review-progress.json", root)
             stages = review.get("current")
             if isinstance(stages, list):
@@ -124,15 +125,12 @@ def trial_paths(root, row):
             jobs = [p for p in directories(attempt, root, 64)
                     if p.name.startswith("cosmosforge-rollout")]
         else:
-            jobs = [attempt / "oracle-nop" / "cosmosforge-eval",
-                    attempt / "rubrics" / "cosmosforge-rubrics",
-                    attempt / "tbs-analyze" / "cosmosforge-rubrics",
-                    attempt / "trace-audit" / "cosmosforge-rubrics"]
-            for stage, prefix in [("oracle-nop", "cosmosforge-eval"), ("rubrics", "cosmosforge-rubrics"),
-                                  ("tbs-analyze", "cosmosforge-rubrics"), ("trace-audit", "cosmosforge-rubrics")]:
-                jobs.extend(p / prefix for p in directories(attempt / "retries" / stage, root, 8))
-                jobs.extend(p / stage / prefix
-                            for p in directories(attempt / "retries" / stage, root, 8))
+            jobs = []
+            for stage in ("oracle-nop", *MODEL_CHECKS):
+                prefix = "cosmosforge-eval" if stage == "oracle-nop" else "cosmosforge-rubrics"
+                jobs.append(attempt / stage / prefix)
+                for retry in directories(attempt / "retries" / stage, root, 8):
+                    jobs.extend((retry / prefix, retry / stage / prefix))
         for job in jobs:
             for trial in directories(job, root, 128):
                 yield trial / "result.json"
@@ -208,6 +206,11 @@ def trial_results(root, row):
     yield from archived_results(root, row)
 
 
+def review_stage(parts):
+    return next((stage for stage in parts if stage in ANALYSES),
+                "rubrics" if "cosmosforge-rubrics" in parts else "oracle-nop")
+
+
 def trials(root, row):
     saved = report_usage(root, row) if row["kind"] == "rollout" else {}
     seen = set()
@@ -228,14 +231,13 @@ def trials(root, row):
         out = dimensions(row)
         kind = ("rollout" if row["kind"] == "rollout" else
                 name if name in ("oracle", "nop") else
-                "trace-audit" if "trace-audit" in path.relative_to(root).parts else
-                "tbs-analyze" if "tbs-analyze" in path.relative_to(root).parts else "rubrics")
+                review_stage(path.relative_to(task_root(root, row)).parts))
         usage = saved.get(path.parent, {})
         stats = value.get("agent_result") or {}
         exc = value.get("exception_info") or {}
         out.update(
             id=value["id"], finished_at=stamp.timestamp(), kind=kind,
-            workload=kind if kind in {"rollout", "tbs-analyze", "trace-audit"} else "review",
+            workload=kind if kind == "rollout" or kind in ANALYSES else "review",
             model=agent.get("model_name") or out["model"], harness=name or out["harness"],
             error=error_category(f"{exc.get('exception_type', '')} {exc.get('exception_message', '')}")
             if exc else None,

@@ -1,7 +1,7 @@
 """Console entry point for openbrowser.
 
 The CLI keeps its fast paths before heavy imports so `--mcp`, `-c`, HTTP-only
-scrapes, and daemon commands do not load the agent stack. This wrapper executes
+scrapes, `map`/`crawl`, and daemon commands do not load the agent stack. This wrapper executes
 `openbrowser.cli` as `__main__`, preserving that ordering without making a
 normal library import of `openbrowser.cli` execute a command.
 """
@@ -10,7 +10,12 @@ from __future__ import annotations
 
 import sys
 
-from openbrowser.cli_help_text import installed_static_help_text, mcp_help_text
+from openbrowser.cli_help_text import (
+    installed_static_help_text,
+    mcp_help_text,
+    unknown_command_text,
+    unknown_option_text,
+)
 from openbrowser.cli_modes import CliMode, config_help_text, daemon_help_text, mcp_command_hint, select_cli_mode
 
 TYPE_CHECKING = False
@@ -208,16 +213,11 @@ def _mcp_fast_path(argv: list[str]) -> bool:
     transport = os.environ.get("OPENBROWSER_MCP_TRANSPORT", "lean").strip().lower()
     if transport != "lean":
         return False
-    import asyncio
-    import logging
-
     os.environ["OPENBROWSER_LOGGING_LEVEL"] = "critical"
     os.environ["OPENBROWSER_SETUP_LOGGING"] = "false"
+    from openbrowser.mcp.lean_prelude import run_lean_stdio
 
-    from openbrowser.mcp.lean import main as lean_mcp_main
-
-    logging.disable(logging.CRITICAL)
-    asyncio.run(lean_mcp_main())
+    run_lean_stdio()
     return True
 
 
@@ -233,6 +233,103 @@ def _config_help_fast_path(argv: list[str]) -> bool:
 
     os.environ["OPENBROWSER_SETUP_LOGGING"] = "false"
     sys.stdout.write(help_text)
+    return True
+
+
+_CONFIG_USAGE = "Usage: openbrowser-ai config status\n"
+
+
+def _config_status_fast_path(argv: list[str]) -> bool:
+    """Answer `config [status]` without importing the Click tree.
+
+    `config` and `config status` print the same resolved configuration JSON as
+    the module path. Any other first argument prints the same usage error on
+    stderr and exits 2 before dotenv or the config models load.
+    """
+    args = argv[1:]
+    if select_cli_mode(args) is not CliMode.CONFIG:
+        return False
+    if config_help_text(args) is not None:
+        return False
+    import os
+
+    os.environ["OPENBROWSER_SETUP_LOGGING"] = "false"
+    sub = args[1] if len(args) > 1 else "status"
+    if sub != "status":
+        sys.stderr.write(_CONFIG_USAGE)
+        sys.stderr.flush()
+        raise SystemExit(2)
+    import json
+
+    fallback = False
+    try:
+        from openbrowser.config_status import (
+            ConfigStatusNeedsFallback,
+            load_status_environment,
+            load_status_result,
+            resolve_status_config_path_str,
+        )
+
+        cwd_env_exists = load_status_environment()
+        config_path = resolve_status_config_path_str(cwd_env_exists)
+        result = load_status_result(config_path)
+    except ConfigStatusNeedsFallback:
+        fallback = True
+    if fallback:
+        try:
+            from dotenv import load_dotenv
+
+            load_dotenv()
+        except ImportError:
+            pass
+        from openbrowser.config import CONFIG
+
+        result = CONFIG.load_result()
+    print(json.dumps(result.snapshot.to_dict(), indent=2))
+    return True
+
+
+_INIT_LIST_SHAPES = frozenset({("init", "--list"), ("init", "-l")})
+
+_INIT_LIST_LAYOUT_ENV = frozenset(
+    {"COLUMNS", "FORCE_COLOR", "TTY_COMPATIBLE", "TTY_INTERACTIVE", "JUPYTER_COLUMNS"}
+)
+
+
+def _init_list_fast_path(argv: list[str]) -> bool:
+    """Print the bundled `init --list` text without importing Rich or Click.
+
+    Rich wraps and colors the list when the output is a terminal or when the
+    layout environment forces those modes. Any other shape falls through to
+    Click, which keeps its own parsing and error text.
+    """
+    if tuple(argv[1:]) not in _INIT_LIST_SHAPES:
+        return False
+    if sys.stdout.isatty():
+        return False
+    import os
+
+    if any(name in os.environ for name in _INIT_LIST_LAYOUT_ENV):
+        return False
+    import json
+    from pathlib import Path
+
+    bundle_path = Path(__file__).with_name("cli_templates") / "bundled_templates.json"
+    try:
+        templates = json.loads(bundle_path.read_text(encoding="utf-8"))["templates"]
+        if not isinstance(templates, dict):
+            return False
+        lines = ["\nAvailable templates:\n\n"]
+        for name, info in templates.items():
+            description = info.get("description") if isinstance(info, dict) else None
+            if not isinstance(description, str):
+                return False
+            lines.append(f"  {name:12} - {description}\n")
+        lines.append("\n")
+    except (OSError, KeyError, TypeError, ValueError):
+        return False
+    sys.stdout.write("".join(lines))
+    sys.stdout.flush()
     return True
 
 
@@ -348,7 +445,8 @@ def _daemon_stop_fast_path(argv: list[str]) -> bool:
         return False
 
     if args[1] in {"stop", "reset"}:
-        _load_dotenv_if_present()
+        keys = _DAEMON_RESULT_DOTENV_KEYS if args[1] == "stop" else _DAEMON_CONTROL_DOTENV_KEYS
+        _load_dotenv_if_present(keys)
         if args[1] == "stop":
             request = {"id": 1, "action": "stop"}
             timeout = _DAEMON_STATUS_TIMEOUT
@@ -451,7 +549,7 @@ def _daemon_ensure_fast_path(argv: list[str]) -> bool:
 
     from openbrowser.daemon.config_match import headed_daemon_notice, status_matches_request
 
-    _load_dotenv_if_present()
+    _load_dotenv_if_present(_DAEMON_ENSURE_DOTENV_KEYS)
     status = _daemon_status_probe()
     if status is not None and status.success and status_matches_request(status):
         print("Daemon already matches the requested configuration")
@@ -460,6 +558,9 @@ def _daemon_ensure_fast_path(argv: list[str]) -> bool:
             print(f"Warning: {notice}", file=sys.stderr)
         return True
 
+    # The probe only needs the socket and config-match keys. The client can
+    # start a daemon with the full environment, so load every .env entry first.
+    _load_dotenv_if_present()
     from openbrowser.daemon.client import DaemonClient
     from openbrowser.daemon.warm import print_daemon_error
 
@@ -513,6 +614,14 @@ _DAEMON_RESET_TIMEOUT = 140.0
 _DAEMON_WINDOWS_PORT = 19222
 _DAEMON_UNIX_SOCKET_LIMIT = 100
 _DAEMON_RESULT_DOTENV_KEYS = ("OPENBROWSER_SOCKET", "HOME", "TMPDIR", "TEMP", "TMP")
+_DAEMON_CONTROL_DOTENV_KEYS = (*_DAEMON_RESULT_DOTENV_KEYS, "OPENBROWSER_READ_TIMEOUT")
+_DAEMON_ENSURE_DOTENV_KEYS = (
+    *_DAEMON_RESULT_DOTENV_KEYS,
+    "OPENBROWSER_HEADLESS",
+    "OPENBROWSER_USER_DATA_DIR",
+    "OPENBROWSER_DAEMON_PROFILE_DIR",
+    "OPENBROWSER_DAEMON_PROFILE_ISOLATION",
+)
 
 
 def _daemon_socket_path() -> str:
@@ -561,6 +670,35 @@ def _read_daemon_status_line(sock, timeout: float) -> bytes:
     return bytes(buffer)
 
 
+def read_log_tail(path: str, lines: int = 15, chunk_size: int = 8192) -> str:
+    """Return the last ``lines`` lines of a text file without reading it whole.
+
+    Reads backward from the end in ``chunk_size`` blocks until enough newline
+    bytes have been seen, then decodes the collected suffix. An unreadable path
+    returns an empty string. The result matches
+    ``"\n".join(text.splitlines()[-lines:])`` over the complete file.
+    """
+    import os
+
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            position = handle.tell()
+            chunks: list[bytes] = []
+            newlines = 0
+            while position > 0 and newlines <= lines:
+                size = min(chunk_size, position)
+                position -= size
+                handle.seek(position)
+                chunk = handle.read(size)
+                chunks.append(chunk)
+                newlines += chunk.count(b"\n")
+            data = b"".join(reversed(chunks))
+    except OSError:
+        return ""
+    return "\n".join(data.decode("utf-8", "replace").splitlines()[-lines:])
+
+
 def _print_daemon_response_failure(
     output: str,
     error: str | None,
@@ -579,7 +717,7 @@ def _daemon_status_fast_path(argv: list[str]) -> bool:
     """Print daemon status without importing asyncio or the Click tree."""
     if argv[1:] not in (["daemon"], ["daemon", "status"]):
         return False
-    _load_dotenv_if_present()
+    _load_dotenv_if_present(_DAEMON_RESULT_DOTENV_KEYS)
     import os
 
     if os.name == "nt":
@@ -804,11 +942,7 @@ def _daemon_doctor_fast_path(argv: list[str]) -> bool:
             pid = None
     log_tail = ""
     if os.path.exists(log_path):
-        try:
-            with open(log_path, encoding="utf-8", errors="replace") as handle:
-                log_tail = "\n".join(handle.read().splitlines()[-15:])
-        except OSError:
-            log_tail = ""
+        log_tail = read_log_tail(log_path, 15)
 
     healthy = bool(status.success and payload and payload.get("state") == "ready")
     report = {
@@ -871,20 +1005,23 @@ def _daemon_list_fast_path(argv: list[str]) -> bool:
         else:
             os.environ["OPENBROWSER_SOCKET"] = original_socket
     processes = None
+    linux_candidates = None
     if sys.platform.startswith("linux"):
         from openbrowser.daemon_scan import linux_daemon_candidates
 
-        if linux_daemon_candidates() == []:
+        linux_candidates = linux_daemon_candidates()
+        if linux_candidates == []:
             processes = []
     elif sys.platform == "darwin":
-        from openbrowser.daemon_scan import macos_daemon_candidates
+        from openbrowser.daemon_scan import macos_daemon_process_rows
 
-        if macos_daemon_candidates() == []:
-            processes = []
+        processes = macos_daemon_process_rows()
     if processes is None:
         from openbrowser.daemon.diagnostics import daemon_processes
 
-        processes = daemon_processes()
+        processes = (
+            daemon_processes(linux_candidates) if linux_candidates is not None else daemon_processes()
+        )
     print(_daemon_json_dumps({"sockets": results, "processes": processes}))
     return True
 
@@ -976,6 +1113,102 @@ def _execute_code_fast_path(argv: list[str]) -> bool:
     if response.hint:
         print(f"Hint: {response.hint}", file=sys.stderr)
     raise SystemExit(1)
+
+
+_ATTACH_VALUE_OPTIONS = {
+    "--cdp-url": "cdp_url",
+    "--code": "code",
+    "--timeout": "timeout",
+    "--max-output": "max_output",
+}
+
+
+def _parse_attach_args(args: list[str]) -> dict | None:
+    """Parse a complete `attach` invocation, or return None for Click.
+
+    The fast path accepts only canonical value options in any order. Unknown
+    options, positional arguments, help, missing required options, duplicate
+    options, and invalid values return None so Click owns validation and its
+    exact error text.
+    """
+    values: dict[str, str] = {}
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "-c":
+            key = "code"
+            if index + 1 >= len(args):
+                return None
+            value = args[index + 1]
+            index += 2
+        elif arg.startswith("-c") and not arg.startswith("--"):
+            # Click's short option consumes the rest of the token, keeping a
+            # leading '=' as part of the value (`-c=x` means code `=x`).
+            key = "code"
+            value = arg[2:]
+            index += 1
+        elif arg.startswith("--"):
+            name, separator, inline_value = arg.partition("=")
+            key = _ATTACH_VALUE_OPTIONS.get(name)
+            if key is None:
+                return None
+            if separator:
+                value = inline_value
+                index += 1
+            else:
+                if index + 1 >= len(args):
+                    return None
+                value = args[index + 1]
+                index += 2
+        else:
+            return None
+        if key in values:
+            return None
+        values[key] = value
+    if "cdp_url" not in values or "code" not in values:
+        return None
+    try:
+        timeout = float(values.get("timeout", "110.0"))
+    except ValueError:
+        return None
+    max_output: int | None = None
+    if "max_output" in values:
+        try:
+            max_output = int(values["max_output"])
+        except ValueError:
+            return None
+        if max_output < 0:
+            return None
+    return {
+        "cdp_url": values["cdp_url"],
+        "code": values["code"],
+        "timeout": timeout,
+        "max_output": max_output,
+    }
+
+
+def _attach_fast_path(argv: list[str]) -> bool:
+    """Run `attach` against an external CDP browser without importing Click."""
+    args = argv[1:]
+    if not args or args[0] != "attach":
+        return False
+    parsed = _parse_attach_args(args[1:])
+    if parsed is None:
+        return False
+    _load_dotenv_if_present()
+    import asyncio
+
+    from openbrowser.code_use.attach import run_attach_code, write_result
+
+    result = asyncio.run(
+        run_attach_code(
+            parsed["cdp_url"],
+            parsed["code"],
+            deadline=parsed["timeout"],
+            max_output_chars=parsed["max_output"],
+        )
+    )
+    raise SystemExit(write_result(result))
 
 
 def _parse_http_scrape_args(args: list[str]) -> dict | None:
@@ -1134,6 +1367,249 @@ def _execute_scrape_fast_path(argv: list[str]) -> bool:
     except Exception as error:
         print(f"Scrape failed: {type(error).__name__}: {error}", file=sys.stderr)
         raise SystemExit(1) from error
+    return True
+
+
+_MAP_VALUE_OPTIONS = {
+    "--max-urls": "max_urls",
+    "--include": "include",
+    "--exclude": "exclude",
+    "--timeout-ms": "timeout_ms",
+    "--output": "output",
+}
+_CRAWL_VALUE_OPTIONS = {
+    "--max-pages": "max_pages",
+    "--max-depth": "max_depth",
+    "--format": "output_format",
+    "--selector": "selector",
+    "--include": "include",
+    "--exclude": "exclude",
+    "--concurrency": "concurrency",
+    "--timeout-ms": "timeout_ms",
+    "--output": "output",
+}
+_CRAWL_FORMATS = {"markdown", "text", "html", "links"}
+
+
+def _parse_map_crawl_value(
+    args: list[str],
+    index: int,
+    separator: bool,
+    inline_value: str,
+) -> tuple[str, int] | None:
+    """Consume one value option shared by the map and crawl parsers."""
+    if separator:
+        return inline_value, index + 1
+    if index + 1 >= len(args):
+        return None
+    return args[index + 1], index + 2
+
+
+def _parse_map_args(args: list[str]) -> dict | None:
+    """Parse a complete `map` invocation, or return None for Click.
+
+    Only canonical long options, `-o` attached or separated values, and one
+    positional URL are accepted. Help, unknown or malformed options, duplicate
+    value options, missing or extra positionals, and out-of-range integers
+    return None so Click owns validation and its exact error text.
+    """
+    values: dict[str, str] = {}
+    url: str | None = None
+    no_sitemap = False
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            return None
+        if arg.startswith("-") and arg != "-":
+            if arg == "-o":
+                parsed = _parse_map_crawl_value(args, index, False, "")
+                if parsed is None:
+                    return None
+                value, index = parsed
+                if "output" in values:
+                    return None
+                values["output"] = value
+                continue
+            if arg.startswith("-o") and not arg.startswith("--"):
+                # Click's short option consumes the rest of the token and keeps
+                # a leading '=' in the value (`-o=x` means output `=x`).
+                if "output" in values:
+                    return None
+                values["output"] = arg[2:]
+                index += 1
+                continue
+            name, separator, inline_value = arg.partition("=")
+            if name in _MAP_VALUE_OPTIONS:
+                parsed = _parse_map_crawl_value(args, index, bool(separator), inline_value)
+                if parsed is None:
+                    return None
+                value, index = parsed
+                key = _MAP_VALUE_OPTIONS[name]
+                if key in values:
+                    return None
+                values[key] = value
+                continue
+            if arg == "--no-sitemap":
+                no_sitemap = True
+                index += 1
+                continue
+            return None
+        if url is not None:
+            return None
+        url = arg
+        index += 1
+    if url is None:
+        return None
+    try:
+        max_urls = int(values.get("max_urls", "100"))
+        timeout_ms = int(values["timeout_ms"]) if "timeout_ms" in values else None
+    except (TypeError, ValueError):
+        return None
+    if max_urls < 1:
+        return None
+    return {
+        "url": url,
+        "max_urls": max_urls,
+        "include": values.get("include"),
+        "exclude": values.get("exclude"),
+        "use_sitemap": not no_sitemap,
+        "timeout_ms": timeout_ms,
+        "output": values.get("output"),
+    }
+
+
+def _parse_crawl_args(args: list[str]) -> dict | None:
+    """Parse a complete `crawl` invocation, or return None for Click.
+
+    The accepted surface mirrors `openbrowser-ai crawl`; any form outside the
+    canonical subset falls back to Click unchanged.
+    """
+    values: dict[str, str] = {}
+    url: str | None = None
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            return None
+        if arg.startswith("-") and arg != "-":
+            if arg == "-o":
+                parsed = _parse_map_crawl_value(args, index, False, "")
+                if parsed is None:
+                    return None
+                value, index = parsed
+                if "output" in values:
+                    return None
+                values["output"] = value
+                continue
+            if arg.startswith("-o") and not arg.startswith("--"):
+                if "output" in values:
+                    return None
+                values["output"] = arg[2:]
+                index += 1
+                continue
+            name, separator, inline_value = arg.partition("=")
+            if name in _CRAWL_VALUE_OPTIONS:
+                parsed = _parse_map_crawl_value(args, index, bool(separator), inline_value)
+                if parsed is None:
+                    return None
+                value, index = parsed
+                key = _CRAWL_VALUE_OPTIONS[name]
+                if key in values:
+                    return None
+                values[key] = value
+                continue
+            return None
+        if url is not None:
+            return None
+        url = arg
+        index += 1
+    if url is None:
+        return None
+    output_format = values.get("output_format", "markdown")
+    if output_format not in _CRAWL_FORMATS:
+        return None
+    try:
+        max_pages = int(values.get("max_pages", "10"))
+        max_depth = int(values.get("max_depth", "2"))
+        concurrency = int(values.get("concurrency", "4"))
+        timeout_ms = int(values["timeout_ms"]) if "timeout_ms" in values else None
+    except (TypeError, ValueError):
+        return None
+    if max_pages < 1 or max_depth < 0 or concurrency < 1:
+        return None
+    return {
+        "url": url,
+        "max_pages": max_pages,
+        "max_depth": max_depth,
+        "format": output_format,
+        "selector": values.get("selector"),
+        "include": values.get("include"),
+        "exclude": values.get("exclude"),
+        "concurrency": concurrency,
+        "timeout_ms": timeout_ms,
+        "output": values.get("output"),
+    }
+
+
+def _map_crawl_fast_path(argv: list[str]) -> bool:
+    """Run `map` or `crawl` without importing the Click command tree."""
+    if not argv or argv[0] not in {"map", "crawl"}:
+        return False
+    command = argv[0]
+    parsed = _parse_map_args(argv[1:]) if command == "map" else _parse_crawl_args(argv[1:])
+    if parsed is None:
+        return False
+    _load_dotenv_if_present()
+    import asyncio
+    import json
+
+    if command == "map":
+        from openbrowser.scrape.crawl import map_urls
+
+        try:
+            result = asyncio.run(
+                map_urls(
+                    parsed["url"],
+                    max_urls=parsed["max_urls"],
+                    include=parsed["include"],
+                    exclude=parsed["exclude"],
+                    use_sitemap=parsed["use_sitemap"],
+                    timeout_ms=parsed["timeout_ms"],
+                )
+            )
+        except Exception as error:
+            _emit_text(f"Map failed: {type(error).__name__}: {error}", err=True)
+            raise SystemExit(1) from error
+    else:
+        from openbrowser.scrape.crawl import crawl_site
+
+        try:
+            result = asyncio.run(
+                crawl_site(
+                    parsed["url"],
+                    max_pages=parsed["max_pages"],
+                    max_depth=parsed["max_depth"],
+                    format=parsed["format"],
+                    selector=parsed["selector"],
+                    include=parsed["include"],
+                    exclude=parsed["exclude"],
+                    concurrency=parsed["concurrency"],
+                    timeout_ms=parsed["timeout_ms"],
+                )
+            )
+        except Exception as error:
+            _emit_text(f"Crawl failed: {type(error).__name__}: {error}", err=True)
+            raise SystemExit(1) from error
+    rendered = json.dumps(result, indent=2, ensure_ascii=False)
+    output = parsed["output"]
+    if output:
+        from pathlib import Path
+
+        Path(output).write_text(rendered + "\n", encoding="utf-8")
+        _emit_text(f"Wrote {command} output to {output}", err=True)
+    else:
+        _emit_text(rendered)
     return True
 
 
@@ -1416,6 +1892,43 @@ def _help_cache_fast_path(argv: list[str]) -> bool:
     return True
 
 
+def _unknown_command_fast_path(argv: list[str]) -> bool:
+    """Print Click's unknown-root-command error without importing Click.
+
+    Click's root group stops option parsing at the first positional token and
+    resolves it as a command, so a plain unknown first token fails with exit
+    code 2 whatever follows it. Every other mode keeps its own fast path.
+    """
+    args = argv[1:]
+    if select_cli_mode(args) not in (None, CliMode.HELP):
+        return False
+    error_text = unknown_command_text(args)
+    if error_text is None:
+        return False
+    sys.stderr.write(error_text)
+    sys.stderr.flush()
+    raise SystemExit(2)
+
+
+def _unknown_option_fast_path(argv: list[str]) -> bool:
+    """Print Click's unknown-root-option error without importing Click.
+
+    The root parser raises ``NoSuchOption`` for the first unknown character in
+    a short-option token before it reads later arguments. Long options, known
+    options, value-taking options, and every explicit mode keep their own
+    paths.
+    """
+    args = argv[1:]
+    if select_cli_mode(args) not in (None, CliMode.HELP):
+        return False
+    error_text = unknown_option_text(args)
+    if error_text is None:
+        return False
+    sys.stderr.write(error_text)
+    sys.stderr.flush()
+    raise SystemExit(2)
+
+
 def cli() -> None:
     if sys.argv:
         program = sys.argv[0]
@@ -1430,6 +1943,10 @@ def cli() -> None:
         sys.stderr.write(mcp_hint)
         raise SystemExit(2)
     if _config_help_fast_path(sys.argv):
+        return
+    if _config_status_fast_path(sys.argv):
+        return
+    if _init_list_fast_path(sys.argv):
         return
     if _static_help_fast_path(sys.argv):
         return
@@ -1455,7 +1972,15 @@ def cli() -> None:
         return
     if _execute_code_fast_path(sys.argv):
         return
+    if _attach_fast_path(sys.argv):
+        return
     if _execute_scrape_fast_path(sys.argv[1:]):
+        return
+    if _map_crawl_fast_path(sys.argv[1:]):
+        return
+    if _unknown_command_fast_path(sys.argv):
+        return
+    if _unknown_option_fast_path(sys.argv):
         return
     if _help_cache_fast_path(sys.argv):
         return

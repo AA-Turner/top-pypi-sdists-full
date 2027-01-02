@@ -13,22 +13,21 @@ lint = [
   { include-group = "pylint" }
 ]
 pre-commit = [
-  "prek==0.5.12"
+  "prek==0.6.2"
 ]
 pylint = [
-  "pylint==4.1.5"
+  "pylint==4.2.1"
 ]
 test = [
   "pytest-cov==7.1.0",
-  "pytest-github-actions-annotate-failures==0.4.2",
+  "pytest-github-actions-annotate-failures==0.4.3",
   "pytest==9.2.0",
   "responses==0.26.3"
 ]
 types = [
-  "ty==0.0.115",
-  "mypy==2.4.1",
-  "types-pyxdg==0.28.0.20261122",
-  "types-python-dateutil==2.9.0.20261122",
+  "ty==1.5.0",
+  "mypy==2.5.0",
+  "types-python-dateutil==2.9.0.20261223",
   "types-requests==2.33.0.20261030"
 ]
 package-lint = [
@@ -47,7 +46,6 @@ classifiers = [
   "Programming Language :: Python",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
@@ -62,7 +60,6 @@ dependencies = [
   "certifi>=2026.11.20",
   "idna>=3.15",
   "python-dateutil",
-  "pyxdg>=0.26",
   "requests>=2.33.0",
   "urllib3>=2.8.0"
 ]
@@ -79,7 +76,7 @@ keywords = [
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 name = "wlc"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 [[project.authors]]
 email = "michal@weblate.org"
@@ -147,9 +144,6 @@ profile = "black"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-
-[tool.ruff]
-target-version = "py310"
 
 [tool.ruff.format]
 docstring-code-format = true

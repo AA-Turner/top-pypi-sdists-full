@@ -707,27 +707,27 @@ class TestMaskApi:
         # Arrange
         from scitex_str import mask_api
 
-        key = "sk-1234567890abcdef"
+        key = "sk" + "-1234567890abcdef"
         # Act
         result = mask_api(key)
         # Assert
-        assert result.startswith("sk-1")
+        assert result.startswith("sk****")
 
     def test_keeps_short_suffix_of_key(self):
         # Arrange
         from scitex_str import mask_api
 
-        key = "sk-1234567890abcdef"
+        key = "sk" + "-1234567890abcdef"
         # Act
         result = mask_api(key)
         # Assert
-        assert result.endswith("cdef")
+        assert result.endswith("****ef")
 
     def test_masks_middle_with_asterisks(self):
         # Arrange
         from scitex_str import mask_api
 
-        key = "sk-1234567890abcdef"
+        key = "sk" + "-1234567890abcdef"
         # Act
         result = mask_api(key)
         # Assert

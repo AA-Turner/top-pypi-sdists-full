@@ -81,7 +81,8 @@ def _remote_build() -> None:
                 port, "example", "1", "https://example.invalid/example-1.zip", (), None
             )
         except UnsupportedSdistError as exc:
-            assert "could not read pyproject.toml" in str(exc)
+            if "could not read pyproject.toml" not in str(exc):
+                raise
         else:
             msg = "building a source archive with invalid TOML succeeded"
             raise AssertionError(msg)
@@ -180,7 +181,7 @@ def _cli_option_registry() -> None:
     from nab._commands.lock import lock
     from nab.config.registry import OPTIONS
 
-    assert OPTIONS
+    assert any(option.key == "mode" for option in OPTIONS)
     annotations = get_type_hints(lock)
     assert annotations["project_mode"] == (Literal["specific", "universal"] | None)
     assert "nab.flagtypes" in sys.modules
@@ -234,7 +235,8 @@ def _cli_import_failure() -> None:
     try:
         console_entry()
     except ImportError as error:
-        assert error.name == "nab.cli"
+        if error.name != "nab.cli":
+            raise
     else:
         msg = "The fixture CLI did not fail on import"
         raise AssertionError(msg)

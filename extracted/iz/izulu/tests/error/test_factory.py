@@ -1,5 +1,5 @@
-import uuid
 from unittest import mock
+import uuid
 
 import pytest
 

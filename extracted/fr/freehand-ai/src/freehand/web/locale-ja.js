@@ -1,4 +1,13 @@
 export default {
+  "This connection does not support side questions.": "この接続では補足の質問を利用できません。",
+  "Stopped after 2 minutes. The answer may be incomplete.": "2 分経過したため停止しました。回答が不完全な可能性があります。",
+  "The answer was cut off before it finished.": "回答が途中で途切れました。",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "モデルが回答せずにツールを使おうとしました。質問の表現を変えてお試しください。",
+  "No answer was returned.": "回答が返されませんでした。",
+  "Side question": "ちょっと質問",
+  "Side questions take text only.": "質問にはテキストのみ入力できます。",
+  "ask about the current context (separate request, tools disabled)": "現在のコンテキストについて質問する（別のリクエスト、ツール無効）",
   "$1 d": "$1日",
   "$1 turns · $2–$3 of $4": "$1 ターン · 全 $4 ターン中 $2–$3",
   "Turn $1: $2": "ターン $1：$2",
@@ -145,7 +154,9 @@ export default {
   "Add “$1”": "「$1」を追加",
   "Added": "追加済み",
   "Additional folder added": "追加フォルダーを登録しました",
+  "Additional folder added; file access is off": "追加フォルダーを登録しました。ファイルへのアクセスは無効です",
   "Additional folder removed": "追加フォルダーを取り除きました",
+  "Additional folder removed and file access revoked": "追加フォルダーを削除し、ファイルへのアクセス許可を取り消しました",
   "Additional folders": "追加フォルダー",
   "Additional folders…": "追加フォルダー…",
   "Address": "アドレス",
@@ -211,6 +222,24 @@ export default {
   ["Automatic prefers ChatGPT on OpenAI's own endpoint. Use API key for compatible services, or no "
       + "authentication for a local server."]:
     "「自動」では、OpenAI 公式エンドポイントで ChatGPT を優先します。互換サービスでは API キーを、ローカルサーバーでは認証なしを選択してください。",
+  "Notify only": "通知のみ",
+  "Install on quit": "終了時にインストール",
+  "Check for updates without downloading them.": "更新を確認しますが、ダウンロードはしません。",
+  "Freehand $1 downloaded": "Freehand $1 をダウンロードしました",
+  "Freehand $1 is available": "Freehand $1 が利用可能です",
+  "Install and restart": "インストールして再起動",
+  "Automatic updates are on. Freehand may save your work and restart, even in the background.":
+    "自動更新が有効です。バックグラウンドでも Freehand が作業内容を保存して再起動することがあります。",
+  "Restarts after saving your work. In the foreground you have 30 seconds to postpone.":
+    "作業を保存して再起動します。前面にあるときは 30 秒以内に延期できます。",
+  "Only check when I ask.": "手動でのみ更新を確認します。",
+  "Freehand $1 will restart in $2 s": "あと $2 秒で再起動し Freehand $1 に更新します",
+  "Later": "後で",
+  "Waiting for work to finish. Freehand will retry automatically.": "作業が完了すると Freehand が自動的に再試行します。",
+  "Close integrated terminals to update without interrupting them.": "更新で中断しないように統合ターミナルを閉じてください。",
+  "Finish editing or save your drafts before restarting.": "編集を終えるか下書きを保存してから再起動してください。",
+  "Postponed for 6 hours. You can update now.": "6 時間延期しました。今すぐ更新することもできます。",
+  "Could not install the update. Try again later.": "更新できませんでした。後で再試行してください。",
   "Automatic updates": "自動更新",
   "Available": "利用可能",
   "Available models": "利用可能なモデル",
@@ -504,11 +533,14 @@ export default {
   "Feedback added to draft": "フィードバックを下書きに追加しました",
   "Fetch": "フェッチ",
   "Fewer providers": "表示するプロバイダーを減らす",
+  "File access allowed across this project": "このプロジェクト全体でファイルへのアクセスを許可しました",
+  "File access allowed for this conversation": "この会話でファイルへのアクセスを許可しました",
+  "File access revoked": "ファイルへのアクセス許可を取り消しました",
   "File path copied": "ファイルパスをコピーしました",
   "File preview": "ファイルのプレビュー",
-  "File preview unavailable. Your selection has not changed.": "ファイルをプレビューできません。選択内容は変更されていません。",
+  "File preview unavailable. Retry or uncheck the box to undo only the conversation.":
+    "ファイルをプレビューできません。再試行するか、チェックを外して会話だけを元に戻してください。",
   "Files": "ファイル",
-  "Files are checked again when you confirm.": "確定時にファイルを再確認します。",
   "Filter sessions": "セッションを絞り込む",
   "Filter this folder": "このフォルダー内を絞り込む",
   "Find in this conversation": "この会話内を検索",
@@ -810,6 +842,8 @@ export default {
   "Nothing to go back to yet": "まだ戻れる履歴がありません",
   "Nothing to revert": "元に戻す変更はありません",
   "Nothing used on this plan in this period.": "この期間にこのプランの利用はありません。",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]: "何もコミットされていません：$1 に未解決の競合があります。競合を解決し、Git パネルでファイルをステージしてから、もう一度コミットしてください。",
   "Notifications": "通知",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:
@@ -893,6 +927,8 @@ export default {
   "Pinned": "ピン留め済み",
   "Pinned to the top": "先頭に固定しました",
   "Pinned to the top of the list": "リストの先頭に固定しました",
+  "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+    "HTTP 接続は暗号化されません。ネットワーク上の他の人に API キーやメッセージを読み取られる可能性があります。",
   "Plan limits": "プランの利用上限",
   "Pop stash": "スタッシュを適用して削除",
   "Press keys…": "キーを押してください…",
@@ -985,6 +1021,8 @@ export default {
   "Restart the local service to change proactive question settings.": "自発的な質問の設定を変更するには、ローカルサービスを再起動してください。",
   ["Restart the local service to change proactive question settings. Stop and restart freehand web, "
     + "then reopen its address."]: "自発的な質問の設定を変更するには、ローカルサービスを再起動してください。freehand web を停止して再起動し、アドレスを開き直してください。",
+  "Restart the local service to revert files, or uncheck the box to undo only the conversation.":
+    "ファイルを元に戻すにはローカルサービスを再起動してください。会話だけを元に戻すにはチェックを外してください。",
   ["Restart the local service to use next-question suggestions. Reloading the window only "
       + "refreshes the interface."]:
     "次の質問の候補を表示するには、ローカルサービスを再起動してください。ウィンドウの再読み込みでは、画面のみが更新されます。",
@@ -1026,6 +1064,8 @@ export default {
   "Review feedback": "レビューのフィードバック",
   "Reviewed ones leave this list; All still has them.": "確認済みの項目はこのリストから消えますが、「すべて」には引き続き表示されます。",
   "Rewind": "巻き戻す",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "巻き戻しましたが、保存されたコンテキストが見つからなかったため、このメッセージより後の内容の一部をモデルが覚えている可能性があります。",
   "Rewound": "巻き戻しました",
   "Room between lines of lists and messages": "リストやメッセージの行間",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1144,8 +1184,6 @@ export default {
   "Skipped": "スキップ済み",
   "Some attachments could not be added. Remove or reattach the failed files before sending.":
     "一部の添付ファイルを追加できませんでした。送信する前に、追加できなかったファイルを取り除くか、添付し直してください。",
-  "Some file changes may not be listed. Files are checked again when you confirm.":
-    "一部のファイルの変更が一覧に表示されていない可能性があります。確定時にファイルを再チェックします。",
   "Some models have no known price, so the totals leave them out.": "料金が不明なモデルは合計に含まれていません。",
   "Some models have unknown pricing; totals are incomplete.": "料金が不明なモデルがあるため、合計はすべての料金を反映していません。",
   "Something else…": "その他…",
@@ -1212,9 +1250,12 @@ export default {
     "$1 から新しいブランチを作成し、会話専用のフォルダーを用意します。現在のチェックアウトに影響を与えずに、他の会話と並行して作業できます。ブランチ名を入力してください：",
   "The conversation starts in a new folder on branch $1, from $2": "$2 を起点とするブランチ $1 の新しいフォルダーで会話を開始します",
   "The conversation will go back to before this message.": "会話はこのメッセージの直前の状態に戻ります。",
+  "The current branch changed. Review the branch and try again.": "現在のブランチが変わりました。ブランチを確認して、もう一度お試しください。",
   "The diff is long; only its beginning is shown.": "差分が長いため、冒頭のみ表示しています。",
   "The editor that Open in editor uses": "「エディターで開く」で使用するエディター",
   "The file checkpoint is still being saved. Only the conversation will be undone.": "ファイルのチェックポイントを保存中です。会話のみが元に戻ります。",
+  "The file preview changed. Review the updated list before confirming.":
+    "ファイルのプレビューが変わりました。更新された一覧を確認してから確定してください。",
   "The files could not be restored: Cannot restore $1: a folder is in the way. No files were changed.":
     "ファイルを復元できませんでした。$1 の復元先にフォルダーがあります。ファイルは変更されていません。",
   "The files could not be restored: The selected files changed. Review the latest changes and try again.":
@@ -1266,11 +1307,11 @@ export default {
   "This is a binary file or not UTF-8 text. Download it or open it with an app instead.":
     "このファイルはバイナリファイルか、UTF-8 以外のテキストです。ダウンロードするか、アプリで開いてください。",
   "This is the folder Freehand was opened in: it stays": "Freehand を開いたときのフォルダーのため、取り除けません",
-  ["This may increase your costs. Each suggestion sends recent messages to that conversation's model in "
-    + "a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. "
-    + "Suggestions never send themselves."]:
-    "料金が増える場合があります。候補を生成するたびに、直近の会話のテキストがその会話のモデルに別のリクエストとして送信されます。その料金は会話の料金カウンターには含まれません。キャンセルしても、すでに課金"
-      + "されたトークンの料金は取り消せません。候補が自動で送信されることはありません。",
+  ["Each suggestion sends the conversation to its model once more, in a separate request not included "
+    + "in its cost counter. Freehand sends it only when the prompt cache should cover most of it, and "
+    + "stops in a conversation where that fails. It can still add some cost. Suggestions never send themselves."]:
+    "提案のたびに、会話をもう一度そのモデルへ送信します。これは別のリクエストで、会話の費用表示には含まれません。Freehand "
+      + "は、プロンプトキャッシュで大部分をまかなえる見込みがあるときだけ送信し、まかなえなかった会話では提案を止めます。それでも多少の費用がかかることがあります。提案が自動で送信されることはありません。",
   "This model inherits connection defaults. Empty output uses the runtime default.":
     "このモデルは接続のデフォルト設定を継承します。出力欄が空の場合は、ランタイムのデフォルト値が使われます。",
   "This month": "今月",
@@ -1278,9 +1319,6 @@ export default {
       + "edits will be lost."]:
     "ファイル全体を前回のメッセージの直前のバージョンに置き換えます。それ以降に手動で編集した内容はすべて失われます。",
   "This restores the file as it was before your last message.": "ファイルを前回のメッセージの直前の状態に復元します。",
-  ["This running service cannot preview this message. You can still choose whether to revert "
-      + "files; they will be checked when you confirm."]:
-    "現在実行中のサービスでは、このメッセージをプレビューできません。ファイルを元に戻すかどうかは選択できます。確定時にファイルをチェックします。",
   ["This running service cannot queue a separate turn. Your message has not been sent. Wait for "
       + "running tasks to finish, then restart the local service; reloading the window is not enough."]:
     "現在実行中のサービスでは、別のターンをキューに追加できません。メッセージは送信されていません。実行中のタスクが完了するのを待ってから、ローカルサービスを再起動してください。"
@@ -1305,6 +1343,8 @@ export default {
     "MCP サーバーが提供するツールです。モデルは bash から freehand mcp を使ってアクセスします。",
   "Trash": "ゴミ箱",
   "Trash is empty.": "ゴミ箱は空です。",
+  "Retry compaction and continue": "圧縮を再試行して続行",
+  "Your messages are saved. Retrying may incur charges.": "メッセージは保存済みです。再試行には料金が発生する場合があります。",
   "Try again": "再試行",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "一覧に表示するモデルをオンにしてください。それまでは、モデル選択欄にサービスが提供するすべてのモデルが表示されます。",
@@ -1340,6 +1380,8 @@ export default {
   "Use an uppercase key variable, such as CUSTOM_API_KEY.": "キーの変数名には CUSTOM_API_KEY のように大文字を使用してください。",
   "Use folder name": "フォルダー名を使用",
   "Use for new conversations": "新しい会話で使用",
+  "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+    "自分のネットワーク外のホストには HTTPS を使用してください。HTTP では API キーが暗号化されずに送信されます。",
   "Use worktree": "ワークツリーを使用",
   "Use your ChatGPT plan": "ChatGPT のプランを利用",
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "
@@ -1423,6 +1465,9 @@ export default {
     "手動で設定した上限は維持されます。以下でモデルごとに上限を設定することもできます。",
   "Your model. Your files. Room to get things done.": "自分のモデル、自分のファイル。作業に集中できる場所。",
   "Your resource's name, as it appears in its endpoint address.": "エンドポイントのアドレスに記載されているリソース名。",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "シェルの起動に時間がかかりすぎたため、Freehand はそこで設定された API キーを読み取れませんでした。設定でキーを保存するか、シェルの起動ファイルから時間のかかるコマンドを削除してください。",
   "Your skills": "マイスキル",
   "Zoom in": "拡大",
   "Zoom level": "ズーム倍率",
@@ -1535,7 +1580,11 @@ export default {
   "Not a text file": "テキストファイルではありません",
   "Could not read this file": "このファイルを読み込めませんでした",
   "This image could not be read back": "この画像を再読み込みできませんでした",
-  "take back": "取り消す",
+  "Up next": "次の送信",
+  "Show less": "表示を減らす",
+  "Collapse": "折りたたむ",
+  "Take back": "取り消す",
+  "$1 more": "ほか $1 件",
   "Back to the question, before the model reads it": "モデルが読む前に質問に戻る",
   "Back into the input, before the model reads it": "モデルが読む前に入力欄に戻す",
   "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -1680,4 +1729,26 @@ export default {
   "Remove worktree?": "ワークツリーを削除しますか？",
   "Remove skill?": "スキルを削除しますか？",
   "restored": "復元しました",
+  "Ask a side question": "補足の質問をする",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "会話を中断せずに、その内容について質問できます。モデルはすでに見た内容をもとに回答します。",
+  "Temporary: not saved, and cleared when the page reloads": "一時的な会話です。保存されず、ページを再読み込みすると消えます",
+  "ask a side question without interrupting the model": "モデルを中断せずに補足の質問をする",
+  "Add files and more": "ファイルなどを追加",
+  "Send now": "今すぐ送信",
+  "Stop the current step and send the waiting messages now": "現在のステップを停止し、送信待ちのメッセージを今すぐ送信",
+  "The model has read it already.": "モデルはすでにこのメッセージを読みました。",
+  "Previous slide": "前のスライド",
+  "Next slide": "次のスライド",
+  "Hidden slide": "非表示スライド",
+  "Formula without a saved result": "計算結果が保存されていない数式",
+  "No slides to display": "表示するスライドはありません",
+  "Partial preview. Open the file in its app to see everything.": "一部のみのプレビューです。すべてを見るには、ファイルを対応するアプリで開いてください。",
+  "Chart": "グラフ",
+  "Diagram": "図表",
+  "Picture": "画像",
+  "Embedded object": "埋め込みオブジェクト",
+  "Shape": "図形",
+  "This document could not be previewed. Download it or open it with an app instead.":
+    "このドキュメントはプレビューできませんでした。ダウンロードするか、アプリで開いてください。",
 };

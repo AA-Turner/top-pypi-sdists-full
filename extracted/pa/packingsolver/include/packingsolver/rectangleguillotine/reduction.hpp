@@ -34,6 +34,21 @@ struct ReductionParameters: optimizationtools::Parameters
     bool reduce = true;
 
     /**
+     * Enable/disable handling the item types which fit in no bin type
+     * (gates 'Reduction::remove_items_fitting_no_bin').
+     */
+    bool remove_items_fitting_no_bin = true;
+
+    /**
+     * Enable/disable replacing the hard resources involving a single item
+     * type by a bound on its number of copies (gates
+     * 'Reduction::reduce_single_item_type_resources'). Still subject to
+     * 'Reduction::single_item_type_resources_reduction_applies' regardless
+     * of this flag.
+     */
+    bool reduce_single_item_type_resources = true;
+
+    /**
      * Enable/disable removing the redundant rotations of the item types
      * (gates 'Reduction::remove_redundant_rotations').
      */
@@ -135,7 +150,8 @@ struct ReductionParameters: optimizationtools::Parameters
 
 /**
  * A subset of 'rectangle::Reduction' (see there for the full version this
- * mirrors): a negative-profit item trim (see
+ * mirrors): a removal of the item types fitting in no bin type (see
+ * 'remove_items_fitting_no_bin'), a negative-profit item trim (see
  * 'remove_negative_profit_items'), a dominated-item trim (see
  * 'remove_dominated_items'), a subset-sum item dimension lift adapted to
  * cut trees (see 'lift_item_dimensions'), an identical-item-type merge
@@ -359,6 +375,15 @@ public:
     Solution unreduce_solution(
             const Solution& solution) const;
 
+    /**
+     * 'true' iff 'reduce_single_item_type_resources' changes 'instance': it
+     * has a single bin with a hard resource involving a single item type
+     * which is equivalent to a bound on its number of copies (see
+     * 'resource_maximum_number_of_copies'). Does not check
+     * 'parameters.reduce'.
+     */
+    static bool single_item_type_resources_reduction_applies(const Instance& instance);
+
 private:
 
     /**
@@ -528,6 +553,20 @@ private:
     };
 
     /**
+     * Replaces each hard resource of the single bin involving a single item
+     * type by a bound on its number of copies: with a single bin, such a
+     * resource only bounds the number of copies of its item type (see
+     * 'resource_maximum_number_of_copies'). For 'Knapsack', the copies of
+     * the item type are trimmed to the bound; for the other objectives,
+     * whose copies are all packed, the instance is infeasible if the bound
+     * is lesser than the number of mandatory copies. The resource is then
+     * marked in 'removed_resource_ids_'. Run first, since the resources
+     * prevent some of the other operations.
+     */
+    void reduce_single_item_type_resources(
+            std::vector<ReductionItemType>& reduction_item_types);
+
+    /**
      * Minimum number of copies of 'item_type_id' that must still be
      * placed, given its current (possibly already-trimmed) 'copies' -
      * mirrors 'rectangle::Reduction::effective_copies_min'. For
@@ -550,6 +589,17 @@ private:
      */
     bool remove_redundant_rotations(
             std::vector<ReductionItemType>& reduction_item_types) const;
+
+    /**
+     * Handles the item types which fit in no bin type (see
+     * 'Instance::fits_some_bin'): proves the instance infeasible if they
+     * have mandatory copies (see 'effective_copies_min'), and removes them
+     * otherwise. An item type sharing a stack with others is not removed:
+     * it blocks the items after it in its stack (see
+     * 'remove_negative_profit_items').
+     */
+    void remove_items_fitting_no_bin(
+            std::vector<ReductionItemType>& reduction_item_types);
 
     /**
      * Trims away copies of negative-profit item types beyond their own
@@ -892,6 +942,12 @@ private:
 
     /** See 'proven_infeasible()'. */
     bool proven_infeasible_ = false;
+
+    /**
+     * Resources of the bin type 0 removed by
+     * 'reduce_single_item_type_resources', in increasing order.
+     */
+    std::vector<ResourceId> removed_resource_ids_;
 
     /**
      * The bin shrunk along each axis (see the class-level doc comment),

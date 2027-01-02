@@ -12,7 +12,9 @@ from . import effects as native_effects
 from .circuit import render_circuit
 from .materialize import digest, materialization_digest
 from .outputs import emit_sfi
-from .scene import _angle, horizon_rows, orientation_map, render_scene, verify_detailed_scene
+from .scene import (
+    _angle, _fields as _scene_fields, _module_name, horizon_rows, orientation_map, render_scene, verify_detailed_scene,
+)
 from .storage import render_grid_storage_block, render_load_block, system_storage_fields
 from .variant import _check_system, _orientations, blocks, count, lines, number, single, value
 
@@ -136,7 +138,7 @@ def _verify_table(table, point, index, plane, survey, module):
             and number(table, "DAzimut") == Decimal(str(plane.azimuth_deg)), "saved table orientation mismatch")
     require(value(table, "DOrigine") == ",".join(f"{coordinate:.6f}" for coordinate in point), "table moved")
     width, length = survey["module_width_m"], survey["module_length_m"]
-    require(value(table, "PanneauPVName") == f"{module};{width:.15g};{length:.15g}"
+    require(_scene_fields(table).get("PanneauPVName") == _module_name(module, width, length)
             and value(table, "ModuleOrient") == "moPortrait", "saved table module mismatch")
     require(count(table, "NModInHeight") == survey["rows"] and count(table, "NModInWidth") == survey["columns"]
             and value(table, "LongShed") == f"{survey['columns'] * width:.6f}"
@@ -226,7 +228,8 @@ def _compile_context(model, field, origins, station, weather, met, sit, panel, i
         require(canonical_bytes(survey).decode() == citation.normalized, "survey changed after solving")
     intent = model.spec.intent
     plant = intent.plant if isinstance(intent, domain.DetailedIntent) else None
-    effects = plant.effects if plant is not None else domain.ResolvedEffects()
+    default_uc = 29.0 if model.spec.family == "fixed_ground" else 20.0
+    effects = plant.effects if plant is not None else domain.ResolvedEffects(domain.PhysicalLossSpec(u_const=default_uc))
     by_plane = {p.plane_id: f for p, f in zip(model.spec.planes, fields, strict=True)}
     return site, components, output, by_plane, groups, plant, effects
 

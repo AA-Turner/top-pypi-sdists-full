@@ -93,10 +93,13 @@ class DAVProperty:
     #   child maybe is empty
     href_path: DAVPath
 
-    is_collection: bool
+    is_collection: (
+        bool  # TODO: 修改 is_collection 为 property, 直接从 basic_data 中取值
+    )
 
     # basic_data: dict[str, str]
     basic_data: DAVPropertyBasicData
 
     extra_data: dict[DAVPropertyIdentity, str] = field(default_factory=dict)
     extra_not_found: list[DAVPropertyIdentity] = field(default_factory=list)
+    is_symlink: bool = False

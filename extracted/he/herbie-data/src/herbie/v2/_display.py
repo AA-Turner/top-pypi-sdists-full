@@ -25,11 +25,12 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from herbie.v2 import _http
 from herbie.v2._base import clock, spans
 from herbie.v2._console import console
 from herbie.v2._contents import Contents, format_size, plural
 from herbie.v2._inventory import read_index
-from herbie.v2._sources import DirectorySource, GribSource
+from herbie.v2._sources import BucketSource, DirectorySource, GribSource
 
 if TYPE_CHECKING:
     from herbie.v2._base import HerbieModel
@@ -151,6 +152,8 @@ def _source_view(model: HerbieModel, name: str) -> SourceView:
     kind, indexes = "Zarr", []
     if isinstance(source, DirectorySource):
         kind = "folder"
+    elif isinstance(source, BucketSource):
+        kind = "NetCDF"
     elif isinstance(source, GribSource):
         kind = "GRIB"
         for url in source.index_urls:
@@ -286,15 +289,9 @@ def _schedule(model: HerbieModel) -> tuple[tuple[str, str], ...]:
 
 
 def _files(model: HerbieModel) -> tuple[tuple[str, str, int], ...]:
-    full = model.local_path
-    found = [(full, "whole file")] if full.is_file() else []
-    if full.parent.is_dir():
-        found += [
-            (path, "selected fields")
-            for path in sorted(full.parent.glob(f"{full.name}__subset-*"))
-            if path.suffix not in (".idx", ".index", ".part")
-        ]
-    return tuple((path.name, kind, path.stat().st_size) for path, kind in found)
+    return tuple(
+        (path.name, kind, path.stat().st_size) for path, kind in model._saved_files()
+    )
 
 
 def _known_inventory(model: HerbieModel) -> pl.DataFrame | None:
@@ -348,6 +345,12 @@ def _code(
             first,
             look,
             (f"H = {type(model).__name__}.latest()", "the newest run there is"),
+        )
+    if any(isinstance(source, BucketSource) for source in model.SOURCES.values()):
+        return (
+            first,
+            ("H.contents()", "list the variables, with one file for each"),
+            ('H.resolve("all").status()', "see which sources have them"),
         )
     if not model._has_index and state != "saved":
         return (
@@ -537,6 +540,13 @@ def collection_view(collection: HerbieCollection) -> CollectionView:
         ),
         (f"ds = H.xarray({example})", "open them with xarray"),
     ]
+    if isinstance(next(iter(first.SOURCES.values())), BucketSource):
+        example = _quoted(search) if search else '"temperature"'
+        code = [
+            ("H.contents()", "list the variables"),
+            (f"H.download({example})", "download them, one file for each"),
+            (f"ds = H.xarray({example})", "open them with xarray"),
+        ]
     return CollectionView(
         name=first.MODEL_NAME,
         description=first.MODEL_DESCRIPTION,
@@ -646,6 +656,11 @@ def _option_table(options: Sequence[OptionView]) -> Table:
     return table
 
 
+def _link(url: str) -> str:
+    """Return the style of a link; a local path is not one, and can have spaces."""
+    return f"link {url}" if _http.is_remote(url) else ""
+
+
 def print_status(model: HerbieModel) -> None:
     """Print the status, options, sources and local files of a model object."""
     item = view(model)
@@ -656,10 +671,10 @@ def print_status(model: HerbieModel) -> None:
     for source in item.sources:
         address = Text(LOOKED_UP, "dim")
         if source.url:
-            address = Text(source.url, style=f"link {source.url}")
+            address = Text(source.url, style=_link(source.url))
         for ending, url, state in source.indexes:
             if state != "missing":
-                address.append(f" {ending}", style=f"cyan link {url}")
+                address.append(f" {ending}", style=f"cyan {_link(url)}".strip())
         table.add_row(
             Text(source.name + (" *" if source.active else ""), "bold cyan"),
             _status_line(source.state, WORDS[source.state]),

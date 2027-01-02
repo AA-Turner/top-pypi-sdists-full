@@ -21,6 +21,7 @@ from sarj_python_lint.rules._annotation_semantics import AnnotationSemantics
 from sarj_python_lint.rules._ast_index import walk as walk_ast
 from sarj_python_lint.rules._constant_results import constant_results
 from sarj_python_lint.rules._resource_provenance import ResourceProvenance, import_location, import_name_for_binding
+from sarj_python_lint.rules._unread_public_results import unread_public_results
 from sarj_python_lint.rules._unread_results import unread_results
 
 
@@ -237,7 +238,10 @@ class NoDiscardedValidationResult(Rule):
             "Top-level return contracts follow stable lexical aliases, first-party type imports, unions, and Annotated type content through a bounded source-only analysis. Nullable collection elements and annotation metadata do not make the returned collection nullable.",
             "Nullable, object, Any, Never, NoReturn, generic type-parameter, structural protocol, and unresolved return contracts are excluded. No automatic assignment, deletion, or validation rewrite is offered.",
             "A warning also covers a standalone call, bare or directly awaited, whose callee returns exactly bool, TypeGuard or TypeIs and is a predicate: only returns, effect-free if tests and local name assignments, with no await and no call other than a short list of builtins, string and digest methods and hmac, hashlib, re, math and secrets checks. The callee is a source-resolved function, or a method called on the self or cls receiver of a method of a class marked final, defined once in that class or in its single same-file base-class chain. It may carry functools.cache or lru_cache, override or final, and a method staticmethod or classmethod. It need not raise.",
-            "The bool warning excludes classes that are not final, other decorators, abstract methods, methods inherited through several bases or from another file, other receivers, bool aliases, Annotated and optional flags, and method names assigned as attributes anywhere in the file. Assigned results, also to an unused name, belong to other rules. A command that returns a success flag, or a predicate that calls anything outside that list, is not reported, because the call may act and some callers rightly ignore its flag.",
+            "The bool warning excludes classes that are not final, other decorators, abstract methods, methods inherited through several bases or from another file, other receivers, bool aliases, Annotated and optional flags, and method names assigned as attributes anywhere in the file. Assigned results, also to an unused name, belong to other rules. The call of a command that returns a success flag, or of a predicate that calls anything outside that list, is not reported, because the call may act and some callers rightly ignore its flag.",
+            "Two more warnings are placed at the definition of an undecorated function that is private or nested in another function, or of a private method, also a static or class one. One says that every call drops the value it returns, and needs a return annotation. The other says that two or more returns, and no other way out except raising, all give the same literal, and that some call reads it. A single return of a literal is not reported.",
+            "Both stay silent in tests, when the file looks names up dynamically, when the function is passed on instead of called, when another function in the file has its name, and for a method when a base class cannot be read. They also stay silent for a module-level function or a method when another file of the Git checkout uses the name or declares it in a class. A name built at run time is not seen. In a module-level function or a method, both need a Git checkout that can be searched.",
+            "The warning about a result that every call drops also covers a public, undecorated module-level function, when nothing in the Git checkout reads the result, tests included, and production code calls it. It stays silent for a published package, a re-exported function or module, a name that appears in a string or in a file that is not Python, and calls the search cannot follow. Names built at run time are not seen, such as getattr with a computed name, a module found by a computed path, or a function named on a command line. It also stays silent when the function only passes on another call's result, when it returns one fixed literal, and when it returns what a call in its body gave, such as a record it saved.",
         ),
         examples={
             "discarded-checked-value": RuleExample(
@@ -272,6 +276,50 @@ class NoDiscardedValidationResult(Rule):
                 expected_count=0,
                 public=True,
             ),
+            "result-nobody-reads": RuleExample(
+                scenario="unread-result",
+                title="No call reads what a nested function returns",
+                outcome=ExampleOutcome.MATCH,
+                files={
+                    "app/imports.py": "def import_rows(rows: list[str], seen: set[str]) -> None:\n    def add_row(row: str) -> bool:\n        if row in seen:\n            return False\n        seen.add(row)\n        return True\n\n    for row in rows:\n        add_row(row)\n"
+                },
+                focus_path="app/imports.py",
+                expected_count=1,
+                public=True,
+            ),
+            "result-is-read": RuleExample(
+                scenario="unread-result",
+                title="The caller counts the rows that were added",
+                outcome=ExampleOutcome.NO_MATCH,
+                files={
+                    "app/imports.py": "def import_rows(rows: list[str], seen: set[str]) -> int:\n    def add_row(row: str) -> bool:\n        if row in seen:\n            return False\n        seen.add(row)\n        return True\n\n    return sum(add_row(row) for row in rows)\n"
+                },
+                focus_path="app/imports.py",
+                expected_count=0,
+                public=True,
+            ),
+            "same-result-on-every-path": RuleExample(
+                scenario="constant-result",
+                title="Every path returns the same text",
+                outcome=ExampleOutcome.MATCH,
+                files={
+                    "app/jobs.py": "def run(items: list[str]) -> str:\n    def send() -> str:\n        if not items:\n            return 'ok'\n        print(*items)\n        return 'ok'\n\n    return send()\n"
+                },
+                focus_path="app/jobs.py",
+                expected_count=1,
+                public=True,
+            ),
+            "caller-writes-the-result": RuleExample(
+                scenario="constant-result",
+                title="The caller writes the text once",
+                outcome=ExampleOutcome.NO_MATCH,
+                files={
+                    "app/jobs.py": "def run(items: list[str]) -> str:\n    def send() -> None:\n        if items:\n            print(*items)\n\n    send()\n    return 'ok'\n"
+                },
+                focus_path="app/jobs.py",
+                expected_count=0,
+                public=True,
+            ),
             "consume-checked-value": RuleExample(
                 title="Pass the validated replacement to the next operation",
                 outcome=ExampleOutcome.NO_MATCH,
@@ -297,7 +345,7 @@ class NoDiscardedValidationResult(Rule):
             or (isinstance(node.value, ast.Await) and isinstance(node.value.value, ast.Call))
         ]
         if not calls:
-            return list(self._constant_results(context))
+            return [*self._unread_public_results(context), *self._constant_results(context)]
         analysis = _ValidationResults(context)
         findings: list[Diagnostic] = []
         for statement, call in calls:
@@ -320,8 +368,22 @@ class NoDiscardedValidationResult(Rule):
                 )
             )
         findings.extend(self._unread_results(context, analysis, frozenset(finding.line for finding in findings)))
+        findings.extend(self._unread_public_results(context))
         findings.extend(self._constant_results(context))
         return findings
+
+    def _unread_public_results(self, context: PythonFileContext) -> Iterator[Diagnostic]:
+        for function in unread_public_results(context):
+            if _value_validator(function):
+                continue
+            yield Diagnostic(
+                path=context.path,
+                line=function.lineno,
+                col=function.col_offset + 1,
+                code=self.code,
+                message=f"No caller in the repository reads the value `{function.name}` returns; act on it, or return None",
+                severity=Severity.WARNING,
+            )
 
     def _constant_results(self, context: PythonFileContext) -> Iterator[Diagnostic]:
         for function, constant in constant_results(context).items():

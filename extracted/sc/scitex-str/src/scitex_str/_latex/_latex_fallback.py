@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 # Timestamp: "2025-08-21 21:37:23 (ywatanabe)"
-# File: /home/ywatanabe/proj/scitex_repo/src/scitex/str/_latex_fallback.py
 # ----------------------------------------
 from __future__ import annotations
 

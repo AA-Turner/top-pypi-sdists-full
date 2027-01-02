@@ -153,6 +153,10 @@ class BoxError(Exception):
     pass
 
 
+class InterruptedRemoval(BoxError):
+    """Names the command that finishes a removal, so it must always be shown."""
+
+
 class HostImportUnavailable(BoxError):
     """Fixed preflight guidance from the host terminal or clipboard helper."""
 
@@ -1593,6 +1597,10 @@ def _capture_limited(
     return result
 
 
+_UNINTERRUPTIBLE = workspace_control.UNINTERRUPTIBLE
+_finish_despite_interrupt = workspace_control.finish_despite_interrupt
+
+
 def run(
     argv,
     *,
@@ -1612,6 +1620,8 @@ def run(
         kwargs["timeout"] = min(requested, remaining) if requested else remaining
     if getattr(argv, "environment", None) is not None:
         kwargs.setdefault("env", argv.environment)
+    if _UNINTERRUPTIBLE.get():
+        kwargs.setdefault("start_new_session", True)
     if kwargs.get("cwd"):
         kwargs["env"] = {
             **kwargs.get("env", os.environ),
@@ -2356,6 +2366,19 @@ def refresh_workspace_identity(path, data):
         atomic_json(path, data)
 
 
+def _guarded_workspace(data):
+    """True inside a guard session, and for readers outside one."""
+    return (
+        runtime_safeguard.current() is not None
+        or runtime_safeguard.entrypoint_migration.durable_registry(data)
+        or runtime_safeguard.guard_stamp(
+            sys.modules[__name__],
+            state_root() / "workspaces" / data["id"] / "workspace.json",
+        )
+        is not None
+    )
+
+
 def inspect_owned(data, *, env=None, local_only=False, private=False, timeout=None):
     options = {"env": env} if env is not None else {}
     if private:
@@ -2384,6 +2407,29 @@ def inspect_owned(data, *, env=None, local_only=False, private=False, timeout=No
         )
         if exists.returncode == 1:
             return None
+        # A guarded container is on a pinned engine and is not removed by hand.
+        if not private and not _guarded_workspace(data):
+            listed = podman(
+                *prefix,
+                "ps",
+                "--all",
+                "--filter",
+                f"name=^{data['container']}$",
+                "--filter",
+                f"label={LABEL}={data['id']}",
+                "--format",
+                "{{.State}}",
+                capture=True,
+                check=False,
+                **options,
+            )
+            if str(listed.stdout).strip() == "removing":
+                raise InterruptedRemoval(
+                    "This workspace's container is still marked as being removed, which "
+                    "an interrupted removal leaves behind. Finish it with "
+                    f"'podman rm --force {data['container']}', then run "
+                    f"'oc-box sync --workspace {data['id']}'."
+                )
         raise BoxError(f"Cannot inspect container: {result.stderr.strip()}")
     info = json.loads(result.stdout)[0]
     if info.get("Config", {}).get("Labels", {}).get(LABEL) != data["id"]:
@@ -3013,6 +3059,22 @@ def container_create_args(data, project, *, conversion=None, slot_volume=None):
     )
 
 
+def _half_started(info):
+    """Podman's "initialized": a process was set up and never started."""
+    state = info.get("State") if isinstance(info, dict) else None
+    return isinstance(state, dict) and state.get("Status") == "initialized"
+
+
+def _start_existing_container(data, info, name=None, *, prefix=(), **options):
+    """Start a stopped container, first clearing a start that was cut off."""
+    name = name or data["container"]
+    if _half_started(info):
+        with _live_limit_transition_gate(data):
+            podman(*prefix, "stop", "--time", "10", name, capture=True, **options)
+    with _finish_despite_interrupt():
+        podman(*prefix, "start", name, capture=True, **options)
+
+
 def start_container(path, data):
     project = validate_project(data["project"])
     current_path, _ = find_workspace(project)
@@ -3078,11 +3140,11 @@ def start_container(path, data):
         raise BoxError("Container workspace mount does not match the host registry.")
     if binding is not None:
         binding.start_requested = True
-        podman(
-            *local_prefix,
-            "start",
+        _start_existing_container(
+            data,
+            info,
             binding.container,
-            capture=True,
+            prefix=local_prefix,
             private=True,
             timeout=20,
             **local_env_kw,
@@ -3090,11 +3152,11 @@ def start_container(path, data):
         _verify_quiet_sync_source(data, binding)
         binding.start_verified = True
     elif not info["State"]["Running"]:
-        podman(
-            *local_prefix,
-            "start",
+        _start_existing_container(
+            data,
+            info,
             reset_container or data["container"],
-            capture=True,
+            prefix=local_prefix,
             **local_env_kw,
         )
     if not data.get("ready"):
@@ -3280,7 +3342,7 @@ def stop_container(data, *, env=None, local_only=False, timeout=None):
         info = inspect_owned(data, local_only=True, **options)
     else:
         info = inspect_owned(data, **options)
-    if info and info["State"]["Running"]:
+    if info and (info["State"]["Running"] or _half_started(info)):
         with _live_limit_transition_gate(data):
             podman(
                 *(("--remote=false",) if local_only else ()),
@@ -3835,13 +3897,7 @@ def maintenance_terminal(path, data):
             with loading_stage(
                 "Starting existing container for maintenance", stage="container"
             ):
-                podman(
-                    "start",
-                    data["container"],
-                    capture=True,
-                    env=environment,
-                    timeout=60,
-                )
+                _start_existing_container(data, info, env=environment, timeout=60)
         print(
             f"oc-box: Maintenance terminal in {data['container']} at {data['project']}.\n"
             "Host credentials are not forwarded; startup files and shell history are disabled. Type 'exit' to leave.",
@@ -6702,10 +6758,14 @@ _HISTORY_PHASES = history_sync_reporting._HISTORY_PHASES
 _HISTORY_SOURCE_INSPECT_FIRST = history_sync_reporting._HISTORY_SOURCE_INSPECT_FIRST
 
 
-def _report_history_result(report, *, recovered, error):
+def _report_history_result(report, *, recovered, error, wait_helper_only=False):
     "Emit the final archive outcome after required cleanup."
     return history_sync_reporting._report_history_result(
-        sys.modules[__name__], report, recovered=recovered, error=error
+        sys.modules[__name__],
+        report,
+        recovered=recovered,
+        error=error,
+        wait_helper_only=wait_helper_only,
     )
 
 
@@ -7209,6 +7269,8 @@ def launch_environment(path, data, args, *, image_preview_snapshot=None):
         {**data, "container": quiet_binding.container} if quiet_binding else None
     )
     manual_closing_source = client_returned = owner_closed = False
+    # Doubts about cleanup beyond the read-only helper that waits at exit.
+    other_cleanup_unverified = False
     error, owner, pressure_monitor = None, None, None
     stop_token, source, cleanup_data = None, None, data
     recovery_stop = None
@@ -7458,6 +7520,13 @@ def launch_environment(path, data, args, *, image_preview_snapshot=None):
                 or owner_code != 0
             ):
                 report.reason = "cleanup-unverified"
+            # Stopping the container ends the server with an error status, so
+            # a reaped server alone does not add to an unclosed wait helper.
+            other_cleanup_unverified = (
+                type(clients) is not int
+                or clients != 0
+                or type(owner_code) is not int
+            )
         failure = None
         if owner:
             failure = getattr(owner, "_history_failure", None) or getattr(
@@ -7530,6 +7599,7 @@ def launch_environment(path, data, args, *, image_preview_snapshot=None):
                 owner and client_returned and not owner_closed
             ):
                 report.reason = "cleanup-unverified"
+                other_cleanup_unverified = True
             elif report.reason != "cleanup-unverified":
                 report.reason = _history_failure_reason(exc)
         if (
@@ -7580,6 +7650,7 @@ def launch_environment(path, data, args, *, image_preview_snapshot=None):
                 except BaseException as exc:
                     error = exc
                     report.reason = "cleanup-unverified"
+                    other_cleanup_unverified = True
                     if not report.attempted:
                         lifecycle_output.record(
                             "lifecycle.notice",
@@ -7588,8 +7659,10 @@ def launch_environment(path, data, args, *, image_preview_snapshot=None):
                             reason="cleanup-unverified",
                             outcome="failure",
                         )
-                        if concise and isinstance(
-                            error, (BoxError, OSError, ValueError)
+                        if (
+                            concise
+                            and isinstance(error, (BoxError, OSError, ValueError))
+                            and not isinstance(error, InterruptedRemoval)
                         ):
                             error.history_outcome_reported = True
                         with contextlib.suppress(OSError, ValueError):
@@ -7661,7 +7734,16 @@ def launch_environment(path, data, args, *, image_preview_snapshot=None):
             _IDLE_HISTORY_SOURCE.reset(idle_token)
             try:
                 if report.attempted:
-                    _report_history_result(report, recovered=recovered, error=error)
+                    _report_history_result(
+                        report,
+                        recovered=recovered,
+                        error=error,
+                        wait_helper_only=(
+                            getattr(owner, "_history_wait_helper_unconfirmed", False)
+                            and not report.recovery_attempted
+                            and not other_cleanup_unverified
+                        ),
+                    )
                     if (
                         not concise
                         and not recovered
@@ -8060,15 +8142,24 @@ def launch_client(path, data, args, version, exported, owner=None):
                 and cancel_status.get("supported") is True
                 and workspace_service.wait_history is _DEFAULT_WAIT_HISTORY
             )
-            with loading_stage(
-                "Waiting for OpenCode activity to settle", stage="history-wait"
-            ):
-                workspace_service.wait_history(
-                    sys.modules[__name__],
-                    data,
-                    owner.connection,
-                    **({"after_exit_cancel": True} if allow_fast_fail else {}),
-                )
+            try:
+                with loading_stage(
+                    "Waiting for OpenCode activity to settle", stage="history-wait"
+                ):
+                    workspace_service.wait_history(
+                        sys.modules[__name__],
+                        data,
+                        owner.connection,
+                        **({"after_exit_cancel": True} if allow_fast_fail else {}),
+                    )
+            except BaseException as exc:
+                # Background sync writes to the host, so its own doubt wins.
+                if (
+                    getattr(exc, "history_wait_helper_unconfirmed", False)
+                    and handoff.force_full is not _QUIT_FORCE_ALL
+                ):
+                    owner._history_wait_helper_unconfirmed = True
+                raise
             source_ready = True
         if standalone:
             # Standalone workspaces keep all conversations inside the container
@@ -8205,6 +8296,77 @@ def _may_hold_conversations(path, data):
     return _home_volume_exists(data)
 
 
+# Main conversations holding something, read from the workspace's own databases.
+# A change between 1.x and 2.x leaves the other version's database behind; one
+# of its conversations counts only if the current database does not know it.
+# On 2.x, switching the agent, model or folder alone is nothing to lose.
+_MAIN_CONVERSATIONS = """
+import json, os, sqlite3, sys
+
+def read(path, current_major=None):
+    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    v2 = current_major == "2" if current_major else "session_v2" in tables
+    sessions, messages = ("session_v2", "session_message") if v2 else ("session", "message")
+    if not current_major and sessions not in tables:
+        return [], []
+    kinds = ("AND m.type NOT IN ('agent-switched', 'model-switched', "
+             "'location-switched', 'idle')") if v2 else ""
+    main = db.execute(
+        f"SELECT s.id FROM {sessions} s WHERE s.parent_id IS NULL AND EXISTS "
+        f"(SELECT 1 FROM {messages} m WHERE m.session_id = s.id {kinds})"
+    )
+    return [r[0] for r in main], [r[0] for r in db.execute(f"SELECT id FROM {sessions}")]
+
+database, other, major = sys.argv[1:]
+current, known = read(database, major)
+left = read(other)[0] if os.path.exists(other) else []
+print(json.dumps({"current": current, "other": sorted(set(left) - set(known))}))
+"""
+
+
+def _uncopied_conversations(path, data):
+    """Main conversations in the running container that are not on the host."""
+    major = opencode_compat.major(data.get("opencode_version", "1.0.0"))
+    folder = data["home"] + "/.local/share/opencode/"
+    names = ["opencode.db", "oc-box-v2.db"]
+    if major == 2:
+        names.reverse()
+    result = run(
+        exec_command(
+            data,
+            [
+                "python3",
+                "-I",
+                "-S",
+                "-c",
+                _MAIN_CONVERSATIONS,
+                *(folder + name for name in names),
+                str(major),
+            ],
+        ),
+        capture=True,
+        check=False,
+        timeout=120,
+    )
+    try:
+        found = json.loads(result.stdout) if result.returncode == 0 else None
+    except ValueError:
+        found = None
+    if not (
+        isinstance(found, dict)
+        and set(found) == {"current", "other"}
+        and all(isinstance(part, list) for part in found.values())
+        and all(valid_session_id(i) for part in found.values() for i in part)
+    ):
+        raise BoxError("Could not check which conversations are on the host.")
+    recorded = session_state(path)
+    covered = set(recorded.get("sessions", []))
+    # What the other version held was copied while that version was in use.
+    ever = covered.union(recorded.get("synced", {}), recorded.get("host_sessions", {}))
+    return sorted((set(found["current"]) - covered) | (set(found["other"]) - ever))
+
+
 def _why_sync_cannot_rebuild(data, project):
     """What stops 'sync' from recreating a missing container, and the remedy."""
     again = f"'oc-box sync --workspace {data['id']}'"
@@ -8243,10 +8405,13 @@ def remove_resources(data, *, keep_home=False):
             )
             if labels.get(LABEL) != data["id"]:
                 raise BoxError(f"Ownership mismatch for {kind} {ident}")
+            container = kind == "container"
             with (
                 _live_limit_transition_gate(data)
-                if kind == "container"
+                if container
                 else contextlib.nullcontext()
+            ), (
+                _finish_despite_interrupt() if container else contextlib.nullcontext()
             ):
                 podman(
                     kind,
@@ -8436,6 +8601,7 @@ def purge(path, data, args, *, before_effects=None):
         and not (args.delete_sessions or args.all)
         and not skip_history
     )
+    major_version = opencode_compat.major(data.get("opencode_version", "1.0.0"))
     sync_source = blocked = None
     if sync_expected:
         if not project.is_dir():
@@ -8447,6 +8613,13 @@ def purge(path, data, args, *, before_effects=None):
             sync_source = inspect_owned(data)
             if sync_source is None:
                 blocked = _why_sync_cannot_rebuild(data, project)
+            elif data.get("ready") is False:
+                # Nothing in it can export until package installation finishes.
+                blocked = (
+                    "its container setup did not finish. Run "
+                    f"'oc-box sync --workspace {data['id']}', which finishes it, "
+                    "then purge again"
+                )
     if blocked and not discard and _may_hold_conversations(path, data):
         raise BoxError(
             "Purge cannot copy this workspace's conversations to the host, so "
@@ -8468,12 +8641,12 @@ def purge(path, data, args, *, before_effects=None):
             sync_source = None
     # Keep default purge history-preserving even if the previous exit was
     # interrupted. A failed sync leaves the volume intact for manual recovery.
-    synced = False
+    synced, left, unchecked = False, [], False
     try:
         if sync_source:
             try:
                 if not sync_source["State"]["Running"]:
-                    podman("start", data["container"], capture=True)
+                    _start_existing_container(data, sync_source)
                 sync_sessions(path, data)
                 synced = True
             except Exception as exc:
@@ -8488,13 +8661,52 @@ def purge(path, data, args, *, before_effects=None):
                 )
                 if not discard:
                     raise
+        if synced:
+            # Sync covers the project folder and its repository only.
+            try:
+                left = _uncopied_conversations(path, data)
+            except BoxError as exc:
+                if not discard:
+                    raise BoxError(f"{exc} Nothing was deleted. {discard_hint}") from exc
+                unchecked = True
+                startup_output.line(
+                    f"oc-box: {exc} Continuing, as requested.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        if left:
+            # 1.x opens its maintenance terminal only while the workspace is closed.
+            export, when = (
+                ("opencode export", "closed")
+                if major_version == 1
+                else ("opencode session export", "open")
+            )
+            found = (
+                f"{len(left)} conversation(s) in this workspace are not on the host, "
+                f"because sync does not cover them: "
+                f"{', '.join(left[:10])}{' and more' if len(left) > 10 else ''}."
+            )
+            if not discard:
+                raise BoxError(
+                    f"{found} Nothing was deleted. 'oc-box backup' keeps all of them. "
+                    f"Those from other folders can also be saved as files: with the "
+                    f"workspace {when}, run '{export} ID > FILE' in 'oc-box terminal'. "
+                    f"{discard_hint}"
+                )
+            startup_output.line(
+                f"oc-box: {found} Deleting them, as requested.",
+                file=sys.stderr,
+                flush=True,
+            )
     finally:
         stop_container(data)
     if not standalone:
         if args.delete_sessions or args.all:
+            args._purge_removing = True
             history_sync_engine.delete_host_copies(sys.modules[__name__], path, data)
         else:
             retain_archive_provenance(path, data)
+    args._purge_removing = True
     remove_resources(data)
     marker_matches = _project_marker_matches()
     if args.all and project.exists():
@@ -8517,6 +8729,12 @@ def purge(path, data, args, *, before_effects=None):
             else " The restore never finished, so nothing was synced to the host;"
             " keep the backup you restored from."
             if data.get("restore_incomplete")
+            else " Project files retained. Conversations that sync does not cover"
+            " were deleted; the rest of the history is on the host."
+            if left
+            else " Project files retained. The final history sync ran, but what it"
+            " covered could not be checked; anything else was deleted."
+            if unchecked
             else " Project files and OpenCode history retained."
             if synced
             else " Project files retained. There was no final history sync: only"
@@ -9781,7 +9999,7 @@ def _stop_selected(path, data, *, admitted=False, guard_binding=None):
             raise BoxError(
                 "The guarded container identity changed; no substitute was stopped."
             )
-        if info["State"]["Running"]:
+        if info["State"]["Running"] or _half_started(info):
             with _live_limit_transition_gate(data):
                 podman(
                     "--remote=false",
@@ -11500,15 +11718,16 @@ def _workspace_command(args, argv, routing, *, owning_start_option):
                 if recheck_bulk is not None:
                     recheck_bulk()
 
-            before_purge()
-            return _locked_workspace_command(
-                path,
-                data,
-                args,
-                launch_context,
-                image_preview_snapshot,
-                before_purge=before_purge,
-            )
+            with _marking_purge_refusals(args):
+                before_purge()
+                return _locked_workspace_command(
+                    path,
+                    data,
+                    args,
+                    launch_context,
+                    image_preview_snapshot,
+                    before_purge=before_purge,
+                )
         result = _locked_workspace_command(
             path, data, args, launch_context, image_preview_snapshot
         )
@@ -11533,6 +11752,18 @@ def _workspace_command(args, argv, routing, *, owning_start_option):
         except backups.BackupError as exc:
             raise BoxError(str(exc)) from exc
     return result
+
+
+@contextlib.contextmanager
+def _marking_purge_refusals(args):
+    """Mark an error that leaves before purge has started to remove anything."""
+    args._purge_removing = False
+    try:
+        yield
+    except Exception as error:
+        if not args._purge_removing:
+            error.nothing_removed = True
+        raise
 
 
 def _locked_workspace_command(

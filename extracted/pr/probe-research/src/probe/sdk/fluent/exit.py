@@ -9,6 +9,8 @@ import sys
 import threading
 from typing import TYPE_CHECKING, Any
 
+from probe.generated.timeline_event_kinds import TimelineEventExitVia
+
 from .. import errors
 from ..guard import guard_function, run_guarded
 
@@ -75,7 +77,7 @@ _exit_exception: BaseException | None = None
 #: (``sys.exit`` or ``excepthook``). Written as the run's ``exit`` process event,
 #: which is where the crash email reads an exit code from (`_EXIT_SQL`).
 _exit_code: int | None = None
-_exit_via: str | None = None
+_exit_via: TimelineEventExitVia | None = None
 #: The exception Probe's hook was last called with, by id.
 _hooked_exception_id: int | None = None
 #: On an exception Python kept (`sys.last_value`): the id of its traceback when a run opened, so the script outlived
@@ -127,7 +129,7 @@ def _record_exit(
     *,
     exc: BaseException | None = None,
     code: int | None = None,
-    via: str | None = None,
+    via: TimelineEventExitVia | None = None,
 ) -> None:
     """Remember how the process is ending, for :func:`_finish_at_exit`.
 
@@ -247,7 +249,7 @@ def _note_system_exit(code: object) -> None:
         # swallowed is the in-flight exception, and it is the crash report.
         exc=in_flight if isinstance(in_flight, Exception) else None,
         code=exit_code,
-        via="sys.exit",
+        via=TimelineEventExitVia.SYS_EXIT,
     )
 
 
@@ -273,7 +275,7 @@ def _record_uncaught(exc_type: Any, exc: BaseException | None) -> None:
             _record_exit("canceled")
         else:
             # An uncaught exception exits 1.
-            _record_exit("failed", exc=exc, code=1, via="excepthook")
+            _record_exit("failed", exc=exc, code=1, via=TimelineEventExitVia.EXCEPTHOOK)
 
 
 def _find_uncaught() -> BaseException | None:

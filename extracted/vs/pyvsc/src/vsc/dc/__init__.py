@@ -22,8 +22,9 @@ See ``doc/notes/dataclass-pyvsc-design.md`` and
 ``doc/notes/dataclass_pyvsc_impl_test_doc_plan.md``.
 """
 from .api import randomize, randomize_with
-from .coverage import (Coverpoint, Covergroup, Cross, bin, bin_array,  # noqa: F401
-                       binsof, coverpoint, cross, wildcard_bin)
+from .coverage import (BinHitEvent, Coverpoint, CoverpointBinType,  # noqa: F401
+                       Covergroup, Cross, bin, bin_array, binsof,
+                       coverpoint, cross, default_bin, wildcard_bin)
 from .decorators import constraint, dataclass
 from .fields import cg_arg, field, rand, randc, sample_arg
 from .rand_class import RandClass
@@ -50,7 +51,8 @@ __all__ = [
     "rand", "randc", "field", "cg_arg", "sample_arg",
     "RandClass", "randomize", "randomize_with",
     "Covergroup", "Coverpoint", "Cross", "coverpoint", "cross", "binsof",
-    "bin", "bin_array", "wildcard_bin",
+    "bin", "bin_array", "wildcard_bin", "default_bin",
+    "BinHitEvent", "CoverpointBinType",
     "bitv",
     "if_then", "else_if", "else_then", "implies", "foreach",
     "soft", "unique", "unique_vec", "solve_order", "weight", "dist", "rangelist",

@@ -13,6 +13,7 @@ import json
 import sys
 from collections.abc import Callable, Sequence
 from importlib.metadata import version
+from importlib.util import find_spec
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -26,6 +27,7 @@ from herbie.v2._console import console
 from herbie.v2._errors import HerbieError
 from herbie.v2._inventory import Search
 from herbie.v2._namespace import OLD_NAMES, Herbie
+from herbie.v2._netcdf import NetCDFModel
 
 if TYPE_CHECKING:
     from herbie.v2._base import HerbieModel
@@ -45,6 +47,9 @@ Examples:
   # The same, joined into one GRIB file
   herbie download -m hrrr -d 2026-12-23 -f 1 3 6 --subset ":TMP:2 m" \\
       --combine temperature.grib2
+
+  # Maps of temperature with sea level pressure, saved as images
+  herbie plot -m hrrr --latest -f 6 --subset ":(TMP:2 m|MSLMA)" --places
 
   # All models, and the options of one model
   herbie list
@@ -113,7 +118,7 @@ def _parser() -> argparse.ArgumentParser:
 
     parser = argparse.ArgumentParser(
         prog="herbie",
-        description="Find, inspect and download weather model data.",
+        description="Find, inspect, download and plot weather model data.",
         epilog=EXAMPLES,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -158,6 +163,7 @@ def _parser() -> argparse.ArgumentParser:
     download.add_argument(
         "--combine", type=Path, metavar="FILE", help="join everything into one file"
     )
+    _add_sel(download)
     download.add_argument(
         "--partition-by",
         nargs="+",
@@ -165,14 +171,98 @@ def _parser() -> argparse.ArgumentParser:
         help="make one file for each value of these inventory columns, such as step, "
         "member, variable or date; --combine FILE sets the start of their names",
     )
+    _add_plot_options(
+        add(
+            "plot", "Draw maps of fields and save them as images", _plot, shared, select
+        )
+    )
     add("sources", "Print every possible address as JSON", _sources, shared)
     add("status", "Check every source and show which has the file", _status, shared)
     models = add("list", "List the models, or the options of one model", _list)
     models.add_argument("name", nargs="?", help="model name")
     text = "Show the versions of Herbie and the packages it can use"
     add("show-versions", text, _show_versions)
-    commands.add_parser("plot", help="not available yet").set_defaults(run=_plot)
     return parser
+
+
+def _add_sel(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--sel",
+        nargs="+",
+        default=[],
+        metavar="NAME=VALUE",
+        help="only this part of NetCDF files, such as level=500 or "
+        "latitude=40:50 longitude=-120:-100",
+    )
+
+
+def _add_plot_options(command: argparse.ArgumentParser) -> None:
+    """Add what ``H.plot()`` can do. Anything left out is as in ``herbie.toml``."""
+    add = command.add_argument
+    add(
+        "-o",
+        "--output",
+        metavar="PATH",
+        help="folder for the images, or the file for one map, such as map.png or "
+        "map.pdf (default: the folder plots in the folder of the data)",
+    )
+    add("--show", action="store_true", help="also open a window with the maps")
+    add(
+        "--extent",
+        nargs="+",
+        metavar="EDGE",
+        help="part of the map: west east south north in degrees, or a name such as "
+        "CONUS",
+    )
+    add(
+        "--contours",
+        nargs="?",
+        const=True,
+        metavar="SEARCH",
+        help="add contour lines of sea level pressure, of heights on pressure levels, "
+        "or of the fields that match a search",
+    )
+    add(
+        "--barbs",
+        nargs="?",
+        const=True,
+        metavar="SEARCH",
+        help="add wind barbs, of the same level or of the fields that match a search",
+    )
+    add(
+        "--highs-lows",
+        action="store_true",
+        default=None,
+        help="mark the highs and lows of the sea level pressure",
+    )
+    add(
+        "--places",
+        nargs="?",
+        const=True,
+        type=int,
+        choices=range(1, 6),
+        metavar="1-5",
+        help="write the names of cities, from 1 for few to 5",
+    )
+    add(
+        "--counties",
+        action="store_true",
+        default=None,
+        help="draw the counties of the US",
+    )
+    add("--units", nargs="+", metavar="UNIT", help="units to show, such as F mph in")
+    add("--theme", help="a theme of EasyMap, such as dark")
+    add("--cmap", metavar="NAME", help="other colors, such as viridis")
+    add("--vmin", type=float, metavar="NUMBER", help="value for the first color")
+    add("--vmax", type=float, metavar="NUMBER", help="value for the last color")
+    add("--title", metavar="TEXT", help="write this above the map")
+    add("--dpi", type=float, metavar="NUMBER", help="dots per inch (default: 150)")
+    add(
+        "--separate",
+        action="store_true",
+        help="draw a map of every field, without putting any together",
+    )
+    _add_sel(command)
 
 
 def _find_model(name: str) -> tuple[type[HerbieModel], dict[str, str]]:
@@ -254,13 +344,27 @@ def _each(args: argparse.Namespace, action: Callable[[HerbieModel], str]) -> int
     return failed
 
 
-def _data(args: argparse.Namespace) -> int:
-    def address(model: HerbieModel) -> str:
-        if model._find_grib() is None:
-            raise model._not_found("GRIB file", list(model._checks))
-        return str(model.grib)
+def _selection(args: argparse.Namespace) -> dict[str, Any]:
+    """Read ``--sel level=500,850 latitude=40:50``."""
+    chosen: dict[str, Any] = {}
+    for item in args.sel:
+        name, _, text = item.partition("=")
+        try:
+            if ":" in text:
+                start, stop = (float(end) if end else None for end in text.split(":"))
+                chosen[name] = slice(start, stop)
+            else:
+                numbers = [float(number) for number in text.split(",")]
+                chosen[name] = numbers if len(numbers) > 1 else numbers[0]
+        except ValueError:
+            raise _UsageError(
+                f"--sel needs NAME=NUMBER or NAME=FROM:TO, not {item!r}"
+            ) from None
+    return chosen
 
-    return _each(args, address)
+
+def _data(args: argparse.Namespace) -> int:
+    return _each(args, lambda model: "\n".join(model._addresses()))
 
 
 def _index(args: argparse.Namespace) -> int:
@@ -296,7 +400,16 @@ def _inventory(args: argparse.Namespace) -> int:
 def _save(args: argparse.Namespace) -> int:
     search = _search(args)
     if args.combine is None and args.partition_by is None:
-        return _each(args, lambda model: str(model.download(search)))
+        sel = _selection(args)
+
+        def save(model: HerbieModel) -> str:
+            if isinstance(model, NetCDFModel):
+                return "\n".join(map(str, model.download(search, sel=sel)))
+            if sel:
+                raise _UsageError(f"--sel is not possible for {model.MODEL_NAME}")
+            return str(model.download(search))
+
+        return _each(args, save)
     if search is None:
         raise _UsageError("--combine and --partition-by need --subset or --where")
 
@@ -407,7 +520,57 @@ def _show_versions(args: argparse.Namespace) -> int:
 
 
 def _plot(args: argparse.Namespace) -> int:
-    raise _UsageError("plotting is not available yet; contributions are welcome")
+    search = _search(args)
+    extent: Any = args.extent
+    if extent and len(extent) == 1:
+        extent = extent[0]
+    elif extent:
+        try:
+            extent = tuple(map(float, extent))
+        except ValueError:
+            extent = ()
+        if len(extent) != 4:
+            raise _UsageError("--extent needs 4 numbers: west east south north")
+    several = len(args.step or [0]) * len(args.date or [0]) > 1
+    target = Path(args.output or "")
+    if several and target.suffix and not target.is_dir():
+        raise _UsageError("give a folder with -o for the maps of several files")
+    if find_spec("matplotlib") and not args.show:
+        import matplotlib as mpl
+
+        mpl.use("Agg")  # It works without a screen.
+
+    def draw(model: HerbieModel) -> str:
+        if search is None and (count := model.inventory().height) > 20:
+            raise _UsageError(
+                f"this file has {count} fields; choose some with --subset or --where"
+            )
+        plots = model.plot(
+            search,
+            combine=not args.separate,
+            contours=args.contours,
+            barbs=args.barbs,
+            highs_lows=args.highs_lows,
+            places=args.places,
+            counties=args.counties,
+            extent=extent,
+            units=args.units,
+            cmap=args.cmap,
+            vmin=args.vmin,
+            vmax=args.vmax,
+            theme=args.theme,
+            title=args.title,
+            dpi=args.dpi,
+            save=args.output or True,
+            sel=_selection(args) or None,
+        )
+        if args.show:
+            plots.show()
+        for plot in plots:
+            plot.close()
+        return "\n".join(map(str, plots.paths))
+
+    return _each(args, draw)
 
 
 # ---------------------------------------------------------------------------
@@ -460,7 +623,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif extra:
             raise _UsageError(f"unexpected {' '.join(extra)!r}")
         return run(args)
-    except HerbieError as error:
+    except (HerbieError, ImportError) as error:
         _complain(error)
         return 1
     except (_UsageError, TypeError, ValueError, pl.exceptions.PolarsError) as error:

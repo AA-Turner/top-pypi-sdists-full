@@ -91,6 +91,20 @@ ALERT_SKIPPED = "skipped"
 #: re-acting on it and falls back to the (backoff-gated) alert tier.
 CONVERGENCE_LIMIT = 3
 
+#: #4561: consecutive sweeps one row may sit ``suppressed=True`` under an
+#: UNCHANGED failing-check signature before :func:`sweep` escalates a
+#: targeted push naming THIS row, its failing checks and the base run it
+#: believes is red — distinct from :func:`baseline_red_rows`'s own
+#: generic, repo-wide alert (one `baseline_red_streak={n}` line, no
+#: per-row detail) a human could read for 8+ hours without learning which
+#: row, or which checks, it actually covers (the quadraui#4103/PR#4161
+#: incident this closes). A signature CHANGE (the row's own failing
+#: checks moved, or the live base-run evidence `_suppress_if_blocked`
+#: stamped onto it changed) resets this the same way any other
+#: convergence counter resets on a changed observation — never a stale
+#: count carried forward across a genuinely different situation.
+BASELINE_RED_SUPPRESSION_ESCALATE_AFTER = 3
+
 #: :func:`sweep`'s *counter_namespace* for a ``mechanical_causes``-filtered
 #: :func:`run_sweep` call — keeps that tight-cadence pass's convergence
 #: counter separate from the plain hourly call's, so running this pass 60x
@@ -3949,6 +3963,566 @@ def run_duplicate_verify_sweep(
     return results
 
 
+# ── #4562: recheck a refused_premise park against its own cited prerequisite ─
+#
+# quadraui#4120's incident: a worker's `refused_premise` note cited repo rule
+# D-040 ("needs a covering entry in docs/decisions/DECISIONS.md") as the
+# missing prerequisite. The covering entry (D-041) landed hours later, naming
+# #4120 by number, but nothing mechanical ever compared the two — the doctor
+# logged `alert-skipped`/`converged-noop` every sweep for ~7 hours until a
+# human ran `clear-refusal` + `remove` + `add` by hand, with six dependents
+# chained behind the row the whole time. #4261/#4482 above already verify a
+# NARROWER shape of the same refusal (an unqualified "already done" claim, or
+# a citation of a specific already-merged commit/issue); this section covers
+# the shape those two never recognise — a refusal that names a decision id
+# (``D-NNN``), a path under ``docs/decisions/``, or a blocking issue/PR
+# number as the thing still missing, and which a THIRD source (the decision
+# doc's own text, or that other issue's own closed/open state) can confirm
+# or refute independently of the worker's say-so.
+#
+# Unlike #4261/#4482 there is no per-repo opt-in: extracting a citation and
+# mechanically checking it is the same kind of deterministic comparison
+# #4507's `rescope_clear_evidence` already runs with no opt-in of its own —
+# never a judgement call about whether the work is actually done.
+
+#: :func:`run_prerequisite_recheck_sweep`'s own `board_doctor_log` action for
+#: a row it confirmed and requeued.
+ACTION_PREREQUISITE_CONFIRMED_REQUEUED = "prerequisite-confirmed-requeued"
+
+#: :func:`run_prerequisite_recheck_sweep`'s own `board_doctor_log` action for
+#: a row whose cited prerequisite it evaluated but could NOT confirm this
+#: round — recorded (unlike #4261/#4482's silent "keep today's alert") so
+#: the decision log, and through it :func:`_alert_resolution`'s escalation
+#: suffix (`coord.board_doctor_policy`), can name the SPECIFIC prerequisite
+#: still missing rather than leave an operator to re-derive it by hand.
+ACTION_PREREQUISITE_UNVERIFIED = "prerequisite-unverified"
+
+#: :func:`run_prerequisite_recheck_sweep`'s own `board_doctor_log` action
+#: for a row whose cited prerequisite reads CONFIRMED again, but this same
+#: ``queue``/``key`` already has an earlier :data:`ACTION_PREREQUISITE_
+#: CONFIRMED_REQUEUED` record against it (#4562 review) — the sweep's own
+#: attempt cap. `mark_premise_rechecked` clears a refusal for exactly one
+#: assignment id; a redispatch that refuses again gets a NEW assignment id
+#: and usually cites the same `D-NNN`/`#N`, and the verification (the doc
+#: still names the marker, the cited issue is still merged) has no memory
+#: of its own — left unguarded, the sweep would confirm, clear and requeue
+#: the same row every round, forever, for as long as the worker's renewed
+#: objection has some other real cause. This action is recorded instead of
+#: a second clear+requeue, and the row is left exactly where the ordinary
+#: alert tier found it, same as :data:`ACTION_PREREQUISITE_UNVERIFIED`.
+ACTION_PREREQUISITE_LOOP_GUARDED = "prerequisite-loop-guarded"
+
+#: A decision id like ``D-040`` -- a repo's own numbered rule/decision
+#: vocabulary (``docs/decisions/DECISIONS.md``'s own convention), never a
+#: bare issue number (which :data:`_PREREQ_ISSUE_PHRASE_RE` below owns).
+_PREREQ_DECISION_ID_RE = re.compile(r"\bD-(\d{2,5})\b")
+
+#: A path under ``docs/decisions/`` -- the refusal naming the covering
+#: document directly (e.g. "needs a covering entry in
+#: `docs/decisions/DECISIONS.md`") rather than (or alongside) a decision id.
+_PREREQ_DECISION_PATH_RE = re.compile(r"\bdocs/decisions/[\w./-]+")
+
+#: "blocked on #N" / "depends on #N" / "needs #N" / ... -- bound to a short,
+#: specific set of blocking phrasings, same discipline as #4482's
+#: `coord.worker_events._DUPLICATE_OF_ISSUE_RE` family: a bare ``#N``
+#: floating anywhere in the note (e.g. one naming a RELATED but non-blocking
+#: issue) must never count as a cited prerequisite.
+_PREREQ_ISSUE_PHRASE_RE = re.compile(
+    r"\b(?:blocked\s+on|waiting\s+on|depends\s+on|needs|requires|"
+    r"prerequisite(?:\s+is)?|pending|until)\s+#(\d+)",
+    re.IGNORECASE,
+)
+
+#: ``docs/decisions/DECISIONS.md`` -- the path this sweep reads when a
+#: refusal cites a decision id but names no path of its own.
+_DEFAULT_DECISION_DOC_PATH = "docs/decisions/DECISIONS.md"
+
+
+@dataclass(frozen=True)
+class CitedPrerequisite:
+    """A #4562 checkable prerequisite cited in a #3164 premise refusal's own
+    worker note: a blocking issue/PR number, and/or a decision id
+    (``D-NNN``), and/or a path under ``docs/decisions/`` naming the covering
+    entry the refusal says is still missing. At least one field is always
+    set; see :func:`extract_cited_prerequisite`."""
+
+    issue_number: int | None = None
+    decision_id: str | None = None
+    decision_path: str | None = None
+
+
+def extract_cited_prerequisite(
+    text: str | None, *, own_issue_number: int | None = None,
+) -> CitedPrerequisite | None:
+    """A verifiable issue-number/decision-id/decision-path citation inside a
+    worker's premise-refusal note (#4562), or ``None`` when *text* names
+    nothing a sweep could actually go check this way.
+
+    *own_issue_number*, when given, excludes a cited issue number equal to
+    the issue the note is ABOUT — citing yourself names nothing blocking.
+    All three fields are independently extracted (a note may cite a decision
+    id AND a blocking issue at once); the caller decides which to verify
+    first (:func:`verify_cited_prerequisite` tries the issue/PR citation
+    first, the strongest, most direct receipt, same precedent as
+    :func:`coord.worker_events.extract_duplicate_citation`).
+    """
+    if not text:
+        return None
+
+    issue_number: int | None = None
+    match = _PREREQ_ISSUE_PHRASE_RE.search(text)
+    if match:
+        candidate = int(match.group(1))
+        if own_issue_number is None or candidate != own_issue_number:
+            issue_number = candidate
+
+    decision_match = _PREREQ_DECISION_ID_RE.search(text)
+    decision_id = f"D-{decision_match.group(1)}" if decision_match else None
+
+    path_match = _PREREQ_DECISION_PATH_RE.search(text)
+    decision_path = path_match.group(0) if path_match else None
+
+    if issue_number is None and decision_id is None and decision_path is None:
+        return None
+    return CitedPrerequisite(
+        issue_number=issue_number, decision_id=decision_id, decision_path=decision_path,
+    )
+
+
+def cited_prerequisite_evidence(
+    repo_name: str, issue_number: int, *, config: Any,
+) -> tuple[CitedPrerequisite | None, str]:
+    """``(prerequisite, note)`` for *repo_name*#*issue_number*'s most recent
+    #3164 premise refusal (#4562).
+
+    Reads the SAME worker note :func:`already_done_premise_evidence`/
+    :func:`duplicate_citation_evidence` read (:func:`_premise_refusal_worker_
+    note` — one GitHub read, re-used by every evidence reader rather than a
+    separate fetch each) and hands it to :func:`extract_cited_prerequisite`.
+    ``prerequisite`` is ``None`` when there is no comment, no note, or the
+    note names nothing checkable — every one of those keeps today's park.
+    """
+    note = _premise_refusal_worker_note(repo_name, issue_number, config=config)
+    if not note:
+        return None, ""
+    return extract_cited_prerequisite(note, own_issue_number=issue_number), note
+
+
+def verify_cited_prerequisite(
+    repo_name: str,
+    issue_number: int,
+    prerequisite: CitedPrerequisite,
+    *,
+    config: Any,
+) -> AlreadyDoneVerification:
+    """Independently re-confirm *prerequisite* — never the worker's own
+    claim — against *repo_name*'s real GitHub/repo state (#4562). Reuses
+    :class:`AlreadyDoneVerification` (#4261/#4482's own confirmed/detail
+    shape) rather than a fourth near-identical dataclass.
+
+    Tries the cited blocking issue/PR number first when one was given — the
+    strongest, most direct receipt (:func:`coord.github_ops.
+    issue_closed_by_merged_pr`, same mechanical check #4482's duplicate-
+    citation verification already uses) — and only falls back to the cited
+    decision id/path when no issue number was cited. ``confirmed=False`` for
+    every outcome neither check positively confirms — a `gh` failure, an
+    open/not-merged issue, an unreadable decision doc, or a doc that names
+    neither the parked issue's own number nor the cited decision id — fails
+    CLOSED, same posture as every other "may this sweep act" gate in this
+    module.
+
+    The decision-doc check looks ONLY for *issue_number*'s own marker
+    (``"#<issue_number>"``) inside the doc text at the repo's own
+    *default_branch* HEAD — the covering entry a later decision adds
+    restates the issue number it closes (quadraui #4120's own D-041).
+    *prerequisite.decision_id* is NEVER, on its own, enough to confirm
+    (#4562 review): a refusal cites the decision id of the RULE that
+    requires a covering entry (e.g. quadraui#4120 citing "D-040" — the
+    rule, not the missing entry), and that id is already written in the
+    doc at the moment the worker refuses, because that is where the rule
+    text lives. Treating its mere presence as confirmation would auto-clear
+    every such refusal on the very first sweep, whether or not a covering
+    entry naming the parked issue was ever added. The cited decision id
+    still narrows *which* doc path to read (via *prerequisite.decision_path*)
+    and is still named in the "not confirmed" detail below, but only the
+    parked issue's own ``#N`` marker can flip this to ``confirmed=True``.
+    """
+    from coord import github_ops  # noqa: PLC0415
+
+    github_repo = _github_slug(repo_name, config)
+
+    if prerequisite.issue_number is not None:
+        try:
+            merge_sha = github_ops.issue_closed_by_merged_pr(
+                github_repo, prerequisite.issue_number,
+            )
+        except Exception as exc:  # noqa: BLE001 — unreachable reads as "not confirmed"
+            return AlreadyDoneVerification(
+                False,
+                f"{repo_name}#{issue_number}: could not confirm whether the "
+                f"cited prerequisite #{prerequisite.issue_number} is merged "
+                f"({exc})",
+            )
+        if merge_sha:
+            return AlreadyDoneVerification(
+                True,
+                f"the cited prerequisite #{prerequisite.issue_number} is "
+                f"closed by a merged PR (`{merge_sha}`)",
+                merge_sha,
+            )
+        return AlreadyDoneVerification(
+            False,
+            f"{repo_name}#{issue_number}: the cited prerequisite "
+            f"#{prerequisite.issue_number} is not confirmed closed by a "
+            "merged PR yet",
+        )
+
+    repo_cfg = config.repo(repo_name) if config is not None else None
+    branch = (getattr(repo_cfg, "default_branch", None) or "main") if repo_cfg is not None else "main"
+    path = prerequisite.decision_path or _DEFAULT_DECISION_DOC_PATH
+
+    try:
+        doc = github_ops.get_repo_file(github_repo, path, branch)
+    except Exception as exc:  # noqa: BLE001 — unreadable doc is "not confirmed"
+        return AlreadyDoneVerification(
+            False,
+            f"{repo_name}#{issue_number}: could not read `{path}` at "
+            f"`origin/{branch}` ({exc})",
+        )
+
+    # #4562 review: a plain substring check would let `#4120` falsely match
+    # inside `#41200`/`#4120a` (and `D-040` inside `D-0401`) -- `\b` anchors
+    # each match so a LONGER number/id sharing the same prefix never counts.
+    own_marker = f"#{issue_number}"
+    if re.search(rf"{re.escape(own_marker)}\b", doc):
+        return AlreadyDoneVerification(
+            True, f"`{path}` at `origin/{branch}` now names {own_marker} directly",
+        )
+    # #4562 review: the cited decision id alone (e.g. "D-040") is NEVER a
+    # confirmation — it is typically the RULE's own id, already written in
+    # the doc before the refusal ever happened, not the covering entry the
+    # refusal is waiting on. Only the parked issue's own marker counts.
+    named = f"`{prerequisite.decision_id}`" if prerequisite.decision_id else "a covering entry"
+    return AlreadyDoneVerification(
+        False,
+        f"{repo_name}#{issue_number}: `{path}` at `origin/{branch}` does not "
+        f"yet name {own_marker} directly — citing {named} already existing "
+        "in the doc is not enough on its own",
+    )
+
+
+def _premise_refusal_prerequisite_candidates(
+    rows: Sequence[StuckRow], *, exclude: Collection[tuple[str, int]] = (),
+) -> list[tuple[str, int]]:
+    """``(repo_name, issue_number)`` for every drive-queue row in *rows*
+    parked by :data:`queue_diagnose.CAUSE_PREMISE_REFUSAL` (#4562), not in
+    *exclude* — deduplicated, same shape as :func:`_duplicate_citation_
+    candidates` but with no per-repo opt-in (see this section's own module
+    comment for why).
+    """
+    from coord.drive_queue import parse_key as _parse_row_key  # noqa: PLC0415
+
+    seen: set[tuple[str, int]] = set()
+    candidates: list[tuple[str, int]] = []
+    for row in rows:
+        if row.queue != "drive-queue" or row.cause != queue_diagnose.CAUSE_PREMISE_REFUSAL:
+            continue
+        parsed = _parse_row_key(row.key)
+        if parsed is None or parsed in seen or parsed in exclude:
+            continue
+        seen.add(parsed)
+        candidates.append(parsed)
+    return candidates
+
+
+def run_prerequisite_recheck_sweep(
+    rows: Sequence[StuckRow],
+    *,
+    config: Any,
+    board: Board | None = None,
+    dry_run: bool = False,
+    exclude: Collection[tuple[str, int]] = (),
+    evidence_fetcher: Callable[[str, int], tuple[CitedPrerequisite | None, str]] | None = None,
+    verifier: Callable[[str, int, CitedPrerequisite], AlreadyDoneVerification] | None = None,
+    clearer: Callable[[str, str], None] | None = None,
+    requeuer: Callable[[str, int], Mapping[str, Any]] | None = None,
+    record: Callable[[dict], None] | None = None,
+    decisions_reader: Callable[[], list[dict]] | None = None,
+) -> list[dict]:
+    """#4562: for every :data:`queue_diagnose.CAUSE_PREMISE_REFUSAL`
+    candidate not in *exclude*, read the worker's own note for a checkable
+    prerequisite (:func:`cited_prerequisite_evidence`) and, ONLY when one
+    names something checkable, independently re-verify it
+    (:func:`verify_cited_prerequisite`).
+
+    On a CONFIRMED prerequisite that this SAME ``queue``/``key`` has never
+    been auto-cleared for before (*decisions_reader*, default
+    `coord.state.board_doctor_decisions` — the durable decision log):
+    clears the refusal (*clearer*, default `coord.state.
+    mark_premise_rechecked` — the daemon-routed write `coord drive-queue
+    clear-refusal` itself makes, so the clear persists across a restart the
+    same way an operator's own assertion does) and requeues the row
+    (*requeuer*, default `coord.board_doctor_permissions.
+    sweep_drive_queue_requeue`) — the `clear-refusal`+`remove`+`add` an
+    operator would otherwise run by hand, same disposition
+    :func:`run_rescope_clear_sweep` already gives a stale refusal.
+
+    On a CONFIRMED prerequisite whose ``queue``/``key`` already carries an
+    earlier :data:`ACTION_PREREQUISITE_CONFIRMED_REQUEUED` record (#4562
+    review — the refuse → auto-clear → redispatch → refuse-again loop):
+    this sweep's own one-shot-per-key attempt cap fires instead. Nothing is
+    cleared or requeued a second time; :data:`ACTION_PREREQUISITE_
+    LOOP_GUARDED` is recorded and the row is left exactly where the
+    ordinary alert tier found it — a worker that refuses the SAME issue
+    again, citing the SAME still-true prerequisite, almost always has some
+    OTHER real objection, and a sweep with no memory of its own would
+    otherwise confirm, clear and requeue it every round, forever.
+
+    On an UNCONFIRMED prerequisite (the cited issue is still open, the
+    decision doc names neither the parked issue nor the cited id, or either
+    check is unreachable): UNLIKE #4261/#4482's silent "keep today's alert",
+    this records one decision (*record*, default `coord.state.
+    record_board_doctor_decision`) with :data:`ACTION_PREREQUISITE_
+    UNVERIFIED` naming the still-missing prerequisite in its own
+    ``evidence`` — read back by `coord.board_doctor_policy`'s own alert-
+    resolution text so the escalation a human sees names the SPECIFIC
+    prerequisite this sweep could not verify, not a generic "re-scope or
+    close once the prerequisite is confirmed". The row itself is left
+    exactly where the ordinary alert tier found it — this never mutates the
+    drive queue on an unconfirmed read. The record itself is skipped (#4562
+    review) when the LATEST prior :data:`ACTION_PREREQUISITE_UNVERIFIED`
+    entry for this same key already carries the identical detail — a
+    long-lived park is re-evaluated every sweep either way, but the
+    decision log only grows when what it observed actually changed.
+
+    A candidate whose note names nothing checkable at all (*evidence_
+    fetcher* returns ``prerequisite=None``) is left alone with no record at
+    all — identical to #4261/#4482's own "no evidence" posture.
+
+    *dry_run* is never a hard skip for the unverified-record branch either
+    (recording what this round observed costs nothing and is never
+    destructive) but IS a hard skip for the confirmed clear+requeue branch,
+    reporting ``"would-requeue"`` instead — mirrors :func:`run_rescope_
+    clear_sweep`'s own dry-run posture.
+
+    Returns one dict per candidate this round actually evaluated —
+    ``{"repo", "issue", "action", "detail"}``, *action* one of
+    ``"requeued"``, ``"would-requeue"``, ``"unverified"``, ``"loop-
+    guarded"``, ``"clear-failed"``, ``"requeue-failed"``, ``"requeue-noop"``.
+    Reported onto
+    :attr:`SweepReport.prerequisite_recheck` by :func:`run_sweep`, which
+    withdraws only the ``"requeued"`` keys from the ordinary tier/alert
+    path — same "withdraw only what this round confirmed" rule every other
+    pre-pass in :func:`run_sweep` follows.
+    """
+    fetch_evidence = evidence_fetcher or (
+        lambda repo_name, issue_number: cited_prerequisite_evidence(
+            repo_name, issue_number, config=config,
+        )
+    )
+    verify = verifier or (
+        lambda repo_name, issue_number, prerequisite: verify_cited_prerequisite(
+            repo_name, issue_number, prerequisite, config=config,
+        )
+    )
+
+    def _default_clear(assignment_id: str, reason: str) -> None:
+        from coord.state import mark_premise_rechecked  # noqa: PLC0415
+
+        mark_premise_rechecked(assignment_id, reason)
+
+    def _default_requeue(repo_name: str, issue_number: int) -> Mapping[str, Any]:
+        from coord.board_doctor_permissions import sweep_drive_queue_requeue  # noqa: PLC0415
+
+        return sweep_drive_queue_requeue(repo_name, issue_number)
+
+    clear = clearer or _default_clear
+    requeue = requeuer or _default_requeue
+
+    from coord.state import board_doctor_decisions, record_board_doctor_decision  # noqa: PLC0415
+
+    do_record = record or record_board_doctor_decision
+    read_decisions = decisions_reader or board_doctor_decisions
+
+    resolved_board = board if board is not None else _build_board_once()
+
+    results: list[dict] = []
+    for repo_name, issue_number in _premise_refusal_prerequisite_candidates(rows, exclude=exclude):
+        prerequisite, note = fetch_evidence(repo_name, issue_number)
+        if prerequisite is None:
+            # #4562 fix: no checkable citation at all — keep today's alert,
+            # with no record, same posture as #4261/#4482's own "no
+            # evidence" path.
+            continue
+
+        key = f"{repo_name}#{issue_number}"
+        verification = verify(repo_name, issue_number, prerequisite)
+
+        # One decision-log read per candidate, reused below by whichever
+        # branch needs its own history: the unconfirmed branch's "did this
+        # round's detail already change" dedup (#4562 review — an unbounded
+        # ``ACTION_PREREQUISITE_UNVERIFIED`` record on every sweep for as
+        # long as a row stays parked), and the confirmed branch's own
+        # attempt cap below.
+        try:
+            prior_decisions = read_decisions()
+        except Exception:  # noqa: BLE001 — unreadable history never blocks a FRESH
+            # record/clear; it only means this round cannot tell whether
+            # one already happened, so it proceeds as if it had not.
+            prior_decisions = []
+        prior_for_key = [
+            entry for entry in prior_decisions
+            if isinstance(entry, Mapping)
+            and entry.get("queue") == "drive-queue"
+            and entry.get("key") == key
+        ]
+
+        if not verification.confirmed:
+            # #4562: recorded even on a dry run — unlike the confirmed
+            # clear+requeue branch below, this record never claims a
+            # mutation that did not happen (it only names what the
+            # verification just observed), so there is nothing for
+            # `dry_run` to protect against here. #4562 review: only when
+            # the detail actually changed since the LAST unverified record
+            # for this key — a long-lived park would otherwise grow the
+            # decision log by one row every sweep forever, for a fact that
+            # never changed.
+            last_unverified = next(
+                (e for e in reversed(prior_for_key) if e.get("action") == ACTION_PREREQUISITE_UNVERIFIED),
+                None,
+            )
+            last_detail = (
+                str(last_unverified["evidence"][0])
+                if last_unverified and isinstance(last_unverified.get("evidence"), (list, tuple))
+                and last_unverified["evidence"]
+                else None
+            )
+            if last_detail != verification.detail:
+                do_record({
+                    "queue": "drive-queue",
+                    "key": key,
+                    "cause": queue_diagnose.CAUSE_PREMISE_REFUSAL,
+                    "tier": TIER_ALERT,
+                    "action": ACTION_PREREQUISITE_UNVERIFIED,
+                    "count": 0,
+                    "escalated": False,
+                    "confidence": queue_diagnose.CONFIDENCE_MEDIUM,
+                    "evidence": [verification.detail],
+                    "dry_run": dry_run,
+                })
+            results.append({
+                "repo": repo_name, "issue": issue_number,
+                "action": "unverified", "detail": verification.detail,
+            })
+            continue
+
+        # #4562 review: this key's own attempt cap -- a confirmed citation
+        # that already auto-cleared this SAME queue/key once before is
+        # never cleared a second time. `mark_premise_rechecked` clears a
+        # refusal for exactly one assignment id; a redispatch that refuses
+        # again mints a NEW assignment id and usually cites the same
+        # `D-NNN`/`#N`, and this verification has no memory of its own —
+        # left unguarded, every sweep thereafter would confirm, clear and
+        # requeue the row again, forever, for as long as the worker's
+        # renewed objection has some other real cause.
+        already_auto_cleared = any(
+            entry.get("action") == ACTION_PREREQUISITE_CONFIRMED_REQUEUED
+            for entry in prior_for_key
+        )
+        if already_auto_cleared:
+            loop_detail = (
+                f"{key}: cited prerequisite confirmed again — "
+                f"{verification.detail} — but this key already auto-cleared "
+                "once before; leaving it parked rather than clearing a "
+                "second time (the refusal likely has some other cause)"
+            )
+            do_record({
+                "queue": "drive-queue",
+                "key": key,
+                "cause": queue_diagnose.CAUSE_PREMISE_REFUSAL,
+                "tier": TIER_ALERT,
+                "action": ACTION_PREREQUISITE_LOOP_GUARDED,
+                "count": 0,
+                "escalated": False,
+                "confidence": queue_diagnose.CONFIDENCE_MEDIUM,
+                "evidence": [loop_detail],
+                "dry_run": dry_run,
+            })
+            results.append({
+                "repo": repo_name, "issue": issue_number,
+                "action": "loop-guarded", "detail": loop_detail,
+            })
+            continue
+
+        detail = f"{key}: cited prerequisite confirmed — {verification.detail}"
+        if dry_run:
+            results.append({
+                "repo": repo_name, "issue": issue_number,
+                "action": "would-requeue", "detail": detail,
+            })
+            continue
+
+        assignment = _latest_rescope_clearable_assignment(resolved_board, repo_name, issue_number)
+        if assignment is None or assignment.status not in _RESCOPE_CLEARABLE_STATUSES:
+            results.append({
+                "repo": repo_name, "issue": issue_number,
+                "action": "clear-failed",
+                "detail": (
+                    f"{key}: no refused_premise/needs_decomposition "
+                    "assignment found on this board"
+                ),
+            })
+            continue
+
+        reason = f"#4562 auto-clear: cited prerequisite confirmed — {verification.detail}"
+        try:
+            clear(assignment.assignment_id or "", reason)
+        except Exception as exc:  # noqa: BLE001 — recorded, never raised; the row stays for a human
+            results.append({
+                "repo": repo_name, "issue": issue_number,
+                "action": "clear-failed", "detail": str(exc),
+            })
+            continue
+
+        try:
+            requeue_result = requeue(repo_name, issue_number)
+        except Exception as exc:  # noqa: BLE001 — recorded, never raised; the refusal is
+            # already cleared above, so the next sweep's own attempt (or an
+            # operator's `remove`+`add`) picks up right where this one left
+            # off rather than re-asserting a claim that already landed.
+            results.append({
+                "repo": repo_name, "issue": issue_number,
+                "action": "requeue-failed", "detail": str(exc),
+            })
+            continue
+
+        if not requeue_result.get("requeued"):
+            results.append({
+                "repo": repo_name, "issue": issue_number,
+                "action": "requeue-noop",
+                "detail": str(requeue_result.get("detail") or ""),
+            })
+            continue
+
+        do_record({
+            "queue": "drive-queue",
+            "key": key,
+            "cause": queue_diagnose.CAUSE_PREMISE_REFUSAL,
+            "tier": TIER_AUTO,
+            "action": ACTION_PREREQUISITE_CONFIRMED_REQUEUED,
+            "count": 0,
+            "escalated": False,
+            "confidence": queue_diagnose.CONFIDENCE_HIGH,
+            "evidence": [verification.detail, note],
+            "dry_run": False,
+        })
+        results.append({
+            "repo": repo_name, "issue": issue_number,
+            "action": "requeued", "detail": detail,
+        })
+    return results
+
+
 #: Default ceiling on how many eligible ``merged-partial`` rows
 #: :func:`run_followthrough_sweep` will actually dispatch a plan leg for
 #: in ONE call, when the caller passes no *max_rows* of its own. Each
@@ -4707,6 +5281,16 @@ class SweepReport:
     #: ordinary `merged-partial` follow-through path never revisits once
     #: its own issue closes.
     merged_partial_remainder_done: list[dict] = field(default_factory=list)
+    #: #4562: one dict per :data:`queue_diagnose.CAUSE_PREMISE_REFUSAL`
+    #: candidate :func:`run_prerequisite_recheck_sweep` evaluated this
+    #: round — ``{"repo", "issue", "action", "detail"}``, *action* one of
+    #: ``"requeued"``, ``"would-requeue"``, ``"unverified"``, ``"clear-
+    #: failed"``, ``"requeue-failed"``, ``"requeue-noop"``. Same "not a
+    #: tier/auto_dispatchers/convergence decision" shape as *rescope_clear*
+    #: above — a confirmed citation is cleared and requeued outright; an
+    #: unconfirmed one is recorded (``"unverified"``) but leaves the row
+    #: exactly where the ordinary alert tier found it.
+    prerequisite_recheck: list[dict] = field(default_factory=list)
 
 
 def merge_queue_rows(
@@ -5254,9 +5838,25 @@ def idle_fleet_root_rows(
     whatever `coord.queue_diagnose.run_pass` (or the stored episode it
     settled from) already concluded for that exact key, which covers the
     full cause vocabulary, not just a handful of labels invented for this
-    check. A root with no matching row (no episode ever opened for it, or
-    one suppressed by a baseline-red streak) falls back to
-    :func:`coord.drive_queue.classify_unreachable_wait_cause`.
+    check. A root with no matching row (no episode ever opened for it)
+    falls back to :func:`coord.drive_queue.classify_unreachable_wait_cause`
+    — but ONLY once :func:`coord.drive_queue.is_unreachable_wait_shape`
+    has first confirmed the entry actually has no branch/PR/merge-queue
+    row for any sweep to have formed an opinion about (#4561): that
+    function's own docstring is explicit that its fallback label
+    (``"never dispatched"``) is meaningful only for a row already past
+    that shape gate, and calling it unconditionally here reached exactly
+    the quadraui#4103/PR#4161 incident this closes — a row WITH a PR,
+    five work legs and four conflict-fix legs got paged as "never
+    dispatched" purely because no episode happened to cover it this
+    sweep. An entry that fails the shape check falls back to
+    :data:`coord.queue_diagnose.CAUSE_UNKNOWN` instead — an honest "this
+    sweep could not say why", never a specific, false claim about the
+    entry's own dispatch history — and, unlike every other cause here,
+    this fallback ALWAYS emits the row (see the alert-tier paragraph
+    below): it has real dispatch history (``entry.attempts``,
+    ``entry.last_reason``) worth naming, so it alerts rather than
+    silently dropping the root.
 
     *blocked_streaks* (repos already past the baseline-red merge-block
     threshold) are skipped outright — :func:`baseline_red_rows` already
@@ -5275,7 +5875,13 @@ def idle_fleet_root_rows(
     investigate-tier retry stream stamps into ``last_reason`` once its own
     budget is spent — `coord.drive_queue.is_fix_round_ceiling_reason`),
     so the cause's normally-auto tier no longer describes this instance;
-    this always alerts for it, unconditionally.
+    this always alerts for it, unconditionally. A root with no matching
+    row, no unreachable-wait shape, and no permanent-block marker either
+    (the "real dispatch history" fallback just above) alerts
+    unconditionally too: its bare ``CAUSE_UNKNOWN`` would otherwise read
+    `default_tier_of`'s auto tier for an ordinary live drive-queue row
+    and go unpaged here, where there is no such row for any per-cause
+    handler to actually act on.
     """
     from coord.drive_queue import (  # noqa: PLC0415
         STATE_BLOCKED,
@@ -5283,6 +5889,7 @@ def idle_fleet_root_rows(
         STATE_RUNNING,
         classify_unreachable_wait_cause,
         is_permanent_block_reason,
+        is_unreachable_wait_shape,
         is_unsatisfiable_prereq_reason,
     )
 
@@ -5311,17 +5918,57 @@ def idle_fleet_root_rows(
             if is_unsatisfiable_prereq_reason(entry.last_reason):
                 continue
             root_row = rows_by_key.get(entry.key)
-            cause = root_row.cause if root_row is not None else classify_unreachable_wait_cause(entry)
+            # #4561: both fallback branches below mint a bare
+            # `CAUSE_UNKNOWN` with NO real row to route through the
+            # ordinary per-cause dispatch — `default_tier_of(CAUSE_UNKNOWN)`
+            # reads `TIER_AUTO` (it IS investigate-eligible for a real
+            # drive-queue row with a live episode), which would wrongly
+            # silence this synthetic root alert the same way the
+            # permanent-block override below already guards against for
+            # its own case. `force_alert` makes both fallbacks bypass the
+            # tier gate unconditionally, the same as the permanent-block
+            # case always has.
+            force_alert = False
+            if root_row is not None:
+                cause = root_row.cause
+            elif is_unreachable_wait_shape(entry):
+                cause = classify_unreachable_wait_cause(entry)
+            elif is_permanent_block_reason(entry.last_reason):
+                # #4561: no live row and no confirmed unreachable-wait
+                # shape, but the entry's OWN `last_reason` already names
+                # a definitive #1844/#2019/#2972/#3522 permanent-block
+                # marker — honest enough to still alert on, without
+                # inventing a specific cause this fallback has no
+                # evidence for.
+                cause = queue_diagnose.CAUSE_UNKNOWN
+                force_alert = True
+            else:
+                # #4561: a root with real dispatch history (a PR,
+                # assignments, a retry stream still under budget) must
+                # never be asserted "never dispatched" just because no
+                # episode covers it THIS sweep (see the docstring above).
+                # With no shape/permanent-block evidence either, this
+                # fallback has no SPECIFIC cause to name — but it still
+                # has real dispatch history to report (`entry.attempts`,
+                # `entry.last_reason`), so it alerts honestly as
+                # `CAUSE_UNKNOWN` rather than staying silent: an idle
+                # fleet wedged behind this root still needs a page, just
+                # not one that invents a cause this sweep never
+                # confirmed.
+                cause = queue_diagnose.CAUSE_UNKNOWN
+                force_alert = True
             if (
                 default_tier_of(cause) != TIER_ALERT
                 and not is_permanent_block_reason(entry.last_reason)
+                and not force_alert
             ):
                 continue
             confidence = (
                 root_row.confidence if root_row is not None else queue_diagnose.CONFIDENCE_HIGH
             )
             own_evidence = (
-                root_row.evidence if root_row is not None else (f"last_reason: {entry.last_reason}",)
+                root_row.evidence if root_row is not None
+                else (f"attempts={entry.attempts}", f"last_reason: {entry.last_reason}")
             )
             out.append(
                 StuckRow(
@@ -8832,6 +9479,79 @@ def collect_rows(
     return rows
 
 
+#: #4561: matches the one evidence shape `coord.queue_diagnose._rule_
+#: integration_red`/`_rule_ci_red` ever write — ``"gh pr checks: failing —
+#: NAME[, NAME...][ — ...]"`` — so a row's own failing-check text can be
+#: compared against a live base-CI read without a second, independently
+#: plumbed channel. Capped at 3 names the same way the rule itself caps
+#: what it writes (``sorted(...)[:3]``), so this can under-name a row with
+#: more than 3 failing checks but never invent one that was never
+#: actually failing.
+_INTEGRATION_RED_EVIDENCE_RE = re.compile(r"^gh pr checks: failing — ([^—]+)")
+
+
+def _integration_red_failing_check_text(row: StuckRow) -> str | None:
+    """The raw ``NAME[, NAME...]`` text a
+    :data:`queue_diagnose.CAUSE_INTEGRATION_RED`/
+    :data:`queue_diagnose.CAUSE_CI_RED` row's own evidence names (#4561) —
+    ``None`` when no evidence line matches (never raises, never guesses).
+
+    Deliberately NOT split on ``","`` into a set of names: the writer
+    (`queue_diagnose._rule_integration_red`/`_rule_ci_red`) joins the
+    names with ``", "``, and a real check name can itself contain a
+    comma (quadraui's macOS job is literally ``macos (build, test,
+    clippy)``) — splitting on the same separator used to join would
+    shred that one name into three fragments that then fail to match
+    the base's own (unsplit) job name at all, flipping a genuine match
+    into a false "not explained by the base". Returning the raw text
+    and matching each base job name as a substring of it (see
+    `_integration_red_row_explained_by_base`) avoids re-parsing an
+    ambiguous join.
+    """
+    for line in row.evidence:
+        match = _INTEGRATION_RED_EVIDENCE_RE.match(line)
+        if match is not None:
+            return match.group(1)
+    return None
+
+
+def _integration_red_row_explained_by_base(
+    row: StuckRow, base_names: frozenset[str],
+) -> bool:
+    """Is *row*'s own ``gh pr checks: failing`` evidence explained by
+    *base_names* — the base's CURRENT live-red job names (#4561) — i.e.
+    does at least one of them appear in the row's own failing-check
+    text? Matched as a plain substring, never a comma-split set
+    intersection (see `_integration_red_failing_check_text`'s
+    docstring): a base job name that itself contains a comma (e.g.
+    ``macos (build, test, clippy)``) still matches whole, instead of
+    being compared against three shredded fragments of the row's own
+    text.
+
+    Fails CLOSED (``True`` — "explained", suppression holds) when the
+    row has no parseable evidence at all, exactly as before #4561: "no
+    evidence" must never be read as "confirmed different job".
+    """
+    row_text = _integration_red_failing_check_text(row)
+    if not row_text:
+        return True
+    return any(name in row_text for name in base_names)
+
+
+#: #4561: stamped onto a row's evidence by `_suppress_if_blocked` ONLY when
+#: this sweep's OWN live base-CI read (:func:`coord.board_doctor_policy.
+#: current_base_ci_verdict`) confirms the repo's baseline-red streak is
+#: STILL accurate right now — never onto a row suppressed for an
+#: unrelated, transient reason (a ceiling-pending/base-sync-fix dispatch
+#: confirmation, an in-flight fold). `sweep`'s own suppressed-row branch
+#: reads this prefix back to decide whether THIS row is a #4561
+#: escalation candidate at all: its absence means "no fresh live evidence
+#: this sweep, fall back to the #3761 pre-#4561 contract" (frozen
+#: counter, never escalates) — never a behavior change for a suppression
+#: shape #4561 was never about.
+_BASE_RED_RUN_EVIDENCE_PREFIX = "base_red_run: "
+
+
 def _collect_rows_with_board(
     *,
     config,
@@ -9285,6 +10005,46 @@ def _collect_rows_with_board(
                 repo_name, config, board, dry_run=dry_run,
             )
         }
+    # #4561 (quadraui#4103/PR#4161): the persisted streak only remembers a
+    # PAST confirmed-red verdict — a base that recovered hours ago keeps
+    # poisoning every row for its repo forever unless this sweep re-checks
+    # the base's CURRENT live CI. `current_base_ci_verdict` answers that
+    # fresh each sweep (never cached): a repo whose base reads
+    # unconditionally green right now is dropped from `blocked_streaks`
+    # entirely, the same withdrawal shape `base_workflow_cancelled_only_
+    # rerun` already uses just above — a genuinely "unknown" read changes
+    # nothing (fails closed, same as every other live probe in this
+    # module). `base_red_job_names` carries the still-red repos' own
+    # failing job names forward to `_suppress_if_blocked` below, so a row
+    # whose OWN failing checks are confirmed NOT among them — a base
+    # that's red on a DIFFERENT job than the one this PR is failing — is
+    # "subtract, not mask"ed the identical way #4210 already does for a
+    # Test-stage-confirmed failure, rather than folded into the repo-wide
+    # alert on no evidence at all.
+    base_red_job_names: dict[str, frozenset[str]] = {}
+    base_red_head_sha: dict[str, str] = {}
+    if blocked_streaks:
+        from coord.board_doctor_policy import (  # noqa: PLC0415
+            BASE_CI_VERDICT_GREEN,
+            BASE_CI_VERDICT_RED,
+            current_base_ci_verdict,
+        )
+
+        stale_green_repos: set[str] = set()
+        for repo_name in blocked_streaks:
+            verdict, red_names, head_sha = current_base_ci_verdict(repo_name, config)
+            if verdict == BASE_CI_VERDICT_GREEN:
+                stale_green_repos.add(repo_name)
+            elif verdict == BASE_CI_VERDICT_RED:
+                base_red_job_names[repo_name] = red_names
+                if head_sha:
+                    base_red_head_sha[repo_name] = head_sha
+        if stale_green_repos:
+            blocked_streaks = {
+                repo_name: streak
+                for repo_name, streak in blocked_streaks.items()
+                if repo_name not in stale_green_repos
+            }
     if blocked_streaks:
         # A red base poisons every row for that repo in both queues — they
         # are not individually stuck, so this withdraws them from this
@@ -9319,9 +10079,45 @@ def _collect_rows_with_board(
             if row.cause in (CAUSE_TEST_FAILED, CAUSE_TEST_FAILED_AT_CEILING):
                 return row
             parsed = _parse_row_key(row.key)
-            if parsed is not None and parsed[0] in blocked_streaks:
-                return replace(row, suppressed=True)
-            return row
+            if parsed is None or parsed[0] not in blocked_streaks:
+                return row
+            repo_name = parsed[0]
+            if row.cause in (
+                queue_diagnose.CAUSE_INTEGRATION_RED, queue_diagnose.CAUSE_CI_RED,
+            ):
+                # #4561: the SAME "subtract, not mask" rule #4210 applies
+                # to a Test-stage-confirmed failure, applied here to a
+                # live-CI-confirmed one — a row whose own failing checks
+                # are confirmed NOT among the base's current red jobs is
+                # not explained by this repo's baseline-red streak, no
+                # matter how stale-persistent that streak is, and must
+                # not be folded into the repo-wide alert on no evidence
+                # at all. A row with no parseable failing-check names, or
+                # a repo this sweep could not confirm red (`unknown`, see
+                # `current_base_ci_verdict`), fails CLOSED — suppressed,
+                # exactly as before #4561.
+                base_names = base_red_job_names.get(repo_name)
+                if base_names:
+                    if not _integration_red_row_explained_by_base(row, base_names):
+                        return row
+                    # #4561: confirmed still red on (at least some of) the
+                    # SAME job names — stamp the live base-run evidence
+                    # onto the row now, while this walk still has it, so
+                    # `sweep`'s own per-row suppression-escalation (if this
+                    # holds past its sweep budget) can name the exact base
+                    # commit it believes is red without a second live
+                    # read.
+                    base_sha = base_red_head_sha.get(repo_name)
+                    if base_sha:
+                        row = replace(
+                            row,
+                            evidence=row.evidence + (
+                                f"{_BASE_RED_RUN_EVIDENCE_PREFIX}{repo_name}@"
+                                f"{base_sha[:12]} — failing: "
+                                f"{', '.join(sorted(base_names))}",
+                            ),
+                        )
+            return replace(row, suppressed=True)
 
         rows = [_suppress_if_blocked(row) for row in rows]
         host_env_red_hosts = {
@@ -9890,20 +10686,79 @@ def sweep(
         if row.suppressed:
             # #3761: present (so `clear_absent_rows` below leaves its
             # counter and any live escalation alone) but deliberately
-            # neither counted nor dispatched — the collapsed baseline-red
-            # row elsewhere in *rows* is what alerts for this repo. Reads
-            # (never writes) the persisted counter purely so the decision
-            # log / CLI can still show what this row was last known at,
-            # instead of a misleading ``count=0``.
-            prior = state.board_doctor_row_state(row.queue, _counter_key(row.key)) or {}
+            # neither tier-decided nor C2/C3-dispatched — the collapsed
+            # baseline-red row elsewhere in *rows* is what alerts FOR THE
+            # REPO, by default read-only (never writing/advancing this
+            # row's own counter) exactly as #3761 originally shipped.
+            #
+            # #4561 carves out ONE narrower exception: a row
+            # `_suppress_if_blocked` stamped with a
+            # `_BASE_RED_RUN_EVIDENCE_PREFIX` evidence line — i.e. THIS
+            # sweep's own live base-CI read confirmed the repo is still
+            # genuinely red on (some of) this row's own failing checks,
+            # not merely a stale persisted streak. Only that shape tracks
+            # how long suppression has held on an UNCHANGED signature and
+            # escalates past `BASELINE_RED_SUPPRESSION_ESCALATE_AFTER`
+            # sweeps — a row suppressed for an unrelated, transient
+            # reason (a ceiling-pending/base-sync-fix dispatch
+            # confirmation, an in-flight fold, or a blocked_streaks fold
+            # this sweep could not live-confirm) keeps the original #3761
+            # contract: frozen counter, never escalates, so a live
+            # escalation already earned under the row's OWN unsuppressed
+            # cause stays exactly as a later sweep left it.
+            base_red_marker = next(
+                (e for e in row.evidence if e.startswith(_BASE_RED_RUN_EVIDENCE_PREFIX)),
+                None,
+            )
+            if base_red_marker is None:
+                prior = state.board_doctor_row_state(row.queue, _counter_key(row.key)) or {}
+                action = "suppressed-baseline-red"
+                count = int(prior.get("count", 0))
+                escalated = bool(prior.get("escalated", False))
+            else:
+                # The signature is *row.cause* plus the marker's own
+                # failing-names tail — deliberately NOT the base commit
+                # SHA the marker also carries (still kept in the row's
+                # *evidence* text, just excluded here): a base that keeps
+                # moving commit-to-commit but stays red on the SAME job
+                # names must keep accumulating toward the escalation
+                # threshold rather than resetting to 1 on every new push.
+                # "Unchanged failing-check set" (the acceptance rule)
+                # falls straight out of "unchanged failing-names tail"
+                # with no second channel to keep in sync, since
+                # `_suppress_if_blocked` only changes that tail when the
+                # base's own red job names change.
+                _, _, failing_names_tail = base_red_marker.rpartition(" — failing: ")
+                signature = f"{row.cause}::{failing_names_tail or base_red_marker}"
+                if dry_run:
+                    prior = state.board_doctor_row_state(row.queue, _counter_key(row.key)) or None
+                    counter_state = state.next_board_doctor_counter(
+                        prior, signature, backoff_initial_hours=backoff_initial_hours,
+                    )
+                else:
+                    counter_state = state.record_board_doctor_observation(
+                        row.queue, _counter_key(row.key), signature,
+                        backoff_initial_hours=backoff_initial_hours,
+                    )
+                count, escalated = counter_state["count"], counter_state["escalated"]
+                action = "suppressed-baseline-red"
+                if count > BASELINE_RED_SUPPRESSION_ESCALATE_AFTER:
+                    alert_due = not escalated or state.board_doctor_alert_due(
+                        counter_state, now=moment, backoff_initial_hours=backoff_initial_hours,
+                    )
+                    if alert_due:
+                        confirmed, _alert_action_name = _alert_action(row)
+                        if confirmed:
+                            escalated = True
+                            action = "suppressed-baseline-red-escalated"
             decision = Decision(
                 queue=row.queue,
                 key=row.key,
                 cause=row.cause,
                 tier=tier_of(row.cause),
-                action="suppressed-baseline-red",
-                count=int(prior.get("count", 0)),
-                escalated=bool(prior.get("escalated", False)),
+                action=action,
+                count=count,
+                escalated=escalated,
                 dry_run=dry_run,
             )
             report.decisions.append(decision)
@@ -10967,6 +11822,8 @@ def run_sweep(
     duplicate_verify_sweep: Callable[..., list[dict]] = run_duplicate_verify_sweep,
     rescope_clear_dispatch: bool = True,
     rescope_clear_sweep: Callable[..., list[dict]] = run_rescope_clear_sweep,
+    prerequisite_recheck_dispatch: bool = True,
+    prerequisite_recheck_sweep: Callable[..., list[dict]] = run_prerequisite_recheck_sweep,
     discover_relatedness_clusters_sweep: bool | None = None,
     relatedness_cluster_sweep: Callable[..., list[dict]] = run_relatedness_cluster_sweep,
     verify_pending_upstream_gaps: bool = True,
@@ -11228,6 +12085,23 @@ def run_sweep(
     from the tier/alert path below, via *rescope_cleared_keys* — same
     "withdraw only what this round confirmed" rule *already_done_closed_
     keys* above follows.
+
+    #4562: *prerequisite_recheck_sweep* (default :func:`run_prerequisite_
+    recheck_sweep`) runs right after *rescope_clear_sweep* above, over the
+    SAME candidates minus whatever all three premise-refusal passes just
+    resolved this round (*exclude=premise_refusal_closed_keys |
+    rescope_cleared_keys*) — gated by *prerequisite_recheck_dispatch*, the
+    same kind of fleet-wide kill switch *rescope_clear_dispatch* is (no
+    per-repo opt-in: extracting and mechanically checking a cited issue/
+    decision-doc citation carries no judgement call either). For every
+    candidate whose refusal cites a checkable issue/PR number or decision
+    id/path, it independently re-confirms that SPECIFIC citation and, on a
+    confirmed pass, clears the refusal and requeues the row exactly like
+    *rescope_clear_sweep* does. Only the keys it actually confirmed
+    ``action="requeued"`` are withdrawn from the tier/alert path below, via
+    *prerequisite_recheck_confirmed_keys*. Never a hard `dry_run` skip for
+    the read-only evidence/verification/record steps, same posture as
+    *already_done_verify_sweep*.
     """
     board_doctor_cfg = getattr(config, "board_doctor", None)
     if discover_relatedness_clusters_sweep is None:
@@ -11464,6 +12338,36 @@ def run_sweep(
         for outcome in rescope_clear_results
         if outcome.get("action") == "requeued"
     )
+    # #4562: the cited-prerequisite sibling of *rescope_clear_results*
+    # above — same "run before `sweep()` sees *rows*, never a hard `dry_run`
+    # skip" posture, gated by its OWN fleet-wide switch
+    # (*prerequisite_recheck_dispatch*, no per-repo opt-in: see this
+    # function's own docstring for why). *exclude=premise_refusal_closed_
+    # keys | rescope_cleared_keys* so this never re-acts on a key any of
+    # the three earlier premise-refusal passes already resolved this round.
+    prerequisite_recheck_results: list[dict] = []
+    if prerequisite_recheck_dispatch and mechanical_causes is None:
+        try:
+            prerequisite_recheck_results = prerequisite_recheck_sweep(
+                rows, config=config, board=board, dry_run=dry_run,
+                exclude=premise_refusal_closed_keys | rescope_cleared_keys,
+            )
+        except Exception:  # noqa: BLE001 — advisory, same posture as every
+            # other best-effort pass in this function: a failed attempt
+            # this round never takes the rest of this report down, and the
+            # row stays exactly as `drive_queue_rows` found it for the next
+            # sweep (or an operator) to act on.
+            _log.warning(
+                "board-doctor: prerequisite recheck sweep failed this round",
+                exc_info=True,
+            )
+    # Same "withdraw only what this round confirmed" rule as
+    # *rescope_cleared_keys* above.
+    prerequisite_recheck_confirmed_keys = frozenset(
+        (outcome["repo"], outcome["issue"])
+        for outcome in prerequisite_recheck_results
+        if outcome.get("action") == "requeued"
+    )
     # #4048: run the Apply+Refund+requeue attempt BEFORE `sweep()` sees
     # *rows* at all — never after, unlike *conflict_fix_ceiling_sweep*
     # (which only ever waits on live CI, never mutates a second git
@@ -11534,7 +12438,9 @@ def run_sweep(
 
             parsed = _parse_row_key(r.key)
             if parsed is not None and (
-                parsed in premise_refusal_closed_keys or parsed in rescope_cleared_keys
+                parsed in premise_refusal_closed_keys
+                or parsed in rescope_cleared_keys
+                or parsed in prerequisite_recheck_confirmed_keys
             ):
                 # #4261/#4482: the issue is closed and the drive-queue row
                 # is gone — dropped entirely, same as `CAUSE_MERGED_PARTIAL`/
@@ -11546,14 +12452,20 @@ def run_sweep(
                 # ever be closed by one of the two, but the row walk here
                 # does not need to know which.
                 #
-                # #4507: `rescope_cleared_keys` drops the SAME way even
-                # though the issue is not closed — `run_rescope_clear_sweep`
-                # already removed+re-added this exact row this round, so
-                # the `StuckRow` *rows* carries for it here is already
-                # stale (a brand-new, `waiting` queue entry now sits at
-                # this key, with no stuck history of its own yet); nothing
-                # is left here for the alert tier to page on, or for a
-                # later sweep to un-suppress.
+                # #4507/#4562: `rescope_cleared_keys`/`prerequisite_recheck_
+                # confirmed_keys` drop the SAME way even though the issue is
+                # not closed — `run_rescope_clear_sweep`/`run_prerequisite_
+                # recheck_sweep` already removed+re-added this exact row
+                # this round, so the `StuckRow` *rows* carries for it here
+                # is already stale (a brand-new, `waiting` queue entry now
+                # sits at this key, with no stuck history of its own yet);
+                # nothing is left here for the alert tier to page on, or
+                # for a later sweep to un-suppress. An `ACTION_PREREQUISITE_
+                # UNVERIFIED` outcome is deliberately NOT in either
+                # withdrawal set — that row falls through to the ordinary
+                # alert path below exactly as before, per this sweep's own
+                # "leave the row exactly where the ordinary alert tier
+                # found it" contract.
                 continue
         other_rows.append(r)
     if mechanical_causes is not None:
@@ -11625,6 +12537,7 @@ def run_sweep(
     report.already_done_verify = already_done_results
     report.duplicate_verify = duplicate_results
     report.rescope_clear = rescope_clear_results
+    report.prerequisite_recheck = prerequisite_recheck_results
     report.merged_partial_remainder_done = merged_partial_remainder_done_results
     if followthrough and followthrough_rows:
         try:

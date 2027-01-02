@@ -30,6 +30,8 @@ class JobPhase(StrEnum):
 
 
 class JobEndKind(StrEnum):
+    """How a job on a machine ended. One the machine took with it has `SilenceReason`'s word for what ended the machine."""
+
     FINISHED = "finished"
     FAILED = "failed"
     OUT_OF_RAM = "out_of_ram"
@@ -42,6 +44,9 @@ class JobEndKind(StrEnum):
     REQUEUED = "requeued"
     CANCELED = "canceled"
     MACHINE_FAILED = "machine_failed"
+    #: Its cloud took the machine back.
+    TAKEN_BACK = "taken_back"
+    MACHINE_SHUT_DOWN = "machine_shut_down"
     MACHINE_RESTARTED = "machine_restarted"
     #: The scheduler's own word, shown as typed.
     OTHER = "other"
@@ -59,6 +64,8 @@ JOB_END_WORDS: Mapping[JobEndKind, str] = {
     JobEndKind.REQUEUED: "Requeued",
     JobEndKind.CANCELED: "Canceled",
     JobEndKind.MACHINE_FAILED: "Machine failed",
+    JobEndKind.TAKEN_BACK: "Preempted",  # as a run's (`SILENCE_REASON_WORDS`)
+    JobEndKind.MACHINE_SHUT_DOWN: "Shut down",
     JobEndKind.MACHINE_RESTARTED: "Restarted",
     JobEndKind.OTHER: "Stopped",
     JobEndKind.UNKNOWN: "Unknown",

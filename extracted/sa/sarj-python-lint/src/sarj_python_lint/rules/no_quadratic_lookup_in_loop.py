@@ -21,18 +21,26 @@ from sarj_python_lint.rules._ast_index import children, walk
 from sarj_python_lint.rules._ast_names import expression_root
 from sarj_python_lint.rules._binding_inventory import binding_names
 from sarj_python_lint.rules._closed_helpers import dynamic_namespace
+from sarj_python_lint.rules._loop_grouping import LoopGroupingScan
 from sarj_python_lint.rules._own_item_search import first_answer, own_item_searches
 from sarj_python_lint.rules._paths import is_test_path, is_test_support_path
+from sarj_python_lint.rules._rebuilt_set_ops import iterator_parameters, rebuilt_set_operations, target_names
 from sarj_python_lint.rules._runtime_names import RuntimeNames
+from sarj_python_lint.rules._sequence_param_lookups import (
+    ModuleScalarAlias,
+    ModuleSmallInt,
+    module_scalar_aliases,
+    module_small_ints,
+    sequence_param_lookups,
+)
 
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from sarj_python_lint._file_context import PythonFileContext
 
 
-type _Function = ast.FunctionDef | ast.AsyncFunctionDef
 type _Loop = ast.For | ast.AsyncFor | ast.While
 type _GroupingOutput = ast.ListComp | ast.SetComp | ast.DictComp
 
@@ -127,6 +135,48 @@ _REBUILT_SET_EXAMPLE = """\
 def allowed(items: list[str], names: list[str]) -> list[str]:
     return [item for item in items if item in set(names)]
 """
+_REBUILT_SET_OP_EXAMPLE = """\
+def all_known(items: list[Item], names: list[str]) -> bool:
+    return all(item.tags <= set(names) for item in items)
+"""
+_REBUILT_SET_OP_GOOD_EXAMPLE = """\
+def all_known(items: list[Item], names: list[str]) -> bool:
+    allowed = set(names)
+    return all(item.tags <= allowed for item in items)
+"""
+_SEQ_PARAM_EXAMPLE = """\
+from collections.abc import Sequence
+
+
+def allowed(items: Sequence[str], names: Sequence[str]) -> list[str]:
+    return [item for item in items if item in names]
+"""
+_SEQ_PARAM_GOOD_EXAMPLE = """\
+from collections.abc import Sequence
+
+
+def allowed(items: Sequence[str], names: Sequence[str]) -> list[str]:
+    known = frozenset(names)
+    return [item for item in items if item in known]
+"""
+_GROUPING_EXAMPLE = """\
+def totals(orders: list[Order], customers: list[Customer]) -> dict[str, int]:
+    found: dict[str, int] = {}
+    for customer in customers:
+        own = [order for order in orders if order.customer_id == customer.id]
+        found[customer.id] = sum(order.amount for order in own)
+    return found
+"""
+_GROUPING_GOOD_EXAMPLE = """\
+from collections import defaultdict
+
+
+def totals(orders: list[Order], customers: list[Customer]) -> dict[str, int]:
+    by_customer: defaultdict[str, list[Order]] = defaultdict(list)
+    for order in orders:
+        by_customer[order.customer_id].append(order)
+    return {customer.id: sum(order.amount for order in by_customer[customer.id]) for customer in customers}
+"""
 
 
 @final
@@ -182,6 +232,25 @@ class NoQuadraticLookupInLoop(Rule):
                 "loop, such as a mutation or a call that receives it, keeps the lookup unreported."
             ),
             (
+                "Rebuilding a one-argument builtin `set()` or `frozenset()` inside a loop for a read-only set "
+                "operation (`&`, `-`, `|`, `^`), set comparison (`<=`, `<`, `>=`, `>`, `==`, `!=`), or set method "
+                "(`issubset`, `issuperset`, `isdisjoint`, `intersection`, `difference`, `symmetric_difference`, "
+                "`union`) is a warning without an autofix. The argument must be a proven local sequence or an "
+                "un-rebound parameter not annotated as an iterator or generator, never directly aliased in the "
+                "function and only read safely in the loop; branches that unconditionally leave the loop and small "
+                "literals are excluded."
+            ),
+            (
+                "Membership tests (`in` / `not in`) inside a loop or comprehension against an un-rebound parameter "
+                "annotated as `list[T]`, `Sequence[T]`, `MutableSequence[T]`, or variable-length `tuple[T, ...]` "
+                "(optionally wrapped in `Annotated` or `| None` / `Optional`) emit a warning without an autofix when "
+                "`T` is a proven-hashable unbounded value type (`str`, `int`, `bytes`, `float`, `Path`/`PurePath`, "
+                "`UUID`, `Decimal`, `date`/`datetime`/`time`/`timedelta`, `IPv4`/`IPv6` addresses/networks, tuples or "
+                "unions of those, or same-module `NewType`/`type` aliases of those). Enum and user-class element "
+                "types, fixed-length tuples, mutated or aliased mutable sequence parameters, length-guarded parameters "
+                "(at most 8 items), small loops, and branches that unconditionally leave the loop are excluded."
+            ),
+            (
                 "Sort warnings cover builtin `sorted()` and `.sort()` on a known list. The key must be a bound "
                 "`.index` method or a lambda searching for its item, an attribute or a subscript, optionally "
                 "converted with builtin `str()`. The search can also be a tuple element or a conditional branch. "
@@ -189,6 +258,15 @@ class NoQuadraticLookupInLoop(Rule):
                 "sequence copy of a parameter, or a parameter annotated as a list, variable-length tuple or standard "
                 "`Sequence`. Skip rebound rankings and single-loop comprehensions over known small displays or ranges. "
                 "Custom sequences may implement a faster `index()`."
+            ),
+            (
+                "A `for` statement that assigns `[row for row in rows if row.key == group.key]` for each of its items is "
+                "a warning. The rows must be a local list, an awaited `fetchall()` or a name annotated as a list, "
+                "variable-length tuple or `Sequence`, and the loop must run over a collection whose size follows the "
+                "data, such as an annotated parameter or a comprehension. Loops over an enum class or a constant, "
+                "filters with a second condition, loops that always leave after one group, and loops that use the rows "
+                "elsewhere or assign the key are not reported. Changes made inside a called function are not seen: "
+                "keep the filter when the loop changes the rows or their keys that way."
             ),
             (
                 "The safe fix reverses a private list copy once and pops from the end. Each item is removed in the "
@@ -228,6 +306,38 @@ class NoQuadraticLookupInLoop(Rule):
                 focus_path="app/allowed.py",
                 expected_count=0,
                 scenario="rebuilt",
+            ),
+            "set-rebuilt-in-set-operation": RuleExample(
+                title="Building a set inside a comprehension copies the sequence for every item",
+                outcome=ExampleOutcome.MATCH,
+                files={"app/allowed.py": _REBUILT_SET_OP_EXAMPLE},
+                focus_path="app/allowed.py",
+                expected_count=1,
+                scenario="rebuilt-set-op",
+            ),
+            "set-hoisted-before-set-operation": RuleExample(
+                title="Hoisting the set builds it once before the comprehension",
+                outcome=ExampleOutcome.NO_MATCH,
+                files={"app/allowed.py": _REBUILT_SET_OP_GOOD_EXAMPLE},
+                focus_path="app/allowed.py",
+                expected_count=0,
+                scenario="rebuilt-set-op",
+            ),
+            "membership-in-sequence-parameter": RuleExample(
+                title="A sequence parameter is scanned linearly on every iteration",
+                outcome=ExampleOutcome.MATCH,
+                files={"app/allowed.py": _SEQ_PARAM_EXAMPLE},
+                focus_path="app/allowed.py",
+                expected_count=1,
+                scenario="sequence-param",
+            ),
+            "membership-in-hoisted-sequence-parameter": RuleExample(
+                title="Converting the sequence parameter once keeps each membership test constant time",
+                outcome=ExampleOutcome.NO_MATCH,
+                files={"app/allowed.py": _SEQ_PARAM_GOOD_EXAMPLE},
+                focus_path="app/allowed.py",
+                expected_count=0,
+                scenario="sequence-param",
             ),
             "count-inside-comprehension": RuleExample(
                 title="Counting each item against the whole list is quadratic",
@@ -277,6 +387,22 @@ class NoQuadraticLookupInLoop(Rule):
                 expected_count=0,
                 scenario="pop-zero",
             ),
+            "group-filtered-in-loop": RuleExample(
+                title="Each customer filters every order again",
+                outcome=ExampleOutcome.MATCH,
+                files={"app/totals.py": _GROUPING_EXAMPLE},
+                focus_path="app/totals.py",
+                expected_count=1,
+                scenario="grouping",
+            ),
+            "group-built-once": RuleExample(
+                title="One pass groups the orders by customer",
+                outcome=ExampleOutcome.NO_MATCH,
+                files={"app/totals.py": _GROUPING_GOOD_EXAMPLE},
+                focus_path="app/totals.py",
+                expected_count=0,
+                scenario="grouping",
+            ),
             "drain-private-copy": RuleExample(
                 title="Draining a private copy shifts all remaining items",
                 outcome=ExampleOutcome.MATCH,
@@ -321,26 +447,69 @@ class NoQuadraticLookupInLoop(Rule):
             return []
         sorts = ".index" in context.source and "sort" in context.source and "key" in context.source
         groups = "==" in context.source and "for" in context.source
-        loops = any(token in context.source for token in (" in ", ".index(", ".count(", ".pop(", ".remove(", "del "))
-        if not sorts and not loops and not groups:
+        set_ops = "set(" in context.source
+        membership = any(token in context.source for token in ("in ", "in(", "in\n", "in\r"))
+        loops = membership or any(
+            token in context.source for token in (".index(", ".count(", ".pop(", ".remove(", "del ")
+        )
+        if not (sorts or loops or groups or set_ops):
             return []
         names = RuntimeNames(context)
         constants = _small_module_constants(tree)
+        scalar_aliases: Mapping[str, ModuleScalarAlias] = module_scalar_aliases(tree, names) if membership else {}
+        small_ints: Mapping[str, ModuleSmallInt] = module_small_ints(tree) if membership else {}
         rebuilds = _REBUILT_TEST.search(context.source) is not None
         searches = loops and _ITEM_SEARCH.search(context.source) is not None
         findings: list[Diagnostic] = []
         for function in context.nodes(ast.FunctionDef, ast.AsyncFunctionDef):
-            scan = _FunctionScan(function, names, constants, rebuilds=rebuilds)
-            errors: dict[ast.expr, str] = dict(scan.findings()) if loops else {}
-            findings.extend(self._finding(context, node, message, Severity.ERROR) for node, message in errors.items())
+            scan = _FunctionScan(function, names, constants, rebuilds=rebuilds or set_ops or membership)
             findings.extend(
-                self._finding(context, node, message, Severity.WARNING)
-                for node, message in scan.warnings(searches=searches, sorts=sorts).items()
-                if node not in errors
+                self._function_findings(
+                    context,
+                    scan,
+                    loops=loops,
+                    searches=searches,
+                    sorts=sorts,
+                    set_ops=set_ops,
+                    param_membership=membership,
+                    scalar_aliases=scalar_aliases,
+                    small_ints=small_ints,
+                )
             )
         if groups:
             findings.extend(_GroupingScan(names).findings())
         return findings
+
+    def _function_findings(
+        self,
+        context: PythonFileContext,
+        scan: _FunctionScan,
+        *,
+        loops: bool,
+        searches: bool,
+        sorts: bool,
+        set_ops: bool,
+        param_membership: bool,
+        scalar_aliases: Mapping[str, ModuleScalarAlias],
+        small_ints: Mapping[str, ModuleSmallInt],
+    ) -> list[Diagnostic]:
+        errors: dict[ast.expr, str] = dict(scan.findings()) if loops else {}
+        warnings = scan.warnings(
+            searches=searches,
+            sorts=sorts,
+            set_ops=set_ops,
+            param_membership=param_membership,
+            scalar_aliases=scalar_aliases,
+            small_ints=small_ints,
+        )
+        return [
+            *(self._finding(context, node, message, Severity.ERROR) for node, message in errors.items()),
+            *(
+                self._finding(context, node, message, Severity.WARNING)
+                for node, message in warnings.items()
+                if node not in errors
+            ),
+        ]
 
     def _finding(
         self, context: PythonFileContext, node: ast.expr, message: str, severity: DiagnosticSeverity
@@ -422,7 +591,14 @@ def _drain_fix(context: PythonFileContext, node: ast.expr) -> tuple[Fix, ...]:
 
 @final
 class _FunctionScan:
-    def __init__(self, function: _Function, names: RuntimeNames, constants: frozenset[str], *, rebuilds: bool) -> None:
+    def __init__(
+        self,
+        function: ast.FunctionDef | ast.AsyncFunctionDef,
+        names: RuntimeNames,
+        constants: frozenset[str],
+        *,
+        rebuilds: bool,
+    ) -> None:
         self._function = function
         self._names = names
         self._constants = constants
@@ -444,11 +620,45 @@ class _FunctionScan:
                 yield finding
             pending.extend(self._scoped_children(node, loops))
 
-    def warnings(self, *, searches: bool, sorts: bool) -> dict[ast.expr, str]:
+    def warnings(
+        self,
+        *,
+        searches: bool,
+        sorts: bool,
+        set_ops: bool,
+        param_membership: bool,
+        scalar_aliases: Mapping[str, ModuleScalarAlias],
+        small_ints: Mapping[str, ModuleSmallInt],
+    ) -> dict[ast.expr, str]:
         warnings: dict[ast.expr, str] = {}
         if searches:
             warnings.update(
                 own_item_searches(self._function, self._names, lambda item: _small_iterable(item, self._constants))
+            )
+        if set_ops:
+            eligible = (self._sequences | (self._params - iterator_parameters(self._function, self._names))) - (
+                self._constants
+            )
+            warnings.update(
+                rebuilt_set_operations(
+                    self._function,
+                    self._names,
+                    eligible,
+                    lambda loop: _small_iteration(loop, self._constants),
+                    lambda item: _small_iterable(item, self._constants),
+                )
+            )
+        if param_membership:
+            warnings.update(
+                sequence_param_lookups(
+                    self._function,
+                    self._names,
+                    self._params,
+                    scalar_aliases=scalar_aliases,
+                    small_ints=small_ints,
+                    is_small_loop=lambda loop: _small_iteration(loop, self._constants),
+                    is_small_iterable=lambda item: _small_iterable(item, self._constants),
+                )
             )
         if sorts:
             for order in self._sort_orders():
@@ -539,7 +749,11 @@ class _FunctionScan:
         first, *rest = node.generators
         small = all(_small_iterable(generator.iter, self._constants) for generator in node.generators)
         inner = loops if small else (*loops, node)
-        elements = (node.key, node.value) if isinstance(node, ast.DictComp) else (node.elt,)
+        elements: tuple[ast.expr, ...] = (
+            tuple(part for part in (node.key, node.value) if part is not None)
+            if isinstance(node, ast.DictComp)
+            else (node.elt,)
+        )
         yield (first.iter, loops)
         yield from ((generator.iter, inner) for generator in rest)
         yield from ((condition, inner) for generator in node.generators for condition in generator.ifs)
@@ -687,15 +901,20 @@ class _GroupingScan:
                 case _:
                     continue
             if self._group_keys(left, right, item, group) and self._stable_group_inputs(outer, source, keys):
-                yield Diagnostic(
-                    self._names.context.path,
-                    output.lineno,
-                    output.col_offset + 1,
-                    NoQuadraticLookupInLoop.code,
-                    f"`{source.id}` is scanned for every group. For stable, hashable keys, "
-                    "group the items in a dict once before building the results.",
-                    severity=Severity.WARNING,
-                )
+                yield self._warning(output, source.id)
+        for repeated in LoopGroupingScan(self._names).findings():
+            yield self._warning(repeated.collected, repeated.rows)
+
+    def _warning(self, collected: ast.expr, rows: str) -> Diagnostic:
+        return Diagnostic(
+            self._names.context.path,
+            collected.lineno,
+            collected.col_offset + 1,
+            NoQuadraticLookupInLoop.code,
+            f"`{rows}` is scanned for every group. For stable, hashable keys, "
+            "group the items in a dict once before building the results.",
+            severity=Severity.WARNING,
+        )
 
     def _eager_grouping_call(self, generator: ast.GeneratorExp) -> ast.Call | None:
         parent = self._names.context.parents.get(generator)
@@ -807,7 +1026,9 @@ def _search_root(arg: ast.expr, names: RuntimeNames) -> str | None:
             return expression_root(arg)
 
 
-def _proven_sequences(function: _Function, names: RuntimeNames, list_params: frozenset[str]) -> frozenset[str]:
+def _proven_sequences(
+    function: ast.FunctionDef | ast.AsyncFunctionDef, names: RuntimeNames, list_params: frozenset[str]
+) -> frozenset[str]:
     parameters = function.args
     proven: set[str] = set()
     grown: set[str] = set()
@@ -845,7 +1066,7 @@ def _proven_sequences(function: _Function, names: RuntimeNames, list_params: fro
     return frozenset(proven - disproven - (empty - grown))
 
 
-def _list_parameters(function: _Function, names: RuntimeNames) -> frozenset[str]:
+def _list_parameters(function: ast.FunctionDef | ast.AsyncFunctionDef, names: RuntimeNames) -> frozenset[str]:
     parameters = function.args
     return frozenset(
         argument.arg
@@ -854,7 +1075,7 @@ def _list_parameters(function: _Function, names: RuntimeNames) -> frozenset[str]
     )
 
 
-def _stable_parameters(function: _Function) -> frozenset[str]:
+def _stable_parameters(function: ast.FunctionDef | ast.AsyncFunctionDef) -> frozenset[str]:
     parameters = function.args
     candidates = {argument.arg for argument in (*parameters.posonlyargs, *parameters.args, *parameters.kwonlyargs)}
     if not candidates:
@@ -864,9 +1085,9 @@ def _stable_parameters(function: _Function) -> frozenset[str]:
         match node:
             case ast.Assign(targets=targets):
                 for target in targets:
-                    rebound.update(_target_names(target))
+                    rebound.update(target_names(target))
             case ast.AnnAssign(target=target):
-                rebound.update(_target_names(target))
+                rebound.update(target_names(target))
             case ast.Global(names=declared) | ast.Nonlocal(names=declared):
                 rebound.update(declared)
             case _:
@@ -884,7 +1105,7 @@ def _is_list_annotation(annotation: ast.expr, names: RuntimeNames) -> bool:
             return False
 
 
-def _scope_nodes(function: _Function) -> Iterator[ast.AST]:
+def _scope_nodes(function: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast.AST]:
     pending: list[ast.AST] = list(function.body)
     while pending:
         node = pending.pop()
@@ -898,17 +1119,17 @@ def _other_bindings(node: ast.AST) -> Iterator[str]:
         case ast.Assign(targets=targets):
             for target in targets:
                 if not isinstance(target, ast.Name):
-                    yield from _target_names(target)
+                    yield from target_names(target)
                 elif len(targets) > 1:
                     yield target.id
         case ast.AugAssign(target=ast.Name(id=name)) | ast.NamedExpr(target=ast.Name(id=name)):
             yield name
         case ast.For(target=target) | ast.AsyncFor(target=target) | ast.comprehension(target=target):
-            yield from _target_names(target)
+            yield from target_names(target)
         case ast.With(items=items) | ast.AsyncWith(items=items):
             for item in items:
                 if item.optional_vars is not None:
-                    yield from _target_names(item.optional_vars)
+                    yield from target_names(item.optional_vars)
         case (
             ast.ExceptHandler(name=str() as name)
             | ast.MatchAs(name=str() as name)
@@ -927,12 +1148,6 @@ def _other_bindings(node: ast.AST) -> Iterator[str]:
                     yield target.id
         case _:
             pass
-
-
-def _target_names(target: ast.expr) -> Iterator[str]:
-    for node in walk(target):
-        if isinstance(node, ast.Name):
-            yield node.id
 
 
 def _copies_list(target: ast.Name, value: ast.expr, list_params: frozenset[str], names: RuntimeNames) -> bool:
@@ -1064,4 +1279,4 @@ def _rebound_names(loop: ast.AST) -> frozenset[str]:
 def _assigned(node: ast.Assign | ast.AnnAssign | ast.NamedExpr) -> Iterator[str]:
     targets = node.targets if isinstance(node, ast.Assign) else (node.target,)
     for target in targets:
-        yield from _target_names(target)
+        yield from target_names(target)

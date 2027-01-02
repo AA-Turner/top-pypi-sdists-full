@@ -23,24 +23,15 @@ from xdsl.irdl import (
     AttrSizedOperandSegments,
     AttrSizedSegments,
     OpDef,
-    OptionalDef,
-    OptOperandDef,
-    OptRegionDef,
-    OptResultDef,
-    OptSingleBlockRegionDef,
-    OptSuccessorDef,
+    OptAttributeDef,
+    OptPropertyDef,
     ParamAttrConstraint,
     ParamAttrDef,
     ParsePropInAttrDict,
     SameVariadicOperandSize,
     SameVariadicResultSize,
     VarConstraint,
-    VariadicDef,
-    VarOperandDef,
-    VarRegionDef,
-    VarResultDef,
-    VarSingleBlockRegionDef,
-    VarSuccessorDef,
+    Variadicity,
     VerificationContext,
 )
 from xdsl.irdl.declarative_assembly_format import (
@@ -257,11 +248,11 @@ class FormatParser(BaseParser):
             if self.seen_result_types[i]:
                 vars |= result_def.constr.variables()
         for prop_def in self.op_def.properties.values():
-            if isinstance(prop_def, OptionalDef) and prop_def.default_value is None:
+            if isinstance(prop_def, OptPropertyDef) and prop_def.default_value is None:
                 continue
             vars |= prop_def.constr.variables()
         for attr_def in self.op_def.attributes.values():
-            if isinstance(attr_def, OptionalDef) and attr_def.default_value is None:
+            if isinstance(attr_def, OptAttributeDef) and attr_def.default_value is None:
                 continue
             vars |= attr_def.constr.variables()
 
@@ -459,7 +450,7 @@ class FormatParser(BaseParser):
                     if self.seen_operands[idx]:
                         self.raise_error(f"operand '{variable_name}' is already bound")
                     self.seen_operands[idx] = True
-                    if isinstance(operand_def, VariadicDef | OptionalDef):
+                    if operand_def.variadicity is not Variadicity.SINGLE:
                         self.seen_attributes.add(
                             AttrSizedOperandSegments.attribute_name
                         )
@@ -467,12 +458,12 @@ class FormatParser(BaseParser):
                     if self.seen_operand_types[idx]:
                         self.raise_error(f"type of '{variable_name}' is already bound")
                     self.seen_operand_types[idx] = True
-            match operand_def:
-                case OptOperandDef():
+            match operand_def.variadicity:
+                case Variadicity.OPTIONAL:
                     return OptionalOperandVariable(variable_name, idx)
-                case VarOperandDef():
+                case Variadicity.VARIADIC:
                     return VariadicOperandVariable(variable_name, idx)
-                case _:
+                case Variadicity.SINGLE:
                     # Check if we should use UniqueBaseOperandVariable
                     # Don't use simplified syntax when qualified
                     if not qualified:
@@ -522,12 +513,12 @@ class FormatParser(BaseParser):
                 if self.seen_result_types[idx]:
                     self.raise_error(f"type of '{variable_name}' is already bound")
                 self.seen_result_types[idx] = True
-            match result_def:
-                case OptResultDef():
+            match result_def.variadicity:
+                case Variadicity.OPTIONAL:
                     return OptionalResultVariable(variable_name, idx)
-                case VarResultDef():
+                case Variadicity.VARIADIC:
                     return VariadicResultVariable(variable_name, idx)
-                case _:
+                case Variadicity.SINGLE:
                     # Check if we should use UniqueBaseResultVariable
                     # Don't use simplified syntax if:
                     # - we're inside a qualified context, or
@@ -596,12 +587,12 @@ class FormatParser(BaseParser):
                 if self.seen_regions[idx]:
                     self.raise_error(f"region '{region_name}' is already bound")
                 self.seen_regions[idx] = True
-            match region_def:
-                case OptRegionDef() | OptSingleBlockRegionDef():
+            match region_def.variadicity:
+                case Variadicity.OPTIONAL:
                     return OptionalRegionVariable(variable_name, idx)
-                case VarRegionDef() | VarSingleBlockRegionDef():
+                case Variadicity.VARIADIC:
                     return VariadicRegionVariable(variable_name, idx)
-                case _:
+                case Variadicity.SINGLE:
                     return RegionVariable(variable_name, idx)
 
         # Check if the variable is a successor
@@ -612,12 +603,12 @@ class FormatParser(BaseParser):
                 if self.seen_successors[idx]:
                     self.raise_error(f"successor '{successor_name}' is already bound")
                 self.seen_successors[idx] = True
-            match successor_def:
-                case OptSuccessorDef():
+            match successor_def.variadicity:
+                case Variadicity.OPTIONAL:
                     return OptionalSuccessorVariable(variable_name, idx)
-                case VarSuccessorDef():
+                case Variadicity.VARIADIC:
                     return VariadicSuccessorVariable(variable_name, idx)
-                case _:
+                case Variadicity.SINGLE:
                     return SuccessorVariable(variable_name, idx)
 
         attr_or_prop_by_name = {
@@ -645,7 +636,7 @@ class FormatParser(BaseParser):
                     self.seen_attributes.add(attr_name)
                 attr_def = self.op_def.attributes[attr_name]
 
-            is_optional = isinstance(attr_def, OptionalDef)
+            is_optional = isinstance(attr_def, OptAttributeDef | OptPropertyDef)
 
             bases = attr_def.constr.get_bases()
             unique_base = bases.pop() if bases is not None and len(bases) == 1 else None
@@ -1014,9 +1005,9 @@ class FormatParser(BaseParser):
                 "'operands' cannot be used in a type directive with other operand type directives"
             )
         variadics = tuple(
-            (isinstance(o, OptionalDef), i)
+            (o.variadicity is Variadicity.OPTIONAL, i)
             for i, (_, o) in enumerate(self.op_def.operands)
-            if isinstance(o, VariadicDef)
+            if o.variadicity is not Variadicity.SINGLE
         )
         if len(variadics) > 1 and SameVariadicOperandSize() not in self.op_def.options:
             self.raise_error("'operands' is ambiguous with multiple variadic operands")
@@ -1037,9 +1028,9 @@ class FormatParser(BaseParser):
                 "'results' cannot be used in a type directive with other result type directives"
             )
         variadics = tuple(
-            (isinstance(o, OptResultDef), i)
+            (o.variadicity is Variadicity.OPTIONAL, i)
             for i, (_, o) in enumerate(self.op_def.results)
-            if isinstance(o, VarResultDef)
+            if o.variadicity is not Variadicity.SINGLE
         )
         if len(variadics) > 1 and SameVariadicResultSize() not in self.op_def.options:
             self.raise_error("'results' is ambiguous with multiple variadic results")

@@ -210,6 +210,19 @@ class _Rack:
     copies: int
 
 
+_MIN_TABLE_GAP_M = 0.02
+
+
+def _flush_pitch(footprint, tilt_deg, spacing_y_m=0.0):
+    """Flush row gaps follow the roof slope. Pitch is measured horizontally."""
+    return footprint + (spacing_y_m or _MIN_TABLE_GAP_M) * math.cos(math.radians(tilt_deg))
+
+
+def _row_capacity(span, width, gap):
+    """Allow a gap between adjacent items, with no gap at either end."""
+    return math.floor((span + gap + 1e-7) / (width + gap))
+
+
 def rack_sizes(g, mount, circuits, width, depth, family):
     """Keep module dimensions on the PAN. All orientation and gaps are applied per table."""
     rows = g.module_rows or 1
@@ -225,7 +238,7 @@ def rack_sizes(g, mount, circuits, width, depth, family):
         chord, footprint = _chord(g, mount, length, rows)
         minimum = footprint + (0.5 if family == "fixed_ground" else 0)
         if mount.mounting == "flush":
-            minimum = footprint + mount.spacing_y_m * math.cos(math.radians(g.tilt_deg))
+            minimum = _flush_pitch(footprint, g.tilt_deg, mount.spacing_y_m)
         if g.pitch_m is None:
             pitch = max(pitch or 0, minimum)
         faces = 2 if mount.dome and c.face is None else 1
@@ -233,8 +246,8 @@ def rack_sizes(g, mount, circuits, width, depth, family):
         require(not remainder, f"{c.id}: incomplete module rows or Dome pair")
         columns = g.table_columns
         if columns is None:
-            available = math.floor((span + mount.spacing_x_m + 1e-7) / (cell + mount.spacing_x_m))
-            columns = 1 if g.exclusions or g.boundary else table_columns(units, available, run, footprint, pitch)
+            columns = 1 if g.exclusions or g.boundary else table_columns(
+                units, span, cell, run, footprint, pitch, mount.spacing_x_m)
         count, remainder = divmod(units, columns)
         require(not remainder, f"{c.id}: incomplete {columns} x {rows} table")
         across = columns * cell + (columns - 1) * mount.spacing_x_m
@@ -242,20 +255,27 @@ def rack_sizes(g, mount, circuits, width, depth, family):
     return tuple(racks), pitch
 
 
-def table_columns(units, available, depth, projected, pitch):
-    """Choose the widest complete table that fits, including side-by-side tables."""
+def table_columns(units, span, cell, depth, projected, pitch, spacing_x_m=0.0):
+    """Choose the widest complete table that fits, including side-by-side clearance."""
+    available = _row_capacity(span, cell, spacing_x_m)
     bands = 1 + math.floor((depth - projected + 1e-7) / max(projected, pitch))
     if available <= 0 or bands <= 0:
         return 1
-    best = 1
+    best = (False, False, 1)
     for divisor in range(1, min(available, math.isqrt(units)) + 1):
         if units % divisor:
             continue
         for columns in (units // divisor, divisor):
-            if best < columns <= available and units // columns <= bands * (available // columns):
-                best = columns
-    # The existing placement check reports exact capacity for an infeasible site.
-    return best
+            if columns > available:
+                continue
+            width = columns * cell + (columns - 1) * spacing_x_m
+            per_row = _row_capacity(span, width, spacing_x_m or _MIN_TABLE_GAP_M)
+            count = units // columns
+            # Keep the nominal grouping for capacity diagnostics if no spaced layout fits.
+            fits = count <= bands * per_row
+            nominal = count <= bands * (available // columns)
+            best = max(best, (fits, nominal, columns))
+    return best[2]
 
 
 def _bindings(racks, mount, field, features, arrays, bifacial):
@@ -312,8 +332,7 @@ def _fits_site(bounds, boundary, cutouts, g):
         _fits(bounds, ring, inside=False, setback=g.clearance_m) for ring in cutouts)
 
 
-def _positions(g, mount, field, bays):
-    """Pack complete bays on one local grid, reserving the full two-face or swept footprint."""
+def _pack_positions(g, mount, field, bays, table_gap_x):
     rings = (_boundary(g, field), *map(_ring, g.exclusions))
     for ring in rings:
         _check_edges(ring)
@@ -334,15 +353,33 @@ def _positions(g, mount, field, bays):
             if x + width > right + 1e-7:
                 pitch = field.pitch_m if field.pitch_m else depth
                 require(pitch >= occupied - 1e-7, f"{g.plane_id}: pitch below table footprint")
+                if occupied and mount.mounting == "flush":
+                    require(pitch >= _flush_pitch(occupied, g.tilt_deg, mount.spacing_y_m) - 1e-7,
+                            f"{g.plane_id}: insufficient clearance between flush rows")
                 x, y, occupied = left, y + pitch, 0
                 continue
             bounds = ((x, x + width), (y, y + depth))
             if _fits_site(bounds, boundary, holes, g):
                 break
-            x += width + mount.spacing_x_m
+            x += width + table_gap_x
         yield bay, x, y, width, depth, min(ys)
-        x += width + mount.spacing_x_m
+        x += width + table_gap_x
         occupied = max(occupied, depth)
+
+
+def _positions(g, mount, field, bays):
+    """Pack complete bays on one local grid, reserving the full two-face or swept footprint."""
+    items = tuple(bays)
+    if mount.spacing_x_m == 0 and len(items) > 1:
+        try:
+            return tuple(_pack_positions(g, mount, field, items, _MIN_TABLE_GAP_M))
+        except ValueError:
+            # A cutout may require the original grid, but no two bays may share a row on it.
+            positions = tuple(_pack_positions(g, mount, field, items, 0.0))
+            if len({y for _, _, y, *_ in positions}) != len(positions):
+                raise
+            return positions
+    return tuple(_pack_positions(g, mount, field, items, mount.spacing_x_m))
 
 
 def _rectangle(frame, x, y, width, depth, low, high):

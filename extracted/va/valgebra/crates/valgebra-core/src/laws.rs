@@ -6363,6 +6363,14 @@ fn parted(subject: &Schema, other: &Schema, left: &mut usize) -> Vec<Obj> {
                 found.extend(parted(&met, other, left));
             }
         }
+        (Schema::Refine { base, constraints }, _) => {
+            for value in parted(base, other, left) {
+                for len in constraints.iter().filter_map(length_wanted) {
+                    found.extend(filled(&value, base, len));
+                }
+                found.push(value);
+            }
+        }
         (_, Schema::Union(members) | Schema::Intersection(members)) => {
             for member in members.iter() {
                 found.extend(parted(subject, member, left));
@@ -6421,6 +6429,58 @@ fn parted(subject: &Schema, other: &Schema, left: &mut usize) -> Vec<Obj> {
         found.retain(parts);
     }
     deduplicated(found, CAP_PER_NODE)
+}
+
+/// `value`, a container, with members of `base` beside its own up to `len` of them: a value
+/// that parts two bases may be shorter than a bound on one asks, as `{b""}` parts `set[Any]`
+/// from `set[~bytes]` and is no set of two.
+///
+/// A set holds one of two members Python's `==` makes one, so a number is not set beside a
+/// number equal to it.
+fn filled(value: &Obj, base: &Schema, len: usize) -> Vec<Obj> {
+    let number = |item: &Obj| match item {
+        Obj::Bool(one) => Some(f64::from(u8::from(*one))),
+        #[expect(clippy::cast_precision_loss, reason = "the corpus' integers are small")]
+        Obj::Int(whole) => Some(*whole as f64),
+        Obj::Float(float) => Some(*float),
+        _ => None,
+    };
+    let one_member = |a: &Obj, b: &Obj| match (number(a), number(b)) {
+        (Some(a), Some(b)) => a.total_cmp(&b).is_eq(),
+        _ => a == b,
+    };
+    let in_order = |mine: &[Obj], like: Vec<Obj>| {
+        let more = like.into_iter().skip(mine.len());
+        mine.iter().cloned().chain(more).collect::<Vec<_>>()
+    };
+    let apart = |mine: &[Obj], like: Vec<Obj>| {
+        let mut held = mine.to_vec();
+        for item in like {
+            if held.len() < len && !held.iter().any(|one| one_member(one, &item)) {
+                held.push(item);
+            }
+        }
+        held
+    };
+    sized_like(base, len, MEMBER_FUEL)
+        .into_iter()
+        .filter_map(|like| match (value, like) {
+            (Obj::List(mine), Obj::List(like)) => Some(Obj::List(in_order(mine, like))),
+            (Obj::Tuple(mine), Obj::Tuple(like)) => Some(Obj::Tuple(in_order(mine, like))),
+            (Obj::Set(mine), Obj::Set(like)) => Some(Obj::Set(apart(mine, like))),
+            (Obj::FrozenSet(mine), Obj::FrozenSet(like)) => Some(Obj::FrozenSet(apart(mine, like))),
+            (Obj::Map(mine), Obj::Map(like)) => {
+                let mut entries = mine.clone();
+                for (key, item) in like {
+                    if entries.len() < len && !entries.iter().any(|(held, _)| *held == key) {
+                        entries.push((key, item));
+                    }
+                }
+                Some(Obj::Map(entries))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The set inside a complement of a complement, and any other schema as it stands.
@@ -7987,6 +8047,64 @@ fn a_value_is_built_where_two_shapes_differ_deep_inside() {
     );
     assert!(a_value_parts(&either, &one_or_flags));
     assert_eq!(walked(&one_or_flags, &one_or_flags), Vec::new());
+}
+
+/// A value that parts two containers is filled with members of the subject's to the length a
+/// bound on it asks, and a set with none Python's `==` makes one of its own.
+#[test]
+fn a_value_that_parts_two_containers_is_as_long_as_a_bound_asks() {
+    let walked =
+        |subject: &Schema, other: &Schema| parted(subject, other, &mut PARTED_PAIRS.clone());
+    let of_a_length = |base: &Schema, least: usize| Schema::Refine {
+        base: Arc::new(base.clone()),
+        constraints: vec![Constraint::MinLen(least)].into(),
+    };
+    let every_container = |element: &Schema| {
+        let shape = || SeqShape {
+            prefix: Vec::new().into(),
+            tail: Some(Arc::new(element.clone())),
+        };
+        let [set, frozen] = [CollKind::Set, CollKind::FrozenSet].map(|container| Schema::Coll {
+            container,
+            element: Arc::new(element.clone()),
+        });
+        let list = Schema::Seq {
+            container: SeqKind::List,
+            shape: shape(),
+        };
+        let map = Schema::KeyedMap {
+            fields: Vec::new().into(),
+            defaults: vec![MapClause {
+                key: Schema::Str,
+                value: element.clone(),
+            }]
+            .into(),
+        };
+        [set, frozen, list, Schema::tuple(shape()), map]
+    };
+    for (any, but) in every_container(&Schema::ANYTHING)
+        .iter()
+        .zip(&every_container(&not(Schema::Bytes)))
+    {
+        for least in [2, 3] {
+            assert!(
+                a_value_parts(&of_a_length(any, least), but),
+                "{any:?} of {least}"
+            );
+            assert_eq!(walked(&of_a_length(but, least), any), Vec::new());
+        }
+    }
+    // The set of `True` and `1` is a set of one.
+    let numbers = Schema::Coll {
+        container: CollKind::Set,
+        element: Arc::new(Schema::Union(vec![Schema::Bool, Schema::Int].into())),
+    };
+    for value in filled(&Obj::Set(vec![Obj::Bool(true)]), &numbers, 3) {
+        let Obj::Set(items) = value else {
+            panic!("a set is filled with a set's members");
+        };
+        assert!(!items.contains(&Obj::Int(1)), "{items:?}");
+    }
 }
 
 /// A meet of sequences has the member its positions meet in, and a sequence
@@ -10834,6 +10952,50 @@ proptest! {
             open == closed || [open, closed].contains(&Relation::Unknown),
             "{left:?} <= {supertype:?}: {open:?}, and {closed:?} under {takes_all:?}"
         );
+    }
+}
+
+proptest! {
+    // THEORY: an-opaque-part-has-two-bounds
+    /// A set lies between the least and the most it holds whatever its callbacks answer
+    /// [CD24, §2.2], so a pair is proved wherever the rules put the most its subject holds
+    /// below the least its supertype does. A subject read empty is below every set
+    /// [BBC+26, (uninhabited)], one its most alone empties among them. The subject is drawn as
+    /// it is, under a refinement no constructor folded, and beside another branch.
+    #[test]
+    fn a_pair_holds_where_its_two_bounds_do(
+        drawn in schema_with_rules(),
+        right in schema_with_rules(),
+        beside in schema_with_rules(),
+        shape in 0usize..3,
+        pattern in 0usize..3,
+    ) {
+        let words = Constraint::Regex(["a+", "[ab]", "b"][pattern].to_owned());
+        let left = match shape {
+            0 => drawn,
+            1 => Schema::Refine { base: Arc::new(drawn), constraints: vec![words].into() },
+            _ => Schema::union([Schema::refine(drawn, vec![words]), beside]),
+        };
+        let defs = [Schema::union([
+            Schema::Int,
+            Schema::list(SeqShape::homogeneous(Schema::Ref(DefIx::new(0)))),
+        ])];
+        let is_a_set = |atom: Atom<'_>| {
+            !matches!(
+                atom,
+                Atom::Constraint(Constraint::Predicate(_)) | Atom::Node(Schema::Instance(_))
+            )
+        };
+        let bound = |schema: &Schema, side| {
+            schema.materialized(side, &is_a_set).unwrap_or_else(|| schema.clone())
+        };
+        let (most, least) = (bound(&left, Polarity::Widen), bound(&right, Polarity::Narrow));
+        let budget = crate::decision::Budget::new(DECISION_BUDGET);
+        let by_the_rules = most.subtype_relation(&least, &NoLeafRelations, &defs, &budget);
+        if by_the_rules.holds() || left.is_empty_with(&NoLeafRelations, &defs) {
+            let read = left.subtype_relation_under(&right, &NoLeafRelations, &defs);
+            prop_assert_eq!(read, Relation::Holds, "{:?} <= {:?}", left, right);
+        }
     }
 }
 

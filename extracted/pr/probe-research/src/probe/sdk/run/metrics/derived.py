@@ -44,15 +44,24 @@ def _metric_batch_body(
     )
     body = batch.model_dump(mode="json", exclude_none=True)
     if provenance is not None:
-        # `inputs` are SeriesSelectors, whose READ-side fields (smoothing_factor,
-        # smoothing_window, x_axis...) carry defaults. Dumped normally they land
-        # in stored provenance as smoothing settings on a lineage record that has
-        # nothing to do with smoothing — noise a human then has to discount.
-        # exclude_defaults keeps only what the caller actually declared.
-        body["provenance"] = provenance.model_dump(
-            mode="json", exclude_none=True, exclude_defaults=True
-        )
+        body["provenance"] = _dump_provenance(provenance)
     return body
+
+
+def _dump_provenance(provenance: DerivedProvenance) -> dict:
+    # `inputs` are SeriesSelectors, whose READ-side fields (smoothing_factor,
+    # smoothing_window, x_axis...) carry defaults. Dumped normally they land
+    # in stored provenance as smoothing settings on a lineage record that has
+    # nothing to do with smoothing — noise a human then has to discount.
+    # exclude_defaults keeps only what the caller actually declared.
+    return provenance.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
+
+
+def make_derived_fields(*, producer: str, note: str | None = None, code_ref: str | None = None) -> dict:
+    """The fields that make a metrics body DERIVED, as `log_derived` sends them: for an importer that queues points it
+    made itself (`connectors/backfill/run_points.py`)."""
+    provenance = DerivedProvenance(producer=producer, note=note, code_ref=code_ref)
+    return {"origin": Origin.derived.value, "provenance": _dump_provenance(provenance)}
 
 
 def _build_model_bodies(points: list[MetricPointIn], provenance: DerivedProvenance | None = None) -> Iterator[dict]:

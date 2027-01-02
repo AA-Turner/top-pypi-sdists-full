@@ -94,6 +94,8 @@ fn command_table() -> Result<ParserSpec, serde_json::Error> {
             }
         }
         if matches!(command, BUILD | "plan") {
+            actions.push(json!({"kind":"append","options":["--resources"],"dest":"resources","default":[],"group":1,
+                "metavar":"VALUE[@SELECTOR]","help":"override a profile or key=value amounts on selected sized assets; repeat for later overrides"}));
             let help = if command == BUILD {
                 "run the selected job of this published snapshot on the server instead of building the checkout"
             } else {
@@ -110,7 +112,8 @@ fn command_table() -> Result<ParserSpec, serde_json::Error> {
             INIT => &[],
             DEBUG => &["verbose"],
             JANITOR => &["auto-approve", "scan-store"],
-            _ => &["no-cache", "no-audits"],
+            BUILD | "plan" => &["reuse", "no-audits"],
+            _ => &["no-audits"],
         };
         for flag in switches {
             actions.push(json!({"kind":"store_true","options":[format!("--{flag}")],"dest":flag.replace('-',"_"),"nargs":0,"const":true,"default":false,"group":1}));

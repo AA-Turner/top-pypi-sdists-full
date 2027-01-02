@@ -26,6 +26,9 @@ from coord.board_doctor import (
     ACTION_BRANCH_MERGED_GUARD_FALSE_POSITIVE_REQUEUED,
     ACTION_MERGED_PARTIAL_REMAINDER_DONE,
     ACTION_MERGED_PARTIAL_REMAINDER_NOOP,
+    ACTION_PREREQUISITE_CONFIRMED_REQUEUED,
+    ACTION_PREREQUISITE_LOOP_GUARDED,
+    ACTION_PREREQUISITE_UNVERIFIED,
     ALERT_SKIPPED,
     CAUSE_BASELINE_RED,
     CAUSE_BRANCH_MERGED_GUARD,
@@ -89,6 +92,7 @@ from coord.board_doctor import (
     baseline_red_rows,
     branch_merged_guard_rows,
     build_refile_candidate,
+    cited_prerequisite_evidence,
     config_drift_candidates,
     config_drift_rows,
     default_tier_of,
@@ -97,11 +101,13 @@ from coord.board_doctor import (
     drop_stale_predicted_after_edges,
     duplicate_citation_evidence,
     escalate_pr_closed_rows,
+    extract_cited_prerequisite,
     idle_fleet_root_rows,
     merge_queue_rows,
     merged_partial_dependent_holds,
     merged_partial_rows,
     _merged_partial_remainder_refs,
+    _premise_refusal_prerequisite_candidates,
     next_action_unperformed_rows,
     no_progress_rows,
     open_pr_stall_rows,
@@ -116,11 +122,13 @@ from coord.board_doctor import (
     run_merged_partial_remainder_done_sweep,
     run_open_pr_stall_sweep,
     run_pending_refile_close_sweep,
+    run_prerequisite_recheck_sweep,
     run_refile_sweep,
     run_relatedness_cluster_sweep,
     run_rescope_clear_sweep,
     run_sweep,
     ACTION_RESCOPE_REQUEUED,
+    CitedPrerequisite,
     RescopeClearEvidence,
     smoke_no_verdict_rows,
     stranded_prereq_dep,
@@ -129,6 +137,7 @@ from coord.board_doctor import (
     sweep,
     sweep_merged_partial_dependent_holds,
     sweep_predicted_after_edges,
+    verify_cited_prerequisite,
     verify_duplicate_citation,
 )
 from coord.config import (
@@ -5685,6 +5694,481 @@ class TestIntegrationRedRowReachesTheInvestigateTier:
         )
         assert auto.count == 1
         assert alert.count == 0
+
+
+class TestLiveBaseCiOverridesStaleSuppression(TestBaseWorkflowCancelledOnlyRerun):
+    """#4561 (quadraui#4103/PR#4161): `collect_rows` re-checks the base
+    branch's CURRENT live CI every sweep before trusting a persisted
+    baseline-red streak — a base that recovered hours ago must not keep
+    suppressing a row forever. Reuses the parent class's CI/board/branch
+    mocking helpers, which exercise the identical live-probe wiring."""
+
+    def _entries_and_episodes(
+        self, *, cause: str, evidence: tuple[str, ...] = (),
+    ) -> tuple[list[QueueEntry], list[dict]]:
+        entries = [QueueEntry(repo="quadraui", issue=4026, state=STATE_BLOCKED, attempts=3)]
+        episodes = [{
+            "key": "quadraui#4026",
+            "state": STATE_BLOCKED,
+            "diagnosed_cause": cause,
+            "diagnosis_confidence": queue_diagnose.CONFIDENCE_HIGH,
+            "diagnosis_evidence": evidence,
+            "resolved": False,
+            "diagnoses": 1,
+        }]
+        return entries, episodes
+
+    def _wire_common_mocks(
+        self, monkeypatch, *, entries, episodes, board, ci_store,
+    ) -> None:
+        import coord.board_doctor as board_doctor_mod
+        from coord import ci_store as ci_store_mod
+
+        monkeypatch.setattr(board_doctor_mod, "merge_queue_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "merged_partial_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "no_progress_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "smoke_no_verdict_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "stranded_prereq_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "branch_merged_guard_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "config_drift_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod.queue_diagnose, "run_pass", lambda *a, **k: [])
+        monkeypatch.setattr("coord.block_log.episodes", lambda *a, **k: episodes)
+        monkeypatch.setattr("coord.block_log.read_events", lambda *a, **k: [])
+        monkeypatch.setattr(
+            "coord.commands.drive_queue._fetch_board_view_with_retry",
+            lambda: (_ for _ in ()).throw(RuntimeError("no board view in this test")),
+        )
+        monkeypatch.setattr("coord.commands.drive_queue._local_host_id", lambda: "host")
+        monkeypatch.setattr("coord.drive.list_drive_sessions", lambda: [])
+        monkeypatch.setattr(
+            "coord.health.aggregate.local_fleet_health_block", lambda *a, **k: {},
+        )
+        monkeypatch.setattr("coord.merge_queue.load_queue", lambda: [])
+        monkeypatch.setattr("coord.state.build_board", lambda: board)
+        monkeypatch.setattr(
+            "coord.state.list_drive_queue", lambda: [e.__dict__ for e in entries],
+        )
+        monkeypatch.setattr("coord.drive_queue.entries_from_rows", lambda rows: entries)
+        monkeypatch.setattr("coord.drive_queue.read_systemd_max_parallel_flags", lambda: {})
+        monkeypatch.setattr(
+            "coord.drive_queue.fix_round_ceiling_blocked_for_issue",
+            lambda repo_name, issue_number: False,
+        )
+        monkeypatch.setattr(ci_store_mod, "build_ci_store", lambda *a, **k: ci_store)
+
+    def test_a_base_confirmed_green_right_now_withdraws_the_suppression(
+        self, monkeypatch,
+    ) -> None:
+        """Acceptance #1: row with red PR checks, base CI green at its
+        latest run (the prior red base run is now superseded) — the
+        doctor withdraws the suppression entirely rather than folding it
+        into `action="suppressed-baseline-red"`, leaving it free to reach
+        the ordinary CI-fix dispatch path (already wired/tested
+        separately for `CAUSE_INTEGRATION_RED`, see
+        `TestIntegrationRedRowReachesTheInvestigateTier`)."""
+        import coord.board_doctor as board_doctor_mod
+
+        entries, episodes = self._entries_and_episodes(
+            cause=queue_diagnose.CAUSE_INTEGRATION_RED,
+            evidence=("gh pr checks: failing — fold_cost_a, fold_cost_b",),
+        )
+        board = self._board_with_red_streak(test_base_sha=self.BASE_SHA)
+        rerun_calls: list[tuple[str, str, str]] = []
+        # The base's CURRENT latest push-triggered run is green — the
+        # persisted streak is about an OLDER, now-superseded red run.
+        green_run = self._run(conclusion="success", created_at=99.0)
+        ci = self._fake_ci(runs=[green_run], jobs_by_run={}, rerun_calls=rerun_calls)
+        self._wire_common_mocks(
+            monkeypatch, entries=entries, episodes=episodes, board=board, ci_store=ci,
+        )
+        monkeypatch.setattr("coord.state.baseline_red_merge_blocked", lambda *a, **k: True)
+        monkeypatch.setattr("coord.state.baseline_red_streaks", lambda: {"quadraui": 5})
+        self._mock_branch_sha(monkeypatch, self.BASE_SHA)
+
+        rows = board_doctor_mod.collect_rows(config=self._config())
+
+        row = next(r for r in rows if r.key == "quadraui#4026")
+        assert row.suppressed is False
+        assert rerun_calls == []
+
+        # #4561 review (non-blocking #3): drive the withdrawn row through
+        # the real `sweep`/`policy_tier_of` pair too — not just check
+        # `suppressed is False` and lean on a separate test class's proof
+        # that an unsuppressed `CAUSE_INTEGRATION_RED` row dispatches.
+        # This is the acceptance criterion's own wording: "the doctor
+        # dispatches a CI-fix, not suppressed-baseline-red".
+        from coord.board_doctor_policy import policy_tier_of
+
+        auto = _Recorder()
+        alert = _Recorder()
+        report = sweep(
+            rows,
+            tier_of=policy_tier_of,
+            auto_dispatchers={queue_diagnose.CAUSE_INTEGRATION_RED: auto},
+            alert_dispatcher=alert,
+        )
+        row_decision = next(d for d in report.decisions if d.key == "quadraui#4026")
+        assert row_decision.action != "suppressed-baseline-red"
+        assert auto.count == 1
+        assert auto.calls[0].key == "quadraui#4026"
+
+    def test_a_base_still_red_on_the_same_checks_keeps_the_suppression(
+        self, monkeypatch,
+    ) -> None:
+        """Contrast case: the base's live CI is STILL genuinely red, on
+        the SAME job name this row's own PR checks are failing on —
+        suppression holds, and the row's evidence gains the live
+        base-run marker `sweep`'s own per-row escalation tracking
+        (#4561) reads back."""
+        import coord.board_doctor as board_doctor_mod
+
+        entries, episodes = self._entries_and_episodes(
+            cause=queue_diagnose.CAUSE_INTEGRATION_RED,
+            evidence=("gh pr checks: failing — fold_cost_a",),
+        )
+        board = self._board_with_red_streak(test_base_sha=self.BASE_SHA)
+        rerun_calls: list[tuple[str, str, str]] = []
+        red_run = self._run(conclusion="failure", created_at=99.0)
+        jobs = [self._job("fold_cost_a", "failure", "1")]
+        ci = self._fake_ci(
+            runs=[red_run], jobs_by_run={"100": jobs}, rerun_calls=rerun_calls,
+        )
+        self._wire_common_mocks(
+            monkeypatch, entries=entries, episodes=episodes, board=board, ci_store=ci,
+        )
+        monkeypatch.setattr("coord.state.baseline_red_merge_blocked", lambda *a, **k: True)
+        monkeypatch.setattr("coord.state.baseline_red_streaks", lambda: {"quadraui": 5})
+        self._mock_branch_sha(monkeypatch, self.BASE_SHA)
+
+        rows = board_doctor_mod.collect_rows(config=self._config())
+
+        row = next(r for r in rows if r.key == "quadraui#4026")
+        assert row.suppressed is True
+        assert any(e.startswith("base_red_run: ") for e in row.evidence)
+        assert any(r.queue == "baseline-red" for r in rows)
+
+    def test_a_comma_containing_job_name_still_matches_whole(
+        self, monkeypatch,
+    ) -> None:
+        """#4561 blocking review: a real check name can itself contain a
+        comma (quadraui's macOS job is literally ``macos (build, test,
+        clippy)``). The row's own evidence and the base's live-red job
+        name are the SAME comma-containing name on both sides — this
+        must still read as "explained by the base" (suppression holds),
+        not get shredded by a naive split on ``","`` into fragments that
+        then fail to match the base's own (unsplit) job name at all."""
+        import coord.board_doctor as board_doctor_mod
+
+        entries, episodes = self._entries_and_episodes(
+            cause=queue_diagnose.CAUSE_INTEGRATION_RED,
+            evidence=("gh pr checks: failing — macos (build, test, clippy)",),
+        )
+        board = self._board_with_red_streak(test_base_sha=self.BASE_SHA)
+        rerun_calls: list[tuple[str, str, str]] = []
+        red_run = self._run(conclusion="failure", created_at=99.0)
+        jobs = [self._job("macos (build, test, clippy)", "failure", "1")]
+        ci = self._fake_ci(
+            runs=[red_run], jobs_by_run={"100": jobs}, rerun_calls=rerun_calls,
+        )
+        self._wire_common_mocks(
+            monkeypatch, entries=entries, episodes=episodes, board=board, ci_store=ci,
+        )
+        monkeypatch.setattr("coord.state.baseline_red_merge_blocked", lambda *a, **k: True)
+        monkeypatch.setattr("coord.state.baseline_red_streaks", lambda: {"quadraui": 5})
+        self._mock_branch_sha(monkeypatch, self.BASE_SHA)
+
+        rows = board_doctor_mod.collect_rows(config=self._config())
+
+        row = next(r for r in rows if r.key == "quadraui#4026")
+        assert row.suppressed is True
+        assert any(e.startswith("base_red_run: ") for e in row.evidence)
+        assert any(r.queue == "baseline-red" for r in rows)
+
+
+class TestCurrentBaseCiVerdict(TestBaseWorkflowCancelledOnlyRerun):
+    """#4561 blocking review: `current_base_ci_verdict` must never read
+    green from a still-running newest push — it has to pick the latest
+    COMPLETED run per workflow, not simply the latest run by timestamp.
+    Reuses the parent class's `_run`/`_job`/`_fake_ci`/`_config`/
+    `_mock_branch_sha` helpers."""
+
+    def test_an_in_progress_newest_run_never_masks_an_older_red_run(
+        self, monkeypatch,
+    ) -> None:
+        """The newest push on the workflow is still running
+        (``status="in_progress"``, ``conclusion=None`` because it has not
+        finished, not because it passed); an OLDER, already-completed run
+        on the SAME workflow is genuinely red. The verdict must read RED
+        off the older completed run rather than GREEN off the in-flight
+        one's missing conclusion."""
+        from coord import ci_store as ci_store_mod
+        from coord.board_doctor_policy import BASE_CI_VERDICT_RED, current_base_ci_verdict
+        from coord.ci_store import RunSummary
+
+        in_progress = RunSummary(
+            run_id="200", name="macOS", status="in_progress", conclusion=None,
+            event="push", branch="develop", url="", created_at=200.0,
+        )
+        old_red = self._run(run_id="100", name="macOS", conclusion="failure", created_at=100.0)
+        jobs = [self._job("macos (build, test, clippy)", "failure", "1")]
+        ci = self._fake_ci(
+            runs=[in_progress, old_red], jobs_by_run={"100": jobs}, rerun_calls=[],
+        )
+        monkeypatch.setattr(ci_store_mod, "build_ci_store", lambda *a, **k: ci)
+        self._mock_branch_sha(monkeypatch, self.BASE_SHA)
+
+        verdict, red_names, head_sha = current_base_ci_verdict("quadraui", self._config())
+
+        assert verdict == BASE_CI_VERDICT_RED
+        assert "macos (build, test, clippy)" in red_names
+        assert head_sha == self.BASE_SHA
+
+    def test_a_workflow_with_only_unfinished_runs_reads_unknown_not_green(
+        self, monkeypatch,
+    ) -> None:
+        """No completed run at all exists for the workflow yet — there is
+        no evidence to read, so this must never default to GREEN just
+        because nothing has failed YET."""
+        from coord import ci_store as ci_store_mod
+        from coord.board_doctor_policy import BASE_CI_VERDICT_UNKNOWN, current_base_ci_verdict
+        from coord.ci_store import RunSummary
+
+        in_progress = RunSummary(
+            run_id="200", name="macOS", status="in_progress", conclusion=None,
+            event="push", branch="develop", url="", created_at=200.0,
+        )
+        ci = self._fake_ci(runs=[in_progress], jobs_by_run={}, rerun_calls=[])
+        monkeypatch.setattr(ci_store_mod, "build_ci_store", lambda *a, **k: ci)
+        self._mock_branch_sha(monkeypatch, self.BASE_SHA)
+
+        verdict, red_names, head_sha = current_base_ci_verdict("quadraui", self._config())
+
+        assert verdict == BASE_CI_VERDICT_UNKNOWN
+        assert red_names == frozenset()
+
+    def test_every_workflow_green_on_its_latest_completed_run_reads_green(
+        self, monkeypatch,
+    ) -> None:
+        """Contrast: every distinct workflow's latest COMPLETED run is
+        green — the ordinary, unambiguous green case still reads green."""
+        from coord import ci_store as ci_store_mod
+        from coord.board_doctor_policy import BASE_CI_VERDICT_GREEN, current_base_ci_verdict
+
+        macos_run = self._run(run_id="100", name="macOS", conclusion="success", created_at=100.0)
+        linux_run = self._run(run_id="101", name="linux", conclusion="success", created_at=100.0)
+        ci = self._fake_ci(
+            runs=[macos_run, linux_run], jobs_by_run={}, rerun_calls=[],
+        )
+        monkeypatch.setattr(ci_store_mod, "build_ci_store", lambda *a, **k: ci)
+        self._mock_branch_sha(monkeypatch, self.BASE_SHA)
+
+        verdict, red_names, head_sha = current_base_ci_verdict("quadraui", self._config())
+
+        assert verdict == BASE_CI_VERDICT_GREEN
+        assert red_names == frozenset()
+
+
+class TestSuppressedRowEscalatesAfterSustainedLiveRedConfirmation:
+    """#4561 acceptance #2: a row `_suppress_if_blocked` stamped with a
+    live, THIS-sweep confirmation that the base is still red on (some
+    of) this row's own failing checks keeps ``suppressed=True`` (no
+    C2/C3 dispatch — the collapsed repo-wide alert still covers the
+    tier/auto decision) but, unlike a plain #3761 suppression, escalates
+    ONE targeted push once that holds for more than
+    ``coord.board_doctor.BASELINE_RED_SUPPRESSION_ESCALATE_AFTER``
+    consecutive sweeps on an UNCHANGED failing-check signature."""
+
+    @staticmethod
+    def _suppressed_row() -> StuckRow:
+        return replace(
+            _row("acme/widgets#4103", queue_diagnose.CAUSE_INTEGRATION_RED),
+            suppressed=True,
+            evidence=(
+                "gh pr checks: failing — fold_cost_a, fold_cost_b",
+                "base_red_run: acme/widgets@deadbeefcafe0123456789 — "
+                "failing: fold_cost_a, fold_cost_b",
+            ),
+        )
+
+    def test_holds_silently_for_the_first_n_sweeps(self) -> None:
+        from coord.board_doctor import BASELINE_RED_SUPPRESSION_ESCALATE_AFTER
+
+        alert = _Recorder()
+        row = self._suppressed_row()
+        report = None
+        for _ in range(BASELINE_RED_SUPPRESSION_ESCALATE_AFTER):
+            report = sweep([row], tier_of=_always(TIER_ALERT), alert_dispatcher=alert)
+
+        assert alert.count == 0
+        [decision] = report.decisions
+        assert decision.action == "suppressed-baseline-red"
+        assert decision.escalated is False
+
+    def test_escalates_once_past_the_sweep_budget_and_then_backs_off(self) -> None:
+        from coord.board_doctor import BASELINE_RED_SUPPRESSION_ESCALATE_AFTER
+
+        alert = _Recorder()
+        row = self._suppressed_row()
+        report = None
+        for _ in range(BASELINE_RED_SUPPRESSION_ESCALATE_AFTER + 1):
+            report = sweep([row], tier_of=_always(TIER_ALERT), alert_dispatcher=alert)
+
+        assert alert.count == 1
+        [decision] = report.decisions
+        assert decision.action == "suppressed-baseline-red-escalated"
+        assert decision.escalated is True
+        # The delivered push gets the row's OWN evidence — the failing
+        # checks and the base run this sweep believes is red — never a
+        # generic "something somewhere is suppressed" text.
+        assert alert.calls[0].key == row.key
+        assert any(e.startswith("base_red_run: ") for e in alert.calls[0].evidence)
+
+        # One more sweep on the exact same signature does not re-alert
+        # immediately — the same exponential-backoff contract every
+        # other alert-tier row in this module already gets.
+        report = sweep([row], tier_of=_always(TIER_ALERT), alert_dispatcher=alert)
+        assert alert.count == 1
+        [decision] = report.decisions
+        assert decision.action == "suppressed-baseline-red"
+        assert decision.escalated is True
+
+    def test_a_changed_failing_check_signature_resets_the_count(self) -> None:
+        from coord.board_doctor import BASELINE_RED_SUPPRESSION_ESCALATE_AFTER
+
+        alert = _Recorder()
+        row = self._suppressed_row()
+        for _ in range(BASELINE_RED_SUPPRESSION_ESCALATE_AFTER):
+            sweep([row], tier_of=_always(TIER_ALERT), alert_dispatcher=alert)
+
+        different_row = replace(
+            row,
+            evidence=(
+                "gh pr checks: failing — a_totally_different_check",
+                "base_red_run: acme/widgets@cafebabef00d0123456789 — "
+                "failing: a_totally_different_check",
+            ),
+        )
+        report = sweep([different_row], tier_of=_always(TIER_ALERT), alert_dispatcher=alert)
+
+        assert alert.count == 0
+        [decision] = report.decisions
+        assert decision.count == 1
+        assert decision.escalated is False
+
+    def test_a_moved_base_commit_on_the_same_failing_names_keeps_accumulating(
+        self,
+    ) -> None:
+        """#4561 non-blocking review: the base SHA in the stamped marker
+        moves (a new commit landed on the base and it is STILL red on
+        the identical job names) — the escalation count must keep
+        accumulating toward the threshold rather than resetting to 1,
+        since the signature this counts against is the failing-names
+        tail, never the commit SHA."""
+        from coord.board_doctor import BASELINE_RED_SUPPRESSION_ESCALATE_AFTER
+
+        alert = _Recorder()
+        row = self._suppressed_row()
+        report = None
+        for sweep_index in range(BASELINE_RED_SUPPRESSION_ESCALATE_AFTER):
+            sha = f"{sweep_index:012x}"
+            moved_sha_row = replace(
+                row,
+                evidence=(
+                    "gh pr checks: failing — fold_cost_a, fold_cost_b",
+                    f"base_red_run: acme/widgets@{sha} — failing: fold_cost_a, fold_cost_b",
+                ),
+            )
+            report = sweep([moved_sha_row], tier_of=_always(TIER_ALERT), alert_dispatcher=alert)
+
+        assert alert.count == 0
+        [decision] = report.decisions
+        assert decision.count == BASELINE_RED_SUPPRESSION_ESCALATE_AFTER
+        assert decision.escalated is False
+
+    def test_a_row_suppressed_for_an_unrelated_reason_never_escalates(self) -> None:
+        """No `base_red_run:` marker at all (an in-flight fold, a
+        ceiling-pending/base-sync-fix dispatch confirmation, or a
+        blocked_streaks fold this sweep could not live-confirm) keeps
+        the pre-#4561 #3761 contract exactly: frozen counter, never
+        escalates, however many sweeps see it."""
+        alert = _Recorder()
+        row = replace(_row("acme/widgets#9", queue_diagnose.CAUSE_CI_PENDING), suppressed=True)
+        report = None
+        for _ in range(10):
+            report = sweep([row], tier_of=_always(TIER_ALERT), alert_dispatcher=alert)
+
+        assert alert.count == 0
+        [decision] = report.decisions
+        assert decision.action == "suppressed-baseline-red"
+        assert decision.escalated is False
+
+
+class TestIdleFleetRootNeverMisreportsNeverDispatched:
+    """#4561 acceptance #3: a root with real dispatch history (a PR,
+    assignments, several work/conflict-fix legs still under their own
+    retry budget) must never be asserted "never dispatched" just because
+    no episode happens to cover it this sweep — the literal
+    quadraui#4103/PR#4161 queue-alert wording this closes."""
+
+    def test_a_root_with_attempts_and_no_dispatch_failure_marker_is_not_never_dispatched(
+        self,
+    ) -> None:
+        """No episode covers this key, and the entry does not match
+        `is_unreachable_wait_shape` either (real attempts, no #2273
+        marker) — this fallback has no SPECIFIC cause to report, but it
+        still names the real state honestly (`CAUSE_UNKNOWN` plus the
+        entry's own attempts/last_reason) rather than staying silent or
+        guessing "never dispatched"."""
+        entry = QueueEntry(
+            repo="acme/widgets", issue=4103, state=STATE_BLOCKED, attempts=5,
+            last_reason="checks failed: fold_cost_a (failure)",
+        )
+
+        [row] = idle_fleet_root_rows([entry], [])
+
+        assert row.cause == queue_diagnose.CAUSE_UNKNOWN
+        assert not any("never dispatched" in line for line in row.evidence)
+        assert any("attempts=5" in line for line in row.evidence)
+        assert any("fold_cost_a" in line for line in row.evidence)
+
+    def test_a_root_with_no_shape_match_but_a_permanent_block_marker_still_alerts_honestly(
+        self,
+    ) -> None:
+        """The one case this fallback DOES still alert on without a
+        matching row/shape: the entry's own `last_reason` already names
+        a definitive permanent-block marker (#1844/#2019/#2972/#3522) —
+        honest enough to page on, never "never dispatched"."""
+        entry = QueueEntry(
+            repo="acme/widgets", issue=4105, state=STATE_BLOCKED, attempts=5,
+            last_reason="fix-round ceiling reached (#2972): giving up after 3 rounds",
+        )
+
+        [row] = idle_fleet_root_rows([entry], [])
+
+        assert row.cause == queue_diagnose.CAUSE_UNKNOWN
+        assert not any("never dispatched" in line for line in row.evidence)
+
+    def test_a_genuinely_wedged_dispatch_failure_root_still_classifies_correctly(
+        self,
+    ) -> None:
+        """Contrast: #4561 narrows the FALLBACK only — an entry that
+        genuinely matches `is_unreachable_wait_shape`'s dispatch-failure
+        branch (attempts spent, the #2273 "no assignment was ever
+        created" marker, no live episode either) still reaches
+        `classify_unreachable_wait_cause`'s real verdict."""
+        entry = QueueEntry(
+            repo="acme/widgets", issue=4104, state=STATE_BLOCKED, attempts=3,
+            last_reason=(
+                "retry exhausted: no assignment was ever created for this "
+                "run (attempt 3/3)"
+            ),
+        )
+
+        [row] = idle_fleet_root_rows([entry], [])
+
+        from coord.drive_queue import UNREACHABLE_WAIT_CAUSE_DISPATCH_FAILURE
+
+        assert row.cause == UNREACHABLE_WAIT_CAUSE_DISPATCH_FAILURE
 
 
 class TestSuppressedRowsStayPresentForClearAbsentRows:
@@ -16747,6 +17231,896 @@ class TestRunSweepRescopeClearIntegration:
         )
 
         assert seen_excludes == [frozenset({("quadraui", 3997)})]
+
+
+class TestExtractCitedPrerequisite:
+    """#4562: coord.board_doctor.extract_cited_prerequisite -- binds a
+    checkable citation (a blocking issue/PR number, a decision id, or a
+    docs/decisions/ path) to specific phrasings, same discipline as #4482's
+    coord.worker_events.extract_duplicate_citation: a bare `#N`/`D-N`
+    floating anywhere in the note must never count."""
+
+    def test_a_decision_id_and_path_are_both_extracted(self) -> None:
+        prereq = extract_cited_prerequisite(
+            "quadraui's rule D-040 says an issue touching frame_tree.rs "
+            "needs a covering entry in docs/decisions/DECISIONS.md before "
+            "this can land."
+        )
+
+        assert prereq is not None
+        assert prereq.decision_id == "D-040"
+        assert prereq.decision_path == "docs/decisions/DECISIONS.md"
+        assert prereq.issue_number is None
+
+    def test_a_blocking_issue_phrase_is_extracted(self) -> None:
+        prereq = extract_cited_prerequisite("blocked on #4107 landing first.")
+
+        assert prereq is not None
+        assert prereq.issue_number == 4107
+        assert prereq.decision_id is None
+
+    def test_every_recognised_blocking_phrase_extracts(self) -> None:
+        for phrase in (
+            "blocked on #10", "waiting on #10", "depends on #10",
+            "needs #10", "requires #10", "prerequisite is #10",
+            "pending #10", "until #10",
+        ):
+            prereq = extract_cited_prerequisite(phrase)
+            assert prereq is not None and prereq.issue_number == 10, phrase
+
+    def test_a_bare_issue_number_is_never_extracted(self) -> None:
+        prereq = extract_cited_prerequisite("see #4107 for related context.")
+
+        assert prereq is None
+
+    def test_citing_the_parked_issue_itself_is_excluded(self) -> None:
+        prereq = extract_cited_prerequisite(
+            "blocked on #4120 landing first.", own_issue_number=4120,
+        )
+
+        assert prereq is None
+
+    def test_no_citation_at_all_is_none(self) -> None:
+        assert extract_cited_prerequisite("The prerequisite does not exist yet.") is None
+
+    def test_empty_text_is_none(self) -> None:
+        assert extract_cited_prerequisite(None) is None
+        assert extract_cited_prerequisite("") is None
+
+
+class TestCitedPrerequisiteEvidence:
+    """#4562: coord.board_doctor.cited_prerequisite_evidence -- reads the
+    worker's own #3164 refused_premise comment back off GitHub and extracts
+    a checkable citation from it, rather than a second, independently
+    maintained guess."""
+
+    @staticmethod
+    def _config() -> Config:
+        return Config(repos=[Repo(name="quadraui", github="JDonaghy/quadraui")], machines=[])
+
+    def test_a_decision_citing_refusal_reads_the_citation(self) -> None:
+        from coord.comments import format_refused_premise
+
+        body = format_refused_premise(
+            assignment_id="a1", machine_name="laptop", repo_name="quadraui",
+            issue_number=4120,
+            reason=(
+                "quadraui's rule D-040 needs a covering entry in "
+                "docs/decisions/DECISIONS.md before this can land."
+            ),
+        )
+        with patch("coord.github_ops.get_issue_comments", return_value=[{"body": body}]):
+            prereq, note = cited_prerequisite_evidence(
+                "quadraui", 4120, config=self._config(),
+            )
+
+        assert prereq is not None
+        assert prereq.decision_id == "D-040"
+        assert "covering entry" in note
+
+    def test_no_refused_premise_comment_is_no_evidence(self) -> None:
+        with patch("coord.github_ops.get_issue_comments", return_value=[]):
+            prereq, note = cited_prerequisite_evidence(
+                "quadraui", 4120, config=self._config(),
+            )
+
+        assert prereq is None
+        assert note == ""
+
+    def test_an_unreadable_comment_history_is_no_evidence(self) -> None:
+        with patch(
+            "coord.github_ops.get_issue_comments",
+            side_effect=RuntimeError("gh unreachable"),
+        ):
+            prereq, note = cited_prerequisite_evidence(
+                "quadraui", 4120, config=self._config(),
+            )
+
+        assert prereq is None
+        assert note == ""
+
+
+class TestVerifyCitedPrerequisite:
+    """#4562: coord.board_doctor.verify_cited_prerequisite -- independently
+    re-confirms a worker's own cited prerequisite against real GitHub/repo
+    state, never the worker's own say-so."""
+
+    @staticmethod
+    def _config() -> Config:
+        return Config(repos=[Repo(name="quadraui", github="JDonaghy/quadraui")], machines=[])
+
+    def test_a_merged_cited_issue_confirms(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            "coord.github_ops.issue_closed_by_merged_pr",
+            lambda repo, issue: "8413a672c" if issue == 4107 else None,
+        )
+
+        result = verify_cited_prerequisite(
+            "quadraui", 4120, CitedPrerequisite(issue_number=4107), config=self._config(),
+        )
+
+        assert result.confirmed is True
+        assert "#4107" in result.detail
+        assert result.commit_sha == "8413a672c"
+
+    def test_an_open_cited_issue_does_not_confirm(self, monkeypatch) -> None:
+        # #4562 acceptance 2: the refusal cites an issue that is still open.
+        monkeypatch.setattr(
+            "coord.github_ops.issue_closed_by_merged_pr", lambda repo, issue: None,
+        )
+
+        result = verify_cited_prerequisite(
+            "quadraui", 4120, CitedPrerequisite(issue_number=4107), config=self._config(),
+        )
+
+        assert result.confirmed is False
+        assert "#4107" in result.detail
+
+    def test_an_unreachable_issue_check_does_not_confirm(self, monkeypatch) -> None:
+        def _raise(repo, issue):
+            raise RuntimeError("gh unreachable")
+
+        monkeypatch.setattr("coord.github_ops.issue_closed_by_merged_pr", _raise)
+
+        result = verify_cited_prerequisite(
+            "quadraui", 4120, CitedPrerequisite(issue_number=4107), config=self._config(),
+        )
+
+        assert result.confirmed is False
+
+    def test_a_decision_doc_naming_the_parked_issue_confirms(self, monkeypatch) -> None:
+        # #4562 acceptance 1: quadraui#4120's own D-041 decision entry
+        # landed, naming #4120-#4122 by number -- the decision doc at base
+        # HEAD now mentions the PARKED issue's own number.
+        monkeypatch.setattr(
+            "coord.github_ops.get_repo_file",
+            lambda repo, path, branch: "### D-041\nCovers #4120-#4122, #4107 and #4109.\n",
+        )
+
+        result = verify_cited_prerequisite(
+            "quadraui", 4120,
+            CitedPrerequisite(decision_id="D-040", decision_path="docs/decisions/DECISIONS.md"),
+            config=self._config(),
+        )
+
+        assert result.confirmed is True
+        assert "#4120" in result.detail
+
+    def test_a_doc_naming_only_the_cited_rule_id_never_confirms(self, monkeypatch) -> None:
+        # #4562 review: the cited `D-040` is the RULE that requires a
+        # covering entry, not the missing entry itself -- it is already
+        # written in the doc at the moment the worker refuses. A doc that
+        # names only the cited rule id, with no `#<issue>` marker for the
+        # PARKED issue, must never confirm -- that would auto-clear every
+        # such refusal on the very first sweep regardless of whether a
+        # covering entry was ever added.
+        monkeypatch.setattr(
+            "coord.github_ops.get_repo_file",
+            lambda repo, path, branch: "### D-040\nAny issue touching frame_tree.rs needs a "
+            "covering entry in this doc.\n",
+        )
+
+        result = verify_cited_prerequisite(
+            "quadraui", 4199, CitedPrerequisite(decision_id="D-040"), config=self._config(),
+        )
+
+        assert result.confirmed is False
+        assert "D-040" in result.detail
+        assert "#4199" in result.detail
+
+    def test_a_longer_shared_prefix_number_never_false_positives(self, monkeypatch) -> None:
+        # #4562 review: `#4120`/`D-040` must not match as a bare substring
+        # of a LONGER number/id sharing the same prefix (`#41200`, `D-0401`).
+        monkeypatch.setattr(
+            "coord.github_ops.get_repo_file",
+            lambda repo, path, branch: "covers #41200 and D-0401, not the cited ones.",
+        )
+
+        result = verify_cited_prerequisite(
+            "quadraui", 4120, CitedPrerequisite(decision_id="D-040"), config=self._config(),
+        )
+
+        assert result.confirmed is False
+
+    def test_a_decision_doc_naming_neither_does_not_confirm(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            "coord.github_ops.get_repo_file",
+            lambda repo, path, branch: "### D-039\nunrelated.\n",
+        )
+
+        result = verify_cited_prerequisite(
+            "quadraui", 4120, CitedPrerequisite(decision_id="D-040"), config=self._config(),
+        )
+
+        assert result.confirmed is False
+        assert "#4120" in result.detail
+        assert "D-040" in result.detail
+
+    def test_an_unreadable_decision_doc_does_not_confirm(self, monkeypatch) -> None:
+        def _raise(repo, path, branch):
+            raise RuntimeError("404")
+
+        monkeypatch.setattr("coord.github_ops.get_repo_file", _raise)
+
+        result = verify_cited_prerequisite(
+            "quadraui", 4120, CitedPrerequisite(decision_id="D-040"), config=self._config(),
+        )
+
+        assert result.confirmed is False
+
+    def test_an_issue_citation_is_tried_before_a_decision_citation(self, monkeypatch) -> None:
+        calls: list[str] = []
+        monkeypatch.setattr(
+            "coord.github_ops.issue_closed_by_merged_pr",
+            lambda repo, issue: calls.append("issue") or "sha123",
+        )
+        monkeypatch.setattr(
+            "coord.github_ops.get_repo_file",
+            lambda repo, path, branch: calls.append("doc") or "",
+        )
+
+        result = verify_cited_prerequisite(
+            "quadraui", 4120,
+            CitedPrerequisite(issue_number=4107, decision_id="D-040"),
+            config=self._config(),
+        )
+
+        assert result.confirmed is True
+        assert calls == ["issue"]
+
+
+class TestPremiseRefusalPrerequisiteCandidates:
+    """#4562: coord.board_doctor._premise_refusal_prerequisite_candidates --
+    every drive-queue CAUSE_PREMISE_REFUSAL row not in *exclude*, with no
+    per-repo opt-in (unlike #4261/#4482's own auto_close_already_done)."""
+
+    def test_a_premise_refusal_row_is_a_candidate(self) -> None:
+        row = _row("quadraui#4120", queue_diagnose.CAUSE_PREMISE_REFUSAL)
+
+        assert _premise_refusal_prerequisite_candidates([row]) == [("quadraui", 4120)]
+
+    def test_a_different_cause_is_never_a_candidate(self) -> None:
+        row = _row("quadraui#4120", queue_diagnose.CAUSE_NEEDS_DECOMPOSITION)
+
+        assert _premise_refusal_prerequisite_candidates([row]) == []
+
+    def test_a_merge_queue_row_is_never_a_candidate(self) -> None:
+        row = _row("quadraui#4120", queue_diagnose.CAUSE_PREMISE_REFUSAL, queue="merge-queue")
+
+        assert _premise_refusal_prerequisite_candidates([row]) == []
+
+    def test_an_excluded_key_is_dropped(self) -> None:
+        row = _row("quadraui#4120", queue_diagnose.CAUSE_PREMISE_REFUSAL)
+
+        assert _premise_refusal_prerequisite_candidates(
+            [row], exclude={("quadraui", 4120)},
+        ) == []
+
+
+class TestRunPrerequisiteRecheckSweep:
+    """#4562's own acceptance bullets, at the sweep level: a confirmed
+    citation clears the refusal and requeues the row; an unconfirmed one is
+    recorded but never acted on, naming the still-missing prerequisite."""
+
+    @staticmethod
+    def _config() -> Config:
+        return Config(repos=[Repo(name="quadraui", github="JDonaghy/quadraui")], machines=[])
+
+    @staticmethod
+    def _row() -> StuckRow:
+        return _row("quadraui#4120", queue_diagnose.CAUSE_PREMISE_REFUSAL)
+
+    @staticmethod
+    def _board() -> Board:
+        return Board(completed=[
+            Assignment(
+                machine_name="m1", repo_name="quadraui", issue_number=4120,
+                issue_title="x", status="refused_premise", type="work",
+                assignment_id="a-4120", finished_at=1000.0, dispatched_at=900.0,
+            ),
+        ])
+
+    def test_a_confirmed_citation_clears_and_requeues_the_row(self) -> None:
+        """#4562 acceptance 1: the refusal cites D-040's covering entry;
+        the decision doc now names the parked issue -- confirmed, cleared,
+        and requeued, exactly the clear-refusal + remove + add an operator
+        would otherwise run by hand."""
+        cleared: list[tuple] = []
+        requeued: list[tuple] = []
+        recorded: list[dict] = []
+
+        results = run_prerequisite_recheck_sweep(
+            [self._row()], config=self._config(), dry_run=False, board=self._board(),
+            evidence_fetcher=lambda repo, issue: (
+                CitedPrerequisite(
+                    decision_id="D-040", decision_path="docs/decisions/DECISIONS.md",
+                ),
+                "needs D-040's covering entry",
+            ),
+            verifier=lambda repo, issue, prereq: AlreadyDoneVerification(
+                True,
+                "`docs/decisions/DECISIONS.md` at `origin/main` now names "
+                "#4120 directly",
+            ),
+            clearer=lambda assignment_id, reason: cleared.append((assignment_id, reason)),
+            requeuer=lambda repo, issue: (
+                requeued.append((repo, issue)) or {"requeued": True}
+            ),
+            record=lambda entry: recorded.append(entry),
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 4120, "action": "requeued",
+            "detail": (
+                "quadraui#4120: cited prerequisite confirmed — "
+                "`docs/decisions/DECISIONS.md` at `origin/main` now names "
+                "#4120 directly"
+            ),
+        }]
+        assert len(cleared) == 1
+        assert cleared[0][0] == "a-4120"
+        assert "cited prerequisite confirmed" in cleared[0][1]
+        assert requeued == [("quadraui", 4120)]
+        assert len(recorded) == 1
+        assert recorded[0]["action"] == ACTION_PREREQUISITE_CONFIRMED_REQUEUED
+        assert recorded[0]["cause"] == queue_diagnose.CAUSE_PREMISE_REFUSAL
+        assert recorded[0]["key"] == "quadraui#4120"
+        assert recorded[0]["tier"] == TIER_AUTO
+
+    def test_a_second_refusal_after_an_auto_clear_is_not_cleared_again(self) -> None:
+        """#4562 review: the refuse -> auto-clear -> redispatch -> refuse-
+        again loop. A redispatched worker refuses again, citing the same
+        still-true prerequisite (a new assignment id, the same D-NNN/#N).
+        This key already has an `ACTION_PREREQUISITE_CONFIRMED_REQUEUED`
+        record against it from an earlier round -- the attempt cap must
+        fire instead of clearing a second time."""
+        cleared: list[tuple] = []
+        requeued: list[tuple] = []
+        recorded: list[dict] = []
+        prior_decisions = [{
+            "queue": "drive-queue", "key": "quadraui#4120",
+            "action": ACTION_PREREQUISITE_CONFIRMED_REQUEUED,
+        }]
+
+        results = run_prerequisite_recheck_sweep(
+            [self._row()], config=self._config(), dry_run=False, board=self._board(),
+            evidence_fetcher=lambda repo, issue: (
+                CitedPrerequisite(
+                    decision_id="D-040", decision_path="docs/decisions/DECISIONS.md",
+                ),
+                "needs D-040's covering entry",
+            ),
+            verifier=lambda repo, issue, prereq: AlreadyDoneVerification(
+                True,
+                "`docs/decisions/DECISIONS.md` at `origin/main` now names "
+                "#4120 directly",
+            ),
+            clearer=lambda assignment_id, reason: cleared.append((assignment_id, reason)),
+            requeuer=lambda repo, issue: (
+                requeued.append((repo, issue)) or {"requeued": True}
+            ),
+            record=lambda entry: recorded.append(entry),
+            decisions_reader=lambda: prior_decisions,
+        )
+
+        assert [r["action"] for r in results] == ["loop-guarded"]
+        assert cleared == []
+        assert requeued == []
+        assert len(recorded) == 1
+        assert recorded[0]["action"] == ACTION_PREREQUISITE_LOOP_GUARDED
+        assert recorded[0]["key"] == "quadraui#4120"
+
+    def test_an_open_cited_issue_is_recorded_but_never_acted_on(self) -> None:
+        """#4562 acceptance 2: the refusal cites an issue that is still
+        open -- no action, and the decision log names the open
+        prerequisite."""
+        requeue_calls: list[tuple] = []
+        cleared: list[tuple] = []
+        recorded: list[dict] = []
+
+        results = run_prerequisite_recheck_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            evidence_fetcher=lambda repo, issue: (
+                CitedPrerequisite(issue_number=4107), "blocked on #4107 landing first",
+            ),
+            verifier=lambda repo, issue, prereq: AlreadyDoneVerification(
+                False,
+                "quadraui#4120: the cited prerequisite #4107 is not "
+                "confirmed closed by a merged PR yet",
+            ),
+            clearer=lambda assignment_id, reason: cleared.append((assignment_id, reason)),
+            requeuer=lambda repo, issue: (
+                requeue_calls.append((repo, issue)) or {"requeued": True}
+            ),
+            record=lambda entry: recorded.append(entry),
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 4120, "action": "unverified",
+            "detail": (
+                "quadraui#4120: the cited prerequisite #4107 is not "
+                "confirmed closed by a merged PR yet"
+            ),
+        }]
+        assert requeue_calls == []
+        assert cleared == []
+        assert len(recorded) == 1
+        assert recorded[0]["action"] == ACTION_PREREQUISITE_UNVERIFIED
+        assert recorded[0]["cause"] == queue_diagnose.CAUSE_PREMISE_REFUSAL
+        assert recorded[0]["key"] == "quadraui#4120"
+        assert "#4107" in recorded[0]["evidence"][0]
+
+    def test_an_unchanged_unverified_detail_is_not_recorded_again(self) -> None:
+        """#4562 review (non-blocking): a long-lived park must not grow the
+        decision log by one row every sweep for a fact that never
+        changed -- a prior `ACTION_PREREQUISITE_UNVERIFIED` record with the
+        SAME evidence for this key suppresses the repeat write."""
+        recorded: list[dict] = []
+        same_detail = (
+            "quadraui#4120: the cited prerequisite #4107 is not confirmed "
+            "closed by a merged PR yet"
+        )
+
+        results = run_prerequisite_recheck_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            evidence_fetcher=lambda repo, issue: (
+                CitedPrerequisite(issue_number=4107), "blocked on #4107 landing first",
+            ),
+            verifier=lambda repo, issue, prereq: AlreadyDoneVerification(False, same_detail),
+            record=lambda entry: recorded.append(entry),
+            decisions_reader=lambda: [{
+                "queue": "drive-queue", "key": "quadraui#4120",
+                "action": ACTION_PREREQUISITE_UNVERIFIED,
+                "evidence": [same_detail],
+            }],
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 4120, "action": "unverified",
+            "detail": same_detail,
+        }]
+        assert recorded == []
+
+    def test_a_changed_unverified_detail_is_recorded_again(self) -> None:
+        """The dedup above must never suppress a genuinely NEW detail (the
+        cited prerequisite's own state actually changed since last
+        round)."""
+        recorded: list[dict] = []
+        new_detail = "quadraui#4120: the cited prerequisite #4107 is still open"
+
+        results = run_prerequisite_recheck_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            evidence_fetcher=lambda repo, issue: (
+                CitedPrerequisite(issue_number=4107), "blocked on #4107 landing first",
+            ),
+            verifier=lambda repo, issue, prereq: AlreadyDoneVerification(False, new_detail),
+            record=lambda entry: recorded.append(entry),
+            decisions_reader=lambda: [{
+                "queue": "drive-queue", "key": "quadraui#4120",
+                "action": ACTION_PREREQUISITE_UNVERIFIED,
+                "evidence": ["quadraui#4120: a stale, earlier detail"],
+            }],
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 4120, "action": "unverified",
+            "detail": new_detail,
+        }]
+        assert len(recorded) == 1
+        assert recorded[0]["evidence"] == [new_detail]
+
+    def test_no_checkable_citation_is_never_acted_on(self) -> None:
+        verifier_calls: list[tuple] = []
+        recorded: list[dict] = []
+
+        results = run_prerequisite_recheck_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            evidence_fetcher=lambda repo, issue: (None, ""),
+            verifier=lambda repo, issue, prereq: verifier_calls.append((repo, issue)) or (
+                AlreadyDoneVerification(True, "confirmed")
+            ),
+            record=lambda entry: recorded.append(entry),
+        )
+
+        assert results == []
+        assert verifier_calls == []
+        assert recorded == []
+
+    def test_an_excluded_key_is_never_acted_on(self) -> None:
+        evidence_calls: list[tuple] = []
+
+        results = run_prerequisite_recheck_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            exclude={("quadraui", 4120)},
+            evidence_fetcher=lambda repo, issue: evidence_calls.append((repo, issue)) or (
+                None, ""
+            ),
+        )
+
+        assert results == []
+        assert evidence_calls == []
+
+    def test_dry_run_reports_would_requeue_and_mutates_nothing(self) -> None:
+        cleared: list[tuple] = []
+        requeued: list[tuple] = []
+
+        results = run_prerequisite_recheck_sweep(
+            [self._row()], config=self._config(), dry_run=True, board=self._board(),
+            evidence_fetcher=lambda repo, issue: (
+                CitedPrerequisite(issue_number=4107), "blocked on #4107",
+            ),
+            verifier=lambda repo, issue, prereq: AlreadyDoneVerification(True, "confirmed"),
+            clearer=lambda assignment_id, reason: cleared.append((assignment_id, reason)),
+            requeuer=lambda repo, issue: requeued.append((repo, issue)) or {"requeued": True},
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 4120, "action": "would-requeue",
+            "detail": "quadraui#4120: cited prerequisite confirmed — confirmed",
+        }]
+        assert cleared == []
+        assert requeued == []
+
+    def test_dry_run_still_records_an_unverified_decision(self) -> None:
+        """Unlike the confirmed clear+requeue branch, an unverified record
+        costs nothing and claims no mutation -- it is recorded even under
+        `--dry-run`."""
+        recorded: list[dict] = []
+
+        results = run_prerequisite_recheck_sweep(
+            [self._row()], config=self._config(), dry_run=True,
+            evidence_fetcher=lambda repo, issue: (
+                CitedPrerequisite(issue_number=4107), "blocked on #4107",
+            ),
+            verifier=lambda repo, issue, prereq: AlreadyDoneVerification(False, "still open"),
+            record=lambda entry: recorded.append(entry),
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 4120, "action": "unverified",
+            "detail": "still open",
+        }]
+        assert len(recorded) == 1
+        assert recorded[0]["dry_run"] is True
+
+    def test_no_clearable_assignment_reports_clear_failed(self) -> None:
+        results = run_prerequisite_recheck_sweep(
+            [self._row()], config=self._config(), dry_run=False, board=Board(),
+            evidence_fetcher=lambda repo, issue: (
+                CitedPrerequisite(issue_number=4107), "blocked on #4107",
+            ),
+            verifier=lambda repo, issue, prereq: AlreadyDoneVerification(True, "confirmed"),
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 4120, "action": "clear-failed",
+            "detail": (
+                "quadraui#4120: no refused_premise/needs_decomposition "
+                "assignment found on this board"
+            ),
+        }]
+
+    def test_a_clear_failure_never_attempts_the_requeue(self) -> None:
+        requeue_calls: list[tuple] = []
+
+        def _raising_clearer(assignment_id, reason):
+            raise RuntimeError("daemon unreachable")
+
+        results = run_prerequisite_recheck_sweep(
+            [self._row()], config=self._config(), dry_run=False, board=self._board(),
+            evidence_fetcher=lambda repo, issue: (
+                CitedPrerequisite(issue_number=4107), "blocked on #4107",
+            ),
+            verifier=lambda repo, issue, prereq: AlreadyDoneVerification(True, "confirmed"),
+            clearer=_raising_clearer,
+            requeuer=lambda repo, issue: (
+                requeue_calls.append((repo, issue)) or {"requeued": True}
+            ),
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 4120, "action": "clear-failed",
+            "detail": "daemon unreachable",
+        }]
+        assert requeue_calls == []
+
+    def test_a_requeue_failure_is_reported_after_a_successful_clear(self) -> None:
+        cleared: list[tuple] = []
+
+        def _raising_requeuer(repo, issue):
+            raise RuntimeError("row vanished mid-requeue")
+
+        results = run_prerequisite_recheck_sweep(
+            [self._row()], config=self._config(), dry_run=False, board=self._board(),
+            evidence_fetcher=lambda repo, issue: (
+                CitedPrerequisite(issue_number=4107), "blocked on #4107",
+            ),
+            verifier=lambda repo, issue, prereq: AlreadyDoneVerification(True, "confirmed"),
+            clearer=lambda assignment_id, reason: cleared.append((assignment_id, reason)),
+            requeuer=_raising_requeuer,
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 4120, "action": "requeue-failed",
+            "detail": "row vanished mid-requeue",
+        }]
+        assert len(cleared) == 1
+
+    def test_a_requeue_noop_is_reported_and_never_recorded(self) -> None:
+        recorded: list[dict] = []
+
+        results = run_prerequisite_recheck_sweep(
+            [self._row()], config=self._config(), dry_run=False, board=self._board(),
+            evidence_fetcher=lambda repo, issue: (
+                CitedPrerequisite(issue_number=4107), "blocked on #4107",
+            ),
+            verifier=lambda repo, issue, prereq: AlreadyDoneVerification(True, "confirmed"),
+            clearer=lambda assignment_id, reason: None,
+            requeuer=lambda repo, issue: {
+                "requeued": False, "detail": "not in the drive queue",
+            },
+            record=lambda entry: recorded.append(entry),
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 4120, "action": "requeue-noop",
+            "detail": "not in the drive queue",
+        }]
+        assert recorded == []
+
+
+class TestRunPrerequisiteRecheckSweepDaemonPersistence:
+    """#4562 acceptance 3: the clear is performed on the daemon path --
+    the SAME `coord.state.mark_premise_rechecked` write `coord drive-queue
+    clear-refusal` itself makes -- and a persisted re-read confirms it.
+    Drives the REAL default *clearer* (never injects one) end to end
+    against the isolated test DB the autouse `coord_db` fixture installs,
+    then re-reads the assignment row back to confirm the reason actually
+    persisted, not merely that the call did not raise."""
+
+    @staticmethod
+    def _config() -> Config:
+        return Config(repos=[Repo(name="quadraui", github="JDonaghy/quadraui")], machines=[])
+
+    @staticmethod
+    def _row() -> StuckRow:
+        return _row("quadraui#4120", queue_diagnose.CAUSE_PREMISE_REFUSAL)
+
+    def test_the_default_clearer_persists_through_the_real_write_path(self) -> None:
+        from coord.comments import EVENT_REFUSED_PREMISE
+
+        state.record_dispatched_assignment(
+            assignment=Assignment(
+                machine_name="laptop", repo_name="quadraui", issue_number=4120,
+                issue_title="x", assignment_id="a-4120", type="work",
+            ),
+            repo_github="JDonaghy/quadraui",
+        )
+        # #3164's real reap-time transition -- the SAME `mark_notified`
+        # write `coord.notify`'s own refusal path makes, so the seeded row
+        # reads `status="refused_premise"` exactly the way a real park does,
+        # not a `record_dispatched_assignment`-only row (which always reads
+        # "running").
+        state.mark_notified("a-4120", EVENT_REFUSED_PREMISE)
+
+        results = run_prerequisite_recheck_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            board=state.build_board(),
+            evidence_fetcher=lambda repo, issue: (
+                CitedPrerequisite(
+                    decision_id="D-040", decision_path="docs/decisions/DECISIONS.md",
+                ),
+                "needs D-040's covering entry",
+            ),
+            verifier=lambda repo, issue, prereq: AlreadyDoneVerification(
+                True, "now names #4120 directly",
+            ),
+            requeuer=lambda repo, issue: {"requeued": True},
+            record=lambda entry: None,
+        )
+
+        assert results[0]["action"] == "requeued"
+
+        reread = state.build_board()
+        [assignment] = [
+            a for a in reread.completed if a.assignment_id == "a-4120"
+        ]
+        assert assignment.premise_rechecked_at is not None
+        assert assignment.premise_rechecked_reason is not None
+        assert "cited prerequisite confirmed" in assignment.premise_rechecked_reason
+
+
+class TestRunSweepPrerequisiteRecheckIntegration:
+    """#4562: coord.board_doctor.run_sweep withdraws a row THIS round's
+    prerequisite-recheck sweep actually requeued from the ordinary alert
+    path -- the row produces no alert. An unverified outcome, in contrast,
+    leaves the row exactly where the ordinary alert tier found it."""
+
+    @staticmethod
+    def _config() -> Config:
+        return Config(repos=[Repo(name="quadraui", github="JDonaghy/quadraui")], machines=[])
+
+    def test_a_row_requeued_by_the_prerequisite_sweep_never_reaches_the_alert_dispatcher(
+        self, monkeypatch,
+    ) -> None:
+        import coord.board_doctor as board_doctor_mod
+
+        row = _row("quadraui#4120", queue_diagnose.CAUSE_PREMISE_REFUSAL)
+        monkeypatch.setattr(
+            board_doctor_mod, "_collect_rows_with_board",
+            lambda **_: ([row], Board()),
+        )
+        alerted: list[StuckRow] = []
+
+        report = board_doctor_mod.run_sweep(
+            config=self._config(),
+            alert_dispatcher=lambda r: alerted.append(r) or True,
+            already_done_verify_sweep=lambda rows, **kw: [],
+            duplicate_verify_sweep=lambda rows, **kw: [],
+            rescope_clear_sweep=lambda rows, **kw: [],
+            prerequisite_recheck_sweep=lambda rows, **kw: [
+                {"repo": "quadraui", "issue": 4120, "action": "requeued", "detail": "cleared"},
+            ],
+            auto_refile=False, followthrough=False,
+            drop_predicted_after_edges=False, hold_merged_partial_dependents=False,
+            conflict_fix_ceiling_requeue=False, config_drift_autofix_apply=False,
+            base_sync_fix_ceiling_dispatch=False,
+        )
+
+        assert alerted == []
+        assert report.prerequisite_recheck == [
+            {"repo": "quadraui", "issue": 4120, "action": "requeued", "detail": "cleared"},
+        ]
+
+    def test_an_unverified_outcome_still_alerts(self, monkeypatch) -> None:
+        import coord.board_doctor as board_doctor_mod
+
+        row = _row("quadraui#4121", queue_diagnose.CAUSE_PREMISE_REFUSAL)
+        monkeypatch.setattr(
+            board_doctor_mod, "_collect_rows_with_board",
+            lambda **_: ([row], Board()),
+        )
+        alerted: list[StuckRow] = []
+
+        report = board_doctor_mod.run_sweep(
+            config=self._config(),
+            alert_dispatcher=lambda r: alerted.append(r) or True,
+            already_done_verify_sweep=lambda rows, **kw: [],
+            duplicate_verify_sweep=lambda rows, **kw: [],
+            rescope_clear_sweep=lambda rows, **kw: [],
+            prerequisite_recheck_sweep=lambda rows, **kw: [
+                {"repo": "quadraui", "issue": 4121, "action": "unverified", "detail": "still open"},
+            ],
+            auto_refile=False, followthrough=False,
+            drop_predicted_after_edges=False, hold_merged_partial_dependents=False,
+            conflict_fix_ceiling_requeue=False, config_drift_autofix_apply=False,
+            base_sync_fix_ceiling_dispatch=False,
+        )
+
+        assert [r.key for r in alerted] == ["quadraui#4121"]
+        assert report.prerequisite_recheck == [
+            {"repo": "quadraui", "issue": 4121, "action": "unverified", "detail": "still open"},
+        ]
+
+    def test_the_rescope_and_premise_refusal_closed_keys_are_passed_as_exclude(
+        self, monkeypatch,
+    ) -> None:
+        """The prerequisite-recheck sweep must never re-act on a key any
+        other premise-refusal sweep already resolved THIS round."""
+        import coord.board_doctor as board_doctor_mod
+
+        row = _row("quadraui#4120", queue_diagnose.CAUSE_PREMISE_REFUSAL)
+        monkeypatch.setattr(
+            board_doctor_mod, "_collect_rows_with_board",
+            lambda **_: ([row], Board()),
+        )
+        seen_excludes: list[frozenset] = []
+
+        def _fake_prerequisite_sweep(rows, *, config, board, dry_run, exclude):
+            seen_excludes.append(exclude)
+            return []
+
+        board_doctor_mod.run_sweep(
+            config=self._config(),
+            already_done_verify_sweep=lambda rows, **kw: [],
+            duplicate_verify_sweep=lambda rows, **kw: [],
+            rescope_clear_sweep=lambda rows, **kw: [
+                {"repo": "quadraui", "issue": 4120, "action": "requeued", "detail": "r"},
+            ],
+            prerequisite_recheck_sweep=_fake_prerequisite_sweep,
+            auto_refile=False, followthrough=False,
+            drop_predicted_after_edges=False, hold_merged_partial_dependents=False,
+            conflict_fix_ceiling_requeue=False, config_drift_autofix_apply=False,
+            base_sync_fix_ceiling_dispatch=False,
+        )
+
+        assert seen_excludes == [frozenset({("quadraui", 4120)})]
+
+
+class TestAlertResolutionNamesUnverifiedPrerequisite:
+    """#4562: when the doctor's own prerequisite-recheck sweep could not
+    confirm a cited prerequisite, board_doctor_policy's own
+    `_alert_resolution` names the SPECIFIC prerequisite it could not verify
+    in the escalation it hands to a human, rather than only the generic
+    "once the missing prerequisite it named is confirmed" text."""
+
+    def test_an_unverified_decision_is_named_in_the_escalation_suffix(self) -> None:
+        import coord.board_doctor_policy as board_doctor_policy
+
+        state.record_board_doctor_decision({
+            "queue": "drive-queue",
+            "key": "quadraui#4120",
+            "cause": queue_diagnose.CAUSE_PREMISE_REFUSAL,
+            "tier": TIER_ALERT,
+            "action": ACTION_PREREQUISITE_UNVERIFIED,
+            "count": 0,
+            "escalated": False,
+            "confidence": "medium",
+            "evidence": ["quadraui#4120: the cited prerequisite #4107 is still open"],
+            "dry_run": False,
+        })
+
+        row = _row("quadraui#4120", queue_diagnose.CAUSE_PREMISE_REFUSAL)
+        suffix, _command = board_doctor_policy._alert_resolution(row, "quadraui", 4120)
+
+        assert "#4107" in suffix
+        assert "still open" in suffix
+
+    def test_no_recorded_decision_leaves_the_generic_text_unchanged(self) -> None:
+        import coord.board_doctor_policy as board_doctor_policy
+
+        row = _row("quadraui#4122", queue_diagnose.CAUSE_PREMISE_REFUSAL)
+        suffix, _command = board_doctor_policy._alert_resolution(row, "quadraui", 4122)
+
+        assert "once the missing prerequisite" in suffix
+        assert "recheck could not" not in suffix
+
+    def test_a_loop_guarded_decision_is_named_in_the_escalation_suffix(self) -> None:
+        """#4562 review: a row the attempt cap left parked (a second
+        refusal after an earlier auto-clear) must also name itself in the
+        escalation, the same as an unconfirmed prerequisite does."""
+        import coord.board_doctor_policy as board_doctor_policy
+
+        state.record_board_doctor_decision({
+            "queue": "drive-queue",
+            "key": "quadraui#4123",
+            "cause": queue_diagnose.CAUSE_PREMISE_REFUSAL,
+            "tier": TIER_ALERT,
+            "action": ACTION_PREREQUISITE_LOOP_GUARDED,
+            "count": 0,
+            "escalated": False,
+            "confidence": "medium",
+            "evidence": [
+                "quadraui#4123: cited prerequisite confirmed again — but this "
+                "key already auto-cleared once before",
+            ],
+            "dry_run": False,
+        })
+
+        row = _row("quadraui#4123", queue_diagnose.CAUSE_PREMISE_REFUSAL)
+        suffix, _command = board_doctor_policy._alert_resolution(row, "quadraui", 4123)
+
+        assert "already auto-cleared once before" in suffix
 
 
 class TestIssueCarriesEpicLabel:

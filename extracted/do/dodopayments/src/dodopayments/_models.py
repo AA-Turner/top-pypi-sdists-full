@@ -290,6 +290,7 @@ class BaseModel(pydantic.BaseModel):
             warnings: bool | Literal["none", "warn", "error"] = True,
             fallback: Callable[[Any], Any] | None = None,
             serialize_as_any: bool = False,
+            polymorphic_serialization: bool | None = None,
         ) -> dict[str, Any]:
             """Usage docs: https://docs.pydantic.dev/2.4/concepts/serialization/#modelmodel_dump
 
@@ -315,6 +316,7 @@ class BaseModel(pydantic.BaseModel):
                 fallback: A function to call when an unknown value is encountered. If not provided,
                     a [`PydanticSerializationError`][pydantic_core.PydanticSerializationError] error is raised.
                 serialize_as_any: Whether to serialize fields with duck-typing serialization behavior.
+                polymorphic_serialization: Whether to use model and dataclass polymorphic serialization for this call.
 
             Returns:
                 A dictionary representation of the model.
@@ -329,6 +331,8 @@ class BaseModel(pydantic.BaseModel):
                 raise ValueError("context is only supported in Pydantic v2")
             if serialize_as_any != False:
                 raise ValueError("serialize_as_any is only supported in Pydantic v2")
+            if polymorphic_serialization is not None:
+                raise ValueError("polymorphic_serialization is only supported in Pydantic v2")
             if fallback is not None:
                 raise ValueError("fallback is only supported in Pydantic v2")
             if exclude_computed_fields != False:
@@ -362,6 +366,7 @@ class BaseModel(pydantic.BaseModel):
             warnings: bool | Literal["none", "warn", "error"] = True,
             fallback: Callable[[Any], Any] | None = None,
             serialize_as_any: bool = False,
+            polymorphic_serialization: bool | None = None,
         ) -> str:
             """Usage docs: https://docs.pydantic.dev/2.4/concepts/serialization/#modelmodel_dump_json
 
@@ -389,6 +394,8 @@ class BaseModel(pydantic.BaseModel):
                 raise ValueError("context is only supported in Pydantic v2")
             if serialize_as_any != False:
                 raise ValueError("serialize_as_any is only supported in Pydantic v2")
+            if polymorphic_serialization is not None:
+                raise ValueError("polymorphic_serialization is only supported in Pydantic v2")
             if fallback is not None:
                 raise ValueError("fallback is only supported in Pydantic v2")
             if ensure_ascii != False:
@@ -559,10 +566,19 @@ def construct_type_unchecked(*, value: object, type_: type[_T]) -> _T:
     return cast(_T, construct_type(value=value, type_=type_))
 
 
-def construct_type(*, value: object, type_: object, metadata: Optional[List[Any]] = None) -> object:
+def construct_type(
+    *,
+    value: object,
+    type_: object,
+    metadata: Optional[List[Any]] = None,
+    unknown_variant: type[BaseModel] | None = None,
+) -> object:
     """Loose coercion to the expected type with construction of nested values.
 
     If the given value does not match the expected type then it is returned as-is.
+
+    If the type is a discriminated union without a variant for the value then the value becomes an
+    `unknown_variant`, or the first variant if that is not set.
     """
 
     # store a reference to the original type we were given before we extract any inner
@@ -617,6 +633,8 @@ def construct_type(*, value: object, type_: object, metadata: Optional[List[Any]
                 variant_type = discriminator.mapping.get(variant_value)
                 if variant_type:
                     return construct_type(type_=variant_type, value=value)
+            if unknown_variant is not None:
+                return construct_type(type_=unknown_variant, value=value)
 
         # if the data is not valid, use the first variant that doesn't fail while deserializing
         for variant in args:

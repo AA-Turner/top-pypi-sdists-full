@@ -30,6 +30,21 @@ struct ReductionParameters: optimizationtools::Parameters
     bool reduce = true;
 
     /**
+     * Enable/disable handling the item types which fit in no bin type
+     * (gates 'Reduction::remove_items_fitting_no_bin').
+     */
+    bool remove_items_fitting_no_bin = true;
+
+    /**
+     * Enable/disable replacing the hard resources involving a single item
+     * type by a bound on its number of copies (gates
+     * 'Reduction::reduce_single_item_type_resources'). Still subject to
+     * 'Reduction::single_item_type_resources_reduction_applies' regardless
+     * of this flag.
+     */
+    bool reduce_single_item_type_resources = true;
+
+    /**
      * Enable/disable removing the redundant rotations of the item types
      * (gates 'Reduction::remove_redundant_rotations').
      */
@@ -92,6 +107,11 @@ struct ReductionParameters: optimizationtools::Parameters
  *   copies keep all their rotations. Runs first, so that
  *   'merge_identical_items' also merges item types whose allowed rotations
  *   only differed by redundant ones.
+ *
+ * - Handling the item types which fit in no bin type (see
+ *   'remove_items_fitting_no_bin'): they can never be packed, so the
+ *   instance is infeasible if they have mandatory copies ('copies_min' > 0),
+ *   and they are removed otherwise.
  *
  * - Trimming negative-profit item types (see
  *   'remove_negative_profit_items'): only for 'Knapsack' - every other
@@ -206,12 +226,15 @@ struct ReductionParameters: optimizationtools::Parameters
  *   reduced instance back to the original ones. See
  *   'remove_dominated_bin_types_applies()'.
  *
- * Unlike 'rectangle::Reduction', neither operation here can ever prove the
- * instance infeasible or hide items in a dedicated bin outside the reduced
- * instance, so this class has no 'proven_infeasible()'/
- * 'number_of_dedicated_bins()' equivalents - 'instance()' is always a
- * meaningful (possibly identical, if 'parameters.reduce' is 'false' or
- * neither operation found anything) reduced instance to solve directly.
+ * - Replacing the hard resources involving a single item type by a bound on
+ *   its number of copies, in an instance with a single bin (see
+ *   'reduce_single_item_type_resources'). It proves the instance infeasible
+ *   if the bound is lesser than the mandatory copies of the item type (see
+ *   'proven_infeasible()').
+ *
+ * Unlike 'rectangle::Reduction', no operation here hides items in a
+ * dedicated bin outside the reduced instance, so this class has no
+ * 'number_of_dedicated_bins()' equivalent.
  */
 class Reduction
 {
@@ -229,6 +252,24 @@ public:
     /** Unreduce a solution of the reduced instance. */
     Solution unreduce_solution(
             const Solution& solution) const;
+
+    /**
+     * 'true' iff the reduction alone already proves the original instance
+     * infeasible: a hard resource of the single bin allows fewer copies of
+     * an item type than its mandatory ones (see
+     * 'reduce_single_item_type_resources'). When 'true', 'instance()' is not
+     * meaningful to solve at all.
+     */
+    bool proven_infeasible() const { return proven_infeasible_; }
+
+    /**
+     * 'true' iff 'reduce_single_item_type_resources' changes 'instance': it
+     * has a single bin with a hard resource involving a single item type
+     * which is equivalent to a bound on its number of copies (see
+     * 'resource_maximum_number_of_copies'). Does not check
+     * 'parameters.reduce'.
+     */
+    static bool single_item_type_resources_reduction_applies(const Instance& instance);
 
 private:
 
@@ -327,6 +368,21 @@ private:
     };
 
     /**
+     * Replaces each hard resource of the single bin involving a single item
+     * type by a bound on its number of copies: with a single bin, such a
+     * resource only bounds the number of copies of its item type (see
+     * 'resource_maximum_number_of_copies'). For 'Knapsack', the copies of
+     * the item type are trimmed to the bound; for the other objectives,
+     * whose copies are all packed, the instance is infeasible if the bound
+     * is lesser than the number of mandatory copies. The resource is then
+     * marked in 'removed_resource_ids_'. Run first, since the resources
+     * prevent some of the other operations.
+     */
+    void reduce_single_item_type_resources(
+            std::vector<ReductionItemType>& reduction_item_types);
+
+
+    /**
      * Minimum number of copies of item type 'item_type_id' that must still
      * be packed, given its current (possibly already-trimmed) 'copies' -
      * mirrors 'rectangle::Reduction::effective_copies_min'. For 'Knapsack',
@@ -349,6 +405,15 @@ private:
      */
     bool remove_redundant_rotations(
             std::vector<ReductionItemType>& reduction_item_types) const;
+
+    /**
+     * Handles the item types which fit in no bin type (see
+     * 'Instance::fits_some_bin'): proves the instance infeasible if they
+     * have mandatory copies (see 'effective_copies_min'), and removes them
+     * otherwise.
+     */
+    void remove_items_fitting_no_bin(
+            std::vector<ReductionItemType>& reduction_item_types);
 
     /**
      * Trims away optional (beyond 'copies_min'), negative-profit copies of
@@ -540,6 +605,15 @@ private:
     static ItemTypeId consume_one_origin(
             std::vector<OriginRun>& runs);
 
+
+    /**
+     * Resources of the bin type 0 removed by
+     * 'reduce_single_item_type_resources', in increasing order.
+     */
+    std::vector<ResourceId> removed_resource_ids_;
+
+    /** See 'proven_infeasible()'. */
+    bool proven_infeasible_ = false;
 };
 
 }

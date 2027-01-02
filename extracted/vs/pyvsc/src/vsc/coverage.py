@@ -31,12 +31,15 @@ from vsc.impl.ctor import pop_expr
 from vsc.impl.expr_mode import expr_mode
 from vsc.impl.options import Options
 from vsc.impl.type_options import TypeOptions
+from vsc.model.bin_hit_event import BinHitCallbacks, BinHitEvent
 from vsc.model.covergroup_model import CovergroupModel
 from vsc.model.coverpoint_bin_array_model import CoverpointBinArrayModel
 from vsc.model.coverpoint_bin_collection_model import CoverpointBinCollectionModel
+from vsc.model.coverpoint_bin_default_model import CoverpointBinDefaultModel
 from vsc.model.coverpoint_bin_enum_model import CoverpointBinEnumModel
 from vsc.model.coverpoint_bin_single_bag_model import CoverpointBinSingleBagModel
 from vsc.model.coverpoint_bin_single_val_model import CoverpointBinSingleValModel
+from vsc.model.coverpoint_bin_type import CoverpointBinType
 from vsc.model.coverpoint_cross_model import CoverpointCrossModel
 from vsc.model.coverpoint_model import CoverpointModel
 from vsc.model.enum_field_model import EnumFieldModel
@@ -171,6 +174,20 @@ def covergroup(T):
             """
             return self.get_model().get_inst_coverage()
         
+        def add_bin_hit_callback(self, cb):
+            """
+            Calls `cb(event)` for each coverpoint and cross bin hit when this
+            covergroup instance is sampled
+            :param cb: function that accepts a `BinHitEvent`
+            """
+            self.get_model().add_bin_hit_callback(cb)
+
+        def remove_bin_hit_callback(self, cb):
+            """
+            Removes a callback added with `add_bin_hit_callback`
+            """
+            self.get_model().remove_bin_hit_callback(cb)
+
         def get_model(self):
             cg_i = self._get_int()
             
@@ -274,6 +291,8 @@ def covergroup(T):
         setattr(T, "sample", sample)
         setattr(T, "get_coverage", get_coverage)
         setattr(T, "get_inst_coverage", get_inst_coverage)
+        setattr(T, "add_bin_hit_callback", add_bin_hit_callback)
+        setattr(T, "remove_bin_hit_callback", remove_bin_hit_callback)
         setattr(T, "get_model", get_model)
         setattr(T, "build_model", build_model)
         setattr(T, "_get_int", _get_int)
@@ -384,7 +403,35 @@ class bin(object):
             ret = None
         
         return ret
-        
+
+    def excluded_ranges(self):
+        """Ranges that this removes from other bins as an ignore or illegal bin"""
+        return RangelistModel(self.range_l).range_l
+
+
+class default_bin(object):
+    """Specifies a bin for the values that no other bin of the coverpoint
+    matches. It does not count toward coverage or take part in crosses.
+
+    Can also be used in ``ignore_bins`` or ``illegal_bins``; for example, to make
+    every value without a bin illegal. ``doc`` is an optional description, used
+    only by documentation tools."""
+    def __init__(self, doc=None):
+        self.spec_args = ()
+        self.doc = doc
+
+        # Capture the declaration location of this bin
+        frame = sys._getframe(1)
+        self.srcinfo_decl = SourceInfo(frame.f_code.co_filename, frame.f_lineno)
+
+    def build_cov_model(self, parent, name, exclude_bins : RangelistModel):
+        ret = CoverpointBinDefaultModel(name)
+        ret.srcinfo_decl = self.srcinfo_decl
+        return ret
+
+    def excluded_ranges(self):
+        return []
+
 
 class bin_array(object):
     """Specifies an array of bins"""
@@ -470,20 +517,21 @@ class bin_array(object):
     def build_cov_model(self, parent, name, exclude_bins : RangelistModel):
         ret = None
 
-        if len(exclude_bins.range_l) > 0:
-            self.ranges.intersect(exclude_bins)
+        ranges = self.ranges.clone()
+        if exclude_bins is not None:
+            ranges.intersect(exclude_bins)
         
         # First, need to determine how many total bins
         # Construct a range model
         if self.nbins == -1:
             # unlimited number of bins
-            if len(self.ranges.range_l) == 1:
-                r = self.ranges.range_l[0]
+            if len(ranges.range_l) == 1:
+                r = ranges.range_l[0]
                 ret = CoverpointBinArrayModel(name, r[0], r[1])
             else:
                 idx=0
                 ret = CoverpointBinCollectionModel(name)
-                for r in self.ranges.range_l:
+                for r in ranges.range_l:
                     if r[0] != r[1]:
                         b = ret.add_bin(CoverpointBinArrayModel(name, r[0], r[1]))
                         b.srcinfo_decl = self.srcinfo_decl
@@ -499,11 +547,14 @@ class bin_array(object):
                                         str(self.srcinfo_decl.lineno) + ")")
         else:
             ret = CoverpointBinCollectionModel.mk_collection(name, 
-                    self.ranges, self.nbins)
+                    ranges, self.nbins)
         
         ret.srcinfo_decl = self.srcinfo_decl
 
         return ret
+
+    def excluded_ranges(self):
+        return self.ranges.clone().range_l
     
 class wildcard_bin(object):
     """Specifies a single wildcard coverage bin.
@@ -516,27 +567,35 @@ class wildcard_bin(object):
         self.doc = doc
 
         self.range_l = []
+        self.width_l = []
         for a in args:
             if isinstance(a, tuple):
                 # Expressed in mask form
                 # (value, mask) where 1-bits in mask are compared and 0-bits are ignored
                 self.range_l.append(a)
+                self.width_l.append(None)
             elif isinstance(a, str):
                 # Expressed in string form in either oct, hex, or bin format
                 # 
                 value, mask = WildcardBinFactory.str2bin(a)
                 self.range_l.append((value,mask))
+                self.width_l.append(WildcardBinFactory.str2width(a))
             else:
                 raise Exception("Unknown argument %s to wildcard bin. Expect tuple or string" % (
                     str(a)))
         
     def build_cov_model(self, parent, name, excluded_bins):
-        ret = CoverpointBinSingleWildcardModel(
-            name, 
-            WildcardBinspec(self.range_l))
+        binspec = WildcardBinspec(self.range_l, self.width_l, excluded_bins)
+        if binspec.is_empty():
+            return None
+
+        ret = CoverpointBinSingleWildcardModel(name, binspec)
         ret.srcinfo_decl = self.srcinfo_decl
         
         return ret    
+
+    def excluded_ranges(self):
+        return WildcardBinspec(self.range_l, self.width_l).get_ranges().range_l
 
 class wildcard_bin_array(object):
     """Specifies an array of bins using wildcard specifications"""
@@ -560,7 +619,8 @@ class wildcard_bin_array(object):
         if len(args) == 1:
             if isinstance(args[0], str):
                 value, mask = WildcardBinFactory.str2bin(args[0])
-                self.range_l.extend(WildcardBinFactory.valmask2binlist(value, mask))
+                self.range_l.extend(WildcardBinFactory.valmask2binlist(
+                    value, mask, WildcardBinFactory.str2width(args[0])))
             elif isinstance(args[0], (list,tuple)):
                 # value/mask
                 if len(args[0]) != 2:
@@ -580,7 +640,8 @@ class wildcard_bin_array(object):
                         self.range_l.extend(WildcardBinFactory.valmask2binlist(a[0], a[1]))
                 elif isinstance(a,str):
                     value, mask = WildcardBinFactory.str2bin(a)
-                    self.range_l.extend(WildcardBinFactory.valmask2binlist(value, mask))
+                    self.range_l.extend(WildcardBinFactory.valmask2binlist(
+                        value, mask, WildcardBinFactory.str2width(a)))
                 else:
                     raise Exception("Wildcard bin specification " + str(a) + " is neither value nor range")
                 
@@ -591,7 +652,8 @@ class wildcard_bin_array(object):
         i=0
         while i < len(self.range_l):
             if i+1 < len(self.range_l) and self.range_l[i][1]+1 >= self.range_l[i+1][0]:
-                self.range_l[i] = (self.range_l[i][0], self.range_l[i+1][1])
+                self.range_l[i] = (self.range_l[i][0],
+                                   max(self.range_l[i][1], self.range_l[i+1][1]))
                 self.range_l.pop(i+1)
             else:
                 i += 1
@@ -612,18 +674,21 @@ class wildcard_bin_array(object):
     
     def build_cov_model(self, parent, name, excluded_bins):
         ret = None
+        ranges = RangelistModel(self.range_l)
+        if excluded_bins is not None:
+            ranges.intersect(excluded_bins)
         
         # First, need to determine how many total bins
         # Construct a range model
         if self.nbins == -1:
             # unlimited number of bins
-            if len(self.range_l) == 1:
-                r = self.range_l[0]
+            if len(ranges.range_l) == 1:
+                r = ranges.range_l[0]
                 ret = CoverpointBinArrayModel(name, r[0], r[1])
             else:
                 idx=0
                 ret = CoverpointBinCollectionModel(name)
-                for r in self.range_l:
+                for r in ranges.range_l:
                     if len(r) == 2:
                         if r[0] != r[1]:
                             b = ret.add_bin(CoverpointBinArrayModel(name, r[0], r[1]))
@@ -644,11 +709,31 @@ class wildcard_bin_array(object):
                                         str(self.srcinfo_decl.lineno) + ")")
         else:
             ret = CoverpointBinCollectionModel.mk_collection(name, 
-                    RangelistModel(self.range_l), self.nbins)
+                    ranges, self.nbins)
         
         ret.srcinfo_decl = self.srcinfo_decl
 
         return ret
+
+    def excluded_ranges(self):
+        return RangelistModel(self.range_l).range_l
+
+
+def _build_exclude_bins(ignore_bins, illegal_bins) -> RangelistModel:
+    """Collect the values that ignore and illegal bins remove from other bins"""
+    ret = RangelistModel()
+    for kind,bins in (("ignore_bins", ignore_bins), ("illegal_bins", illegal_bins)):
+        if bins is None:
+            continue
+        if not isinstance(bins, dict):
+            raise Exception("%s must be a 'dict'" % kind)
+        for name,spec in bins.items():
+            if not hasattr(spec, "excluded_ranges"):
+                raise Exception("%s '%s' is not a bin specification" % (kind, name))
+            for r in spec.excluded_ranges():
+                ret.add_range(r[0], r[1])
+    ret.compact()
+    return ret
         
 class binsof(object):
     # TODO: future implementation of the 'binsof' operator
@@ -669,7 +754,7 @@ class binsof(object):
     def __or__(self, rhs):
         pass
     
-class coverpoint(object):
+class coverpoint(BinHitCallbacks):
    
     def __init__(self, 
             target, 
@@ -681,6 +766,7 @@ class coverpoint(object):
             options=None, 
             type_options=None,
             name=None):
+        super().__init__()
         self.have_var = False
         self.target = None
         self.cp_t = cp_t
@@ -813,45 +899,13 @@ class coverpoint(object):
                 options,
                 iff_e)
             self.model.type_options = self.type_options.create_model()
+            # Shared, so callbacks can be added before or after the build
+            self.model.bin_hit_cb_l = self.bin_hit_cb_l
             self.model.srcinfo_decl = self.srcinfo_decl
 
             with expr_mode():
-                exclude_bins = RangelistModel()
-                
-                if self.ignore_bins is not None:
-                    if not isinstance(self.ignore_bins, dict):
-                        raise Exception("ignore_bins must be a 'dict'")
-                    
-                    for ib_name in self.ignore_bins.keys():
-                        ib = self.ignore_bins[ib_name]
-                        if isinstance(ib, bin):
-                            for r in ib.range_l:
-                                if isinstance(r, (dict,tuple)):
-                                    exclude_bins.add_range(r[0], r[1])
-                                else:
-                                    exclude_bins.add_value(r)
-                        else:
-                            raise Exception("ignore_bins only supports 'bin' elements")
-                        
-                if self.illegal_bins is not None:
-                    if not isinstance(self.illegal_bins, dict):
-                        raise Exception("illegal_bins must be a 'dict'")
-                    
-                    for ib_name in self.illegal_bins.keys():
-                        ib = self.illegal_bins[ib_name]
-                        if isinstance(ib, bin):
-                            for r in ib.range_l:
-                                if isinstance(r, (dict,tuple)):
-                                    exclude_bins.add_range(r[0], r[1])
-                                else:
-                                    exclude_bins.add_value(r)
-                        else:
-                            raise Exception("ignore_bins only supports 'bin' elements")
-                        
-                if len(exclude_bins.range_l) > 0:
-                    exclude_bins.compact()
-                
-                # TODO: handle illegal_bins in the future
+                exclude_bins = _build_exclude_bins(
+                    self.ignore_bins, self.illegal_bins)
                 
                 if self.bins is None or len(self.bins) == 0:
                     if isinstance(self.cp_t, type_enum):
@@ -937,7 +991,7 @@ class coverpoint(object):
         self.options.lock()
         self.type_options._lock()
     
-class cross(object):
+class cross(BinHitCallbacks):
     
     def __init__(self, 
                  target_l, 
@@ -947,6 +1001,8 @@ class cross(object):
                  iff=None,
                  ignore_bins=None,
                  type_options=None):
+        super().__init__()
+
         # Recursively flatten nested crosses by extracting their coverpoints
         def flatten_targets(targets):
             """Recursively flatten a list of coverpoints and crosses.
@@ -1022,6 +1078,8 @@ class cross(object):
                 iff,
                 self.ignore_bins)
             ret.type_options = self.type_options.create_model()
+            # Shared, so callbacks can be added before or after the build
+            ret.bin_hit_cb_l = self.bin_hit_cb_l
         
             ret.srcinfo_decl = self.srcinfo_decl
         

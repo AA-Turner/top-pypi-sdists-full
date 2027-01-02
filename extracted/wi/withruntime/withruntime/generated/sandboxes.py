@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, AsyncIterator, Dict, Generic, Iterator, List, Literal, NoReturn, Optional, TYPE_CHECKING, Tuple, Type, TypeVar, Union, overload
+from typing import Any, AsyncIterator, Coroutine, Dict, Generic, Iterator, List, Literal, NoReturn, Optional, TYPE_CHECKING, Tuple, Type, TypeVar, Union, overload
 
 from ._runtime import (alike, Answer, async_chunks, AsyncEventStream, AsyncPages, AsyncStream, AsyncTransport, Data, EventStream, hiding, Listed, Page, Stream,
                        Transport, async_page, chunks, compact, connects, deprecated, image_of_folder, keep, kept_or_new, made, of_folder, OfProcess, open_enum, owned, page, quoted, read, record_eq, record_repr, theirs, to_send,
@@ -25,7 +25,7 @@ class MachineSecret:
     name: str
     #: Value for this machine only. Omit it to use a stored secret, or one the machine already has.
     value: Optional[str] = None
-    #: Hosts it is sent to, over HTTPS. Defaults to the vendor's API for well-known names such as `OPENAI_API_KEY`.
+    #: Hosts it is sent to, over HTTPS on port 443. Defaults to the vendor's API for well-known names such as `OPENAI_API_KEY`.
     hosts: Optional[List[str]] = None
     #: Header to set. Defaults to wherever your code puts the placeholder.
     header: Optional[str] = None
@@ -4403,6 +4403,8 @@ class Stored(Answer):
     parent_id: Optional[str] = None
     #: The ID of what it is attached to, if anything.
     attached_to: Optional[str] = None
+    #: The path an attached volume is mounted at, such as `/data`.
+    path: Optional[str] = None
     #: Set if a volume was still being attached or detached when the update returned. `attaching`: not mounted yet, so files written to its path now don't go to the volume. `detaching`: not released yet.
     moving: Optional[Literal["attaching", "detaching", "unknown"]] = None
     #: When it was created.
@@ -4439,7 +4441,7 @@ class Stored(Answer):
     __repr__ = hiding("undo")
     __eq__ = record_eq
 
-    def __init__(self, id: str, object: Literal["snapshot", "image", "volume", "unknown"], state: Literal["making", "ready", "failed", "deleted", "unknown"], labels: Dict[str, str], size_bytes: int, stored_bytes: int, name: Optional[str] = None, parent_id: Optional[str] = None, attached_to: Optional[str] = None, moving: Optional[Literal["attaching", "detaching", "unknown"]] = None, created_at: Optional[str] = None, version: Optional[int] = None, upload_to: Optional[str] = None, tags: Optional[List[str]] = None, entrypoint: Optional[List[str]] = None, cmd: Optional[List[str]] = None, error: Optional[str] = None, setup_error: Optional[str] = None, deleted_at: Optional[str] = None, undo: Optional[str] = None, undo_until: Optional[str] = None, delete_at: Optional[str] = None, delete_waits_for: Optional[str] = None, delete_protection: Optional[bool] = None, snapshot_schedule: Optional["SnapshotSchedule"] = None) -> None:
+    def __init__(self, id: str, object: Literal["snapshot", "image", "volume", "unknown"], state: Literal["making", "ready", "failed", "deleted", "unknown"], labels: Dict[str, str], size_bytes: int, stored_bytes: int, name: Optional[str] = None, parent_id: Optional[str] = None, attached_to: Optional[str] = None, path: Optional[str] = None, moving: Optional[Literal["attaching", "detaching", "unknown"]] = None, created_at: Optional[str] = None, version: Optional[int] = None, upload_to: Optional[str] = None, tags: Optional[List[str]] = None, entrypoint: Optional[List[str]] = None, cmd: Optional[List[str]] = None, error: Optional[str] = None, setup_error: Optional[str] = None, deleted_at: Optional[str] = None, undo: Optional[str] = None, undo_until: Optional[str] = None, delete_at: Optional[str] = None, delete_waits_for: Optional[str] = None, delete_protection: Optional[bool] = None, snapshot_schedule: Optional["SnapshotSchedule"] = None) -> None:
         self.id = id
         self.object = object
         self.state = state
@@ -4449,6 +4451,7 @@ class Stored(Answer):
         self.name = name
         self.parent_id = parent_id
         self.attached_to = attached_to
+        self.path = path
         self.moving = moving
         self.created_at = created_at
         self.version = version
@@ -4478,6 +4481,7 @@ class Stored(Answer):
             name=d.get("name"),
             parent_id=d.get("parentId"),
             attached_to=d.get("attachedTo"),
+            path=d.get("path"),
             moving=open_enum(d["moving"], ("attaching", "detaching",)) if d.get("moving") is not None else None,
             created_at=when(d.get("createdAt")),
             version=d.get("version"),
@@ -4507,6 +4511,7 @@ class Stored(Answer):
             "name": self.name,
             "parentId": self.parent_id,
             "attachedTo": self.attached_to,
+            "path": self.path,
             "moving": self.moving,
             "createdAt": self.created_at,
             "version": self.version,
@@ -4875,6 +4880,28 @@ class MachineFiles:
     def read_stream(self, path: str) -> Iterator[bytes]:
         """Reads a file of any size in chunks, without loading it all into memory. All chunks come from the same version of the file. A connection lost before the end raises StreamCutError."""
         return self._c.read_stream(self._id, path=path)
+
+    @overload
+    def upload(self, here: Any, there: str, **given: Any) -> Any: ...
+
+    @overload
+    def upload(self, *args: Any, **given: Any) -> Any: ...
+
+    def upload(self, *args: Any, **given: Any) -> Any:
+        """Uploads a file or a whole folder from this computer: ``upload("./app", "/workspace/app")``. A file's bytes are streamed and a folder is packed as it is sent, so either can be any size. A file goes inside ``there`` if ``there`` is a folder."""
+        from ._runtime import _missing
+        return _missing(self, "upload")(*args, **given)
+
+    @overload
+    def download(self, path: str, here: Any, **given: Any) -> str: ...
+
+    @overload
+    def download(self, *args: Any, **given: Any) -> Any: ...
+
+    def download(self, *args: Any, **given: Any) -> Any:
+        """Downloads a file or a whole folder to this computer: ``download("/workspace/out", "./out")``. A file goes inside ``here`` if ``here`` is a folder; a folder needs ``here`` to be new or empty. Returns the local path."""
+        from ._runtime import _missing
+        return _missing(self, "download")(*args, **given)
 
     def write(self, path: str, data: Data, *, mode: Optional[str] = None, offset: Optional[int] = None, sha256: Optional[str] = None, idempotency_key: Optional[str] = None, **given: NoReturn) -> FileWritten:
         """Streams the request body to a file of any size, creating missing directories. The file is replaced only when the whole body has arrived; otherwise it stays unchanged. With offset, the content is written into the file in place."""
@@ -5573,7 +5600,7 @@ class Sandbox(Machine):
         return self._c.fork(self.id, count=count, name=name, labels=labels, secrets=secrets, max_cost=max_cost, idle_pause_seconds=idle_pause_seconds, vcpu=vcpu, delete_after_seconds=delete_after_seconds, delete_protection=delete_protection, at=at, network=network, networks=networks, idempotency_key=idempotency_key, **given)
 
     def restore(self, at: str, *, idempotency_key: Optional[str] = None, **given: NoReturn) -> "Sandbox":
-        """Restores a sandbox's disk to an earlier second, as if it had lost power then. It keeps its ID, name, settings and network address, but not its memory. Later changes stay in its history, so you can restore forward again. A running machine reboots from the restored disk before the call returns; a paused one stays paused and boots from it when it next resumes. A retry with the same Idempotency-Key returns the same result."""
+        """Restores a sandbox to one of its snapshots or to an earlier second. A snapshot brings back its files, memory and running processes as they were, and volumes it had then as new ones. An earlier second brings back the disk alone, as if it had lost power then, and boots from it. Either way it keeps its ID, name, settings and network address, and later changes stay in its history, so you can restore forward again. A running machine runs again before the call returns; a paused one stays paused until it next resumes. A retry with the same Idempotency-Key returns the same result."""
         return kept_or_new(self, self._c.restore(self.id, at=at, idempotency_key=idempotency_key, **given))
 
     def update(self, *, name: Optional[str] = None, labels: Optional[Dict[str, str]] = None, idle_pause_seconds: Optional[int] = None, vcpu: Optional[int] = None, memory_gb: Optional[float] = None, disk_gb: Optional[float] = None, user: Optional[str] = None, env: Optional[Dict[str, str]] = None, remove_env: Optional[List[str]] = None, max_cost: Optional[str] = None, auto_wake: Optional[bool] = None, delete_after_seconds: Optional[int] = None, delete_paused_after_seconds: Optional[int] = None, snapshot_schedule: Optional["SnapshotSchedule"] = None, timeout_seconds: Optional[int] = None, extend_seconds: Optional[int] = None, files: Optional[Dict[str, str]] = None, restart: Optional[bool] = None, make_password: Optional[bool] = None, public: Optional[bool] = None, health_check: Optional[Union["HealthCheck", str]] = None, copies: Optional[int] = None, max_copies: Optional[int] = None, rollback: Optional[bool] = None, delete_protection: Optional[bool] = None, start: Optional[Union["MachineStart", str]] = None, secrets: Optional[Union[List[Union["MachineSecret", str]], Dict[str, str]]] = None, doors: Optional[List["Door"]] = None, restore_history_days: Optional[int] = None, schedule: Optional["Schedule"] = None, run: Optional[Union["SandboxRun", str]] = None, image: Optional[str] = None, pull_secret: Optional[str] = None, registry_auth: Optional["RegistryAuth"] = None, volumes: Optional[List["VolumeMount"]] = None, idempotency_key: Optional[str] = None, **given: NoReturn) -> "Sandbox":
@@ -5640,7 +5667,7 @@ class Sandboxes(Machines["Sandbox"]):
         return made(Forked.from_dict(self._transport.request("POST", f"/v2/sandboxes/{quoted(id)}:fork", body=compact({"count": count, "name": name, "labels": labels, "secrets": secrets, "maxCost": max_cost, "idlePauseSeconds": idle_pause_seconds, "vcpu": vcpu, "deleteAfterSeconds": delete_after_seconds, "deleteProtection": delete_protection, "at": at, "network": network, "networks": networks}, given), idempotency_key=idempotency_key, idempotent=True)), (Sandbox, self), "sandboxes")
 
     def restore(self, id: str, *, at: str, idempotency_key: Optional[str] = None, **given: NoReturn) -> SandboxItem:
-        """Restores a sandbox's disk to an earlier second, as if it had lost power then. It keeps its ID, name, settings and network address, but not its memory. Later changes stay in its history, so you can restore forward again. A running machine reboots from the restored disk before the call returns; a paused one stays paused and boots from it when it next resumes. A retry with the same Idempotency-Key returns the same result."""
+        """Restores a sandbox to one of its snapshots or to an earlier second. A snapshot brings back its files, memory and running processes as they were, and volumes it had then as new ones. An earlier second brings back the disk alone, as if it had lost power then, and boots from it. Either way it keeps its ID, name, settings and network address, and later changes stay in its history, so you can restore forward again. A running machine runs again before the call returns; a paused one stays paused until it next resumes. A retry with the same Idempotency-Key returns the same result."""
         return made(SandboxInfo.from_dict(self._transport.request("POST", f"/v2/sandboxes/{quoted(id)}:restore", body=compact({"at": at}, given), idempotency_key=idempotency_key, idempotent=True)), (Sandbox, self))
 
     def update(self, id: str, *, name: Optional[str] = None, labels: Optional[Dict[str, str]] = None, idle_pause_seconds: Optional[int] = None, vcpu: Optional[int] = None, memory_gb: Optional[float] = None, disk_gb: Optional[float] = None, user: Optional[str] = None, env: Optional[Dict[str, str]] = None, remove_env: Optional[List[str]] = None, max_cost: Optional[str] = None, auto_wake: Optional[bool] = None, delete_after_seconds: Optional[int] = None, delete_paused_after_seconds: Optional[int] = None, snapshot_schedule: Optional["SnapshotSchedule"] = None, timeout_seconds: Optional[int] = None, extend_seconds: Optional[int] = None, files: Optional[Dict[str, str]] = None, restart: Optional[bool] = None, make_password: Optional[bool] = None, public: Optional[bool] = None, health_check: Optional[Union["HealthCheck", str]] = None, copies: Optional[int] = None, max_copies: Optional[int] = None, rollback: Optional[bool] = None, delete_protection: Optional[bool] = None, start: Optional[Union["MachineStart", str]] = None, secrets: Optional[Union[List[Union["MachineSecret", str]], Dict[str, str]]] = None, doors: Optional[List["Door"]] = None, restore_history_days: Optional[int] = None, schedule: Optional["Schedule"] = None, run: Optional[Union["SandboxRun", str]] = None, image: Optional[str] = None, pull_secret: Optional[str] = None, registry_auth: Optional["RegistryAuth"] = None, volumes: Optional[List["VolumeMount"]] = None, idempotency_key: Optional[str] = None, **given: NoReturn) -> SandboxItem:
@@ -5683,6 +5710,28 @@ class AsyncMachineFiles:
     def read_stream(self, path: str) -> AsyncIterator[bytes]:
         """Reads a file of any size in chunks, without loading it all into memory. All chunks come from the same version of the file. A connection lost before the end raises StreamCutError."""
         return self._c.read_stream(self._id, path=path)
+
+    @overload
+    def upload(self, here: Any, there: str, **given: Any) -> Coroutine[Any, Any, Any]: ...
+
+    @overload
+    def upload(self, *args: Any, **given: Any) -> Any: ...
+
+    def upload(self, *args: Any, **given: Any) -> Any:
+        """Uploads a file or a whole folder from this computer: ``upload("./app", "/workspace/app")``. A file's bytes are streamed and a folder is packed as it is sent, so either can be any size. A file goes inside ``there`` if ``there`` is a folder."""
+        from ._runtime import _missing
+        return _missing(self, "upload")(*args, **given)
+
+    @overload
+    def download(self, path: str, here: Any, **given: Any) -> Coroutine[Any, Any, str]: ...
+
+    @overload
+    def download(self, *args: Any, **given: Any) -> Any: ...
+
+    def download(self, *args: Any, **given: Any) -> Any:
+        """Downloads a file or a whole folder to this computer: ``download("/workspace/out", "./out")``. A file goes inside ``here`` if ``here`` is a folder; a folder needs ``here`` to be new or empty. Returns the local path."""
+        from ._runtime import _missing
+        return _missing(self, "download")(*args, **given)
 
     async def write(self, path: str, data: Data, *, mode: Optional[str] = None, offset: Optional[int] = None, sha256: Optional[str] = None, idempotency_key: Optional[str] = None, **given: NoReturn) -> FileWritten:
         """Streams the request body to a file of any size, creating missing directories. The file is replaced only when the whole body has arrived; otherwise it stays unchanged. With offset, the content is written into the file in place."""
@@ -6381,7 +6430,7 @@ class AsyncSandbox(AsyncMachine):
         return await self._c.fork(self.id, count=count, name=name, labels=labels, secrets=secrets, max_cost=max_cost, idle_pause_seconds=idle_pause_seconds, vcpu=vcpu, delete_after_seconds=delete_after_seconds, delete_protection=delete_protection, at=at, network=network, networks=networks, idempotency_key=idempotency_key, **given)
 
     async def restore(self, at: str, *, idempotency_key: Optional[str] = None, **given: NoReturn) -> "AsyncSandbox":
-        """Restores a sandbox's disk to an earlier second, as if it had lost power then. It keeps its ID, name, settings and network address, but not its memory. Later changes stay in its history, so you can restore forward again. A running machine reboots from the restored disk before the call returns; a paused one stays paused and boots from it when it next resumes. A retry with the same Idempotency-Key returns the same result."""
+        """Restores a sandbox to one of its snapshots or to an earlier second. A snapshot brings back its files, memory and running processes as they were, and volumes it had then as new ones. An earlier second brings back the disk alone, as if it had lost power then, and boots from it. Either way it keeps its ID, name, settings and network address, and later changes stay in its history, so you can restore forward again. A running machine runs again before the call returns; a paused one stays paused until it next resumes. A retry with the same Idempotency-Key returns the same result."""
         return kept_or_new(self, await self._c.restore(self.id, at=at, idempotency_key=idempotency_key, **given))
 
     async def update(self, *, name: Optional[str] = None, labels: Optional[Dict[str, str]] = None, idle_pause_seconds: Optional[int] = None, vcpu: Optional[int] = None, memory_gb: Optional[float] = None, disk_gb: Optional[float] = None, user: Optional[str] = None, env: Optional[Dict[str, str]] = None, remove_env: Optional[List[str]] = None, max_cost: Optional[str] = None, auto_wake: Optional[bool] = None, delete_after_seconds: Optional[int] = None, delete_paused_after_seconds: Optional[int] = None, snapshot_schedule: Optional["SnapshotSchedule"] = None, timeout_seconds: Optional[int] = None, extend_seconds: Optional[int] = None, files: Optional[Dict[str, str]] = None, restart: Optional[bool] = None, make_password: Optional[bool] = None, public: Optional[bool] = None, health_check: Optional[Union["HealthCheck", str]] = None, copies: Optional[int] = None, max_copies: Optional[int] = None, rollback: Optional[bool] = None, delete_protection: Optional[bool] = None, start: Optional[Union["MachineStart", str]] = None, secrets: Optional[Union[List[Union["MachineSecret", str]], Dict[str, str]]] = None, doors: Optional[List["Door"]] = None, restore_history_days: Optional[int] = None, schedule: Optional["Schedule"] = None, run: Optional[Union["SandboxRun", str]] = None, image: Optional[str] = None, pull_secret: Optional[str] = None, registry_auth: Optional["RegistryAuth"] = None, volumes: Optional[List["VolumeMount"]] = None, idempotency_key: Optional[str] = None, **given: NoReturn) -> "AsyncSandbox":
@@ -6448,7 +6497,7 @@ class AsyncSandboxes(AsyncMachines["AsyncSandbox"]):
         return made(Forked.from_dict(await self._transport.request("POST", f"/v2/sandboxes/{quoted(id)}:fork", body=compact({"count": count, "name": name, "labels": labels, "secrets": secrets, "maxCost": max_cost, "idlePauseSeconds": idle_pause_seconds, "vcpu": vcpu, "deleteAfterSeconds": delete_after_seconds, "deleteProtection": delete_protection, "at": at, "network": network, "networks": networks}, given), idempotency_key=idempotency_key, idempotent=True)), (AsyncSandbox, self), "sandboxes")
 
     async def restore(self, id: str, *, at: str, idempotency_key: Optional[str] = None, **given: NoReturn) -> AsyncSandboxItem:
-        """Restores a sandbox's disk to an earlier second, as if it had lost power then. It keeps its ID, name, settings and network address, but not its memory. Later changes stay in its history, so you can restore forward again. A running machine reboots from the restored disk before the call returns; a paused one stays paused and boots from it when it next resumes. A retry with the same Idempotency-Key returns the same result."""
+        """Restores a sandbox to one of its snapshots or to an earlier second. A snapshot brings back its files, memory and running processes as they were, and volumes it had then as new ones. An earlier second brings back the disk alone, as if it had lost power then, and boots from it. Either way it keeps its ID, name, settings and network address, and later changes stay in its history, so you can restore forward again. A running machine runs again before the call returns; a paused one stays paused until it next resumes. A retry with the same Idempotency-Key returns the same result."""
         return made(SandboxInfo.from_dict(await self._transport.request("POST", f"/v2/sandboxes/{quoted(id)}:restore", body=compact({"at": at}, given), idempotency_key=idempotency_key, idempotent=True)), (AsyncSandbox, self))
 
     async def update(self, id: str, *, name: Optional[str] = None, labels: Optional[Dict[str, str]] = None, idle_pause_seconds: Optional[int] = None, vcpu: Optional[int] = None, memory_gb: Optional[float] = None, disk_gb: Optional[float] = None, user: Optional[str] = None, env: Optional[Dict[str, str]] = None, remove_env: Optional[List[str]] = None, max_cost: Optional[str] = None, auto_wake: Optional[bool] = None, delete_after_seconds: Optional[int] = None, delete_paused_after_seconds: Optional[int] = None, snapshot_schedule: Optional["SnapshotSchedule"] = None, timeout_seconds: Optional[int] = None, extend_seconds: Optional[int] = None, files: Optional[Dict[str, str]] = None, restart: Optional[bool] = None, make_password: Optional[bool] = None, public: Optional[bool] = None, health_check: Optional[Union["HealthCheck", str]] = None, copies: Optional[int] = None, max_copies: Optional[int] = None, rollback: Optional[bool] = None, delete_protection: Optional[bool] = None, start: Optional[Union["MachineStart", str]] = None, secrets: Optional[Union[List[Union["MachineSecret", str]], Dict[str, str]]] = None, doors: Optional[List["Door"]] = None, restore_history_days: Optional[int] = None, schedule: Optional["Schedule"] = None, run: Optional[Union["SandboxRun", str]] = None, image: Optional[str] = None, pull_secret: Optional[str] = None, registry_auth: Optional["RegistryAuth"] = None, volumes: Optional[List["VolumeMount"]] = None, idempotency_key: Optional[str] = None, **given: NoReturn) -> AsyncSandboxItem:

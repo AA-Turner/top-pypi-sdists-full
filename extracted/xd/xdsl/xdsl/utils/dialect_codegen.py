@@ -11,16 +11,14 @@ from typing import TextIO
 from xdsl.ir import Attribute, ParametrizedAttribute, TypeAttribute
 from xdsl.irdl import (
     AnyRange,
+    AttrSizedSegments,
     OpDef,
     OperandDef,
-    OptOperandDef,
-    OptResultDef,
     ParamAttrDef,
     RangeLengthConstraint,
     RangeOf,
     ResultDef,
-    VarOperandDef,
-    VarResultDef,
+    Variadicity,
 )
 from xdsl.utils.runtime_final import runtime_final
 
@@ -62,15 +60,15 @@ def get_str_from_operand_or_result(
             )
 
     match operand_or_result:
-        case OptOperandDef():
+        case OperandDef(variadicity=Variadicity.OPTIONAL):
             def_str = "opt_operand_def"
-        case VarOperandDef():
+        case OperandDef(variadicity=Variadicity.VARIADIC):
             def_str = "var_operand_def"
         case OperandDef():
             def_str = "operand_def"
-        case OptResultDef():
+        case ResultDef(variadicity=Variadicity.OPTIONAL):
             def_str = "opt_result_def"
-        case VarResultDef():
+        case ResultDef(variadicity=Variadicity.VARIADIC):
             def_str = "var_result_def"
         case ResultDef():
             def_str = "result_def"
@@ -113,6 +111,14 @@ def opdef_to_class_string(class_name: str, op: OpDef) -> str:
         ir_name: field_name for (field_name, (ir_name, _)) in op.accessor_names.items()
     }
 
+    # Segment size options recreate these fields when the class is decorated.
+    implicit_properties: set[str] = set()
+    implicit_attributes: set[str] = set()
+    for option in op.options:
+        if isinstance(option, AttrSizedSegments):
+            names = implicit_properties if option.as_property else implicit_attributes
+            names.add(option.attribute_name)
+
     fields_description = ""
 
     fields_description += (
@@ -132,6 +138,7 @@ def opdef_to_class_string(class_name: str, op: OpDef) -> str:
                 + (f', prop_name="{name}"' if name in field_name_mapping else "")
                 + ")"
                 for name, prop in op.properties.items()
+                if name not in implicit_properties
             ]
         )
         + "\n\t"
@@ -144,6 +151,7 @@ def opdef_to_class_string(class_name: str, op: OpDef) -> str:
                 + (f', attr_name="{name}"' if name in field_name_mapping else "")
                 + ")"
                 for name, attr in op.attributes.items()
+                if name not in implicit_attributes
             ]
         )
         + "\n\t"

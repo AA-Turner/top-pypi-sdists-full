@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: unifi-network-mcp
-Version: 0.65.0
+Version: 0.67.0
 Summary: Unifi Network MCP Server
 Project-URL: Homepage, https://unifimcp.com/
 Project-URL: Documentation, https://github.com/sirkirby/unifi-mcp/tree/main/apps/network
@@ -23,7 +23,7 @@ Requires-Dist: python-multipart>=0.0.31
 Requires-Dist: pyyaml>=6.0
 Requires-Dist: starlette>=1.7.0
 Requires-Dist: typing-extensions>=4.16.0
-Requires-Dist: unifi-core[network]<0.5,>=0.4.152
+Requires-Dist: unifi-core[network]<0.5,>=0.4.157
 Requires-Dist: unifi-mcp-shared<0.8,>=0.7.6
 Provides-Extra: onepassword
 Requires-Dist: unifi-core[onepassword]; extra == 'onepassword'
@@ -38,7 +38,7 @@ Description-Content-Type: text/markdown
   <img src="https://raw.githubusercontent.com/sirkirby/unifi-mcp/main/assets/hero-network.svg" alt="UniFi Network MCP Server" width="720">
 </p>
 
-MCP server exposing 224 UniFi Network Controller tools for AI assistants and
+MCP server exposing 225 UniFi Network Controller tools for AI assistants and
 other MCP-capable clients. Query clients, devices, firewall rules, VLANs, VPNs,
 Traffic Flows, stats, and more with safe-by-default permissions and
 preview-before-confirm for all mutations.
@@ -353,7 +353,7 @@ Each device record now includes additional fields alongside the existing MAC, na
 
 - [Configuration](https://github.com/sirkirby/unifi-mcp/blob/main/apps/network/docs/configuration.md) — Full env var reference, YAML config, controller type detection
 - [Permissions](https://github.com/sirkirby/unifi-mcp/blob/main/apps/network/docs/permissions.md) — Permission system, category defaults, how to enable high-risk tools
-- [Tool Catalog](https://github.com/sirkirby/unifi-mcp/blob/main/apps/network/docs/tools.md) — All 224 tools, including meta-tools, organized by category
+- [Tool Catalog](https://github.com/sirkirby/unifi-mcp/blob/main/apps/network/docs/tools.md) — All 225 tools, including meta-tools, organized by category
 - [Transports](https://github.com/sirkirby/unifi-mcp/blob/main/apps/network/docs/transports.md) — stdio, Streamable HTTP, and SSE setup
 - [Troubleshooting and support bundles](https://github.com/sirkirby/unifi-mcp/blob/main/apps/network/docs/troubleshooting.md) — Reviewed support evidence, connection issues, SSL, missing tools
 

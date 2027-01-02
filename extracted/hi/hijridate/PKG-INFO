@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: hijridate
-Version: 2.7.0
+Version: 2.8.0
 Summary: Accurate Hijri-Gregorian date conversion based on Umm al-Qura calendar
 Project-URL: Repository, https://github.com/dralshehri/hijridate
 Project-URL: Issues, https://github.com/dralshehri/hijridate/issues
@@ -17,6 +17,7 @@ Classifier: Intended Audience :: Science/Research
 Classifier: Natural Language :: Arabic
 Classifier: Natural Language :: Bengali
 Classifier: Natural Language :: English
+Classifier: Natural Language :: French
 Classifier: Natural Language :: Turkish
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python

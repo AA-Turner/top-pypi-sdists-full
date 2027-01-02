@@ -50,14 +50,14 @@ from fishaudio.core import (  # noqa: TC001 - runtime, for typing.get_type_hints
     ClientWrapper,
     WebSocketOptions,
 )
-from fishaudio.core._ws_utils import drain_reader
+from fishaudio.core._ws_utils import SyncSession, is_poll_timeout
 from fishaudio.core.client_wrapper import (
     _handshake_headers,
     _handshake_response,
     _MappedConnect,
     _session_error,
 )
-from fishaudio.core.websocket_options import httpx_ws_kwargs
+from fishaudio.core.websocket_options import httpx_ws_kwargs, warn_if_queue_size_set
 from fishaudio.exceptions import DuplexError, WebSocketConnectionError
 from fishaudio.resources.asr_realtime import (
     _CLOSE_WRITE_SECONDS,
@@ -451,10 +451,23 @@ class _DuplexLink(_Link):
         self.close_sent_at: Optional[float] = None
         self.write_error: Optional[BaseException] = None
         self.stopped = threading.Event()
+        self.filler: Optional[threading.Thread] = None  # once it runs
+
+    def stop(self) -> None:
+        self.ending = True
+        self.stopped.set()
+        super().stop()
+
+    def end(self, ws: WebSocketSession) -> None:
+        self.ending = True  # at once, before the cleanup starts
+        super().end(ws)
 
     def close(self) -> None:
         self.stopped.set()
         super().close()
+        if self.filler is not None:
+            self.filler.join(_CLOSE_WRITE_SECONDS)
+            self.filler = None
 
     def _write(self, frame: bytes) -> None:
         """Write one frame; the lock is held."""
@@ -561,11 +574,13 @@ def _iter_session(
     try:
         yield from _run_session_sync(link, connect, start, audio_stream, silence_fill)
     except Exception:
-        if link.stop_requested:
+        if link.stop_requested and not link.interrupted:
             # The caller stopped the session (close(), possibly from another
             # thread): whatever ended it meanwhile is no error.
             return
         raise
+    finally:
+        link.stop()
 
 
 def _run_session_sync(
@@ -577,7 +592,6 @@ def _run_session_sync(
 ) -> Generator[DuplexEvent, None, None]:
     wire = link.wire
     failure: list[BaseException] = []
-    filler: Optional[threading.Thread] = None
     started = False
     try:
         with connect() as ws:
@@ -629,7 +643,9 @@ def _run_session_sync(
                     timeout = min([_POLL_SECONDS, *(d - now for d in deadlines)])
                     try:
                         message = ws.receive(timeout=max(timeout, 0.001))
-                    except (queue.Empty, TimeoutError):  # httpx-ws < 0.8 / >= 0.8
+                    except (queue.Empty, TimeoutError) as e:  # httpx-ws < 0.10 / 0.10
+                        if not is_poll_timeout(e):
+                            raise  # the caller's own, from a signal handler
                         if late:
                             late_reads = _SYNC_QUEUE_SIZE  # nothing more has arrived
                         continue
@@ -677,14 +693,10 @@ def _run_session_sync(
                                 daemon=True,
                             )
                             filler.start()
+                            link.filler = filler
                     yield event
             finally:
-                link.close()
-                if filler is not None:
-                    filler.join(_CLOSE_WRITE_SECONDS)
-                # Stop httpx-ws's reader thread before the socket is closed so it
-                # cannot read from a reused fd belonging to the next connection.
-                drain_reader(ws)
+                link.end(ws)
 
     finally:
         if not started:  # the sender never took the source: stop it here
@@ -1251,7 +1263,8 @@ _CONVERSE_DOC = """
                 and ``close_code``), or a sender cannot send
             APIError: If the connection is refused, as the class for its
                 status (401 AuthenticationError, 402 PaymentRequiredError,
-                403 PermissionError, 429 RateLimitError with ``retry_after``)
+                403 PermissionDeniedError, 429 RateLimitError with
+                ``retry_after``)
             APIConnectionError: If the connection cannot be opened
             WebSocketConnectionError: If the connection is lost
 """
@@ -1295,7 +1308,13 @@ class DuplexClient:
         url, client = self._client.url(DUPLEX_PATH), self._client.client
         return DuplexStream(
             lambda: _MappedConnect(
-                connect_ws(url, client=client, headers=headers, **ws_kwargs),
+                connect_ws(
+                    url,
+                    client=client,
+                    headers=headers,
+                    session_class=SyncSession,
+                    **ws_kwargs,
+                ),
                 upgrade_error_base=False,
             ),
             settings,
@@ -1339,6 +1358,7 @@ class AsyncDuplexClient:
             playback,
             session_ending,
         )
+        warn_if_queue_size_set(ws_options)
         headers = _handshake_headers(self._client, None, ws_options)
         ws_kwargs = _ws_kwargs(ws_options, sync=False)
         url, client = self._client.url(DUPLEX_PATH), self._client.client

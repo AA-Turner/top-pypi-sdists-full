@@ -4,30 +4,34 @@ before approving it, and teammates hand work over with send_task, never a trigge
 `change_trigger` (pause, resume, delete), each on the calling session's own triggers only, which it reaches by
 its own MCP identity. With a time, `create_trigger` makes a timer for the session itself, which needs no approval
 (`planning.py` has its bounds); for a teammate, a new session each time or only a push it waits for the owner's approval
-like any other (`Planner.propose`). `change_trigger`'s `nothing_new` and `done` are the word on a run that goes in this
-session, whoever made the timer. A trigger an agent makes fires nothing until the owner approves it on a device (never
-through MCP); no secret goes to the agent (its watcher fires it through `muxtower trigger`). On a node they are
-asked of the hub, which keeps the triggers (`nodes/asked.py`)."""
+like any other (`Planner.propose`). With `when_session` it goes off by what sessions do (`tool_events.py`): for itself
+by sessions it names at once too, everything else waits for the owner. `change_trigger`'s `nothing_new` and `done` are
+the word on a run that goes in this session, whoever made the timer. A trigger for events from outside that an agent
+makes fires nothing until the owner approves it on a device (never through MCP); no secret goes to the agent (its
+watcher fires it through `muxtower trigger`). On a node they are asked of the hub, which keeps the triggers
+(`nodes/asked.py`)."""
 
 import logging
 from collections.abc import Callable
 from datetime import date, datetime
+from functools import partial
 from typing import Any, Literal, Self
 
 from pydantic import BaseModel, Field, GetJsonSchemaHandler, model_validator
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
 
-from muxtower.errors import Conflict, Invalid, NotFound, Unavailable
+from muxtower.errors import Conflict, HubOutdated, Invalid, NotFound, Unavailable
 from muxtower.infra.audit import AuditLog
 from muxtower.mcp.caller import CALLER
 from muxtower.mcp.team_tools import Forward
 from muxtower.mcp.tool import Tool
-from muxtower.sessions.models import SessionRole
+from muxtower.sessions.models import Session, SessionRole
 from muxtower.teams.heads import trigger_head, trigger_label
 from muxtower.teams.service import Member
 from muxtower.teams.tasks import TaskService
 from muxtower.triggers.aim import aimed
+from muxtower.triggers.concierge_places import NEEDS_A_PLACE, checked, of_project
 from muxtower.triggers.framing import preview
 from muxtower.triggers.messages import clock_time, how_often, its_end, next_time
 from muxtower.triggers.models import (
@@ -43,10 +47,13 @@ from muxtower.triggers.models import (
     Trigger,
     TriggerSpec,
 )
-from muxtower.triggers.planning import MAX_PENDING, Planner, too_many_wait
+from muxtower.triggers.plan_store import Cause
+from muxtower.triggers.planning import MAX_PENDING, Planner, not_itself, too_many_wait
 from muxtower.triggers.plans import CLOCK, Daily, Day, EndReason, Ends, Every, Once, PausedBy, Plan, When
 from muxtower.triggers.results import Results
+from muxtower.triggers.session_events import SessionEvent, SessionEvents
 from muxtower.triggers.store import TriggerStore
+from muxtower.triggers.tool_events import EVENT_FIELDS, asked_for
 
 logger = logging.getLogger("muxtower.triggers")
 
@@ -56,7 +63,9 @@ ENDED = {
 }  # fmt: skip
 PAUSED = {
     PausedBy.OWNER: "the owner", PausedBy.AGENT: "you", PausedBy.FAILURES: "itself, after failed runs",
-    PausedBy.ARCHIVED: "itself, its session was archived",
+    PausedBy.ARCHIVED: "itself, its session was archived", PausedBy.MODE: "itself, its permission mode is gone",
+    PausedBy.ROUNDS: "itself, after 10 rounds in an hour without the owner",
+    PausedBy.AWAY: "itself, after 14 days without the owner",
 }  # fmt: skip
 DEDUPE_FIELD = "id"  # an agent's trigger drops an event whose `id` it took within a week
 TEAMMATES = "to hand work to a teammate, use send_task"
@@ -160,17 +169,21 @@ class TimerArgs(BaseModel):
             return None
         if len(given) != 1:
             raise Invalid("a timer needs one of `at`, `every` and `daily`")
-        if self.until is None:
-            return given[0], None
-        if self.at is not None:
+        if self.until is not None and self.at is not None:
             raise Invalid("a timer that goes off once ends with it: leave `until` out")
+        return given[0], self.ends()
+
+    def ends(self) -> Ends | None:
+        """None: it names none."""
+        if self.until is None:
+            return None
         if self.until == "never":
-            return given[0], Ends()
+            return Ends()
         if isinstance(self.until, date):
-            return given[0], Ends(on=self.until)
+            return Ends(on=self.until)
         if not isinstance(self.until, int) or self.until < 1:
             raise Invalid("`until` is a number of runs (1 or more), its last day, or never")
-        return given[0], Ends(runs=min(self.until, 1_000_000))
+        return Ends(runs=min(self.until, 1_000_000))
 
 
 class CreateArgs(TimerArgs):
@@ -179,13 +192,24 @@ class CreateArgs(TimerArgs):
     new_session: bool | None = None
     only_push: bool | None = None
     to: str | None = None
+    when_session: list[str] | str | None = None
+    on: list[SessionEvent] | None = None
 
     @classmethod
     def __get_pydantic_json_schema__(cls, core: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
         """A timer's fields in few words: every agent carries them."""
         schema = handler.resolve_ref_schema(handler(core))
-        schema["properties"] |= TIMER_FIELDS
+        schema["properties"] |= TIMER_FIELDS | EVENT_FIELDS
         return schema
+
+    @model_validator(mode="after")
+    def one_cause(self) -> Self:
+        timed = self.at is not None or self.every is not None or self.daily is not None
+        if self.when_session is not None and timed:
+            raise ValueError("give `when_session` or a time, not both: make two triggers")
+        if self.on is not None and self.when_session is None:
+            raise ValueError("`on` is for `when_session`: what those sessions do")
+        return self
 
     @model_validator(mode="after")
     def one_place(self) -> Self:
@@ -194,18 +218,12 @@ class CreateArgs(TimerArgs):
         named = [n for n in ("to", "new_session", "only_push", "fresh") if getattr(self, n)]
         if len(named) > 1:
             raise ValueError(f"give one of `{'` and `'.join(named)}`")
-        timed = self.at is not None or self.every is not None or self.daily is not None
-        if named and not timed:
+        causes = (self.at, self.every, self.daily, self.when_session)
+        if named and all(c is None for c in causes):
             if named == ["to"]:
                 raise ValueError(f"for events from outside a trigger of yours delivers only to you: {TEAMMATES}")
-            raise ValueError(f"`{named[0]}` is for a timer: one of `at`, `every` and `daily`")
+            raise ValueError(f"`{named[0]}` is for a timer: one of `at`, `every` and `daily`, or for `when_session`")
         return self
-
-
-NOT_THE_CONCIERGES = (
-    "a new session each time is not yours to set. Tell the owner: they make it in the form under Triggers, or an agent "
-    "of that project proposes it. Set nothing else in its place"
-)
 
 
 class ForOtherArgs(TimerArgs):
@@ -222,19 +240,42 @@ class ForOtherArgs(TimerArgs):
     def no_more(cls, data: Any) -> Any:
         named = [n for n in ("fresh", "new_session", "only_push") if isinstance(data, dict) and data.get(n)]
         if "new_session" in named:
-            raise ValueError(NOT_THE_CONCIERGES)
+            raise ValueError("a new session each time: create_trigger with `new_session`")
+        if isinstance(data, dict) and any(data.get(n) is not None for n in EVENT_FIELDS):
+            raise ValueError("by what sessions do: create_trigger with `when_session`, and `to` for another session")
         if named:
             raise ValueError(f"`{named[0]}` is the owner's to set, in Triggers: this timer goes to a session as it is")
         return data
 
 
+# In few words: what is missing or wrong its refusal says, and the card shows where.
+PLACE_FIELDS = {
+    "new_session": {"type": "boolean", "description": "a new session each time, in `project` or `cwd`"},
+    "project": {"type": "string"},
+    "cwd": {"type": "string"},
+    "machine": {"type": "string"},
+    "to": {"type": "string", "description": "with `when_session`: another session (id or role@project)"},
+}
+
+
 class ConciergesArgs(CreateArgs):
-    """As the concierge is shown it: without what it is refused."""
+    """The concierge's: without what it is refused, and with the place of a new session, which is never its own."""
+
+    project: str | None = None
+    cwd: str | None = None
+    machine: str | None = None
+
+    @model_validator(mode="after")
+    def of_new_ones(self) -> Self:
+        if not self.new_session and (named := [n for n in ("project", "cwd", "machine") if getattr(self, n)]):
+            raise ValueError(f"`{named[0]}` is for `new_session`")
+        return self
 
     @classmethod
     def __get_pydantic_json_schema__(cls, core: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
         schema = super().__get_pydantic_json_schema__(core, handler)
-        schema["properties"] = {k: v for k, v in schema["properties"].items() if k not in ("to", "new_session")}
+        schema.pop("description", None)  # the words above are not for it
+        schema["properties"] |= PLACE_FIELDS
         return schema
 
 
@@ -253,7 +294,8 @@ _SETS = (
     "than your own cron, loop, sleep or script: the owner sees it and can stop it. It ends at `until`, or once you say "
     'done (change_trigger). The same name replaces it. When something outside happens ("a mail comes"): give no time. '
     "Your own script runs `muxtower trigger NAME --data -` (JSON or text, at most 64 KB, with an id); it comes to you "
-    "as a task, the instruction, then its data, once the owner has approved the trigger."
+    "as a task, the instruction, then its data, once the owner has approved the trigger. Whenever another session "
+    "finishes, needs the owner or fails: `when_session`, for something lasting (watch_session: for now)."
 )
 
 
@@ -274,12 +316,16 @@ class TriggerTools:
         self.is_concierge: Callable[[str], bool] = lambda _sid: False  # set by the app: the one there is, on the hub
         # Set by the app: Conflict for a first prompt an agent may not give a new session of that runtime.
         self.refuse_prompt: Callable[[str, str], None] = lambda _text, _runtime: None
+        # Set by the app, for the concierge's new sessions: the node a machine's name means, and every session there is.
+        self.machine_node: Callable[[str | None], str | None] = lambda _machine: None
+        self.members: Callable[[], list[Member]] = list
         self.forward = forward  # on a node: the hub answers (it keeps the triggers)
 
     def tools(self) -> list[Tool]:
         found = [
-            Tool("create_trigger", f"{_SETS} Both reach you; a timer for a teammate (`to`), `new_session` or "
-                 f"`only_push` waits for the owner's approval. Now, {TEAMMATES}.", CreateArgs, self.create),
+            Tool("create_trigger", f"{_SETS} Both reach you; one for a teammate (`to`), `new_session`, "
+                 "`only_push` or any session of a project waits for the owner's approval. "
+                 f"Now, {TEAMMATES}.", CreateArgs, self.create),
             Tool("list_triggers", "Your triggers: approval, paused or on, next time, last outcome.", NoArgs,
                  self.listed),
             Tool("change_trigger", "Pause, resume or delete one of your triggers. In a timer's run, before your turn "
@@ -294,6 +340,8 @@ class TriggerTools:
                 return here(args)
             try:
                 answered = self.forward(name, args.model_dump(mode="json", exclude_none=True), CALLER.get().session_id)
+            except HubOutdated:
+                raise  # says itself what to do
             except Unavailable as exc:
                 raise Unavailable(f"the hub keeps triggers and is unreachable now ({exc}): try again later") from exc
             return here(args) if answered is None else answered
@@ -322,12 +370,16 @@ class TriggerTools:
 
     def create(self, args: CreateArgs) -> str:
         me = self.tasks.receiver(self._me(), None)
-        if (timer := args.timer()) is not None:
-            if (action := self._elsewhere(me, args)) is not None:
-                return self._proposed(me, args, action, *timer)
+        if (planned := self._planned(me, args)) is not None:
+            cause, ends = planned
             if args.fresh and not me.session.capabilities.fresh_start:
                 raise Conflict("your session cannot be started fresh from muxtower: leave `fresh` out")
-            return self._timer(me, args, *timer)
+            action = self._elsewhere(me, args, cause)
+            if action is None and isinstance(cause, SessionEvents) and cause.project is not None:
+                action = DeliverAction(to=me.session.id)  # of sessions it never named, also those that join it later
+            if action is not None:
+                return self._proposed(me, args, action, cause, ends)
+            return self._timer(me, args, cause, ends)
         _aimed(me, me)  # to itself, always: the owner may aim it elsewhere before approving it
         waiting = [
             t for t in self.store.all() if t.origin.session_id == me.session.id and t.approval.state == "pending"
@@ -346,6 +398,13 @@ class TriggerTools:
             f'(the event on stdin; an "id" field skips a repeat within 7 days; at most {RATE_PER_HOUR} an hour)'
         )
 
+    def _planned(self, me: Member, args: CreateArgs) -> tuple[Cause, Ends | None] | None:
+        """What it goes by, and its end (None: none named); None: events from outside."""
+        if args.when_session is None:
+            return args.timer()
+        directory, teams = self.tasks.directory, self.tasks.teams
+        return asked_for(args.when_session, args.on, me.session, directory, teams.members), args.ends()
+
     def _ask(self, trigger: Trigger, me: Member) -> None:
         self.audit.record(CALLER.get().actor, "trigger_create", trigger.id, f"{trigger.name} (agent, pending)")
         try:
@@ -353,31 +412,51 @@ class TriggerTools:
         except Exception:
             logger.exception("could not ask the owner to approve trigger %s", trigger.id)
 
-    def _elsewhere(self, me: Member, args: CreateArgs) -> Action | None:
+    def _elsewhere(self, me: Member, args: CreateArgs, cause: Cause) -> Action | None:
         """Where a timer goes that is not for the agent itself; None: it is. A new session is as the agent's own: its
-        folder, machine, agent and project. What could not be handed over there is refused now, not at its first run."""
+        folder, machine, agent and project; the concierge's, where the owner named (`concierge_places.py`). What could
+        not be handed over there is refused now, not at its first run. So is a role that one of the sessions it names
+        has now: nothing that one does would set it off."""
         text = f"{trigger_head(args.name)}\n{args.instruction}"
         if args.only_push:
             return NotifyAction()
         if args.new_session:
             session = me.session
-            if session.role is SessionRole.CONCIERGE:
-                raise Invalid(NOT_THE_CONCIERGES)
             self.refuse_prompt(text, session.runtime)
+            if session.role is SessionRole.CONCIERGE:
+                return self._named(args, session)
             return StartAction(cwd=session.folder, machine=session.node, runtime=session.runtime, project=_project(me))
         if args.to is None:
             return None
         if self.is_concierge(me.session.id):
-            raise Invalid("for another session: set_timer_for, when the owner asks for it")
+            if args.when_session is None:
+                raise Invalid("for another session: set_timer_for, when the owner asks for it")
+            target, to = self._other(args.to, me.session.id)
+            not_itself(DeliverAction(to=target.session.id), cause)
+            self.tasks.check_run(target.session, text, trigger_label(args.name))
+            return DeliverAction(to=to)
         target = self.tasks.receiver(args.to, me)
         if target.session.id == me.session.id:
             return None
         if target.session.archived_at is not None:
             raise Invalid(f"{target.session.name} is archived")
+        not_itself(DeliverAction(to=target.session.id), cause)
         _aimed(me, target)
         self.tasks.check_run(target.session, text, trigger_label(args.name))
         by_id = " ".join(args.to.split()).lower() == target.session.id.lower()
         return DeliverAction(to=target.session.id if by_id else f"{target.role}@{target.project}")
+
+    def _named(self, args: CreateArgs, own: Session) -> StartAction:
+        """The concierge's new session: in the folder it was given, else in the one of the project it was given."""
+        if not isinstance(args, ConciergesArgs):
+            raise Invalid(NEEDS_A_PLACE)
+        cwd, project, machine = ((said or "").strip() or None for said in (args.cwd, args.project, args.machine))
+        if cwd is None and project is None:
+            raise Invalid(NEEDS_A_PLACE)
+        node = self.machine_node(machine)
+        if cwd is None:
+            project, node, cwd = of_project(project or "", self.members(), node, machine is not None)
+        return StartAction(cwd=checked(cwd, node, own.cwd), machine=node, runtime=own.runtime, project=project)
 
     def for_concierge(self) -> Tool:
         """The concierge's alone (`McpTools.concierge_tools`)."""
@@ -393,7 +472,8 @@ class TriggerTools:
     def concierges_create(self) -> Tool:
         """`create_trigger` as the concierge's list shows it (`McpTools.concierge_sees`)."""
         text = (
-            f"{_SETS} Both reach you; `only_push` waits for the owner's approval. For another session: set_timer_for."
+            f"{_SETS} Both reach you; `new_session`, `only_push`, `to` and any session of a project wait for the "
+            "owner's approval. A timer for another session: set_timer_for."
         )
         return Tool("create_trigger", text, ConciergesArgs, self.create)
 
@@ -424,13 +504,13 @@ class TriggerTools:
             raise Invalid(f"{to!r} is no session's id: give one, or role@project (list_sessions shows both)")
         target = self.tasks.receiver(to, None)
         if target.session.id == me:
-            raise Invalid("that is you: create_trigger sets a timer for yourself")
+            raise Invalid("that is you: create_trigger without `to` is for yourself")
         if target.session.archived_at is not None:
             raise Invalid(f"{target.session.name} is archived: give another session")
         return target, to if by_id is not None else f"{target.role}@{target.project}"
 
-    def _proposed(self, me: Member, args: CreateArgs, action: Action, when: When, ends: Ends | None) -> str:
-        trigger = self.planner.propose(me.session.id, args.name, args.instruction, action, when, ends)
+    def _proposed(self, me: Member, args: CreateArgs, action: Action, when: Cause, ends: Ends | None) -> str:
+        trigger = self.planner.propose(me.session.id, args.name, args.instruction, action, when, ends, bool(args.fresh))
         self._ask(trigger, me)
         assert trigger.plan is not None
         what, action = "only a push", trigger.action
@@ -438,27 +518,39 @@ class TriggerTools:
             where = f" on {action.machine}" if action.machine else ""
             what = f"a new session each time in {action.cwd}{where}, permission mode {action.permission_mode}"
         elif isinstance(action, DeliverAction):
-            what = f"to {action.to}"
+            what = "to you" if action.to == me.session.id else f"to {action.to}"
+        kind, much = self._said(trigger, when)
         return (
-            f"Timer {trigger.name} proposed, {how_often(when)}, {what}; {its_end(trigger.plan)}. It waits for the "
+            f"{kind} {trigger.name} proposed, {much}, {what}; {its_end(trigger.plan)}. It waits for the "
             "owner's approval on a device (ask them): nothing runs before."
         )
 
-    def _timer(self, me: Member, args: CreateArgs, when: When, ends: Ends | None) -> str:
+    def _said(self, trigger: Trigger, when: Cause) -> tuple[str, str]:
+        """What an agent is told it made, and what it goes off by."""
+        kind = "Trigger" if isinstance(when, SessionEvents) else "Timer"
+        return kind, how_often(when, partial(self._name_of, trigger.id))
+
+    def _timer(self, me: Member, args: CreateArgs, when: Cause, ends: Ends | None) -> str:
         trigger = self.planner.own(me.session.id, args.name, args.instruction, when, ends, bool(args.fresh))
         self.audit.record(CALLER.get().actor, "trigger_create", trigger.id, f"{trigger.name} (agent, timer)")
         assert trigger.plan is not None
-        first, much = next_time(trigger.plan, self.planner.now()), how_often(when)
-        known = "" if self.planner.owners_zone() else " (the owner's own zone is not known here)"
-        return (
-            f"Timer {trigger.name} set, {much}: first {first}{known}; {its_end(trigger.plan)}. No approval needed. "
-            + (
-                "Before each run you start fresh, with an empty conversation, once the owner has not written to you "
-                "for an hour: say in the instruction all you need to know."
-                if args.fresh
-                else "Each run comes to you as a message once you are idle."
-            )
+        kind, much = self._said(trigger, when)
+        if not isinstance(when, SessionEvents):
+            known = "" if self.planner.owners_zone() else " (the owner's own zone is not known here)"
+            much += f": first {next_time(trigger.plan, self.planner.now())}{known}"
+        return f"{kind} {trigger.name} set, {much}; {its_end(trigger.plan)}. No approval needed. " + (
+            "Before each run you start fresh, with an empty conversation, once the owner has not written to you "
+            "for an hour: say in the instruction all you need to know."
+            if args.fresh
+            else "Each run comes to you as a message once you are idle."
         )
+
+    def _name_of(self, trigger_id: str, session_id: str) -> str:
+        """One that is gone: as it was last called."""
+        session = self.tasks.directory.find(session_id)
+        if session is not None:
+            return session.name
+        return self.store.runs.events.names(trigger_id).get(session_id, session_id)
 
     def _timer_line(self, t: Trigger, plan: Plan, me: str) -> str:
         if plan.ended is not None:
@@ -473,18 +565,22 @@ class TriggerTools:
             state = (
                 f"on · next {next_time(plan, self.planner.now())}" if plan.next_at else "on · its last run is under way"
             )
+            if plan.events is not None:  # it never has a next time
+                state = "on · a run is under way" if t.run else "on"
         last, run = "no run yet", t.last_run
         if run is not None:
             at = f" {clock_time(run.ended_at, plan.zone, self.planner.now())}" if run.ended_at else ""
             last = f"Run {run.number} {(run.result or '').replace('_', ' ')}{at}"
-        often = how_often(plan.when) if plan.when else "not readable here"
+        cause = plan.when or plan.events
+        often = how_often(cause, partial(self._name_of, t.id)) if cause else "not readable here"
         whose = "" if t.origin.kind == "agent" else " · the owner's now"
-        ends = "" if plan.ended or plan.when is None else f" · {its_end(plan)}"
+        ends = "" if plan.ended or cause is None else f" · {its_end(plan)}"
         where = "a new session" if isinstance(t.action, StartAction) else "only a push"
         if isinstance(t.action, DeliverAction):
             where = t.action.to
         to = "" if where == me else f" · to {where}" if isinstance(t.action, DeliverAction) else f" · {where}"
-        return f"{t.name} · timer, {often}{to}{whose} · {state}{ends} · {last} · {preview(t.instruction or '')}"
+        often = often if plan.events else f"timer, {often}"
+        return f"{t.name} · {often}{to}{whose} · {state}{ends} · {last} · {preview(t.instruction or '')}"
 
     def listed(self, _: BaseModel) -> str:
         me = self._me()
@@ -531,5 +627,7 @@ class TriggerTools:
         enabled = args.action == "resume"
         trigger = self.planner.switch(trigger.id, enabled)
         self.audit.record(actor, "trigger_update", trigger.id, f"{trigger.name} {args.action}d")
-        then = f", next {next_time(trigger.plan, self.planner.now())}" if enabled and trigger.plan else ""
+        plan = trigger.plan
+        timed = enabled and plan is not None and plan.when is not None  # by what sessions do: no next time
+        then = f", next {next_time(plan, self.planner.now())}" if timed and plan is not None else ""
         return f"Trigger {trigger.name} {'resumed' if enabled else 'paused'}{then}."

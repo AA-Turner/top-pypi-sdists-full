@@ -4,7 +4,10 @@
 
 import datetime
 import fractions
+import os
 import random
+import subprocess
+import sys
 import unittest
 from collections import OrderedDict
 from uuid import uuid4, UUID
@@ -654,7 +657,10 @@ class EdnTest(unittest.TestCase):
         self.assertEqual("Alex", cat.name)
 
         remove_tag("cat")
-        self.assertRaises(NotImplementedError, lambda: loads("#cat \"Alex\""))
+        with self.assertRaises(EDNDecodeError) as ctx:
+            loads("#cat \"Alex\"")
+        self.assertEqual(
+            "Don't know how to handle tag cat", str(ctx.exception))
 
         add_tag("cat", Cat)
         cat = loads("#cat \"Alex\"")
@@ -681,6 +687,7 @@ class EdnTest(unittest.TestCase):
         self.check_parse(decimal.Decimal("1.5e+2"), "1.5e+2M")
         self.check_parse(decimal.Decimal("0"), "0M")
         self.check_parse([1, 2], "[1 ; comment\n 2] ; eof comment")
+        self.check_parse([1, 2, 3], "[1\r\n 2 ; comment\r\n 3]\r\n")
         self.check_parse([Keyword("a"), 1], b"[:a 1]")
         self.check_parse(datetime.date(2020, 1, 1), '#inst #_ "bad" "2020-01-01"')
         self.check_parse(
@@ -1265,6 +1272,58 @@ class StringEscapeTest(unittest.TestCase):
             with self.subTest(case=label):
                 with self.assertRaises(ValueError):
                     dumps(raw)
+
+
+class EdnTypeSortHashTest(unittest.TestCase):
+    def test_sort_sets_symbols_and_keywords(self):
+        self.assertEqual(
+            dumps(frozenset({Symbol('b'), Symbol('a')}), sort_sets=True),
+            '#{a b}',
+        )
+        self.assertEqual(
+            dumps(frozenset({Keyword('b'), Keyword('a')}), sort_sets=True),
+            '#{:a :b}',
+        )
+        mixed = frozenset({Symbol('z'), Keyword('a')})
+        dumped = dumps(mixed, sort_sets=True)
+        self.assertEqual(dumped, '#{:a z}')
+        self.assertEqual(loads(dumped), mixed)
+
+    def test_total_ordering_operators(self):
+        self.assertTrue(Symbol('a') < Symbol('b'))
+        self.assertTrue(Symbol('a') <= Symbol('b'))
+        self.assertTrue(Symbol('a') <= Symbol('a'))
+        self.assertTrue(Symbol('b') >= Symbol('b'))
+        self.assertTrue(Symbol('b') > Symbol('a'))
+        with self.assertRaises(TypeError):
+            _ = Symbol('a') <= 1
+
+    def test_hash_cross_process_fixed_seed(self):
+        code = (
+            "import edn_format as e; "
+            "print(hash(e.Symbol('a')), hash(e.Keyword('a')))"
+        )
+        outputs = []
+        for _ in range(3):
+            env = dict(os.environ, PYTHONHASHSEED='0')
+            outputs.append(subprocess.check_output([sys.executable, '-c', code], env=env))
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertEqual(outputs[1], outputs[2])
+
+    def test_cross_process_determinism_with_sorted_sets(self):
+        code = (
+            "import edn_format as e; "
+            "obj = {e.Symbol('c/b'): frozenset("
+            "{e.Symbol('ax/z'), e.Symbol('ax/a'), e.Keyword('x')}), "
+            "e.Symbol('ax/a'): frozenset({e.Keyword('k2'), e.Keyword('k1')})}; "
+            "print(e.dumps(obj, sort_keys=True, sort_sets=True))"
+        )
+        outputs = []
+        for seed in ('1', '42', 'random'):
+            env = dict(os.environ, PYTHONHASHSEED=seed)
+            outputs.append(subprocess.check_output([sys.executable, '-c', code], env=env))
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertEqual(outputs[1], outputs[2])
 
 
 if __name__ == "__main__":

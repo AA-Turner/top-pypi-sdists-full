@@ -13,6 +13,7 @@ use splashsurf_lib::mesh::{
     OwnedMeshAttribute, TriMesh3d, VertexVertexConnectivity,
 };
 use splashsurf_lib::nalgebra::{Unit, Vector3};
+use splashsurf_lib::postprocessing::LaplacianSmoother;
 use splashsurf_lib::sph_interpolation::SphInterpolator;
 use splashsurf_lib::uniform_grid::UniformCartesianCubeGrid3d;
 use splashsurf_lib::{Aabb3d, Index, Real, SurfaceReconstruction, limits, profile};
@@ -194,7 +195,7 @@ pub(crate) struct ReconstructSubcommandArgs {
         require_equals = true
     )]
     pub output_raw_normals: Switch,
-    /// Interpolate a point attribute field with the given name from the input file to the reconstructed surface. Currently, this is only supported for BGEO, VTK and VTU input files. Specify the argument multiple times for each attribute that should be interpolated.
+    /// Interpolate a point attribute field with the given name from the input file to the reconstructed surface. Currently, this is only supported for BGEO, VTK and VTU input files and for floating point scalars and vectors with three components. Specify the argument multiple times for each attribute that should be interpolated.
     #[arg(help_heading = ARGS_INTERP, long = "interpolate_attribute", short = 'a', value_name = "ATTRIBUTE_NAME")]
     pub interpolate_attributes: Vec<String>,
 
@@ -1054,6 +1055,24 @@ fn check_postprocessing_limits(
     Ok(())
 }
 
+/// Returns an error if an attribute that should be interpolated has an unsupported type (before the expensive reconstruction)
+fn check_interpolated_attribute_types<R: Real>(
+    attributes: &[MeshAttribute<'_, R>],
+    postprocessing: &ReconstructionPostprocessingParameters,
+) -> Result<(), anyhow::Error> {
+    for name in postprocessing.interpolate_attributes.iter().flatten() {
+        if attributes
+            .iter()
+            .any(|a| &a.name == name && matches!(a.data, AttributeData::ScalarU64(_)))
+        {
+            return Err(anyhow!(
+                "The attribute \"{name}\" cannot be interpolated: integer attributes are not supported, only floating point scalars and vectors with 3 components"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Performs a surface reconstruction including optional post-processing steps
 ///
 /// This function implements the surface reconstruction pipeline used by the `reconstruct` subcommand
@@ -1073,6 +1092,8 @@ pub fn reconstruction_pipeline<'a, I: Index, R: Real>(
     params: &splashsurf_lib::Parameters<R>,
     postprocessing: &ReconstructionPostprocessingParameters,
 ) -> Result<ReconstructionResult<I, R>, anyhow::Error> {
+    check_interpolated_attribute_types(attributes, postprocessing)?;
+
     // Ensure that we get the weighted neighbor counts if required for post-processing
     let mut params = params.clone();
     params.weighted_neighbor_counts =
@@ -1119,12 +1140,20 @@ pub fn reconstruction_pipeline<'a, I: Index, R: Real>(
         let interpolator_required = smoothing_weights_required
             || (postprocessing.compute_normals && postprocessing.sph_normals)
             || attributes_to_interpolate.is_some();
+        // The smoothing weights are interpolated to the current vertices, everything else after the smoothing
+        let vertices_are_smoothed = postprocessing
+            .mesh_smoothing_iters
+            .is_some_and(|iters| iters > 0);
+        let only_smoothing_weights = !(postprocessing.compute_normals
+            && postprocessing.sph_normals)
+            && attributes_to_interpolate.is_none();
         let interpolator = if interpolator_required {
             Some(sph_interpolator(
                 particle_positions,
                 &reconstruction,
                 &params,
-                mesh_with_data.vertices().len(),
+                mesh_with_data.vertices(),
+                only_smoothing_weights || !vertices_are_smoothed,
             )?)
         } else {
             None
@@ -1137,6 +1166,7 @@ pub fn reconstruction_pipeline<'a, I: Index, R: Real>(
         if vertex_connectivity.is_none() && vertex_connectivity_required {
             vertex_connectivity = Some(mesh_with_data.mesh.vertex_vertex_connectivity());
         }
+        let smoother = vertex_connectivity.as_ref().map(LaplacianSmoother::new);
 
         // Compute smoothing weights if requested
         let smoothing_weights = smoothing_weights_required.then(|| {
@@ -1158,15 +1188,15 @@ pub fn reconstruction_pipeline<'a, I: Index, R: Real>(
             let smoothing_weights = smoothing_weights
                 .unwrap_or_else(|| vec![R::one(); mesh_with_data.vertices().len()]);
 
-            splashsurf_lib::postprocessing::par_laplacian_smoothing_inplace(
-                mesh_with_data.mesh.to_mut(),
-                vertex_connectivity
-                    .as_ref()
-                    .expect("vertex connectivity is required"),
-                mesh_smoothing_iters,
-                R::one(),
-                &smoothing_weights,
-            );
+            smoother
+                .as_ref()
+                .expect("vertex connectivity is required")
+                .smooth_vertices(
+                    &mut mesh_with_data.mesh.to_mut().vertices,
+                    mesh_smoothing_iters,
+                    R::one(),
+                    &smoothing_weights,
+                );
         }
 
         // Add normals to mesh if requested
@@ -1174,7 +1204,7 @@ pub fn reconstruction_pipeline<'a, I: Index, R: Real>(
             add_normals(
                 &mut mesh_with_data,
                 interpolator.as_ref(),
-                vertex_connectivity.as_ref(),
+                smoother.as_ref(),
                 postprocessing,
             );
         }
@@ -1320,18 +1350,21 @@ fn cleanup_and_decimate_mesh<I: Index, R: Real>(
 }
 
 /// Builds the SPH interpolator from the particles inside the reconstruction domain
+///
+/// If `only_for_vertices` is set, it can only be used for the interpolation to exactly the given vertices.
 fn sph_interpolator<I: Index, R: Real>(
     particle_positions: &[Vector3<R>],
     reconstruction: &SurfaceReconstruction<I, R>,
     params: &splashsurf_lib::Parameters<R>,
-    num_vertices: usize,
+    vertices: &[Vector3<R>],
+    only_for_vertices: bool,
 ) -> Result<SphInterpolator<R>, anyhow::Error> {
     profile!("initialize interpolator");
     info!("Post-processing: Initializing interpolator...");
 
     info!(
         "Constructing global acceleration structure for SPH interpolation to {} vertices...",
-        num_vertices
+        vertices.len()
     );
 
     // TODO: Re-use filtered particles from reconstruction?
@@ -1354,12 +1387,23 @@ fn sph_interpolator<I: Index, R: Real>(
         "There has to be one density value per particle"
     );
 
-    Ok(SphInterpolator::new(
-        &filtered_particle_positions,
-        particle_densities,
-        particle_rest_mass,
-        params.compact_support_radius,
-    ))
+    let interpolator = if only_for_vertices {
+        SphInterpolator::new_for_points(
+            &filtered_particle_positions,
+            particle_densities,
+            particle_rest_mass,
+            params.compact_support_radius,
+            vertices,
+        )
+    } else {
+        SphInterpolator::new(
+            &filtered_particle_positions,
+            particle_densities,
+            particle_rest_mass,
+            params.compact_support_radius,
+        )
+    };
+    Ok(interpolator.with_simd(params.enable_simd))
 }
 
 /// Computes the smoothing weights of the mesh vertices from the weighted neighbor counts of the particles, adds them as attributes if requested
@@ -1425,7 +1469,7 @@ fn smoothing_weights<I: Index, R: Real>(
 fn add_normals<R: Real>(
     mesh_with_data: &mut PostprocessingMesh<'_, R>,
     interpolator: Option<&SphInterpolator<R>>,
-    vertex_connectivity: Option<&VertexVertexConnectivity>,
+    smoother: Option<&LaplacianSmoother<'_>>,
     postprocessing: &ReconstructionPostprocessingParameters,
 ) {
     profile!("compute normals");
@@ -1455,11 +1499,9 @@ fn add_normals<R: Real>(
         // Only keep a copy of the raw normals if they are written out
         let raw_normals = postprocessing.output_raw_normals.then(|| normals.clone());
         let mut smoothed_normals = normals;
-        splashsurf_lib::postprocessing::par_laplacian_smoothing_normals_inplace(
-            &mut smoothed_normals,
-            vertex_connectivity.expect("vertex connectivity is required"),
-            smoothing_iters,
-        );
+        smoother
+            .expect("vertex connectivity is required")
+            .smooth_normals(&mut smoothed_normals, smoothing_iters);
 
         mesh_with_data
             .point_attributes
@@ -1527,7 +1569,9 @@ fn interpolate_attributes<R: Real>(
                         .into(),
                 )
             }
-            _ => unimplemented!("Interpolation of this attribute type not implemented"),
+            AttributeData::ScalarU64(_) => {
+                unreachable!("rejected by `check_interpolated_attribute_types`")
+            }
         };
         mesh_with_data
             .point_attributes
@@ -1749,6 +1793,28 @@ pub(crate) fn reconstruction_pipeline_from_path<I: Index, R: Real>(
 mod tests {
     use super::*;
     use splashsurf_lib::limits::{MAX_CONNECTIVITY_VERTICES, MAX_HALF_EDGE_MESH_ELEMENTS};
+
+    #[test]
+    fn test_integer_attributes_are_not_interpolated() {
+        let particles = [Vector3::new(0.0f32, 0.0, 0.0), Vector3::new(0.05, 0.0, 0.0)];
+        let attributes = [MeshAttribute::new(
+            "id",
+            AttributeData::ScalarU64(vec![0, 1].into()),
+        )];
+        let params = splashsurf_lib::Parameters::new_relative(0.025, 2.0, 1.0);
+        let mut postprocessing = ReconstructionPostprocessingParameters::new();
+
+        // Integer attributes are only a problem if they should be interpolated
+        reconstruction_pipeline::<i64, f32>(&particles, &attributes, &params, &postprocessing)
+            .unwrap();
+
+        postprocessing.interpolate_attributes = Some(vec!["id".to_string()]);
+        let error =
+            reconstruction_pipeline::<i64, f32>(&particles, &attributes, &params, &postprocessing)
+                .err()
+                .expect("integer attributes cannot be interpolated");
+        assert!(error.to_string().contains("\"id\" cannot be interpolated"));
+    }
 
     #[test]
     fn test_check_postprocessing_limits() {

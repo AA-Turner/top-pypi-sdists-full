@@ -1,7 +1,8 @@
 //! leanPCS: a polynomial commitment on leanVM's WHIR, to `2^n` words of 64 bits, `16 <= n <= 32`.
 //!
 //! A claim states that the words' multilinear polynomial takes a value at a point, an opening proof
-//! proves a claim, and a statement is the hash of an ordered list of 1 to 16 claims.
+//! proves a claim, and a statement is the hash of an ordered list of 1 to
+//! [`MAX_CLAIMS_PER_STATEMENT`] claims.
 //! `bindings/README.md`, "leanPCS", gives the bytes of each.
 
 use std::fmt;
@@ -26,17 +27,13 @@ pub const MAX_CLAIMS_PER_STATEMENT: usize = lean_pcs::MAX_CLAIMS_PER_STATEMENT;
 /// Byte length of an element: a coordinate of a point, a value.
 pub const ELEMENT_LEN: usize = 24;
 
-/// Byte length of a commitment's Merkle root.
-const ROOT_LEN: usize = lean_pcs::DIGEST_BYTES;
-
 /// Byte length of a [`Commitment`].
-pub const COMMITMENT_LEN: usize = ROOT_LEN + ELEMENT_LEN;
+pub const COMMITMENT_LEN: usize = lean_pcs::DIGEST_BYTES;
 
 /// Byte length of a [`Statement`].
 pub const STATEMENT_LEN: usize = lean_pcs::STATEMENT_BYTES;
 
-/// A commitment: the Merkle root of the encoded words, then the polynomial's value at the
-/// out-of-domain point that the root fixes.
+/// A commitment: the Merkle root of the encoded words.
 pub type Commitment = [u8; COMMITMENT_LEN];
 
 /// The hash of an ordered list of claims, which an aggregate proves.
@@ -47,12 +44,6 @@ const _: fn(lean_vm::LeanPcsStatement) -> Statement = |statement| statement;
 
 /// A value of the committed polynomial or a coordinate of a point.
 type Element = [u8; ELEMENT_LEN];
-
-fn element_bytes(element: E) -> Element {
-    let mut bytes = element.to_bytes();
-    bytes.reverse();
-    bytes
-}
 
 fn element(bytes: &Element) -> E {
     let word = |i: usize| {
@@ -71,7 +62,7 @@ fn element(bytes: &Element) -> E {
 ///
 /// - Fails when the number of words is not `2^n` with `16 <= n <= 32`.
 /// - Fails in a process forked while or after its parent started the pool.
-/// - Fails when the library's thread does not start.
+/// - Fails when the library's thread or the prover's threads do not start.
 pub fn commit(words: Vec<u64>) -> Result<Committed, Error> {
     let count = words.len();
     let variables = count.trailing_zeros() as usize;
@@ -84,17 +75,10 @@ pub fn commit(words: Vec<u64>) -> Result<Committed, Error> {
         let committed = lean_pcs::commit(words);
         Ok(Committed {
             variables,
-            commitment: commitment_bytes(&committed.commitment()),
+            commitment: committed.commitment().root.0,
             unopened: Mutex::new(Some(committed)),
         })
     })
-}
-
-fn commitment_bytes(commitment: &lean_pcs::Commitment) -> Commitment {
-    let mut bytes = [0; COMMITMENT_LEN];
-    bytes[..ROOT_LEN].copy_from_slice(&commitment.root.0);
-    bytes[ROOT_LEN..].copy_from_slice(&element_bytes(commitment.ood));
-    bytes
 }
 
 /// A commitment's words and their encoding, held until it is opened or dropped.
@@ -123,7 +107,7 @@ impl Committed {
     /// - Fails with [`Error::LeanpcsOpened`] once a call has opened the commitment, or failed in one of
     ///   the two ways below.
     /// - Fails in a process forked while or after its parent started the pool.
-    /// - Fails when the library's thread does not start.
+    /// - Fails when the library's thread or the prover's threads do not start.
     pub fn open(&self, point: &[u8]) -> Result<(Claim, Vec<u8>), Error> {
         let (coordinates, rest) = point.as_chunks::<ELEMENT_LEN>();
         if coordinates.len() != self.variables || !rest.is_empty() {
@@ -173,7 +157,7 @@ impl Claim {
     ///
     /// # Errors
     ///
-    /// Fails when the bytes are not `1 | n` with `16 <= n <= 32`, then `64 + 24 n + 24` bytes.
+    /// Fails when the bytes are not `1 | n` with `16 <= n <= 32`, `66 + 24 n` bytes in all.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         LeanPcsClaim::decode(bytes)
             .map(Self)
@@ -210,7 +194,7 @@ impl Claim {
 ///
 /// # Errors
 ///
-/// Fails for no claim or more than 16.
+/// Fails for no claim or more than [`MAX_CLAIMS_PER_STATEMENT`].
 pub fn statement(claims: &[Claim]) -> Result<Statement, Error> {
     statement_of(claims.iter())
 }

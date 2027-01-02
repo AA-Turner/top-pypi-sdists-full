@@ -85,6 +85,117 @@ def menu_item(page, label):
     page.eval(f"[...document.querySelectorAll('.pop button')].find(b => b.textContent === {json.dumps(label)}).click()")
 
 
+def test_markdown_images_resolve_from_the_document_folder(preview):
+    page, sid, cwd = preview
+    folder = cwd / "docs%20v1"
+    folder.mkdir()
+    links = [("chart.png", "chart.png?v=1#preview"), ("chart 1.png", "./chart%201.png"),
+             ("chart%201.png", "chart%25201.png"), ("100%.png", "100%.png"), ("图#1.png", "%E5%9B%BE%231.png")]
+    for name, _ in links:
+        (folder / name).write_bytes((cwd / "figure.png").read_bytes())
+    body = "\n\n".join(f"![Chart]({url})" for _, url in links)
+    (folder / "notes.md").write_text(body + "\n\n![Parent](../figure.png)")
+    page.eval("previewFile(view.session, 'docs%2520v1/notes.md')")
+    images = "[...document.querySelectorAll('.preview-markdown img.md-img')]"
+    page.wait_for("!!document.querySelector('.preview-markdown')")
+    page.wait_for(f"{images}.filter(img => img.naturalWidth === 1).length === {len(links) + 1}")
+    paths = page.eval(f"{images}.slice(0, -1).map(img => img.dataset.path)")
+    assert [Path(path).resolve() for path in paths] == [folder.resolve() / name for name, _ in links]
+
+
+def test_markdown_preview_resolves_links_relative_to_the_document(preview):
+    page, sid, cwd = preview
+    docs = cwd / "docs"
+    docs.mkdir()
+    (docs / "README.md").write_text("[Open notes](./notes.md)")
+    (docs / "notes.md").write_text("# Docs notes\n\n[More](more.md)")
+    (docs / "more.md").write_text("[Root notes](../notes.md)")
+    page.eval(f"previewFile({json.dumps(sid)}, 'docs/README.md')")
+    link = ".file-preview:not([hidden]) .file-open"
+    page.wait_for(f"Boolean(document.querySelector('{link}'))")
+    click(page, link)
+    page.wait_for("activeFile?.data?.name === 'notes.md'")
+    assert page.eval("activeFile.data.path") == str(docs.resolve() / "notes.md")
+    click(page, link)
+    page.wait_for("activeFile?.data?.name === 'more.md'")
+    click(page, link)
+    page.wait_for("activeFile?.data?.text.startsWith('# Preview notes')")
+    assert page.eval("activeFile.data.path") == str(cwd.resolve() / "notes.md")
+
+
+def test_files_preserves_literal_percent_escapes_in_previews_and_downloads(preview):
+    page, sid, cwd = preview
+    (cwd / "report final.txt").write_text("space")
+    (cwd / "report%20final.txt").write_text("literal")
+    page.eval("freehandWorkbench.open('files')")
+    row = ("[...document.querySelectorAll('.file-row .file-name')]"
+           ".find(b => b.textContent === 'report%20final.txt')")
+    page.wait_for(f"Boolean({row})")
+    page.eval(f"{row}.click()")
+    page.wait_for("activeFile?.data?.kind === 'text'")
+    assert page.eval("activeFile.data.text") == "literal"
+    assert page.eval("document.querySelector('.tab-name').textContent") == "report%20final.txt"
+    downloads = cwd / "downloads"
+    downloads.mkdir()
+    page.call("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(downloads)})
+    page.eval("document.querySelector('[aria-label=\"Browse files\"]').click()")
+    page.wait_for(f"Boolean({row})")
+    page.eval(f"{row}.dispatchEvent(new MouseEvent('contextmenu', {{bubbles:true, cancelable:true}}))")
+    menu_item(page, "Download")
+    saved = downloads / "report%20final.txt"
+    wait_until(lambda: saved.is_file() and saved.stat().st_size == len(b"literal"), what="literal filename download")
+    assert saved.read_bytes() == b"literal"
+
+
+def test_markdown_links_decode_once_inside_a_literal_percent_folder(preview):
+    page, sid, cwd = preview
+    folder = cwd / "docs%20old"
+    folder.mkdir()
+    (folder / "index.md").write_text("[Space](a%20b.txt) [Percent](a%2520b.txt)")
+    (folder / "a b.txt").write_text("space")
+    (folder / "a%20b.txt").write_text("literal")
+    page.eval(f"previewFile({json.dumps(sid)}, 'docs%2520old/index.md')")
+    links = "document.querySelectorAll('.preview-markdown .file-open')"
+    page.wait_for(f"{links}.length === 2")
+    page.eval(f"{links}[0].click()")
+    page.wait_for("activeFile?.data?.text === 'space'")
+    click(page, ".tab-name")
+    page.eval(f"{links}[1].click()")
+    page.wait_for("activeFile?.data?.text === 'literal'")
+    assert page.eval("activeFile.data.path") == str(folder.resolve() / "a%20b.txt")
+
+
+def test_csv_row_numbers_scroll_with_their_data_below_the_fixed_header(preview):
+    page, _, cwd = preview
+    (cwd / "data.csv").write_text('a,b\n' + 'foo,bar\n"two\nlines",baz\n' * 40)
+    page.eval("previewFile(view.session, 'data.csv')")
+    page.wait_for("!!document.querySelector('.data-table')")
+
+    def positions(fraction):
+        # Use the rendered height because quoted newlines make alternate rows taller.
+        return page.eval("""(fraction => {
+          const table = document.querySelector('.data-table'), [header, ...rows] = table.rows;
+          table.closest('.file-preview').scrollTop = table.offsetHeight * fraction;
+          const top = cell => cell.getBoundingClientRect().top;
+          const detached = rows.filter(row => top(row.cells[0]) !== top(row.cells[1]));
+          return [[...header.cells].map(top), top(rows[0].cells[1]), detached.map(row => row.rowIndex)];
+        })""" + f"({fraction})")
+
+    heads, first, detached = positions(0.25)
+    assert heads == [heads[0]] * 3 and first < heads[0]
+    assert not detached
+    for fraction in (0.5, 1):
+        pinned, current, detached = positions(fraction)
+        assert pinned == heads
+        assert not detached
+        assert current < first
+    assert positions(0.25) == [heads, first, []]
+    assert page.eval("""(() => {
+      const header = document.querySelector('.data-table').rows[0].cells[1], box = header.getBoundingClientRect();
+      return document.elementFromPoint(box.left + 12, box.top + box.height / 2) === header;
+    })()""")
+
+
 def test_preview_default_and_context_actions(preview, launches):
     page, sid, cwd = preview
     # Sent attachments use the same keyboard-accessible entry point as reply file links.
@@ -107,6 +218,23 @@ def test_preview_default_and_context_actions(preview, launches):
     wait_until(lambda: len(launches) == 3, what='explicit default application action')
     assert launches[-1][0] == ['/usr/bin/open', str(cwd / 'report.pdf')]
     assert not page.exceptions
+
+
+def test_closing_the_drawer_unloads_html_but_keeps_the_tab_and_pdf(preview):
+    page, sid, cwd = preview
+    (cwd / "sample.html").write_text("<p>Preview</p>")
+    page.eval("previewFile(view.session, 'sample.html')")
+    page.wait_for("!!document.querySelector('.preview-html')")
+    page.eval("window.frameBeforeClose = document.querySelector('.preview-html'); "
+              "previewFile(view.session, 'report.pdf')")
+    page.wait_for("!!document.querySelector('.preview-pdf')")
+    page.eval("window.pdfBeforeClose = document.querySelector('.preview-pdf'); closeDrawer()")
+    assert page.eval("!frameBeforeClose.isConnected && pdfBeforeClose.isConnected")
+    page.eval("previewFile(view.session, 'report.pdf')")
+    assert page.eval("!document.querySelector('.preview-html')")
+    page.eval("previewFile(view.session, 'sample.html')")
+    page.wait_for("!!document.querySelector('.preview-html')?.contentWindow")
+    assert page.eval("document.querySelectorAll('.file-tabs [role=tab]').length") == 2
 
 
 def test_tabs_keep_pdf_mounted_scroll_refresh_and_keyboard(preview, launches):
@@ -236,8 +364,9 @@ def test_document_layout_and_responsive_chrome(preview, launches, theme):
 @pytest.mark.parametrize('entry', ['link', 'attachment', 'file-browser', 'context-menu'])
 def test_image_file_entry_points_share_popup(preview, launches, entry):
     page, sid, cwd = preview
-    if entry == 'link':
+    if entry in ('link', 'context-menu'):
         page.eval("log.append(sayNode('[Image file](figure.png)'))")
+    if entry == 'link':
         click(page, '[data-file="figure.png"]')
     elif entry == 'attachment':
         page.eval('log.append(userNode({text:' + json.dumps(str(cwd / 'figure.png')) + '}))')
@@ -248,8 +377,8 @@ def test_image_file_entry_points_share_popup(preview, launches, entry):
         page.eval("[...document.querySelectorAll('.file-row .file-name')]"
                   ".find(b => b.textContent === 'figure.png').click()")
     else:
-        page.eval("log.querySelector('img.md-img').dispatchEvent(new MouseEvent('contextmenu', "
-                  "{bubbles:true, cancelable:true}))")
+        page.eval("log.querySelector('.file-open[data-file=\"figure.png\"]')"
+                  ".dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true}))")
         menu_item(page, 'Preview image')
     picture_rect(page)
     assert_fitted(page)
@@ -273,6 +402,50 @@ def test_image_symlink_with_document_name_uses_server_type(preview, launches):
     key(page, 'Escape')
     assert page.eval("Boolean(document.querySelector('.preview-pdf')) && !document.querySelector('.preview-image')")
     assert not launches and not page.exceptions
+
+
+@pytest.mark.parametrize('desktop', [False, True])
+def test_copy_image_from_conversation_without_opening_preview(client, chrome_page, desktop):
+    if desktop:
+        chrome_page.call('Page.addScriptToEvaluateOnNewDocument', {
+            'source': "window.freehandDesktop = {platform:'darwin'}"})
+    page, _, cwd = load_preview(client, chrome_page)
+    page.wait_for("Boolean(log.querySelector('img.md-img')?.naturalWidth)")
+    attach_images(page, [(640, 360, 'wide.png')])
+    page.eval("""add(userNode({text:'Attachment', pics:[view.images[0].url]}));
+      window.copies = [];
+      navigator.clipboard.write = async ([item]) => {
+        const bitmap = await createImageBitmap(await item.getType('image/png'));
+        copies.push([bitmap.width, bitmap.height]); bitmap.close();
+      };
+      log.querySelector('.pics img').decode()""")
+
+    def right_click(selector):
+        return page.eval(f"document.querySelector('{selector}').dispatchEvent(new MouseEvent('contextmenu', "
+                         "{bubbles:true, cancelable:true, clientX:400, clientY:300}))")
+
+    assert not right_click('img.md-img')
+    page.wait_for("Boolean(document.querySelector('.pop'))")
+    menu = page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)")
+    assert menu[0] == 'Copy image' and 'Preview image' not in menu and 'Copy path' in menu
+    menu_item(page, 'Copy image')
+    page.wait_for('copies.length === 1')
+    assert page.eval('copies') == [[1, 1]]
+    # A reply can still show the original pixels after the underlying file has gone away.
+    (cwd / 'figure.png').unlink()
+    assert not right_click('img.md-img')
+    menu_item(page, 'Copy image')
+    page.wait_for('copies.length === 2')
+    for i, selector in enumerate(['.pics img', '.image-preview img'], 3):
+        if desktop:
+            assert not right_click(selector)
+            menu_item(page, 'Copy image')
+            page.wait_for(f'copies.length === {i}')
+            assert page.eval('copies.at(-1)') == [640, 360]
+        else:
+            assert right_click(selector), 'Keep the browser image menu'
+    assert page.eval("!dialog.open && !document.querySelector('.pop') && view.images.length === 1")
+    assert not page.exceptions
 
 
 def test_desktop_picture_menu_distinguishes_files_from_attachments(client, chrome_page, launches):

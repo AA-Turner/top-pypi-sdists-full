@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal, Unpack
 
 from herbie.v2._base import HerbieModel
@@ -35,6 +35,7 @@ class AIGFS(HerbieModel):
     MODEL_NAME = "AIGFS"
     MODEL_DESCRIPTION = "NOAA AI Global Forecast System"
     MODEL_ORIGIN = "NOAA"
+    MODEL_TYPES = ("Global", "AI")
     MODEL_WEBSITES = {
         "NCEP products": "https://www.nco.ncep.noaa.gov/pmb/products/aigfs/",
         "AWS Open Data": "https://registry.opendata.aws/noaa-nws-graphcastgfs-pds/",
@@ -103,6 +104,7 @@ class AIGEFS(HerbieModel):
     MODEL_NAME = "AIGEFS"
     MODEL_DESCRIPTION = "NOAA AI Global Ensemble Forecast System"
     MODEL_ORIGIN = "NOAA"
+    MODEL_TYPES = ("Global", "AI")
     MODEL_WEBSITES = {
         "NCEP products": "https://www.nco.ncep.noaa.gov/pmb/products/aigefs/",
         "AWS Open Data": "https://registry.opendata.aws/noaa-nws-graphcastgfs-pds/",
@@ -185,6 +187,7 @@ class HGEFS(HerbieModel):
     MODEL_NAME = "HGEFS"
     MODEL_DESCRIPTION = "NOAA Hybrid Global Ensemble Forecast System"
     MODEL_ORIGIN = "NOAA"
+    MODEL_TYPES = ("Global", "AI")
     MODEL_WEBSITES = {
         "NCEP products": "https://www.nco.ncep.noaa.gov/pmb/products/hgefs/",
         "Announcement": "https://www.noaa.gov/news-release/noaa-deploys-new-generation-of-ai-driven-global-weather-models",
@@ -227,6 +230,101 @@ class HGEFS(HerbieModel):
         )
 
 
+class HRRRCast(HerbieModel):
+    """
+    HRRRCast, an experimental AI version of the HRRR with an ensemble.
+
+    A neural network of NOAA GSL that emulates the HRRR. Every hour it makes 18
+    forecasts for the contiguous United States, on the 3-km grid of the HRRR. Each
+    file has fields at the surface and on 20 pressure levels.
+
+    Parameters
+    ----------
+    date : str or datetime
+        Model initialization datetime (UTC). The files appear about five hours
+        later, and are deleted after about two days.
+    step : int, default 0
+        Forecast lead time in hours: 0–48 for the runs at 00, 06, 12 and 18 UTC,
+        and 0–18 for the others.
+    member : int or str, default 0
+        Ensemble member ``0``–``17``, or a statistic of all members: ``'avg'`` is
+        the mean, ``'spr'`` the spread, and ``'prob'`` has probabilities, such as
+        that of more than 25.4 mm of rain.
+
+    Notes
+    -----
+    The files do not say which member they are, or that they have the mean or the
+    spread. With ``member='spr'``, the variable ``t2m`` is the spread of the
+    temperature, and not a temperature.
+
+    Examples
+    --------
+    >>> from herbie.v2 import HRRRCast
+    >>> H = HRRRCast.latest(step=6, member="avg")
+    >>> ds = H.xarray(":TMP:2 m above ground")
+
+    References
+    ----------
+    * https://github.com/NOAA-GSL/HRRRCast-live
+    * https://gsl.noaa.gov/news/hrrrcast-version-3-new-release-of-noaas-experimental-regional-ai-forecast-model
+    """
+
+    MODEL_NAME = "HRRRCast"
+    MODEL_DESCRIPTION = "Experimental AI version of the HRRR, with an ensemble"
+    MODEL_ORIGIN = "NOAA"
+    MODEL_TYPES = ("Regional", "AI")
+    MODEL_WEBSITES = {
+        "Source code": "https://github.com/NOAA-GSL/HRRRCast-live",
+        "Announcement": "https://gsl.noaa.gov/news/hrrrcast-version-3-new-release-of-noaas-experimental-regional-ai-forecast-model",
+        "Files": "https://noaa-gsl-experimental-pds.s3.amazonaws.com/index.html#HRRRCast/",
+    }
+
+    PARAMS = {
+        "member": {
+            "help": "Ensemble member, or a statistic of all",
+            "default": 0,
+            "valid": [*range(18), "avg", "spr", "prob"],
+            "aliases": {"mean": "avg", "spread": "spr", "probability": "prob"},
+            "descriptions": {
+                "avg": "Ensemble mean",
+                "spr": "Ensemble spread",
+                "prob": "Probabilities of being above or below thresholds",
+            },
+        },
+    }
+
+    def __init__(
+        self,
+        date: DateLike,
+        step: StepLike = None,
+        *,
+        member: int
+        | Literal["avg", "spr", "prob", "mean", "spread", "probability"]
+        | None = None,
+        **common: Unpack[Common],
+    ) -> None:
+        super().__init__(date, step, member=member, **common)
+
+    def _steps(self) -> Sequence[int]:
+        return range(49 if self.date.hour % 6 == 0 else 19)
+
+    def _reasons(self) -> list[str]:
+        reasons = super()._reasons()
+        age = datetime.now(UTC).replace(tzinfo=None) - self.date
+        if age > timedelta(days=1.5):
+            reasons.append("The server only keeps the last two days of HRRRCast.")
+        return reasons
+
+    def _build_sources(self) -> Mapping[str, Source]:
+        d, member = self.date, self.params["member"]
+        if isinstance(member, int):
+            member = f"m{member:02d}"
+        return mirrors(
+            f"HRRRCast/{d:%Y%m%d/%H}/hrrrcast.{member}.t{d:%H}z.pgrb2.f{self.step:02d}",
+            {"aws": aws("noaa-gsl-experimental-pds")},
+        )
+
+
 class GraphCastGFS(HerbieModel):
     """
     GraphCast started from GFS analyses, NOAA's experiment before ``AIGFS``.
@@ -252,6 +350,7 @@ class GraphCastGFS(HerbieModel):
     MODEL_NAME = "GraphCastGFS"
     MODEL_DESCRIPTION = "GraphCast started from GFS analyses"
     MODEL_ORIGIN = "NOAA"
+    MODEL_TYPES = ("Global", "AI")
     MODEL_WEBSITES = {
         "AWS Open Data": "https://registry.opendata.aws/noaa-nws-graphcastgfs-pds/",
         "Source code": "https://github.com/NOAA-EMC/graphcast",
@@ -303,6 +402,7 @@ class FourCastNetGFS(HerbieModel):
     MODEL_NAME = "FourCastNetGFS"
     MODEL_DESCRIPTION = "FourCastNet started from GFS analyses"
     MODEL_ORIGIN = "NOAA"
+    MODEL_TYPES = ("Global", "AI")
     MODEL_WEBSITES = {
         "AWS Open Data": "https://registry.opendata.aws/noaa-nws-fourcastnetgfs/",
     }

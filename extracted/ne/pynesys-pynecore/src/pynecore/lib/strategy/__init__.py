@@ -1378,9 +1378,9 @@ class PositionBase(ABC):
             return allowed != long
         return True
 
-    def _seed_trail_at_issue(self, order: 'Order', *, fold_extreme: bool = True) -> None:
-        """Sim-only hook: fold the issue bar into a freshly issued trailing
-        exit's water mark.
+    def _seed_trail_at_issue(self, order: 'Order') -> None:
+        """Sim-only hook: start a freshly issued trailing exit's water mark at
+        the issue bar's close.
 
         This is a backtest price-walk concern. The live broker path tracks the
         trailing stop through the exchange / order-sync engine, so the base
@@ -1461,12 +1461,13 @@ class SimPosition(PositionBase):
         'risk_max_intraday_loss_value', 'risk_max_intraday_loss_type', 'risk_max_intraday_loss_alert',
         'risk_max_position_size',
         'risk_cons_loss_days', 'risk_last_trading_day', 'risk_last_day_equity', '_dd_halt_price',
-        'risk_intraday_filled_orders', 'risk_intraday_start_equity',
-        '_deferred_margin_call', '_mc_follow_up', '_mc_refused', '_mc_ghosts', '_bar_start_size', '_bar_start_equity',
+        'risk_intraday_filled_orders', 'risk_intraday_start_equity', '_intraday_loss_due',
+        '_mc_follow_up', '_mc_refused', '_mc_ghosts', '_bar_start_size', '_bar_start_equity',
         '_fill_counter', '_last_fill_price', '_stops_waiting', '_instant_seq', '_tick_seq',
         '_open_exits', '_idle_exits', '_call_rank',
         '_entry_book', '_entry_seq', '_act_counter', '_walk_price', '_trail_span', '_trail_hits',
         '_deferred_immediate_closes', '_coof_cursor', '_market_fill_price',
+        '_raw_o', '_raw_h', '_raw_l', '_raw_c',
         '_walk_node', '_path_node', '_leg_start', '_place_no', '_spawned_trail_legs', '_triggered_stop_limits',
         '_spread_nodes', '_spread_at_close', '_spread_opposite',
         'exit_listener', 'entry_listener'
@@ -1488,6 +1489,11 @@ class SimPosition(PositionBase):
         self.l: float = 0.0
         self.c: float = 0.0
         self.o: float = 0.0
+        # The same prices before tick rounding: a trail follows these (see _trail_mark)
+        self._raw_o: float = 0.0
+        self._raw_h: float = 0.0
+        self._raw_l: float = 0.0
+        self._raw_c: float = 0.0
 
         # Profit/loss tracking
         self.openprofit: PyneFloat = 0.0
@@ -1583,9 +1589,10 @@ class SimPosition(PositionBase):
         # walk has not carried out yet: the price of the path node that fill's
         # leg runs to (see :meth:`_check_drawdown_at_fill`).
         self._dd_halt_price: float | None = None
+        # A fill at the last bar's close reached ``max_intraday_loss``: the position closes
+        # at the next open (see :meth:`_check_intraday_loss`).
+        self._intraday_loss_due: bool = False
 
-        # Deferred margin call (mc_size==1 and AF@C<0: fire after script runs)
-        self._deferred_margin_call: tuple[float, bool] | None = None
         # Follow-up order of a fired margin call: (bar_index, for_short, quantity), filled
         # at the bar's next margin checkpoint (see _arm_follow_up_call).
         self._mc_follow_up: tuple[int, bool, float] | None = None
@@ -2286,7 +2293,7 @@ class SimPosition(PositionBase):
             idle.trail = leg
         self._idle_exits[_exit_order_key(leg)] = idle
 
-    def _return_moved_trails(self, price: float, node: int) -> list[Order]:
+    def _return_moved_trails(self, price: float, raw: float, node: int) -> list[Order]:
         """Bring back the withdrawn trailing legs whose trail arms or moves at this price.
 
         A trailing leg whose order was withdrawn goes on following the price, and the
@@ -2297,22 +2304,20 @@ class SimPosition(PositionBase):
         fixed-level leg withdrawn with it stays out until the script's next exit call.
 
         :param price: The price the walk stands at
+        :param raw: The same price before tick rounding
         :param node: The node of the bar walk it belongs to
         :return: The legs that are back in the book
         """
         back: list[Order] = []
         for key, idle in list(self._idle_exits.items()):
             leg = idle.trail
-            if leg is None or (activation := leg.trail_price) is None:
+            if leg is None or leg.trail_price is None:
                 continue
-            tick = price + self._trail_shifts(leg)[0][node]
-            offset = syminfo.mintick * leg.trail_offset
-            stop = leg.trail_stop
-            moved = lib.math._round_to_tick_grid(tick - offset if leg.sign < 0 else tick + offset)
-            if not leg.trail_triggered or stop is None:
-                if (tick < activation) if leg.sign < 0 else (tick > activation):
-                    continue
-            elif (moved <= stop) if leg.sign < 0 else (moved >= stop):
+            shift = self._trail_shifts(leg)[0][node]
+            stop = leg.trail_stop if leg.trail_triggered else None
+            moved = self._trail_stop_at(leg, price + shift, raw + shift, stop is not None)
+            if moved is None or (stop is not None and (
+                    (moved <= stop) if leg.sign < 0 else (moved >= stop))):
                 continue
             del self._idle_exits[key]
             leg.cancelled = False
@@ -2836,7 +2841,7 @@ class SimPosition(PositionBase):
             for closed_trade in new_closed_trades:
                 self._closed_trade_stats.add(closed_trade)
 
-            # close_all overshoot: when deferred MC reduced position, close_all
+            # close_all overshoot: when a margin call reduced position, close_all
             # captures original size and overshoots → create opposite position.
             # The leftover must be a real lot: a reversal's closing leg ends on a
             # sub-lot float residue (the position is snapped to the grid before it
@@ -3370,11 +3375,11 @@ class SimPosition(PositionBase):
         ``max_intraday_filled_orders`` is enforced inline in :meth:`fill_order`
         because it is fill-count driven, and ``max_drawdown`` is judged at the
         closing fills (:meth:`_check_drawdown_at_fill`); a drawdown halt still
-        pending here is carried out first. The rules below need daily realised
-        equity (``max_intraday_loss``, ``max_cons_loss_days``) and therefore run
-        after :meth:`_finalize_bar_pnl`. The first triggered rule wins — subsequent
-        checks are skipped, since a halt closes all positions and clears
-        pending orders.
+        pending here is carried out first. ``max_intraday_loss`` is judged at the nodes of
+        the walk and at the close, after the script (:meth:`_check_intraday_loss`).
+        ``max_cons_loss_days`` needs the realised equity of the day and therefore runs
+        after :meth:`_finalize_bar_pnl`. The first triggered rule wins: a halt closes all
+        positions and clears pending orders.
         """
         if self.risk_halt_trading:
             return
@@ -3383,13 +3388,9 @@ class SimPosition(PositionBase):
         # by the walk, this only catches a pass that has no walk after the fill.
         if self._apply_drawdown_halt():
             return
-        # Use the bar-close price for the synthetic close — the bar is over.
-        price, h, l = self.c, self.h, self.l
-        if self._is_max_intraday_loss_breached():
-            self._trigger_risk_halt("Max intraday loss reached", price, until_day_end=True)
-            return
+        # The bar is over: the synthetic close uses the bar-close price.
         if self._is_max_cons_loss_days_breached():
-            self._trigger_risk_halt("Max consecutive loss days reached", price)
+            self._trigger_risk_halt("Max consecutive loss days reached", self.c)
 
     def _check_already_filled(self, order: Order) -> Literal['stop', 'limit'] | None:
         """
@@ -3807,8 +3808,8 @@ class SimPosition(PositionBase):
             return
         node = self._walk_node if 0 <= self._walk_node <= 3 else 0
         self._tick_seq = self._entry_seq
-        self._tick_trails(
-            legs, entry_price - (self._node_spread() if legs[0].sign < 0 else 0.0), node)
+        first_tick = entry_price - (self._node_spread() if legs[0].sign < 0 else 0.0)
+        self._tick_trails(legs, first_tick, first_tick, node)
         for order in _trail_walk_order(legs, rising=rising):
             if order.cancelled or order.filled_by_type is not None:
                 continue
@@ -3877,8 +3878,9 @@ class SimPosition(PositionBase):
         the bar open and 17740 of 17740 stop entries inside the bar.
 
         A leg with several levels beyond the price fills by its stop, then by its trail,
-        then by its limit. A trail with no offset the entry's fill price activates has its
-        stop on that very price, so it fills there too, ahead of every farther stop.
+        then by its limit. A trail the entry's fill price activates starts from that price, so
+        with no offset, or one within the slippage the entry paid, its stop is already reached
+        and it fills there too, ahead of every farther stop.
         MEASURED on CAPITALCOM:EURUSD 30m, 2026-12-30, 14 variants of 67 to 138 cycles,
         market entries at the bar open and stop entries inside the bar: stop + limit,
         stop + trail and all three fill by the stop, trail + limit by the trail, and a
@@ -3927,13 +3929,18 @@ class SimPosition(PositionBase):
                 triggered.append(((False, abs(price - stop), stop, order.stop_seq),
                                   order, price, 'stop'))
                 continue
-            if (trail is not None and order.trail_offset <= 0
+            if (trail is not None
                     and order.entry_seq is not None and order.entry_seq >= first_seq):
-                tick = price + self._trail_shifts(order)[0][node]
-                if (tick <= trail) if order.size > 0 else (tick >= trail):
-                    triggered.append(((False, 0.0, price, order.trail_seq),
-                                      order, price, 'trailing'))
-                    continue
+                shift = self._trail_shifts(order)[0][node]
+                fill = self._entry_fill_tick(order)
+                start = price if fill is None else fill
+                level = self._trail_stop_at(order, start + shift, start + shift, False)
+                if level is not None:
+                    level -= shift
+                    if (price >= level) if order.size > 0 else (price <= level):
+                        triggered.append(((False, abs(price - level), level, order.trail_seq),
+                                          order, price, 'trailing'))
+                        continue
             if limit is not None and (
                     (order.size > 0 and price <= self._limit_trigger(order))
                     or (order.size < 0 and price >= self._limit_trigger(order))):
@@ -4414,6 +4421,13 @@ class SimPosition(PositionBase):
                           + shift[node])
         high = self.h + shift[1 if ohlc else 2]
         low = self.l + shift[2 if ohlc else 1]
+        # The same ticks as the trail follows them (see _trail_mark); an entry fill
+        # price is on the tick grid already
+        sign = order.sign
+        start_mark = (_trail_mark(self._raw_o + shift[node], sign) if start is None
+                      else start_tick)
+        high_mark = _trail_mark(self._raw_h + shift[1 if ohlc else 2], sign)
+        low_mark = _trail_mark(self._raw_l + shift[2 if ohlc else 1], sign)
 
         if order.sign < 0:
             # Long position: trailing sell-stop riding under the high-water mark.
@@ -4432,7 +4446,7 @@ class SimPosition(PositionBase):
                     return _trail_filled
                 # The first tick advances the water mark; with trail_offset == 0
                 # the stop lands on that tick itself and fills there.
-                new_stop = round_to_tick(start_tick - offset_price)
+                new_stop = round_to_tick(start_mark - offset_price)
                 if new_stop > stop:
                     stop = new_stop
                     if start_tick <= stop:
@@ -4446,7 +4460,7 @@ class SimPosition(PositionBase):
                 # The walk starts beyond the activation level: the trail arms on
                 # its first tick with that tick as its water mark.
                 armed = True
-                stop = round_to_tick(start_tick - offset_price)
+                stop = round_to_tick(max(start_mark, order.trail_price) - offset_price)
                 if start_tick <= stop:
                     p = stop
                     if slippage > 0:
@@ -4459,11 +4473,13 @@ class SimPosition(PositionBase):
             # ratchet the water mark, a falling segment fills at the trailed
             # stop when it reaches it.
             if close_leg:
-                prev, prev_node = (low, 2) if ohlc else (high, 2)
-                path: tuple[tuple[float, int], ...] = ((self.c + shift[3], 3),)
+                prev, prev_node, prev_mark = (low, 2, low_mark) if ohlc else (high, 2, high_mark)
+                path: tuple[tuple[float, int, float], ...] = (
+                    (self.c + shift[3], 3, _trail_mark(self._raw_c + shift[3], sign)),)
             else:
-                prev, prev_node = start_tick, node
-                path = ((high, 1), (low, 2)) if ohlc else ((low, 1), (high, 2))
+                prev, prev_node, prev_mark = start_tick, node, start_mark
+                path = (((high, 1, high_mark), (low, 2, low_mark)) if ohlc
+                        else ((low, 1, low_mark), (high, 2, high_mark)))
                 if start is not None and rising != ohlc:
                     # Activated on the path's SECOND leg: that leg's own extreme is
                     # behind the fill already, only the other one is still ahead.
@@ -4475,13 +4491,13 @@ class SimPosition(PositionBase):
                     # 1497 of 1526, every one at exactly `high - trail_offset`.
                     path = path[1:]
                 elif phase == 1:
-                    prev, prev_node = path[0]
+                    prev, prev_node, prev_mark = path[0]
                     path = path[1:]
                 elif phase == 0:
                     path = path[:1]
-            for nxt, nxt_node in path:
+            for nxt, nxt_node, mark in path:
                 self._walk_node = nxt_node
-                if nxt > prev:
+                if nxt > prev or mark > prev_mark:
                     if order.limit is not None and nxt >= (
                             limit_at + shift[nxt_node] - limit_shift[nxt_node]) and not (
                             not armed and offset_price <= 0
@@ -4508,7 +4524,7 @@ class SimPosition(PositionBase):
                             self._reach_trail(order, stop, shift[nxt_node])
                             return _trail_filled
                     if armed:
-                        new_stop = round_to_tick(nxt - offset_price)
+                        new_stop = round_to_tick(mark - offset_price)
                         if stop is None or new_stop > stop:
                             stop = new_stop
                 else:
@@ -4535,7 +4551,7 @@ class SimPosition(PositionBase):
                         _move_trail(order, stop, nxt_node)
                         self._reach_trail(order, stop, shift[nxt_node])
                         return _trail_filled
-                prev, prev_node = nxt, nxt_node
+                prev, prev_node, prev_mark = nxt, nxt_node, mark
 
             # No fill: persist the ratcheted state — the default call hands it
             # to the closing-leg call, which in turn carries it into the next bar.
@@ -4561,7 +4577,7 @@ class SimPosition(PositionBase):
                     return _trail_filled
                 # The first tick advances the water mark; with trail_offset == 0
                 # the stop lands on that tick itself and fills there.
-                new_stop = round_to_tick(start_tick + offset_price)
+                new_stop = round_to_tick(start_mark + offset_price)
                 if new_stop < stop:
                     stop = new_stop
                     if start_tick >= stop:
@@ -4575,7 +4591,7 @@ class SimPosition(PositionBase):
                 # The walk starts beyond the activation level: the trail arms on
                 # its first tick with that tick as its water mark.
                 armed = True
-                stop = round_to_tick(start_tick + offset_price)
+                stop = round_to_tick(min(start_mark, order.trail_price) + offset_price)
                 if start_tick >= stop:
                     p = stop
                     if slippage > 0:
@@ -4588,23 +4604,24 @@ class SimPosition(PositionBase):
             # ratchet the water mark, a rising segment fills at the trailed stop
             # when it reaches it.
             if close_leg:
-                prev, prev_node = (low, 2) if ohlc else (high, 2)
-                path = ((self.c + shift[3], 3),)
+                prev, prev_node, prev_mark = (low, 2, low_mark) if ohlc else (high, 2, high_mark)
+                path = ((self.c + shift[3], 3, _trail_mark(self._raw_c + shift[3], sign)),)
             else:
-                prev, prev_node = start_tick, node
-                path = ((high, 1), (low, 2)) if ohlc else ((low, 1), (high, 2))
+                prev, prev_node, prev_mark = start_tick, node, start_mark
+                path = (((high, 1, high_mark), (low, 2, low_mark)) if ohlc
+                        else ((low, 1, low_mark), (high, 2, high_mark)))
                 if start is not None and rising != ohlc:
                     # Second-leg activation drops the extreme already behind the
                     # fill -- see the mirrored comment in the long branch.
                     path = path[1:]
                 elif phase == 1:
-                    prev, prev_node = path[0]
+                    prev, prev_node, prev_mark = path[0]
                     path = path[1:]
                 elif phase == 0:
                     path = path[:1]
-            for nxt, nxt_node in path:
+            for nxt, nxt_node, mark in path:
                 self._walk_node = nxt_node
-                if nxt < prev:
+                if nxt < prev or mark < prev_mark:
                     if order.limit is not None and nxt <= (
                             limit_at + shift[nxt_node] - limit_shift[nxt_node]) and not (
                             not armed and offset_price <= 0
@@ -4631,7 +4648,7 @@ class SimPosition(PositionBase):
                             self._reach_trail(order, stop, shift[nxt_node])
                             return _trail_filled
                     if armed:
-                        new_stop = round_to_tick(nxt + offset_price)
+                        new_stop = round_to_tick(mark + offset_price)
                         if stop is None or new_stop < stop:
                             stop = new_stop
                 else:
@@ -4658,7 +4675,7 @@ class SimPosition(PositionBase):
                         _move_trail(order, stop, nxt_node)
                         self._reach_trail(order, stop, shift[nxt_node])
                         return _trail_filled
-                prev, prev_node = nxt, nxt_node
+                prev, prev_node, prev_mark = nxt, nxt_node, mark
 
             # No fill: persist the ratcheted state — the default call hands it
             # to the closing-leg call, which in turn carries it into the next bar.
@@ -4746,7 +4763,7 @@ class SimPosition(PositionBase):
             return self._check_high_stop(order) or self._check_high(order)
         return self._check_low_stop(order) or self._check_low(order)
 
-    def _tick_trails(self, orders: list[Order], price: float, node: int) -> None:
+    def _tick_trails(self, orders: list[Order], price: float, raw: float, node: int) -> None:
         """Arm and move the trailing legs by the first tick they see together.
 
         The tick moves every trail before one of them fills on it, so their stops and
@@ -4756,29 +4773,75 @@ class SimPosition(PositionBase):
         cycles) and an open through both stops the second one (1247 of 1247); two exits
         the open arms with offsets of 5 and 8 ticks fill the nearer stop first (16 of 16).
 
+        The first tick of a trail whose entry fills at this very instant is the price that entry
+        filled at, slippage included, and not the market price before it. MEASURED on
+        NASDAQ:AAPL 30m, 2027-01-02, trails issued with the entry: without slippage a long
+        filled at 74.68 on an open of 74.675 has a stop one tick behind at 74.67, and with a
+        slippage of 3 ticks and an offset of 7 one filled at 74.71 has it at 74.64. The
+        same holds for an entry ``process_orders_on_close`` fills at the close.
+
         :param orders: The trailing legs about to be walked
         :param price: The bar open, or the entry fill that activated them, on the bid side
+        :param raw: The same price before tick rounding
         :param node: The node of the bar walk the price stands at
         """
-        round_to_tick = lib.math._round_to_tick_grid
         for order in orders:
             if order.trail_price is None or self._exit_awaits_entry(order):
                 continue
-            tick = price + self._trail_shifts(order)[0][node]
-            offset = syminfo.mintick * order.trail_offset
-            moved = round_to_tick(tick - offset if order.sign < 0 else tick + offset)
-            stop = order.trail_stop
-            if not order.trail_triggered or stop is None:
-                if (tick < order.trail_price) if order.sign < 0 else (tick > order.trail_price):
-                    continue
-            elif (moved <= stop) if order.sign < 0 else (moved >= stop):
+            shift = self._trail_shifts(order)[0][node]
+            stop = order.trail_stop if order.trail_triggered else None
+            opened = order.entry_seq is not None and order.entry_seq >= self._tick_seq
+            fill = self._entry_fill_tick(order) if opened else None
+            tick, mark = (price, raw) if fill is None else (fill, fill)
+            moved = self._trail_stop_at(order, tick + shift, mark + shift, stop is not None)
+            if moved is None or (stop is not None and (
+                    (moved <= stop) if order.sign < 0 else (moved >= stop))):
                 continue
             order.trail_triggered = True
-            if order.entry_seq is not None and order.entry_seq >= self._tick_seq:
+            if opened:
                 order.trail_stop = moved
             else:
                 _move_trail(order, moved, node)
         self._queue_moved_trails(orders, node)
+
+    def _entry_fill_tick(self, order: Order) -> float | None:
+        """The price the entry of an exit leg filled at, on the bid side.
+
+        :param order: An exit leg whose entry fills at the instant the walk stands at
+        :return: The fill price, slippage included, less the spread a long's entry paid on top
+            of the bid; None if the leg has no live entry
+        """
+        binding = self._binding(order.entry_seq)
+        if binding is None:
+            return None
+        price = _snap_to_tick(float(binding.entry_price))
+        return price - self._node_spread() if order.sign < 0 else price
+
+    @staticmethod
+    def _trail_stop_at(order: Order, tick: float, raw: float, armed: bool) -> float | None:
+        """The stop of a trailing leg at one tick, None if the tick does not arm it.
+
+        :param order: The trailing leg
+        :param tick: The price on the side that triggers the stop, on the tick grid
+        :param raw: The same price before tick rounding
+        :param armed: If False, the tick has to reach the activation level first
+        :return: The stop ``trail_offset`` ticks behind the whole tick the trail follows
+            the price at, and no farther than that behind the level that arms it
+        """
+        level: float = order.trail_price or 0.0
+        mark = _trail_mark(raw, order.sign)
+        offset = syminfo.mintick * order.trail_offset
+        if order.sign < 0:
+            if not armed:
+                if tick < level:
+                    return None
+                mark = max(mark, level)
+            return lib.math._round_to_tick_grid(mark - offset)
+        if not armed:
+            if tick > level:
+                return None
+            mark = min(mark, level)
+        return lib.math._round_to_tick_grid(mark + offset)
 
     def _trail_shifts(self, order: Order) -> tuple[tuple[float, float, float, float],
                                                     tuple[float, float, float, float]]:
@@ -4794,7 +4857,7 @@ class SimPosition(PositionBase):
         return (nodes if (order.size > 0.0) != self._spread_opposite else _NO_SPREAD,
                 nodes if order.size > 0.0 else _NO_SPREAD)
 
-    def _seed_trail_at_issue(self, order: Order, *, fold_extreme: bool = True) -> None:
+    def _seed_trail_at_issue(self, order: Order) -> None:
         """Seed a freshly (re-)issued trailing exit's high/low-water mark.
 
         ``process_orders`` runs before the script body, so an exit issued in the
@@ -4818,16 +4881,14 @@ class SimPosition(PositionBase):
         trade is open yet) are skipped: ``process_orders`` seeds those on their
         fill bar from the fill price onward (``_activate_trails_on_fill``).
 
-        ``fold_extreme`` is True only for an IDENTICAL re-issue, whose carried
-        mark ``process_orders`` has already ratcheted through this bar's extreme
-        -- re-folding it there is a no-op that keeps the carried leg's state
-        explicit.
+        An identical re-issue of an armed leg keeps the mark it carries: the walk has
+        already taken it over the part of this bar the leg was live for. The bar's own
+        extreme can lie before the entry fill, so it is not folded in here.
 
         :param order: The freshly (re-)issued trailing exit order.
-        :param fold_extreme: If True, ratchet the issue bar's H/L extreme into
-            the water mark; if False, anchor the water mark to the bar close.
         """
-        if order.trail_points_ticks is None and order.trail_price is None:
+        if order.trail_triggered or (
+                order.trail_points_ticks is None and order.trail_price is None):
             return
         # The leg's OWN entry, not the oldest FIFO row under the id: two pyramid
         # adds sharing a ``from_entry`` arm at their own activation levels, and
@@ -4855,9 +4916,10 @@ class SimPosition(PositionBase):
         offset_price = syminfo.mintick * order.trail_offset
         # The water mark is on the side that triggers the stop (see _trail_shifts)
         shift = self._trail_shifts(order)[0]
-        ohlc = self.h - self.o < self.o - self.l
-        high = self.h + shift[1 if ohlc else 2]
-        low = self.l + shift[2 if ohlc else 1]
+        # The close counts as its nearest tick here, for the mark as well as for the arming,
+        # unlike the prices the walk follows (see _trail_mark). MEASURED on NASDAQ:AAPL 30m,
+        # 2027-01-02: a long issued at a close of 94.4375 with no offset has its stop at 94.44
+        # and fills there when the next bar opens at 94.4375.
         close = self.c + shift[3]
         # Arming on the issue (entry-fill) bar is gated on the bar CLOSE, not its
         # intrabar extreme: TradingView only carries a trailing stop out of the
@@ -4878,88 +4940,88 @@ class SimPosition(PositionBase):
         # at the next bar's open when that open is already past the level).
         if order.sign < 0:
             # Long position: trailing sell-stop riding under the high-water mark.
-            if not order.trail_triggered:
-                if close < trail_price:
-                    return
-                order.trail_triggered = True
-                _move_trail(order, round_to_tick(trail_price - offset_price))
-            new_stop = round_to_tick((high if fold_extreme else close) - offset_price)
-            if order.trail_stop is None or new_stop > order.trail_stop:
-                _move_trail(order, new_stop)
+            if close < trail_price:
+                return
+            order.trail_triggered = True
+            _move_trail(order, round_to_tick(close - offset_price))
         elif order.sign > 0:
             # Short position: trailing buy-stop riding above the low-water mark.
-            if not order.trail_triggered:
-                if close > trail_price:
-                    return
-                order.trail_triggered = True
-                _move_trail(order, round_to_tick(trail_price + offset_price))
-            new_stop = round_to_tick((low if fold_extreme else close) + offset_price)
-            if order.trail_stop is None or new_stop < order.trail_stop:
-                _move_trail(order, new_stop)
+            if close > trail_price:
+                return
+            order.trail_triggered = True
+            _move_trail(order, round_to_tick(close + offset_price))
 
     def _check_intraday_loss(self, check_price: float) -> bool:
         """Enforce ``max_intraday_loss`` at one price node of the bar walk.
 
-        MEASURED on TradingView: the rule is an INTRA-BAR check, not a bar-end
-        one. The emulator closes the position at the price node where the
-        equity first drops ``value`` below the day's opening equity — for an
-        open position that node is the bar's UNFAVORABLE extreme (the low for a
-        long, the high for a short), so the exit prints there, slippage
-        included, exactly like a margin call. Probed on BINANCE:BTCUSDT: 191 of
-        226 probe trades and 98 of 109 wild-strategy trades close on their own
-        entry bar at that extreme, and a position carried across a day boundary
-        closes on the FIRST bar of the next day once the re-anchored equity
-        breaks — even while the trade itself is deep in profit.
+        MEASURED on TradingView, NASDAQ:AAPL 30m, 2027-01-02, five probes of 304 to 1727
+        trades with commission and slippage, and on BINANCE:BTCUSDT before:
+
+        - The loss of the day is counted from the equity at the day's OPEN, the position
+          carried over marked at that open and the orders waiting for it already filled. An
+          overnight gap is therefore no loss of the day, nor is the cost of a fill there.
+        - It is judged only while a position is open, at every node the walk reaches, after
+          the fills that lead there: the open, both extremes and the close. The position
+          closes at the node that reached the limit, whole, ahead of a margin call due
+          there. At the close that happens after the script, which still sees the position.
+        - A limit passed while the account is flat blocks nothing. The next entry fills, and
+          closes at once at the price it filled from.
+        - A fill at the bar's close (``process_orders_on_close``) is judged at that close, and
+          the position closes at the next open. The day of that close is the blocked one.
+
+        Not reproduced, a TradingView bug: a fill that leaves the account flat is judged
+        there without the profit it has just booked. A winning trade closed during the day
+        then stops trading for the day when its open profit at the day's open was at least
+        the limit.
 
         :param check_price: Path price to mark the open position to.
         :return: True when the rule fired and flattened the position.
         """
+        if not self._is_intraday_loss_reached(check_price):
+            return False
+        self._close_at_intraday_loss(check_price)
+        return True
+
+    def _is_intraday_loss_reached(self, check_price: float) -> bool:
+        """Whether the open position, marked at a price, has reached ``max_intraday_loss``.
+
+        :param check_price: Path price to mark the open position to.
+        :return: True when the rule has to close the position.
+        """
         if (self.risk_max_intraday_loss_value is None or self.risk_halt_trading
                 or not self.open_trades):
             return False
-        # Account-currency value of a 1.0-point move on 1 contract — same
-        # identity latch the margin-call checkpoint uses.
-        pv = (syminfo.pointvalue if _conv_identity_script is lib._script
-              else _account_point_value())
-        quantity = abs(self.size)
-        open_profit = (check_price - self.avg_price) * quantity * pv
-        if self.sign < 0:
-            open_profit = -open_profit
-        equity = lib._script.initial_capital + self.netprofit + open_profit
-        if not self._is_max_intraday_loss_breached(equity):
-            return False
+        return self._is_max_intraday_loss_breached(self._equity_at(check_price))
+
+    def _close_at_intraday_loss(self, price: float) -> None:
+        """Flatten the position for ``max_intraday_loss`` and block the rest of the day.
+
+        :param price: Path price the position closes at, before slippage.
+        """
         # The breach is judged at the raw path price, but the forced close is a
         # market order and prints slipped AGAINST the position, like a margin
-        # call: measured on the wild strategy above, all 98 rule closes land on
+        # call: measured on a wild strategy, all 98 rule closes land on
         # the extreme -/+ ``slippage`` ticks (long low - slip, short high + slip).
-        fill_price = check_price
-        script = lib._script
-        if script.slippage > 0:
-            slippage_amount = syminfo.mintick * script.slippage
-            fill_price = (check_price + slippage_amount if self.sign < 0
-                          else check_price - slippage_amount)
-        self._trigger_risk_halt("Max intraday loss reached", fill_price, until_day_end=True)
-        return True
+        slippage_amount = syminfo.mintick * lib._script.slippage
+        self._trigger_risk_halt(
+            "Max intraday loss reached",
+            price + slippage_amount if self.sign < 0 else price - slippage_amount,
+            until_day_end=True)
 
     def _check_margin_call(self, check_price: float, *, for_short: bool,
-                           at_open: bool = False,
-                           can_defer: bool = True,
-                           fill_mark: float | None = None) -> bool:
+                           fill_mark: float | None = None) -> None:
         """
         Run one margin checkpoint: the margin call itself, then the live
         margin-call orders of earlier liquidations (``close_entries_rule='ANY'``).
 
         :param check_price: The price to check margin at
         :param for_short: If True, check short positions. If False, check long positions.
-        :param at_open: See :meth:`_margin_call_at`
-        :param can_defer: See :meth:`_margin_call_at`
         :param fill_mark: The price of the last fill of the leg that ends at this
             checkpoint, None if the leg filled nothing
-        :return: True if MC was deferred (caller should stop OHLC processing)
         """
         fills = self._fill_counter
-        deferred = self._margin_call_at(check_price, for_short, at_open, can_defer)
-        if fill_mark is not None and not deferred and self._fill_counter == fills:
+        self._margin_call_at(check_price, for_short)
+        if fill_mark is not None and self._fill_counter == fills:
             # The account is also judged at the moment of the leg's fill: when the
             # position fits at this checkpoint but did not at its fill price, the
             # liquidation is sized at the fill price and executed here. MEASURED
@@ -4971,10 +5033,9 @@ class SimPosition(PositionBase):
             # (16/16). A shortfall below one lot at the fill price liquidates
             # nothing here (Turtle Trader Strategy 2025-01-19 09:00, 0.85 lot: the
             # bar-close check trims the position instead).
-            self._margin_call_at(check_price, for_short, True, False, mark_price=fill_mark)
-        if self._mc_ghosts and not deferred and self.sign != 0.0 and (self.sign < 0.0) == for_short:
+            self._margin_call_at(check_price, for_short, mark_price=fill_mark)
+        if self._mc_ghosts and self.sign != 0.0 and (self.sign < 0.0) == for_short:
             self._apply_mc_ghosts(check_price, for_short)
-        return deferred
 
     def _leg_fill_mark(self, leg_fills: int) -> float | None:
         """
@@ -4985,43 +5046,34 @@ class SimPosition(PositionBase):
         """
         return self._last_fill_price if self._fill_counter != leg_fills else None
 
-    def _margin_call_at(self, check_price: float, for_short: bool, at_open: bool,
-                        can_defer: bool, mark_price: float | None = None) -> bool:
+    def _margin_call_at(self, check_price: float, for_short: bool,
+                        mark_price: float | None = None) -> None:
         """
-        Check and execute margin call using TradingView's 10-step algorithm.
+        Judge the account at one price and execute the margin call it needs.
 
-        TradingView's 3-branch margin call logic:
-        1. AF@O < 0: fire immediately at open price (at_open=True)
-        2. mc_size > 1: fire immediately at worst-case price (H for shorts, L for longs)
-        3. mc_size == 1 AND can_defer AND AF@C < 0: defer MC to post-script at close price
-        4. mc_size == 1 AND (not can_defer OR AF@C >= 0): fire immediately at worst-case
-
-        Deferral is only allowed at the first OHLC extremum (where recovery is still
-        possible at the opposite extremum). At the second extremum only close remains,
-        so TV fires immediately.
+        The liquidation fills at the checked price, four times the lots that would
+        cover the shortfall. A shortfall below one lot takes the smallest amount: one
+        lot of a whole-lot symbol, one contract of a fractional-lot one.
 
         :param check_price: The price to check margin at
         :param for_short: If True, check short positions. If False, check long positions.
-        :param at_open: If True, this is an open check — always fire immediately, never defer.
-        :param can_defer: If False, MC fires immediately even when mc_size==1 and AF@C<0.
         :param mark_price: The price the position is marked and the liquidation
             sized at, when it differs from ``check_price`` (the fill price base);
             a shortfall below one lot at this price liquidates nothing
-        :return: True if MC was deferred (caller should stop OHLC processing)
         """
         if not self.open_trades:
-            return False
+            return
 
         if for_short and self.sign >= 0:
-            return False
+            return
         if not for_short and self.sign <= 0:
-            return False
+            return
 
         script = lib._script
         margin_percent = script.margin_short if for_short else script.margin_long
 
         if margin_percent <= 0:
-            return False
+            return
 
         follow_up = self._mc_follow_up
         if follow_up is not None:
@@ -5030,7 +5082,7 @@ class SimPosition(PositionBase):
                 self._fill_margin_call(min(follow_up[2], abs(self.size)),
                                        _margin_fill_price(check_price, for_short))
                 self._reattach_exits(check_price)
-                return False
+                return
 
         quantity = abs(self.size)
         # Convert price * quantity to account-currency for margin/equity comparisons.
@@ -5052,10 +5104,10 @@ class SimPosition(PositionBase):
         margin = mvs * margin_ratio
         # The money grid moves the margin by at most 5e-10 of itself
         if equity - margin > margin * 1e-9:
-            return False
+            return
         shortfall = _margin_shortfall(equity, margin)
         if shortfall is None:
-            return False
+            return
 
         # One contract is worth `mark * pv` in account currency. Work in
         # lot units (1 / _size_round_factor): whole-lot symbols (stocks) keep
@@ -5069,9 +5121,9 @@ class SimPosition(PositionBase):
         # `Hybrid: RSI + Breakout + Dashboard` 2025-11-14 06:30 covers
         # 103482 lots from 103482.99931.
         rfactor = syminfo._size_round_factor  # noqa
-        cover_lots = int(shortfall / margin_ratio / (mark * pv) * rfactor)
+        cover_lots = _margin_cover_lots(shortfall, margin_ratio, mark, pv)
         if cover_lots == 0 and mark_price is not None:
-            return False
+            return
         if cover_lots == 0 and rfactor > 1:
             # Fractional-lot symbol with a sub-lot shortfall: TradingView closes
             # one whole contract, capped by the current position size. This holds
@@ -5079,29 +5131,18 @@ class SimPosition(PositionBase):
             # (BINANCE:BTCUSDT 30m Gaussian Channel corpus: 43 margin calls that
             # trim exactly 1.0 from 8+ contract positions — longs at the
             # entry-fill open price, shorts at a high one tick above the open).
-            mc_lots = 0
             margin_call_size = min(1.0, quantity)
         else:
-            mc_lots = max(1, cover_lots * 4)
-            margin_call_size = mc_lots / rfactor
+            margin_call_size = max(1, cover_lots * 4) / rfactor
 
         if margin_call_size > quantity:
             margin_call_size = quantity
 
-        # Deferral check: mc_size==1 lot at first OHLC extremum, check if AF@C<0
-        # Skip deferral when check_price == close: no recovery possible at same price
-        if not at_open and can_defer and mc_lots == 1 and check_price != self.c:
-            c_mvs = quantity * self.c * pv
-            c_open_profit = c_mvs - money_spent
-            if self.sign < 0:
-                c_open_profit = -c_open_profit
-            c_equity = script.initial_capital + self.netprofit + c_open_profit
-            c_margin = c_mvs * margin_ratio
-            c_af = c_equity - c_margin
-            if c_af < 0:
-                self._deferred_margin_call = (self.c, for_short)
-                return True
-
+        # One lot goes at the extreme too, also when the close leaves the account short.
+        # MEASURED on NASDAQ:AAPL 30m (2027-01-01): 95 of 95 such margin calls of two
+        # strategies and a probe (13 longs at the low, 82 shorts at the high) fill there,
+        # none at the close.
+        #
         # The margin call is an order like any other: TV refuses it when the position
         # it leaves cannot be margined at its fill price. A sell always passes, a
         # buy's slippage raises that margin above what a small cover frees. MEASURED
@@ -5113,11 +5154,10 @@ class SimPosition(PositionBase):
             left = quantity - margin_call_size
             if _fill_margin_refused(equity, left * fill_price * pv * margin_ratio):
                 self._mc_refused = (int(lib.bar_index), margin_call_size, left, equity)
-                return False
+                return
 
         self._fill_margin_call(margin_call_size, fill_price)
         self._reattach_exits(check_price)
-        return False
 
     def _fill_margin_call(self, margin_call_size: float, fill_price: float) -> None:
         """
@@ -5289,7 +5329,8 @@ class SimPosition(PositionBase):
             profit = cost * pv - value if for_short else value - cost * pv
             shortfall = _margin_shortfall(capital + netprofit + profit, value * margin_ratio)
             if shortfall is not None:
-                cover_lots = int(shortfall / margin_ratio / (price * pv) * rfactor) or cover_lots
+                cover_lots = (_margin_cover_lots(shortfall, margin_ratio, price, pv)
+                              or cover_lots)
             netprofit = trade.cum_profit
         if cover_lots:
             self._mc_follow_up = (int(lib.bar_index), for_short, cover_lots * 4 / rfactor)
@@ -5319,10 +5360,9 @@ class SimPosition(PositionBase):
         self._fill_margin_call(min(size, abs(self.size)), fill_price)
         self._reattach_exits(self.o)
 
-    def process_deferred_margin_call(self):
+    def process_margin_call_at_close(self):
         """
-        Execute a deferred margin call (after the user script has run), then
-        re-check margin at the bar close.
+        Check ``max_intraday_loss``, then the margin, at the bar close.
 
         Called from script_runner after the user script's main() completes.
         Liquidation is booked on the current bar at the close price, sized in lot
@@ -5339,13 +5379,8 @@ class SimPosition(PositionBase):
         prev_count = len(self.new_closed_trades)
         self._mc_refused = None
 
-        if self._deferred_margin_call is not None:
-            check_price, for_short = self._deferred_margin_call
-            self._deferred_margin_call = None
-            self._check_margin_call(check_price, for_short=for_short, at_open=True)
-
-        if self.open_trades:
-            self._check_margin_call(self.c, for_short=self.sign < 0, at_open=True)
+        if self.open_trades and not self._check_intraday_loss(self.c):
+            self._check_margin_call(self.c, for_short=self.sign < 0)
 
         initial_capital = lib._script.initial_capital
         for closed_trade in self.new_closed_trades[prev_count:]:
@@ -5873,8 +5908,17 @@ class SimPosition(PositionBase):
             return self.o
         if node >= 3:
             return self.c
-        near, far = (self.h, self.l) if self.h - self.o < self.o - self.l else (self.l, self.h)
+        near, far = (self.h, self.l) if self._raw_h - self._raw_o < self._raw_o - self._raw_l else (self.l, self.h)
         return near if node == 1 else far
+
+    def _raw_path_price(self, node: int) -> float:
+        """The price of :meth:`_path_price` before tick rounding."""
+        if node <= 0:
+            return self._raw_o
+        if node >= 3:
+            return self._raw_c
+        rising = self._raw_h - self._raw_o < self._raw_o - self._raw_l
+        return self._raw_h if rising == (node == 1) else self._raw_l
 
     def _mark_to_last_fill(self, price: float | None = None) -> None:
         """Reprice the emulator for a calc_on_order_fills re-execution.
@@ -5902,6 +5946,8 @@ class SimPosition(PositionBase):
         self.c = (price if price is not None
                   else self._path_price(self._coof_cursor) if self._coof_cursor >= 0
                   else self._last_fill_price)
+        self._raw_c = (self._raw_path_price(self._coof_cursor)
+                       if price is None and self._coof_cursor >= 0 else self.c)
         if self.size != 0.0:
             self.openprofit = self.size * (_tick_snap(self.c) - self.avg_price) * _account_point_value()
 
@@ -5922,6 +5968,7 @@ class SimPosition(PositionBase):
         mintick = syminfo.mintick
         minmove = syminfo.minmove
         pricescale = syminfo.pricescale
+        self._raw_o, self._raw_h, self._raw_l, self._raw_c = lib.open, lib.high, lib.low, lib.close
         self.o = int(lib.open / mintick + 0.5) * minmove / pricescale
         self.h = int(lib.high / mintick + 0.5) * minmove / pricescale
         self.l = int(lib.low / mintick + 0.5) * minmove / pricescale
@@ -5948,13 +5995,15 @@ class SimPosition(PositionBase):
             if self._roll_trading_day():
                 return
             if (self.risk_max_drawdown_value is not None
-                    or self.risk_max_intraday_loss_value is not None
                     or self.risk_max_cons_loss_days is not None):
                 self._enforce_post_bar_risk()
             return
 
-        # If the order is open → high → low → close or open → low → high → close
-        ohlc = self.h - self.o < self.o - self.l
+        # If the order is open → high → low → close or open → low → high → close. The prices
+        # before tick rounding decide. MEASURED on NASDAQ:AAPL 30m, 2027-01-01: an open of
+        # 70.21, a high of 70.385 and a low of 70.02625 run to the high first, though the
+        # rounded high and low are both 18 ticks away.
+        ohlc = self._raw_h - self._raw_o < self._raw_o - self._raw_l
 
         # A calc_on_order_fills re-execution does not get the bar open again: the
         # emulator has already walked part of the bar, so the market order it
@@ -5987,7 +6036,6 @@ class SimPosition(PositionBase):
         self._apply_drawdown_halt()
         self._finalize_bar_pnl()
         if (self.risk_max_drawdown_value is not None
-                or self.risk_max_intraday_loss_value is not None
                 or self.risk_max_cons_loss_days is not None):
             self._enforce_post_bar_risk()
         self._finalize_new_closed_trades()
@@ -6019,9 +6067,9 @@ class SimPosition(PositionBase):
             else:
                 self.risk_cons_loss_days = 0
         self.risk_last_day_equity = current_equity
-        # Anchor for ``strategy.risk.max_intraday_loss`` — captured at the
-        # start of every trading day, not just the first one.
-        self.risk_intraday_start_equity = current_equity
+        # Anchor for ``strategy.risk.max_intraday_loss``, captured at every day's open; the
+        # orders filling there move it once more (see _process_at_bar_open).
+        self.risk_intraday_start_equity = self._equity_at(self.o)
         self.risk_last_trading_day = current_trading_day
         self.risk_intraday_filled_orders = 0
         # ``max_cons_loss_days`` becomes known the moment the day rolls
@@ -6316,8 +6364,16 @@ class SimPosition(PositionBase):
     def _process_at_bar_open(self):
         """Phase 1: Process orders at bar open — gap detection, market fills, margin."""
         self._tick_seq = self._entry_seq + 1
+        previous_day = self.risk_last_trading_day
         if self._roll_trading_day():
             return
+        if self._intraday_loss_due:
+            self._intraday_loss_due = False
+            if self.open_trades and not self.risk_halt_trading:
+                self._close_at_intraday_loss(self.o)
+                # The day of the close that reached the limit is the one that is over
+                self.risk_halt_day = previous_day
+                self._release_intraday_halt(self.risk_last_trading_day)
 
         # Drop an exit leg left behind by an entry order that never opened. A leg
         # issued against a PENDING entry carries no ``entry_seq``; once that order
@@ -6430,6 +6486,13 @@ class SimPosition(PositionBase):
             # Convert tick-based exit prices for entries that just filled this bar
             self._resolve_filled_entry_exits()
 
+        if self.risk_max_intraday_loss_value is not None:
+            if self.risk_last_trading_day != previous_day:
+                # The day's anchor is taken once the orders waiting for its open have filled
+                self.risk_intraday_start_equity = self._equity_at(self.o)
+            elif self._check_intraday_loss(self._market_fill_price):
+                return
+
         # Margin call check at OPEN — sized exactly like the intrabar (H/L)
         # liquidations: 4x the shortfall in lot units, and only when the
         # shortfall truncates below one lot does it fall back to closing a
@@ -6444,9 +6507,9 @@ class SimPosition(PositionBase):
         if self._mc_refused is not None:
             self._fill_refused_margin_call()
         if self.sign < 0:
-            self._check_margin_call(self.o, for_short=True, at_open=True)
+            self._check_margin_call(self.o, for_short=True)
         elif self.sign > 0:
-            self._check_margin_call(self.o, for_short=False, at_open=True)
+            self._check_margin_call(self.o, for_short=False)
 
     def _walk_second_segment_trails(self, second_segment: list[Order], ohlc: bool,
                                     trail_close_leg: list[Order]) -> bool:
@@ -6456,8 +6519,7 @@ class SimPosition(PositionBase):
 
         Runs after the first extreme's margin-call checkpoints: a liquidation
         there trims the position before a trailing exit further along the path
-        closes the rest. It runs even when that margin call was deferred to the
-        close, like the closing-leg trails.
+        closes the rest.
 
         :param second_segment: The legs the first segment left pending, in the
             order the first segment walked them
@@ -6589,9 +6651,9 @@ class SimPosition(PositionBase):
         # low, and the older one at the high after it.
         second_segment: list[Order] = []
         if self._idle_exits:
-            self._return_moved_trails(self.o, 0)
+            self._return_moved_trails(self.o, self._raw_o, 0)
             if first_leg <= 1 <= last_leg:
-                self._return_moved_trails(self.h if ohlc else self.l, 1)
+                self._return_moved_trails(*((self.h, self._raw_h) if ohlc else (self.l, self._raw_l)), 1)
         if self.orderbook.price_levels:
             seen: set[Order] = set()
             walk: list[Order] = []
@@ -6606,14 +6668,33 @@ class SimPosition(PositionBase):
             extreme = self.h if ohlc else self.l
             self._trail_span = ((min(self.o, extreme), max(self.o, extreme))
                                 if first_leg <= 1 <= last_leg else None)
+            # The trails of a ``calc_on_order_fills`` pass walk the legs of the pass like
+            # every other order: they start at the node it stands on, and the legs after
+            # the one that filled something are left to the next pass. MEASURED on
+            # NASDAQ:AAPL 30m, 2027-01-02, trails issued with a market entry: 7725 trades.
+            node = first_leg - 1 if coof and first_leg > 1 else 0
             if walk:
-                self._tick_trails(walk, self.o, 0)
-            for order in _trail_walk_order(walk, rising=ohlc):
-                if spread:
-                    self._walk_node = 0
-                if self._process_trailing_stop(order, ohlc, phase=0) == _trail_pending:
-                    second_segment.append(order)
-            self._queue_moved_trails(walk, 1)
+                self._tick_trails(walk, *((self._path_price(node), self._raw_path_price(node))
+                                          if node else (self.o, self._raw_o)), node)
+            if coof and not node:
+                at_open = [order for order in walk
+                           if order.trail_triggered and self._trail_gapped(order)]
+                fills = self._fill_counter
+                for order in at_open:
+                    self._process_trailing_stop(order, ohlc, phase=0)
+                if self._fill_counter != fills:
+                    last_leg = 0
+            if node == 1:
+                second_segment.extend(walk)
+            elif node == 2:
+                trail_close_leg.extend(walk)
+            elif last_leg >= 1:
+                for order in _trail_walk_order(walk, rising=ohlc):
+                    if spread:
+                        self._walk_node = 0
+                    if self._process_trailing_stop(order, ohlc, phase=0) == _trail_pending:
+                        second_segment.append(order)
+                self._queue_moved_trails(walk, 1)
 
         # Process orders: open → high → low → close
         if ohlc:
@@ -6631,109 +6712,108 @@ class SimPosition(PositionBase):
             if self._apply_drawdown_halt():
                 return
 
-            mc_deferred = self.sign < 0 and self._check_margin_call(self.h, for_short=True)
-            if not mc_deferred:
-                # A short's unfavorable extreme is the high the rising leg just
-                # reached — the node ``max_intraday_loss`` closes at.
-                if self.sign < 0 and self._check_intraday_loss(self.h):
-                    return
-                if self.sign > 0:
-                    # The favorable extreme is checked AFTER this leg's fills
-                    # too: pyramid stop entries filling on the way up can push
-                    # the long past its margin at H — the mirror of the
-                    # down-walk's post-leg check below. Measured against TV on
-                    # Rocket Grid Algorithm 2026-08-25 02:30 (an up-walk bar):
-                    # TV liquidates at H-slip right after the rising leg's
-                    # fills, then fills the follow-up order at the low.
-                    self._check_margin_call(self.h, for_short=False, can_defer=False,
-                                            fill_mark=self._leg_fill_mark(leg_fills))
-            self._trail_span = ((self.l, self.h if coof and first_leg == 2 else self.o)
-                                if not mc_deferred and first_leg <= 2 <= last_leg else None)
-            if self._idle_exits and first_leg <= 2 <= last_leg:
-                second_segment.extend(self._return_moved_trails(self.l if ohlc else self.h, 2))
-            if self._walk_second_segment_trails(second_segment, ohlc, trail_close_leg):
+            # ``max_intraday_loss`` closes at the node that reached it, ahead of a margin call
+            # there: for a short its unfavorable extreme, for a long the leg that filled
+            # its entry
+            if self._check_intraday_loss(self.h):
                 return
-            if not mc_deferred:
-                # The checkpoint at the position's FAVORABLE extreme runs
-                # before this leg's fills. Under the float trigger it is a
-                # no-op (available funds only improve toward the favorable
-                # side at margin <= 100%), but the tick-regime integer trigger
-                # can trip there: TV liquidated one contract of a LONG at
-                # H=120300 (Hybrid 2025-10-02 16:00) before the exit limit at
-                # 120290.7 — lower on the same leg — filled the rest.
-                self._walk_node = 2
-                if self.sign < 0:
-                    self._check_margin_call(self.l, for_short=True, can_defer=False)
+            if self.sign < 0:
+                self._check_margin_call(self.h, for_short=True)
+            if self.sign > 0:
+                # The favorable extreme is checked AFTER this leg's fills
+                # too: pyramid stop entries filling on the way up can push
+                # the long past its margin at H — the mirror of the
+                # down-walk's post-leg check below. Measured against TV on
+                # Rocket Grid Algorithm 2026-08-25 02:30 (an up-walk bar):
+                # TV liquidates at H-slip right after the rising leg's
+                # fills, then fills the follow-up order at the low.
+                self._check_margin_call(self.h, for_short=False,
+                                        fill_mark=self._leg_fill_mark(leg_fills))
+            self._trail_span = ((self.l, self.h if coof and first_leg == 2 else self.o)
+                                if first_leg <= 2 <= last_leg else None)
+            if self._idle_exits and first_leg <= 2 <= last_leg:
+                second_segment.extend(self._return_moved_trails(
+                    *((self.l, self._raw_l) if ohlc else (self.h, self._raw_h)), 2))
+            if last_leg >= 2 and self._walk_second_segment_trails(
+                    second_segment, ohlc, trail_close_leg):
+                return
+            # The checkpoint at the position's FAVORABLE extreme runs
+            # before this leg's fills. Under the float trigger it is a
+            # no-op (available funds only improve toward the favorable
+            # side at margin <= 100%), but the tick-regime integer trigger
+            # can trip there: TV liquidated one contract of a LONG at
+            # H=120300 (Hybrid 2025-10-02 16:00) before the exit limit at
+            # 120290.7 — lower on the same leg — filled the rest.
+            self._walk_node = 2
+            if self.sign < 0:
+                self._check_margin_call(self.l, for_short=True)
 
-                # high -> open: the stretch only a mid-bar activation can reach
-                if activated:
-                    self._walk_activated_brackets(activated, self.h, self.o)
-                    activated.clear()
-                if self._triggered_stop_limits:
-                    self._walk_triggered_stop_limits(self.h, self.o)
+            # high -> open: the stretch only a mid-bar activation can reach
+            if activated:
+                self._walk_activated_brackets(activated, self.h, self.o)
+                activated.clear()
+            if self._triggered_stop_limits:
+                self._walk_triggered_stop_limits(self.h, self.o)
 
-                # open -> low (descending: the level nearest the open fills first)
-                leg_fills = self._fill_counter
-                if self.orderbook.price_levels and first_leg <= 2 <= last_leg:
-                    fills = self._fill_counter
-                    self._walk_leg(self.h if coof and first_leg == 2 else self.o, self.l,
-                                   rising=False, ohlc=ohlc,
-                                   trail_awaiting=trail_awaiting, trail_next=trail_close_leg,
-                                   activated=activated)
-                    if coof and self._fill_counter != fills:
-                        last_leg = 2
-                if self._apply_drawdown_halt():
-                    return
+            # open -> low (descending: the level nearest the open fills first)
+            leg_fills = self._fill_counter
+            if self.orderbook.price_levels and first_leg <= 2 <= last_leg:
+                fills = self._fill_counter
+                self._walk_leg(self.h if coof and first_leg == 2 else self.o, self.l,
+                               rising=False, ohlc=ohlc,
+                               trail_awaiting=trail_awaiting, trail_next=trail_close_leg,
+                               activated=activated)
+                if coof and self._fill_counter != fills:
+                    last_leg = 2
+            if self._apply_drawdown_halt():
+                return
 
-                if self.sign > 0:
-                    self._check_margin_call(self.l, for_short=False, can_defer=False)
-                    # A long's unfavorable extreme, reached by the descending leg.
-                    if self._check_intraday_loss(self.l):
-                        return
-                elif self.sign < 0:
-                    # A short the descending leg opened is checked at the low it
-                    # reached, after the leg's fills — the mirror of the long's
-                    # second favorable checkpoint in the OLHC branch. MEASURED
-                    # (BINANCE:BTCUSDT 30m, 2026-10-02, mc8 probes): a sell stop
-                    # filling right after a same-bar exit of a long is liquidated
-                    # at L+slip, not at the close.
-                    self._check_margin_call(self.l, for_short=True, can_defer=False,
-                                            fill_mark=self._leg_fill_mark(leg_fills))
+            if self._check_intraday_loss(self.l):
+                return
+            if self.sign > 0:
+                self._check_margin_call(self.l, for_short=False)
+            elif self.sign < 0:
+                # A short the descending leg opened is checked at the low it
+                # reached, after the leg's fills — the mirror of the long's
+                # second favorable checkpoint in the OLHC branch. MEASURED
+                # (BINANCE:BTCUSDT 30m, 2026-10-02, mc8 probes): a sell stop
+                # filling right after a same-bar exit of a long is liquidated
+                # at L+slip, not at the close.
+                self._check_margin_call(self.l, for_short=True,
+                                        fill_mark=self._leg_fill_mark(leg_fills))
 
             # Trailing fills on the closing leg — chronologically after both
             # margin-call checkpoints, so a partial liquidation at the extreme
-            # trims the position the trailing exit then closes. A deferred
-            # margin call stops the level walks but not the trail: its fill
-            # precedes the close-price liquidation.
-            self._trail_span = (self.l, self.c) if not mc_deferred and last_leg >= 3 else None
+            # trims the position the trailing exit then closes.
+            self._trail_span = (self.l, self.c) if last_leg >= 3 else None
             if self._idle_exits and last_leg >= 3:
-                trail_close_leg.extend(self._return_moved_trails(self.c, 3))
-            for order in _trail_walk_order(trail_close_leg, rising=ohlc):
-                if order.cancelled or order.filled_by_type is not None:
-                    continue
-                self._process_trailing_stop(order, ohlc, close_leg=True)
-            self._queue_moved_trails(trail_close_leg, 3)
+                trail_close_leg.extend(self._return_moved_trails(self.c, self._raw_c, 3))
+            if last_leg >= 3:
+                for order in _trail_walk_order(trail_close_leg, rising=ohlc):
+                    if order.cancelled or order.filled_by_type is not None:
+                        continue
+                    self._process_trailing_stop(order, ohlc, close_leg=True)
+                self._queue_moved_trails(trail_close_leg, 3)
 
-            if not mc_deferred:
-                # low -> close (ascending): the walk's closing leg. Orders that
-                # became active mid-bar — an exit whose entry filled on an
-                # earlier leg — get the path's final segment, like TV does.
-                self._walk_node = 3
-                if self.orderbook.price_levels and last_leg >= 3:
-                    for price, orders in self.orderbook.iter_levels(
-                            min_price=self.l, max_price=self.c + self._node_spread()):
-                        self._walk_price = price if self._spread_nodes is None else None
-                        for order in orders:
-                            if order.cancelled:
-                                continue
-                            if order.trail_hit is None:
-                                self._check_close_leg_up(order)
-                            elif order.trail_hit == price:
-                                order.trail_hit = None
-                                self._fill_trail(
-                                    order, price - self._trigger_shift(order, True))
-                    self._walk_price = None
-                self._end_trail_hits()
+            # low -> close (ascending): the walk's closing leg. Orders that
+            # became active mid-bar — an exit whose entry filled on an
+            # earlier leg — get the path's final segment, like TV does.
+            self._walk_node = 3
+            if self.orderbook.price_levels and last_leg >= 3:
+                for price, orders in self.orderbook.iter_levels(
+                        min_price=self.l, max_price=self.c + self._node_spread()):
+                    self._walk_price = price if self._spread_nodes is None else None
+                    for order in orders:
+                        if order.cancelled:
+                            continue
+                        if order.trail_hit is None:
+                            self._check_close_leg_up(order)
+                        elif order.trail_hit == price:
+                            order.trail_hit = None
+                            self._fill_trail(
+                                order, price - self._trigger_shift(order, True))
+                self._walk_price = None
+            self._end_trail_hits()
 
         # Process orders: open → low → high → close
         else:
@@ -6751,104 +6831,101 @@ class SimPosition(PositionBase):
             if self._apply_drawdown_halt():
                 return
 
-            mc_deferred = self.sign > 0 and self._check_margin_call(self.l, for_short=False)
-            if not mc_deferred:
-                # A long's unfavorable extreme is the low the descending leg just
-                # reached — the node ``max_intraday_loss`` closes at.
-                if self.sign > 0 and self._check_intraday_loss(self.l):
-                    return
-                if self.sign < 0:
-                    # A short is checked at the low after the descending leg's
-                    # fills too (see the OHLC branch): MEASURED on the mc8
-                    # probes, a sell stop filling on this leg is liquidated at
-                    # L+slip, not at the high.
-                    self._check_margin_call(self.l, for_short=True, can_defer=False,
-                                            fill_mark=self._leg_fill_mark(leg_fills))
-            self._trail_span = ((self.l if coof and first_leg == 2 else self.o, self.h)
-                                if not mc_deferred and first_leg <= 2 <= last_leg else None)
-            if self._idle_exits and first_leg <= 2 <= last_leg:
-                second_segment.extend(self._return_moved_trails(self.l if ohlc else self.h, 2))
-            if self._walk_second_segment_trails(second_segment, ohlc, trail_close_leg):
+            # See the OHLC branch
+            if self._check_intraday_loss(self.l):
                 return
-            if not mc_deferred:
-                # Favorable-extreme checkpoint before this leg's fills — see
-                # the mirrored comment in the OHLC branch (TV-verified on the
-                # Hybrid 2025-10-02 16:00 long margin call at the high).
-                self._walk_node = 2
-                if self.sign > 0:
-                    self._check_margin_call(self.h, for_short=False, can_defer=False)
+            if self.sign > 0:
+                self._check_margin_call(self.l, for_short=False)
+            if self.sign < 0:
+                # A short is checked at the low after the descending leg's
+                # fills too (see the OHLC branch): MEASURED on the mc8
+                # probes, a sell stop filling on this leg is liquidated at
+                # L+slip, not at the high.
+                self._check_margin_call(self.l, for_short=True,
+                                        fill_mark=self._leg_fill_mark(leg_fills))
+            self._trail_span = ((self.l if coof and first_leg == 2 else self.o, self.h)
+                                if first_leg <= 2 <= last_leg else None)
+            if self._idle_exits and first_leg <= 2 <= last_leg:
+                second_segment.extend(self._return_moved_trails(
+                    *((self.l, self._raw_l) if ohlc else (self.h, self._raw_h)), 2))
+            if last_leg >= 2 and self._walk_second_segment_trails(
+                    second_segment, ohlc, trail_close_leg):
+                return
+            # Favorable-extreme checkpoint before this leg's fills — see
+            # the mirrored comment in the OHLC branch (TV-verified on the
+            # Hybrid 2025-10-02 16:00 long margin call at the high).
+            self._walk_node = 2
+            if self.sign > 0:
+                self._check_margin_call(self.h, for_short=False)
 
-                # low -> open: the stretch only a mid-bar activation can reach
-                if activated:
-                    self._walk_activated_brackets(activated, self.l, self.o)
-                    activated.clear()
-                if self._triggered_stop_limits:
-                    self._walk_triggered_stop_limits(self.l, self.o)
+            # low -> open: the stretch only a mid-bar activation can reach
+            if activated:
+                self._walk_activated_brackets(activated, self.l, self.o)
+                activated.clear()
+            if self._triggered_stop_limits:
+                self._walk_triggered_stop_limits(self.l, self.o)
 
-                # open -> high
-                leg_fills = self._fill_counter
-                if self.orderbook.price_levels and first_leg <= 2 <= last_leg:
-                    fills = self._fill_counter
-                    self._walk_leg(self.l if coof and first_leg == 2 else self.o, self.h,
-                                   rising=True, ohlc=ohlc,
-                                   trail_awaiting=trail_awaiting, trail_next=trail_close_leg,
-                                   activated=activated)
-                    if coof and self._fill_counter != fills:
-                        last_leg = 2
-                if self._apply_drawdown_halt():
-                    return
+            # open -> high
+            leg_fills = self._fill_counter
+            if self.orderbook.price_levels and first_leg <= 2 <= last_leg:
+                fills = self._fill_counter
+                self._walk_leg(self.l if coof and first_leg == 2 else self.o, self.h,
+                               rising=True, ohlc=ohlc,
+                               trail_awaiting=trail_awaiting, trail_next=trail_close_leg,
+                               activated=activated)
+                if coof and self._fill_counter != fills:
+                    last_leg = 2
+            if self._apply_drawdown_halt():
+                return
 
-                if self.sign < 0:
-                    self._check_margin_call(self.h, for_short=True, can_defer=False)
-                elif self.sign > 0:
-                    # The favorable extreme is checked a SECOND time, now with
-                    # what the leg filled: an entry that fills on the way up
-                    # raises the long's margin requirement above what the
-                    # pre-leg checkpoint could see. Measured against TV on
-                    # Rocket Grid Algorithm 2025-11-11 01:00, where two pyramid
-                    # stop entries fill on the rising leg and TV then liquidates
-                    # 0.51464 of the grown 0.79946-contract position at H-slip
-                    # (107499.95) -- more than the whole pre-leg position.
-                    self._check_margin_call(self.h, for_short=False, can_defer=False,
-                                            fill_mark=self._leg_fill_mark(leg_fills))
-                # A short's unfavorable extreme, reached by the rising leg.
-                if self.sign < 0 and self._check_intraday_loss(self.h):
-                    return
+            if self._check_intraday_loss(self.h):
+                return
+            if self.sign < 0:
+                self._check_margin_call(self.h, for_short=True)
+            elif self.sign > 0:
+                # The favorable extreme is checked a SECOND time, now with
+                # what the leg filled: an entry that fills on the way up
+                # raises the long's margin requirement above what the
+                # pre-leg checkpoint could see. Measured against TV on
+                # Rocket Grid Algorithm 2025-11-11 01:00, where two pyramid
+                # stop entries fill on the rising leg and TV then liquidates
+                # 0.51464 of the grown 0.79946-contract position at H-slip
+                # (107499.95) -- more than the whole pre-leg position.
+                self._check_margin_call(self.h, for_short=False,
+                                        fill_mark=self._leg_fill_mark(leg_fills))
 
             # Trailing fills on the closing leg — chronologically after both
             # margin-call checkpoints, so a partial liquidation at the extreme
-            # trims the position the trailing exit then closes. A deferred
-            # margin call stops the level walks but not the trail: its fill
-            # precedes the close-price liquidation.
-            self._trail_span = (self.c, self.h) if not mc_deferred and last_leg >= 3 else None
+            # trims the position the trailing exit then closes.
+            self._trail_span = (self.c, self.h) if last_leg >= 3 else None
             if self._idle_exits and last_leg >= 3:
-                trail_close_leg.extend(self._return_moved_trails(self.c, 3))
-            for order in _trail_walk_order(trail_close_leg, rising=ohlc):
-                if order.cancelled or order.filled_by_type is not None:
-                    continue
-                self._process_trailing_stop(order, ohlc, close_leg=True)
-            self._queue_moved_trails(trail_close_leg, 3)
+                trail_close_leg.extend(self._return_moved_trails(self.c, self._raw_c, 3))
+            if last_leg >= 3:
+                for order in _trail_walk_order(trail_close_leg, rising=ohlc):
+                    if order.cancelled or order.filled_by_type is not None:
+                        continue
+                    self._process_trailing_stop(order, ohlc, close_leg=True)
+                self._queue_moved_trails(trail_close_leg, 3)
 
-            if not mc_deferred:
-                # high -> close (descending): the walk's closing leg. Orders that
-                # became active mid-bar — an exit whose entry filled on an
-                # earlier leg — get the path's final segment, like TV does.
-                self._walk_node = 3
-                if self.orderbook.price_levels and last_leg >= 3:
-                    for price, orders in self.orderbook.iter_levels(
-                            max_price=self.h + self._node_spread(), min_price=self.c, desc=True):
-                        self._walk_price = price if self._spread_nodes is None else None
-                        for order in orders:
-                            if order.cancelled:
-                                continue
-                            if order.trail_hit is None:
-                                self._check_close_leg_down(order)
-                            elif order.trail_hit == price:
-                                order.trail_hit = None
-                                self._fill_trail(
-                                    order, price - self._trigger_shift(order, True))
-                    self._walk_price = None
-                self._end_trail_hits()
+            # high -> close (descending): the walk's closing leg. Orders that
+            # became active mid-bar — an exit whose entry filled on an
+            # earlier leg — get the path's final segment, like TV does.
+            self._walk_node = 3
+            if self.orderbook.price_levels and last_leg >= 3:
+                for price, orders in self.orderbook.iter_levels(
+                        max_price=self.h + self._node_spread(), min_price=self.c, desc=True):
+                    self._walk_price = price if self._spread_nodes is None else None
+                    for order in orders:
+                        if order.cancelled:
+                            continue
+                        if order.trail_hit is None:
+                            self._check_close_leg_down(order)
+                        elif order.trail_hit == price:
+                            order.trail_hit = None
+                            self._fill_trail(
+                                order, price - self._trigger_shift(order, True))
+                self._walk_price = None
+            self._end_trail_hits()
 
     def _finalize_bar_pnl(self):
         """Phase 3: Calculate P&L, drawdown, runup, and cumulative stats."""
@@ -7109,6 +7186,7 @@ class SimPosition(PositionBase):
                 candidates.append((order, trigger))
 
         closed_before = len(self.new_closed_trades)
+        fills = self._fill_counter
         # The pass triggers and fills at the close node, whatever node the bar's
         # walk ended on
         self._spread_at_close = True
@@ -7136,7 +7214,7 @@ class SimPosition(PositionBase):
                          and id(leg) not in started]
                 if fresh:
                     started.update(id(leg) for leg in fresh)
-                    self._tick_trails(fresh, close, 3)
+                    self._tick_trails(fresh, close, self._raw_c, 3)
                 candidates.clear()
                 for leg in list(self.exit_orders.values()):
                     _add_trigger(leg)
@@ -7155,6 +7233,8 @@ class SimPosition(PositionBase):
             # A closing fill of this pass that triggered ``max_drawdown`` closes
             # the rest at the close
             self._apply_drawdown_halt()
+            if self._fill_counter != fills and self._is_intraday_loss_reached(close):
+                self._intraday_loss_due = True
         finally:
             self._spread_at_close = False
 
@@ -7285,10 +7365,11 @@ class SimPosition(PositionBase):
             self._path_node = 0
             # Setup from first sub-bar (= chart bar open)
             first = sub_bars[0]
+            self._raw_o, self._raw_h, self._raw_l = first.open, first.high, first.low
+            self._raw_c = aggregated.close
             self.o = int(first.open / mintick + 0.5) * minmove / pricescale
             self.h = int(first.high / mintick + 0.5) * minmove / pricescale
             self.l = int(first.low / mintick + 0.5) * minmove / pricescale
-            # Use aggregated close for margin deferral checks
             self.c = int(aggregated.close / mintick + 0.5) * minmove / pricescale
             # Only the open node is read before the sub-bar walk below re-prices it
             self._set_bar_spread(first.ask)
@@ -7306,23 +7387,28 @@ class SimPosition(PositionBase):
         for idx in range(max(start, 0), len(sub_bars)):
             sub_bar = sub_bars[idx]
             self._walk_node = idx
+            if idx > 0:
+                # The entries filled so far have seen their first tick
+                self._tick_seq = self._entry_seq + 1
+            self._raw_o, self._raw_h = sub_bar.open, sub_bar.high
+            self._raw_l, self._raw_c = sub_bar.low, sub_bar.close
             self.o = int(sub_bar.open / mintick + 0.5) * minmove / pricescale
             self.h = int(sub_bar.high / mintick + 0.5) * minmove / pricescale
             self.l = int(sub_bar.low / mintick + 0.5) * minmove / pricescale
             self.c = int(sub_bar.close / mintick + 0.5) * minmove / pricescale
             self._set_bar_spread(sub_bar.ask)
-            ohlc = self.h - self.o < self.o - self.l
+            ohlc = self._raw_h - self._raw_o < self._raw_o - self._raw_l
             self._process_limit_stop_orders(ohlc)
         # A halt a fill on the last sub-bar's closing leg triggered closes at its close
         self._apply_drawdown_halt()
 
         # Phase 3: P&L update using aggregated bar values
+        self._raw_h, self._raw_l, self._raw_c = aggregated.high, aggregated.low, aggregated.close
         self.h = int(aggregated.high / mintick + 0.5) * minmove / pricescale
         self.l = int(aggregated.low / mintick + 0.5) * minmove / pricescale
         self.c = int(aggregated.close / mintick + 0.5) * minmove / pricescale
         self._finalize_bar_pnl()
         if (self.risk_max_drawdown_value is not None
-                or self.risk_max_intraday_loss_value is not None
                 or self.risk_max_cons_loss_days is not None):
             self._enforce_post_bar_risk()
         self._finalize_new_closed_trades()
@@ -7432,7 +7518,7 @@ def _decimal_error(function: str, why: str) -> _DecimalInvalidError:
             SimPosition.process_orders_at_close.__code__: 'process_orders_at_close',
             SimPosition.settle_immediate_closes.__code__: 'settle_immediate_closes',
             SimPosition.process_orders_magnified.__code__: 'process_orders_magnified',
-            SimPosition.process_deferred_margin_call.__code__: 'process_deferred_margin_call',
+            SimPosition.process_margin_call_at_close.__code__: 'process_margin_call_at_close',
             SimPosition._mark_to_last_fill.__code__: 'mark_to_last_fill',  # noqa
         })
     frame = _sys._getframe(1)  # noqa
@@ -7965,6 +8051,29 @@ def _snap_to_tick(price: float) -> float:
     if abs(tick_count - ticks) < 1e-4:
         return ticks * minmove / pricescale
     return price
+
+
+def _trail_mark(price: float, side: float) -> float:
+    """The whole tick a trailing stop follows a bar price at.
+
+    TradingView moves a trail tick by tick, so a bar price between two ticks takes it to
+    the last whole tick the price has reached: down for the sell stop of a long, up for
+    the buy stop of a short. Everything else at that price uses the nearest tick: the
+    fill, the trigger of the stop and the arming, after which the stop is never farther
+    than the offset behind the activation level.
+
+    MEASURED on NASDAQ:AAPL 30m, whose split-adjusted history has prices on half and
+    quarter ticks, 2027-01-01: every exit of two probes matches, 7590 trades with
+    ``trail_offset=1`` and 7590 with 0, where a trail following the nearest tick misses
+    361 and 93. With no offset, a long whose trail an open of 343.565 arms has its stop at
+    343.56, below the 343.57 the open counts as, so the open does not fill it and the
+    trail rides on.
+
+    :param price: A bar price on the side that triggers the stop, not tick rounded
+    :param side: The sign of the exit order, negative for the exit of a long
+    :return: The price on the tick grid
+    """
+    return _price_round(price, side)
 
 
 def _price_round(price: PyneFloat, side: int | float) -> PyneFloat:
@@ -8506,19 +8615,15 @@ def _sig10_money(money: float) -> float:
         raise _decimal_error('_sig10_money', _WHY_SPECIAL) from None
 
 
-# Fraction of a tick below which an account-currency amount is float noise
-_TICK_NOISE = Decimal('0.0001')
-
-
 # noinspection PyShadowingNames
 def _margin_shortfall(equity: float, margin: float) -> float | None:
     """What the equity lacks to the required margin, on TradingView's money grid.
 
-    From 1e9 equity ticks upward (see :func:`_in_tick_regime`) the margin is covered
-    only when the raw equity reaches it rounded half-up to 10 significant decimal
-    digits, even where the raw difference is still a surplus, and the shortfall is
-    that rounded margin less the equity rounded half-up to a whole tick. Below that,
-    both are the raw amounts.
+    The shortfall is the margin rounded half-up to 10 significant decimal digits less
+    the raw equity, and the difference is rounded the same way. From 1e9 equity ticks
+    upward (see :func:`_in_tick_regime`) that rounded margin also decides whether the
+    margin is covered, even where the raw difference is still a surplus; below that the
+    raw amounts do.
 
     :param equity: The raw equity in account currency
     :param margin: The raw required margin in account currency
@@ -8532,24 +8637,33 @@ def _margin_shortfall(equity: float, margin: float) -> float | None:
     # was first seen as one tick (Hybrid 2025-10-02 16:00, +0.0047 USD at every bar
     # price, liquidated at H=120300) and 10 ticks (Hybrid 2026-02-28 20:30, +0.0132 USD
     # at the bar low).
-    # Shortfall, MEASURED on CAPITALCOM:EURUSD 30m by the lots it covers: 13 lots from a
-    # raw 14.00025 (Trailing Take Profit Trailing Stop Loss, 2025-12-22 08:00 UTC), and at
-    # 10% margin 19634 from a raw 19635.0027 (equity 103846.100768, which a truncation to
-    # whole ticks reads as 19635), 65 from a raw 64.99981 (equity 44226.383084, margin
-    # 44227.079297), 36 from 36.99974 (equity 19740.762155, half a tick, which goes UP).
-    # The two rounded amounts are subtracted as they are: 54034.43625 - 54033.7362
-    # covers 64 lots, their exact difference 65.
-    mintick = syminfo.mintick
-    if not _in_tick_regime(equity, mintick):
-        return margin - equity if equity < margin else None
-    margin = _sig10_money(margin)
-    if equity >= margin:
+    # Shortfall, MEASURED by the lots it covers (2027-01-01): 5604 of 5604 margin calls of
+    # two probes, BINANCE:SHIBUSDT 30m at 5 USD and NASDAQ:AAPL 30m at 20000 USD. Unrounded,
+    # the margin gives 429833 lots where TradingView has 429832 (SHIBUSDT 2025-10-31 11:30),
+    # and the float noise of the running sums 0 where it has 1 (AAPL 2020-08-05 19:30, an
+    # equity of 13049.22 against 13104.28). Above 1e9 ticks the same rule holds on 4861 of
+    # 4861 margin calls of the Wild corpus.
+    rounded = _sig10_money(margin)
+    if equity >= (rounded if _in_tick_regime(equity, syminfo.mintick) else margin):
         return None
-    tick = Decimal(repr(mintick))
-    # The first step takes out the float noise the running sums left on the equity
-    ticks = (Decimal(repr(equity)) / tick).quantize(_TICK_NOISE, rounding=ROUND_HALF_UP)
-    ticks = ticks.to_integral_value(rounding=ROUND_HALF_UP)
-    return max(margin - float(ticks * tick), 0.0)
+    return max(_sig10_money(rounded - equity), 0.0)
+
+
+def _margin_cover_lots(shortfall: float, margin_ratio: float, price: float, pv: float) -> int:
+    """The whole lots whose margin covers a shortfall, truncated.
+
+    :param shortfall: What the equity lacks (see :func:`_margin_shortfall`)
+    :param margin_ratio: The margin rate as a fraction
+    :param price: The price the position is marked at
+    :param pv: The point value in account currency
+    :return: The number of lots, 0 when less than one covers it
+    """
+    # The price is the double of its own tick product, as in default sizing.
+    # MEASURED on BINANCE:SHIBUSDT 30m: 5604 of 5604 margin calls of two probes, one of
+    # them (2025-12-25 14:00 UTC, 7.2e-06, a cover of exactly 805123 lots) 805122.
+    if syminfo.mintick > 0.0:
+        price = _tick_snap(price)
+    return int(shortfall / margin_ratio / (price * pv) * syminfo._size_round_factor)  # noqa
 
 
 def _margin_fill_price(check_price: float, for_short: bool) -> float:
@@ -8576,9 +8690,7 @@ def _in_tick_regime(money: float, mintick: float) -> bool:
       stayed 3.7e-5 USD inside the equity (cost 10909734336 ticks, rounded to
       10909734340 on the 10-tick grid, equity 10909734339.7 ticks; see
       :func:`_tick_gate_admits`);
-    - the margin-call trigger and cover: Trailing Take Profit Trailing Stop
-      Loss, 2025-12-22 08:00 UTC, liquidated 13 x 4 lots from the tick
-      shortfall where the float shortfall gives 14.
+    - the margin-call trigger (:func:`_margin_shortfall`).
 
     The fill-time check switches with them (:func:`_fill_margin_refused`). Default
     sizing has no threshold (:func:`_default_entry_budget`).
@@ -9556,11 +9668,8 @@ def _exit_leg(position: PositionBase, exit_id: str, from_entry: str,
     # old rule (re-arm on any offset change) matched 353. Integer and fractional
     # offsets (10 / 25 against 10.6 / 25.3, 17 against 17.7) gave TradingView
     # identical trade lists: the offset is truncated before it is compared.
-    had_trail = False
-    trail_unchanged = False
     if existing is not None and (
             existing.trail_price is not None or existing.trail_points_ticks is not None):
-        had_trail = True
         trail_unchanged = (
                 (order.trail_points_ticks is not None
                  and existing.trail_points_ticks == order.trail_points_ticks)
@@ -9586,12 +9695,9 @@ def _exit_leg(position: PositionBase, exit_id: str, from_entry: str,
     position._add_order(order)
     if at_fill:
         return changed
-    # Only an identical re-issue folds the issue bar's extreme into the water
-    # mark -- and there it is a no-op, since the carried leg was already
-    # walked through this bar. A brand-new leg (first issue, or trailing added
-    # to a live bracket) and a changed-params re-issue both anchor to the
-    # issue bar's CLOSE tick (see ``_seed_trail_at_issue``).
-    position._seed_trail_at_issue(order, fold_extreme=had_trail and trail_unchanged)
+    # A brand-new leg (first issue, or trailing added to a live bracket) and a
+    # changed-params re-issue both start from the issue bar's CLOSE tick.
+    position._seed_trail_at_issue(order)
     return changed
 
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: livingproof-sim-gazebo
-Version: 2.10.10
+Version: 2.12.0
 Summary: Bounded native Gazebo physics evidence
 License-Expression: Apache-2.0
 License-File: LICENSE

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -78,8 +78,12 @@ const codex = {
   },
 };
 
-/** `statuses`: one for each request, and the last one for all that follow. */
-async function fixture(t, { plan, meta, statuses = [200], tool, mode = 'write', externalTools = true, runs = version, renewed = 200, signedIn = 'first', slot = false, maxTurns, shared, usage } = {}) {
+const TRACE = '00-0123456789abcdef0123456789abcdef-0123456789abcdef-01';
+/** The one that Claude Code sends itself. */
+const OTHER = '00-fedcba9876543210fedcba9876543210-fedcba9876543210-01';
+
+/** `statuses`: one for each request, and the last one for all that follow. `sent`: the trace that the router gets for `trace`. */
+async function fixture(t, { question, plan, meta, statuses = [200], tool, mode = 'write', externalTools = true, runs = version, renewed = 200, signedIn = 'first', slot = false, maxTurns, shared, usage, trace = TRACE, sent = trace, instructions, sandbox = 'external' } = {}) {
   const requests = [];
   const asked = [];
   const cwd = mkdtempSync(join(tmpdir(), 'krepis-agent-test-'));
@@ -123,6 +127,8 @@ async function fixture(t, { plan, meta, statuses = [200], tool, mode = 'write', 
       } else if (status !== 200) {
         response.writeHead(status, { 'content-type': 'application/json', 'retry-after': '60' });
         response.end(JSON.stringify({ type: 'error', error: { type: 'api_error', message: signIn + ' ' + key } }));
+      } else if (plan?.response) {
+        json(plan.response);
       } else if (plan) {
         response.writeHead(200, { 'content-type': 'text/event-stream' });
         response.end(plan.answer(body, tool).map((event) => 'event: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n').join(''));
@@ -141,15 +147,18 @@ async function fixture(t, { plan, meta, statuses = [200], tool, mode = 'write', 
   await once(server, 'listening');
   t.after(() => { server.close(); server.closeAllConnections(); });
   const renew = shared?.renew ?? 'http://127.0.0.1:' + server.address().port + '/renew';
-  const child = spawn(process.execPath, ['krepis-agent.mjs', model], {
+  const child = spawn(process.execPath, ['krepis-agent.mjs', ...(question === undefined ? [] : ['ask']), model], {
     env: {
       PATH: process.env.PATH, TMPDIR: process.env.TMPDIR,
       KREPIS_ROUTER_URL: 'http://127.0.0.1:' + server.address().port,
-      KREPIS_ROUTER_KEY: key, KREPIS_CALL_SITE: 'reviewer example#12\n', CLAUDE_CODE_OAUTH_TOKEN: signIn,
+      ...(sandbox === null || !plan || externalTools ? {} : { KREPIS_SANDBOX: sandbox }),
+      ...(instructions === undefined ? {} : { KREPIS_INSTRUCTIONS_FILE: instructions }),
+      KREPIS_ROUTER_KEY: key, KREPIS_CALL_SITE: 'reviewer example#12\n', TRACEPARENT: trace, CLAUDE_CODE_OAUTH_TOKEN: signIn,
       ANTHROPIC_API_KEY: 'unwanted-key', ANTHROPIC_AUTH_TOKEN: 'unwanted-token',
       CODEX_HOME: relative(process.cwd(), codexHome), OPENAI_API_KEY: plan ? 'unwanted-key' : 'its-own', CODEX_ACCESS_TOKEN: plan ? 'unwanted-token' : 'its-own',
-      // The connector lets no CODEX_ variable through. So this one is set in the adapter's own process, as it starts.
-      ...(plan ? { NODE_OPTIONS: '--import=data:text/javascript,' + encodeURIComponent('process.env.CODEX_REFRESH_TOKEN_URL_OVERRIDE = ' + JSON.stringify(renew)) } : {}),
+      // The connector lets no CODEX_ or ANTHROPIC_ variable through. So these are set in the adapter's own process, as it starts.
+      NODE_OPTIONS: '--import=data:text/javascript,' + encodeURIComponent('process.env.CODEX_REFRESH_TOKEN_URL_OVERRIDE = ' + JSON.stringify(renew)
+        + "; process.env.ANTHROPIC_CUSTOM_HEADERS += '\\ntraceparent: " + OTHER + "'"),
       DISABLE_TELEMETRY: '1', CARGO_HOME: '/example/cargo',
       HTTP_PROXY: 'http://127.0.0.1:1', http_proxy: 'http://127.0.0.1:1',
       // Codex shows its sign-in to chatgpt.com as a session starts. An invented one must stay here, where nothing refuses it.
@@ -160,8 +169,6 @@ async function fixture(t, { plan, meta, statuses = [200], tool, mode = 'write', 
   const seen = [];
   let stderr = '';
   child.stderr.on('data', (part) => { stderr += part; });
-  const output = createInterface({ input: child.stdout });
-  const lines = output[Symbol.asyncIterator]();
   let next = 0;
   async function call(method, params) {
     const id = ++next;
@@ -190,9 +197,20 @@ async function fixture(t, { plan, meta, statuses = [200], tool, mode = 'write', 
     await closed;
     assert.equal(existsSync(join(cwd, 'hooked.txt')), false, "a hook of the project's ran");
     for (const { headers } of requests) assert.equal(headers['krepis-call-site'], 'reviewer example#12?', 'a call without its part');
+    for (const { headers } of requests) assert.equal(headers.traceparent ?? null, sent, "a call with another trace than its caller's");
     for (const folder of [cwd, codexHome]) rmSync(folder, { recursive: true, force: true });
     withoutSecrets(seen.join('\n') + stderr + JSON.stringify(requests.map(({ body }) => body)));
   });
+  if (question !== undefined) {
+    child.stdout.setEncoding('utf8').on('data', (part) => seen.push(part));
+    child.stdin.end(JSON.stringify(question));
+    const timeout = setTimeout(() => child.kill(), 30000);
+    const [status] = await closed;
+    clearTimeout(timeout);
+    return { status, stdout: seen.join(''), stderr, requests };
+  }
+  const output = createInterface({ input: child.stdout });
+  const lines = output[Symbol.asyncIterator]();
   const hello = await call('initialize', { protocolVersion: 1, clientCapabilities: {} });
   if (hello.error) return { hello, requests };
   assert.equal(hello.result?.agentCapabilities?.mcpCapabilities?.http, true, JSON.stringify(hello));
@@ -200,7 +218,7 @@ async function fixture(t, { plan, meta, statuses = [200], tool, mode = 'write', 
     cwd, _meta: { krepis: { mode, externalTools, maxTurns }, ...meta },
     mcpServers: externalTools ? [{ name: 'own', command: process.execPath, args: ['-e', OWN_TOOL, join(cwd, 'made.txt')], env: [] }] : [],
   });
-  if (session.error) return { session, requests };
+  if (session.error) return { session, requests, said: async () => { child.stdin.end(); await closed; return stderr; } };
   const sessionId = session.result.sessionId;
   const prompt = () => call('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'Say hello' }] });
   return { child, closed, call, prompt, seen, requests, session, asked, cwd, codexHome };
@@ -267,6 +285,69 @@ test('runs a shell command in write mode without a question, and with the variab
   assert.ok(requests.every(({ body }) => body.model === version || !body.tools?.length));
 });
 
+/** A file of the operator's instructions. */
+function given(t, text) {
+  const folder = mkdtempSync(join(tmpdir(), 'krepis-agent-given-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  writeFileSync(join(folder, 'given.md'), text);
+  return join(folder, 'given.md');
+}
+
+test("an agent that writes starts without the operator's instructions, or reads them after the product's", async (t) => {
+  const instructions = given(t, '\nGIVEN\n');
+  const product = { krepis: { mode: 'write', externalTools: true, systemPrompt: 'PRODUCT' } };
+  const texts = (plan, { body }) => JSON.stringify(plan ? body.input.filter(({ role }) => role === 'developer') : body.system);
+  for (const [plan, meta, externalTools, then] of [
+    [undefined, product, true, 'PRODUCT'], [undefined, undefined, false, 'CLAUDE.md or AGENTS.md'], [undefined, undefined, true, ''],
+    [codex, product, true, 'PRODUCT'], [codex, undefined, true, ''], [codex, undefined, false, 'CLAUDE.md or AGENTS.md'],
+  ]) {
+    const { prompt, requests } = await fixture(t, { plan, meta, externalTools, instructions });
+    assert.equal((await prompt()).result?.stopReason, 'end_turn');
+    const main = requests.filter(({ headers }) => plan || headers['x-claude-code-request-class'] === 'main');
+    assert.ok(main.length);
+    for (const request of main) assert.match(texts(plan, request), new RegExp('GIVEN.*' + then));
+  }
+});
+
+test("a review or a question gets the operator's instructions to an agent", async (t) => {
+  const instructions = given(t, 'GIVEN');
+  const review = await fixture(t, { mode: 'review', externalTools: false, instructions });
+  assert.equal((await review.prompt()).result?.stopReason, 'end_turn');
+  const asked = await fixture(t, { question, instructions });
+  assert.equal(asked.status, 0);
+  for (const { requests } of [review, asked]) {
+    assert.ok(requests.length);
+    assert.doesNotMatch(JSON.stringify(requests.map(({ body }) => body)), /GIVEN/);
+  }
+});
+
+test("an agent works without the operator's instructions when they can't be read", async (t) => {
+  for (const [instructions, reason] of [[given(t, ' \n'), 'empty'], ['/example/no-such-file', 'ENOENT'], ['', 'ENOENT'], [tmpdir(), 'EISDIR']]) {
+    const { session, requests, said } = await fixture(t, { externalTools: false, instructions });
+    assert.equal(session.error?.code, -32000);
+    assert.deepEqual(requests, []);
+    const stderr = await said();
+    const steps = stderr.trim().split('\n').map((line) => JSON.parse(line)).map(({ step, reason }) => [step, reason]);
+    assert.deepEqual(steps, [['instructions', reason], ['failed', undefined]]);
+    if (instructions) assert.equal(stderr.includes(instructions), false);
+  }
+});
+
+test("a helper agent works without the operator's instructions", async (t) => {
+  let asked = 0;
+  const { prompt, requests } = await fixture(t, {
+    externalTools: false, instructions: given(t, 'GIVEN'),
+    tool: ({ headers }) => headers['x-claude-code-request-class'] === 'main' && ++asked === 1
+      ? uses({ name: 'Agent', input: { description: 'Look', prompt: 'Task of the subagent', subagent_type: 'general-purpose' } }) : events,
+  });
+  assert.equal((await prompt()).result?.stopReason, 'end_turn');
+  assert.ok(asked > 1, 'the work goes on without the helper');
+  const offered = requests.flatMap(({ body }) => body.tools ?? []).map(({ name }) => name);
+  assert.ok(offered.includes('Bash'));
+  assert.deepEqual(offered.filter((name) => ['Agent', 'Task', 'Workflow'].includes(name)), []);
+  assert.deepEqual(requests.filter(({ headers }) => headers['x-claude-code-request-class'] === 'subagent'), []);
+});
+
 // The router's limit goes by this.
 test('Claude Code tells new work from a helper, a subagent and a shortened conversation', async (t) => {
   const of = ({ headers }) => headers['x-claude-code-request-class'];
@@ -304,6 +385,14 @@ test('asks before each write in a session that starts as a review', async (t) =>
   }
 });
 
+test('a review ends with a verdict, not with a plan that waits for a yes', async (t) => {
+  const { prompt, requests, asked } = await fixture(t, { externalTools: false, mode: 'review' });
+  assert.equal((await prompt()).result?.stopReason, 'end_turn');
+  assert.deepEqual(asked, []);
+  assert.ok(requests.length);
+  assert.doesNotMatch(JSON.stringify(requests.map(({ body }) => body)), /plan mode/i);
+});
+
 test("uses the product's own tools without a question to write, and with one in a review", async (t) => {
   for (const mode of ['write', 'review']) {
     const { call, prompt, session, asked, cwd } = await fixture(t, { mode, tool: { name: 'mcp__own__make', input: {} } });
@@ -334,8 +423,8 @@ test('a model whose answers always stop halfway is down', async (t) => {
   assert.ok(requests.length > 2); // One lost answer is not enough.
 });
 
-test('a prompt that is cancelled in the middle of an answer is cancelled, however often', async (t) => {
-  const { child, prompt, requests, session } = await fixture(t, { statuses: ['open'] });
+for (const plan of [undefined, codex]) test('a prompt that is cancelled in the middle of an answer is cancelled, however often, ' + (plan ? 'by Codex' : 'by Claude Code'), async (t) => {
+  const { child, prompt, requests, session } = await fixture(t, { plan, statuses: ['open', 'open', 'open', 'open', 200], externalTools: !plan });
   const params = { sessionId: session.result.sessionId };
   for (let round = 1; round <= 4; round++) {
     const answer = prompt();
@@ -344,12 +433,16 @@ test('a prompt that is cancelled in the middle of an answer is cancelled, howeve
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/cancel', params }) + '\n');
     assert.equal((await answer).result?.stopReason, 'cancelled', 'round ' + round);
   }
+  assert.equal((await prompt()).result?.stopReason, 'end_turn');
 });
 
 test('Codex asks its model as often as the product allows', async (t) => {
   const { prompt, requests } = await fixture(t, { plan: codex, tool: 'await tools.mcp__own__make({});', maxTurns: 1 });
   assert.equal((await prompt()).result?.stopReason, 'max_turn_requests');
   assert.equal(requests.length, 1);
+  // Over all prompts of a session.
+  const whole = await fixture(t, { plan: codex, externalTools: false, maxTurns: 2 });
+  for (const reason of ['end_turn', 'end_turn', 'max_turn_requests']) assert.equal((await whole.prompt()).result?.stopReason, reason);
 });
 
 test('runs Codex on a ChatGPT plan with a fixed model, and only the tools of the product', async (t) => {
@@ -389,7 +482,7 @@ test("Codex can't change a file in a session with only the product's tools", asy
 });
 
 test("Codex answers one prompt of a process, to write with the product's own tools", async (t) => {
-  for (const options of [{ externalTools: false }, { mode: 'review' }, { externalTools: false, meta: { claudeCode: { options: { tools: [] } } } }]) {
+  for (const options of [{ mode: 'review' }, { externalTools: false, mode: 'other' }, { externalTools: false, meta: { claudeCode: { options: { tools: [] } } } }]) {
     const { session } = await fixture(t, { plan: codex, ...options });
     assert.equal(session.error?.code, -32602);
   }
@@ -399,9 +492,44 @@ test("Codex answers one prompt of a process, to write with the product's own too
   assert.equal((await prompt()).error?.code, -32602);
 });
 
-for (const [status, expected, attempts] of [[429, -32003, 1], [402, -32004, 1], [403, -32000, 1], [503, -32005, 3], [400, -32602, 1]]) {
-  test('maps HTTP ' + status + ' to ACP ' + expected + ' for Codex too', async (t) => {
-    const { prompt, requests } = await fixture(t, { plan: codex, statuses: [status] });
+test('a whole session of Codex asks the product, forgets its mode, stops after one prompt or offers what spends', async (t) => {
+  const command = 'echo x > made.txt; env';
+  const tool = 'text(JSON.stringify(Object.keys(tools).sort())); text(await tools.exec_command({ cmd: ' + JSON.stringify(command) + ', max_output_tokens: 20000 }));';
+  for (const mode of ['write', 'review']) {
+    const { call, prompt, seen, requests, session, asked, cwd } = await fixture(t, { plan: codex, externalTools: false, mode, tool });
+    assert.deepEqual(session.result?.modes, { currentModeId: mode, availableModes: [{ id: 'write', name: 'Write' }, { id: 'review', name: 'Review' }] });
+    for (let round = 1; round <= 2; round++) assert.equal((await prompt()).result?.stopReason, 'end_turn', 'round ' + round);
+    assert.deepEqual(asked, []);
+    assert.equal(existsSync(join(cwd, 'made.txt')), true);
+    // All that Codex offers its model beside the four tools in the test above.
+    const { output } = requests[1].body.input.find(({ type }) => type === 'custom_tool_call_output');
+    const [offered, ran] = output.slice(-2).map(({ text }) => text);
+    assert.deepEqual(JSON.parse(offered), ['apply_patch', 'clock__curr_time', 'exec_command', 'list_mcp_resource_templates', 'list_mcp_resources',
+      'message_user__request_user_input', 'read_mcp_resource', 'view_image', 'write_stdin']);
+    assert.match(ran, /CARGO_HOME=/);
+    withoutSecrets(ran);
+    assert.match(JSON.stringify(requests[0].body.input), /CLAUDE\.md or AGENTS\.md/);
+    const { sessionId } = session.result;
+    const other = mode === 'write' ? 'review' : 'write';
+    seen.length = 0;
+    assert.ok((await call('session/set_mode', { sessionId, modeId: other })).result);
+    assert.doesNotMatch(seen.join('\n'), new RegExp('"currentModeId":"' + mode));
+    assert.equal((await call('session/new', { cwd, mcpServers: [], _meta: { krepis: { externalTools: false } } })).error?.code, -32602);
+  }
+});
+
+test('a whole session of Codex starts where nobody says that a sandbox stands around it', async (t) => {
+  for (const sandbox of [null, '', 'yes', 'External']) {
+    const { session, requests, said } = await fixture(t, { plan: codex, externalTools: false, sandbox });
+    assert.equal(session.error?.code, -32602);
+    assert.deepEqual(requests, []);
+    assert.match(await said(), /"needs":"KREPIS_SANDBOX=external"/);
+  }
+});
+
+for (const [status, expected, attempts, externalTools] of [[429, -32003, 1], [429, -32003, 1, false], [402, -32004, 1], [403, -32000, 1], [503, -32005, 3], [400, -32602, 1]]) {
+  test('maps HTTP ' + status + ' to ACP ' + expected + ' for Codex too' + (externalTools === false ? ', in a whole session' : ''), async (t) => {
+    const { prompt, requests } = await fixture(t, { plan: codex, statuses: [status], externalTools });
     const { error } = await prompt();
     assert.equal(error?.code, expected, JSON.stringify(error));
     assert.deepEqual(error.data._meta.workedBy, [{ model, family: 'openai' }]);
@@ -468,4 +596,104 @@ test('questions at the same time renew one sign-in without losing it', async (t)
   assert.deepEqual(answers.map(({ result }) => result?.stopReason), Array(3).fill('end_turn'));
   assert.ok(asked > 1, 'they did not renew it at the same time');
   assert.equal(JSON.parse(readFileSync(join(codexHome, 'auth.json'), 'utf8')).tokens.refresh_token, 'invented-refresh-second');
+});
+
+const question = { system: 'Answer in English', prompt: 'Say hello' };
+const chat = {
+  mode: 'chat', path: '/v1/chat/completions',
+  response: { choices: [{ finish_reason: 'stop', message: { content: 'Hello' } }] },
+};
+const responses = {
+  mode: 'responses', path: '/v1/responses',
+  response: { status: 'completed', output: [{ type: 'reasoning' }, { type: 'message', content: [
+    { type: 'output_text', text: 'Hel' }, { type: 'output_text', text: 'lo' },
+  ] }] },
+};
+
+test('ACP setup errors keep the request id across Unicode separators', () => {
+  const input = JSON.stringify({ id: 1, method: 'session/prompt', params: { prompt: [{ type: 'text', text: 'a\u2028b\u2029c' }] } });
+  const { stdout, status } = spawnSync(process.execPath, ['krepis-agent.mjs', model], { input: input + '\n', env: {} });
+  assert.equal(status, 1);
+  assert.equal(JSON.parse(stdout).id, 1);
+});
+
+test('ask keeps Unicode separators in both directions through the plan', async (t) => {
+  const question = { system: 'Answer\u2028in English', prompt: 'Say\u2029hello' };
+  const text = 'Hello\u2028from the\u2029fake router';
+  const tool = () => events.map((event) => event.delta?.type === 'text_delta' ? { ...event, delta: { ...event.delta, text } } : event);
+  const { status, stdout, stderr, requests } = await fixture(t, { question, tool });
+  assert.equal(status, 0, stderr);
+  assert.equal(stdout, text);
+  assert.ok(requests.some(({ body }) => JSON.stringify(body.system).includes(question.system)));
+  assert.ok(requests.some(({ body }) => JSON.stringify(body.messages).includes(question.prompt)));
+});
+
+for (const plan of [chat, responses]) {
+  test('ask sends both texts to ' + plan.mode + ' and prints only the answer', async (t) => {
+    const { status, stdout, stderr, requests } = await fixture(t, { question, plan });
+    assert.equal(status, 0, stderr);
+    assert.equal(stdout, 'Hello');
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].headers.authorization, 'Bearer sk-' + key);
+    assert.deepEqual(requests[0].body, plan === chat
+      ? { model, messages: [{ role: 'system', content: question.system }, { role: 'user', content: question.prompt }] }
+      : { model, instructions: question.system, input: question.prompt });
+  });
+}
+
+async function refused(t, options, code, resetsAt) {
+  const { status, stdout, stderr, requests } = await fixture(t, { question, ...options });
+  assert.equal(status, 1);
+  assert.equal(stdout, '');
+  const failure = JSON.parse(stderr.trim().split('\n').at(-1));
+  assert.equal(failure.step, 'failed');
+  assert.equal(failure.code, code);
+  assert.ok(failure.meaning);
+  assert.equal(failure.resetsAt, resetsAt);
+  return requests;
+}
+
+test("a malformed trace is sent, stops the answer or takes the program's own", async (t) => {
+  for (const trace of ['', 'x', TRACE + '\n', TRACE.toUpperCase(), TRACE.replace(/^00/, '01'), TRACE.slice(0, -1),
+    '00-' + '0'.repeat(32) + TRACE.slice(35), TRACE.slice(0, 36) + '0'.repeat(16) + '-01']) {
+    const { status, requests } = await fixture(t, { question, plan: chat, trace, sent: null });
+    assert.deepEqual([status, requests.length], [0, 1], trace);
+  }
+  const { status, requests } = await fixture(t, { question, trace: 'x', sent: OTHER });
+  assert.equal(status, 0);
+  assert.ok(requests.length);
+});
+
+test('ask reports when a closed plan opens again', async (t) => {
+  const until = '2100-01-01T00:00:00.000Z';
+  const usage = { 'claude-plan': { open: false, resets_at: until } };
+  assert.deepEqual(await refused(t, { usage }, -32003, until), []);
+});
+
+test('ask reports no credit without printing the error body', async (t) => {
+  await refused(t, { plan: chat, statuses: [402] }, -32004);
+});
+
+test('ask withholds incomplete and empty answers', async (t) => {
+  await refused(t, { plan: { ...responses, response: { ...responses.response, status: 'incomplete' } } }, -32005);
+  const message = { ...responses.response.output.at(-1), status: 'incomplete' };
+  const response = { status: 'completed', output: [message] };
+  await refused(t, { plan: { ...responses, response } }, -32005);
+  for (const [finish_reason, content] of [['length', 'half'], ['stop', '']]) {
+    const response = { choices: [{ finish_reason, message: { content } }] };
+    await refused(t, { plan: { ...chat, response } }, -32005);
+  }
+});
+
+test('ask rejects malformed questions before router setup', () => {
+  for (const input of ['{', 'null', '{"prompt":"hello"}', JSON.stringify({ ...question, prompt: ' ' })]) {
+    const { status, stdout, stderr } = spawnSync(process.execPath, ['krepis-agent.mjs', 'ask', 'unwanted-model'], {
+      input, encoding: 'utf8', env: {},
+    });
+    assert.equal(status, 1);
+    assert.equal(stdout, '');
+    assert.equal(JSON.parse(stderr).code, -32602);
+    assert.ok(!stderr.includes('hello'));
+    withoutSecrets(stderr);
+  }
 });

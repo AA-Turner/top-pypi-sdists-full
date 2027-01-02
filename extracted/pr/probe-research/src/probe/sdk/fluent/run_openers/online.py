@@ -209,8 +209,8 @@ def _attach_or_say_why_not(client: "Client", kw: dict) -> "tuple[Run, Any] | Non
         # A wrong API address (C3) under `require_recording=True` raises as itself, never hidden as a join refusal;
         # by default init opens a run of its own, which records offline with the address's own warning.
         required = is_recording_required.get() and isinstance(exc, errors.InvalidEndpointError)
-        if is_strict() or required or isinstance(exc, critical) or is_queueable(exc):
-            raise
+        if is_strict() or required or isinstance(exc, (*critical, errors.BadArgument)) or is_queueable(exc):
+            raise  # `BadArgument`: init drops that argument and joins again
         named = os.environ.get("PROBE_RUN_ID", "").strip() or "the run its per-run PROBE_TOKEN records"
         raise errors.CannotJoinRun(
             f"PROBE_RUN_ID={named} could not be joined ({type(exc).__name__}: {exc})",
@@ -232,12 +232,27 @@ def _recover_open(exc: BaseException, kw: dict, client: Any, *, reinit_mode: str
     if isinstance(exc, errors.ConflictError) and kw.get("on_conflict") == "error":
         stop_run(exc)  # the caller asked for the bare 409: its contract, not a Probe problem (finding 19)
         return None
+    if (refused := _find_refused_argument(exc, kw, client)) is not None:
+        raise refused from exc  # init drops it and opens the run again
     try:
         return _try_fallbacks(exc, kw, client, reinit_mode=reinit_mode, capture=capture)
     except errors.ProbeCannotRecord as unwritable:  # decided at the queue's own write (finding 10)
         raise stop_run(errors.ProbeCannotRecord(
             f"probe: Probe could not open this run ({type(exc).__name__}: {exc}), and {unwritable}"
         )) from exc
+
+
+def _find_refused_argument(exc: Exception, kw: dict, client: Any) -> errors.BadArgument | None:
+    """The argument of ``kw`` that Probe's answer to the run's create names as one it cannot store (a 422's ``loc``):
+    nothing was created, so the run can open without it. None for any other refusal."""
+    sent = getattr(client, "_last_run_create", None)
+    if exc.__class__ is not errors.ValidationError or not (isinstance(sent, dict) and sent.get("refused")):
+        return None
+    for problem in exc.detail if isinstance(exc.detail, list) else ():
+        where = problem.get("loc") if isinstance(problem, dict) else None
+        if isinstance(where, (list, tuple)) and len(where) > 1 and where[0] == "body" and kw.get(where[1]) is not None:
+            return errors.BadArgument(f"Probe cannot store it: {problem.get('msg')}", argument=str(where[1]))
+    return None
 
 
 def _try_fallbacks(exc: Exception, kw: dict, client: Any, *, reinit_mode: str, capture: dict) -> "Run | None":

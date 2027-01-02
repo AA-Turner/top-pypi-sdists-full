@@ -4,6 +4,8 @@ import os
 import shutil
 from pathlib import Path
 
+from cosmosforge.core.internal_analysis import MODEL_CHECKS
+
 
 def _local_resources(owner, task_id, kind, settings):
     from cosmosforge.server.execution.routing import review_images_only
@@ -56,7 +58,9 @@ def prepare(owner, task_id, kind, settings):
     # They disable alternate routing, not resource accounting.
     if settings.get('local') or settings.get('manual_retry_of'):
         return result
-    model = settings.get('model') if kind == 'rollout' or {'rubrics', 'tbs-analyze', 'trace-audit'}.intersection(settings.get('checks', [])) else None
+    checks = settings.get('checks', [])
+    model_review = bool(set(checks).intersection(MODEL_CHECKS))
+    model = settings.get('model') if kind == 'rollout' or model_review else None
     try:
         from cosmosforge.server.execution import model_channels, routing
         from cosmosforge.core.k8s.cluster import review_settings, settings as cluster_settings
@@ -67,7 +71,6 @@ def prepare(owner, task_id, kind, settings):
             review = kind == "eval"
             cfg = review_settings() if review else cluster_settings()
             harness = settings.get('harness', 'codex')
-            checks = settings.get('checks', [])
             plan = routing.backend_plan(owner, [task_id], True, model=model, review=review,
                                         rollout_harness=harness if kind == 'rollout' else None,
                                         checks=checks)
@@ -75,7 +78,7 @@ def prepare(owner, task_id, kind, settings):
                 return result
             if routing.k8s_capability_error(
                     cfg, static=bool(set(checks) & {'format', 'ngrams'}), model=model,
-                    rubrics=bool({'rubrics', 'tbs-analyze', 'trace-audit'}.intersection(checks)), harness=harness,
+                    rubrics=model_review, harness=harness,
                     require_advertised_harness=True):
                 return result
             if 'oracle-nop' in checks:

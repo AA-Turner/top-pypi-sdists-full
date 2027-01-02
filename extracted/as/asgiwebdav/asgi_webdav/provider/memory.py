@@ -9,7 +9,9 @@ from asgiref.typing import HTTPDisconnectEvent, HTTPRequestEvent
 
 from asgi_webdav.constants import (
     DAVDepth,
+    DAVMethod,
     DAVPath,
+    DAVPathImpl,
     DAVResponseBodyStream,
     DAVResponseContentRange,
     DAVTime,
@@ -59,9 +61,9 @@ class MemoryFS:
     data: dict[DAVPath, MemoryFSNode]  # dict[ProviderRelativePath, NodeObject]
     prefix_path: DAVPath
 
-    def __init__(self, prefix_path: DAVPath = DAVPath("/")) -> None:
+    def __init__(self, prefix_path: DAVPath | None = None) -> None:
         self.data = dict()
-        self.prefix_path = prefix_path
+        self.prefix_path = prefix_path if prefix_path is not None else DAVPathImpl("/")
         self._init_root_node()
 
     def _init_root_node(self) -> None:
@@ -79,7 +81,7 @@ class MemoryFS:
             content=b"",
         )
 
-        self.data[DAVPath("/")] = root_node
+        self.data[DAVPathImpl("/")] = root_node
 
     def add_node(
         self,
@@ -394,6 +396,74 @@ class MemoryProvider(DAVProvider):
     def __repr__(self) -> str:
         return "memory:///"
 
+    @staticmethod
+    def _iter_memory_tree(node: MemoryFSNode, depth: DAVDepth) -> list[MemoryFSNode]:
+        nodes = [node]
+        if node.is_file or depth == DAVDepth.ZERO:
+            return nodes
+        if depth == DAVDepth.ONE:
+            nodes.extend(node.children.values())
+            return nodes
+
+        def walk(current: MemoryFSNode) -> None:
+            for child in current.children.values():
+                nodes.append(child)
+                if child.is_folder:
+                    walk(child)
+
+        walk(node)
+        return nodes
+
+    def _check_tree_permission_locked(self, request: DAVRequest) -> bool:
+        if not self.tree_permission_required(request):
+            return True
+
+        src_node = self.fs.get_node(request.dist_src_path)
+        if src_node is None:
+            return True
+
+        if request.method == DAVMethod.DELETE:
+            return all(
+                self.check_dist_path_permission(request, node.node_path)
+                for node in self._iter_memory_tree(src_node, DAVDepth.INFINITY)
+            )
+
+        dst_path = request.dist_dst_path
+        if self.fs.get_node(dst_path.parent) is None:
+            return True
+
+        depth = request.depth if request.method == DAVMethod.COPY else DAVDepth.INFINITY
+        src_nodes = self._iter_memory_tree(src_node, depth)
+        # Affected paths: source tree (COPY depth or full MOVE tree), mapped
+        # destination paths, existing destination subtree on overwrite, and
+        # file-into-collection target path.
+        paths = [node.node_path for node in src_nodes]
+        for node in src_nodes:
+            relative = node.node_path.get_child(request.dist_src_path)
+            paths.append(dst_path.add_child(relative))
+
+        dst_node = self.fs.get_node(dst_path)
+        if dst_node is not None:
+            paths.extend(
+                node.node_path
+                for node in self._iter_memory_tree(dst_node, DAVDepth.INFINITY)
+            )
+            if not src_node.is_folder and dst_node.is_folder:
+                paths.append(dst_path.add_child(src_node.node_path.name))
+
+        return all(self.check_dist_path_permission(request, path) for path in paths)
+
+    def _tree_permission_denied_status_locked(self, request: DAVRequest) -> int | None:
+        if self._check_tree_permission_locked(request):
+            return None
+        return self.tree_permission_denied_status(request)
+
+    async def check_tree_permission(self, request: DAVRequest) -> bool:
+        if not self.tree_permission_required(request):
+            return True
+        async with self.fs_lock:
+            return self._check_tree_permission_locked(request)
+
     async def _get_res_etag(self, request: DAVRequest) -> str:  # pragma: no cover
         # no caller routes through this variant today (the If checks use the
         # res_dist_path form); kept for base-class parity
@@ -633,6 +703,11 @@ class MemoryProvider(DAVProvider):
             if node is None:
                 return 404
 
+            if (
+                denied := self._tree_permission_denied_status_locked(request)
+            ) is not None:
+                return denied
+
             self.fs.del_node(node)  # TOOD: failed
             return 204
 
@@ -697,6 +772,11 @@ class MemoryProvider(DAVProvider):
             if dst_existed and not request.overwrite:
                 return 412
 
+            if (
+                denied := self._tree_permission_denied_status_locked(request)
+            ) is not None:
+                return denied
+
             # below ---
             # overwrite or dst_member is None
             if self.fs.copy_node(
@@ -733,6 +813,11 @@ class MemoryProvider(DAVProvider):
 
             if self.fs.has_node(request.dist_dst_path) and not request.overwrite:
                 return 412
+
+            if (
+                denied := self._tree_permission_denied_status_locked(request)
+            ) is not None:
+                return denied
 
             if self.fs.move_node(
                 src_node=src_node,

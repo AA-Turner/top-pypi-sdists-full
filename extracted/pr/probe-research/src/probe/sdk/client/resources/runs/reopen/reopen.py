@@ -106,7 +106,21 @@ class ReopenMixin:
         from probe.sdk.diagnostics import mark_run_opened_during
 
         mark_run_opened_during(handle)
+        self._apply_new_start(handle, run_kw)
         return handle
+
+    def _apply_new_start(self, handle: Run, run_kw: dict) -> None:
+        """The type and total steps this start gave, as a launcher's job applies its own. A failure warns: the run is
+        open."""
+        from .....fluent.attach import apply_declared
+        from .....guard import SDK_GUARD
+
+        try:
+            apply_declared(handle, run_type=run_kw.get("run_type"), total_steps=run_kw.get("total_steps"))
+        except Exception as exc:  # noqa: BLE001 -- never a reason to lose the run it continues
+            if not SDK_GUARD.should_swallow(exc):
+                raise
+            SDK_GUARD.record_failure("the type and total steps of the run it continues", exc, run=handle)
 
     def _wait_then_reopen(
         self,

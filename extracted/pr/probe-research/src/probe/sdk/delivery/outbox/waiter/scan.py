@@ -285,6 +285,27 @@ def queues_holding(queues: list, run_ref: str, *, min_epoch: int | None = None) 
     return holding
 
 
+def find_queued_runs(journal: Any) -> list[str]:
+    """The runs with writes still to send anywhere in ``journal``'s outbox, set-aside ones included (they are tried
+    again). Counted as `count_run` counts one: logged rows put in line first, each queue under its append lock."""
+    from probe.foundation.durable.durable import file_lock
+    from probe.sdk.delivery.journal.row_log.landing import queue_rows
+    from probe.sdk.delivery.journal.row_log.row_log import list_unlanded_ops
+
+    runs: dict[str, None] = {}
+    queues = worker_queues(journal)
+    queue_rows(queues[0], lock_timeout=_LAND_WAIT_SECONDS)
+    for queue in queues:
+        if not queue.dir.is_dir():
+            continue
+        runs.update(dict.fromkeys(op["run_ref"] for _, op in list_unlanded_ops(queue.dir) if op.get("run_ref")))
+        with file_lock(queue.append_lock):
+            counts, _ = QueueTally(queue).count()
+        runs.update(dict.fromkeys(ref for ref, run in counts.items()
+                                  if ref and (run.pending or run.best_effort or run.held)))
+    return list(runs)
+
+
 def _writes_ahead(record: Any, run_ref: str, mine: int) -> int:
     """Writes the workers send before this run's: the waited-for runs ahead of it, or, with the run not among them,
     every write queued but ``mine`` (the run's own, best-effort ones included: `queue_pending` counts them)."""

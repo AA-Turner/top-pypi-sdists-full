@@ -55,7 +55,7 @@ SHOW_EXAMPLE = ('{"title":"Expense tools for 40 people","elements":{"top":{"type
              '"items":[{"text":"Pick the plan","done":true},{"text":"Invite the team","done":false}]}}}}')
 TOOLS = {
     'search_messages': ('read', "Saved mail and chats by words, sender, subject and dates (YYYY-MM-DD); on a miss, a partial match or a date filter it also "
-                                "reads connected live chat history (more pages: read_chat_history; older email: read_mailbox). Read-only.",
+                                "reads live chat history (more pages: read_chat_history; older email: read_mailbox). Read-only.",
                         _S({'query': _STR, 'sender': _STR, 'subject': _STR, 'since': _STR, 'until': _STR, 'limit': _INT}),
                         ('GET', '/api/agent/messages')),
     'read_chat_history': ('read', "Search live Microsoft Teams work or school chats and watched Slack, Discord, Google Chat, Matrix, "
@@ -131,6 +131,11 @@ TOOLS = {
                         "itself, as it goes under every email, one line per line (\"Best,\" then \"Alex\") - it becomes their "
                         "saved signature. It keeps the owner's own words; a sender's are not his. Nothing of it shows on his screen.",
                  _S({'note': _STR, 'subject': _STR, 'about': _STR, 'signature': {'type': 'boolean'}}, ('note',)), ('POST', '/api/agent/remember')),
+    # ...its folder holds his keys and stays shut, so what the log says is read here, its secrets out (TQ-1761, 2027-01-01: an agent sent to time the
+    # app was refused the file, and asked the owner to cut the log up for it)
+    'app_log': ('read', "Taskuary's own log: what the app did and how long each request took, between `since` and `until` (YYYY-MM-DD HH:MM; the last "
+                        "10 minutes by default). `find`: only lines with these words. Passwords and keys are removed. Read-only.",
+                _S({'since': _STR, 'until': _STR, 'find': _STR}), ('GET', '/api/agent/messages')),
     'calendar': ('read', "The owner's meetings for a single `date` or from `since` through `until`, past or ahead - each today, tomorrow, yesterday or YYYY-MM-DD; "
                          "today through two weeks on by default - from every connected calendar, with who and where. Read-only.",
                  _S({'since': _STR, 'until': _STR, 'date': _STR, 'from': _STR, 'to': _STR}), ('GET', '/api/calendar/upcoming')),
@@ -2164,6 +2169,9 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
         if a.get('changes') is not None:
             return _out(memory.agent_changes(store, tid, a['changes'], str(a.get('about') or '')))
         return _out(memory.lookup(store, str(a.get('about') or ''), target=f'task:{tid}'))
+    if name == 'app_log':
+        from .lookups import app_log
+        return _out(app_log(a.get('since'), a.get('until'), a.get('find')))
     if name == 'calendar':
         from .calendar import reachable, read as cal_read
         for alias, key in (('from', 'since'), ('to', 'until')):

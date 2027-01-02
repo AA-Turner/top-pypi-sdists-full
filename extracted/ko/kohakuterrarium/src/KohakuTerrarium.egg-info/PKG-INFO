@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: KohakuTerrarium
-Version: 3.0.7
+Version: 3.0.9
 Summary: A universal agent framework for building self-driven AI agents and multi-agent teams
 Author-email: "Shih-Ying Yeh (KohakuBlueLeaf)" <apolloyeh0123@gmail.com>
 License-Expression: LicenseRef-KohakuTerrarium-1.0
@@ -95,7 +95,7 @@ Requires-Dist: sentence-transformers>=5.0.0; extra == "embeddings-heavy"
 Provides-Extra: keychain
 Requires-Dist: keyring>=25.0.0; extra == "keychain"
 Provides-Extra: ktui
-Requires-Dist: kohakutui<0.5,>=0.4.2; extra == "ktui"
+Requires-Dist: kohakutui<0.5,>=0.4.3; extra == "ktui"
 Provides-Extra: full
 Requires-Dist: KohakuTerrarium[browser-use,demo,desktop,embeddings-heavy,ktui,litellm]; extra == "full"
 Provides-Extra: dev
@@ -113,33 +113,33 @@ Requires-Dist: isort>=8.0.0; extra == "dev"
 Requires-Dist: ruff>=0.9.0; extra == "dev"
 Dynamic: license-file
 
-<h1 align="center"><img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/logo.webp" width="40" alt=""> KohakuTerrarium</h1>
+<h1 align="center"><img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/logo.webp" width="40" alt=""> KohakuTerrarium</h1>
 
 <p align="center"><b>A team of creatures, in one terrarium</b></p>
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/spawn-tall-dark-en.webp">
-  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/spawn-tall-light-en.webp">
-  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/spawn-wide-dark-en.webp">
-  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/spawn-wide-light-en.webp">
-  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/story-tall-dark-en.svg">
-  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/story-tall-light-en.svg">
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/story-wide-dark-en.svg">
-  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/story-wide-light-en.svg" width="100%" alt="Three creatures share a task. One spawns a tester, asks a second team, and reports back.">
+  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/spawn-tall-dark-en.webp">
+  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/spawn-tall-light-en.webp">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/spawn-wide-dark-en.webp">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/spawn-wide-light-en.webp">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/story-tall-dark-en.svg">
+  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/story-tall-light-en.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/story-wide-dark-en.svg">
+  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/story-wide-light-en.svg" width="100%" alt="Three creatures share a task. One spawns a tester, asks a second team, and reports back.">
 </picture>
 
 <p align="center">
   <a href="https://pypi.org/project/kohakuterrarium/"><img src="https://img.shields.io/pypi/v/kohakuterrarium?color=5a4fcf&amp;labelColor=4a4038" alt="Latest version on PyPI"></a>
   <a href="https://pypi.org/project/kohakuterrarium/"><img src="https://img.shields.io/pypi/pyversions/kohakuterrarium?color=0f52ba&amp;labelColor=4a4038" alt="Python versions"></a>
-  <a href="https://github.com/Kohaku-Lab/KohakuTerrarium/blob/a2ad980ffc9b2f14b05bc85739bd655af8401787/LICENSE"><img src="https://img.shields.io/badge/license-KohakuTerrarium%201.0-4c9989?labelColor=4a4038" alt="License"></a>
+  <a href="https://github.com/Kohaku-Lab/KohakuTerrarium/blob/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/LICENSE"><img src="https://img.shields.io/badge/license-KohakuTerrarium%201.0-4c9989?labelColor=4a4038" alt="License"></a>
 </p>
 
 <p align="center">
   <a href="https://terrarium.kohaku-lab.org/en">Website</a> ·
   <a href="https://terrarium.kohaku-lab.org/en/docs">Docs</a> ·
   <a href="https://discord.gg/xWYrkyvJ2s">Discord</a> ·
-  <a href="https://github.com/Kohaku-Lab/KohakuTerrarium/blob/a2ad980ffc9b2f14b05bc85739bd655af8401787/README.zh.md">繁體中文</a> ·
-  <a href="https://github.com/Kohaku-Lab/KohakuTerrarium/blob/a2ad980ffc9b2f14b05bc85739bd655af8401787/README.zh-CN.md">简体中文</a>
+  <a href="https://github.com/Kohaku-Lab/KohakuTerrarium/blob/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/README.zh.md">繁體中文</a> ·
+  <a href="https://github.com/Kohaku-Lab/KohakuTerrarium/blob/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/README.zh-CN.md">简体中文</a>
 </p>
 
 KohakuTerrarium (KT) runs AI agents, alone or as teams, on your computer, your server or your phone. Each agent is a **creature**: a model with tools, memory, sub-agents and triggers of its own. Creatures share channels, spawn helpers and join other teams while they work, and you watch and steer them from the browser, the terminal, VS Code or an app.
@@ -183,10 +183,10 @@ kt install @kt-biome      # ready-made creatures and teams, used below
 
 <p>
 <picture>
-  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/workspace-tall-dark-en.webp">
-  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/workspace-tall-light-en.webp">
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/workspace-wide-dark-en.webp">
-  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/workspace-wide-light-en.webp" width="100%" alt="The workspace of a session: the file tree, the file retry.py with the lines a creature changed marked in green, and the chat with the creature">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/workspace-tall-dark-en.webp">
+  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/workspace-tall-light-en.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/workspace-wide-dark-en.webp">
+  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/workspace-wide-light-en.webp" width="100%" alt="The workspace of a session: the file tree, the file retry.py with the lines a creature changed marked in green, and the chat with the creature">
 </picture>
 </p>
 
@@ -194,16 +194,16 @@ kt install @kt-biome      # ready-made creatures and teams, used below
 
 <p>
 <picture>
-  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/graph-tall-dark-en.webp">
-  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/graph-tall-light-en.webp">
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/graph-wide-dark-en.webp">
-  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/graph-wide-light-en.webp" width="410" alt="The graph of a team: five creatures, two channels and one output wire. Two creatures are working and one waits for the user">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/graph-tall-dark-en.webp">
+  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/graph-tall-light-en.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/graph-wide-dark-en.webp">
+  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/graph-wide-light-en.webp" width="410" alt="The graph of a team: five creatures, two channels and one output wire. Two creatures are working and one waits for the user">
 </picture>
 <picture>
-  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/inspector-tall-dark-en.webp">
-  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/inspector-tall-light-en.webp">
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/inspector-wide-dark-en.webp">
-  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/inspector-wide-light-en.webp" width="410" alt="The inspector shows a session as a timeline with lanes for input, model, tools and sub-agents, and each turn with its tokens and its cost">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/inspector-tall-dark-en.webp">
+  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/inspector-tall-light-en.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/inspector-wide-dark-en.webp">
+  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/inspector-wide-light-en.webp" width="410" alt="The inspector shows a session as a timeline with lanes for input, model, tools and sub-agents, and each turn with its tokens and its cost">
 </picture>
 </p>
 
@@ -211,16 +211,16 @@ kt install @kt-biome      # ready-made creatures and teams, used below
 
 <p>
 <picture>
-  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/studio-tall-dark-en.webp">
-  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/studio-tall-light-en.webp">
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/studio-wide-dark-en.webp">
-  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/studio-wide-light-en.webp" width="410" alt="Studio: a creature with what wakes it, who it is and what it is made of. Beside it is the keeper, which has just changed one sentence">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/studio-tall-dark-en.webp">
+  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/studio-tall-light-en.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/studio-wide-dark-en.webp">
+  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/studio-wide-light-en.webp" width="410" alt="Studio: a creature with what wakes it, who it is and what it is made of. Beside it is the keeper, which has just changed one sentence">
 </picture>
 <picture>
-  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/channel-tall-dark-en.webp">
-  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/channel-tall-light-en.webp">
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/channel-wide-dark-en.webp">
-  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/channel-wide-light-en.webp" width="410" alt="A channel as a chat room: the user, a reviewer and a lead settle a change, and one message is marked as the decision">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/channel-tall-dark-en.webp">
+  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/channel-tall-light-en.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/channel-wide-dark-en.webp">
+  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/channel-wide-light-en.webp" width="410" alt="A channel as a chat room: the user, a reviewer and a lead settle a change, and one message is marked as the decision">
 </picture>
 </p>
 
@@ -228,16 +228,16 @@ kt install @kt-biome      # ready-made creatures and teams, used below
 
 <p>
 <picture>
-  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/terminal-tall-dark-en.webp">
-  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/terminal-tall-light-en.webp">
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/terminal-wide-dark-en.webp">
-  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/terminal-wide-light-en.webp" width="410" alt="A chat with a terminal beside it that shows the difference and two tests that pass">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/terminal-tall-dark-en.webp">
+  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/terminal-tall-light-en.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/terminal-wide-dark-en.webp">
+  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/terminal-wide-light-en.webp" width="410" alt="A chat with a terminal beside it that shows the difference and two tests that pass">
 </picture>
 <picture>
-  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/ktui-tall-dark-en.webp">
-  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/ktui-tall-light-en.webp">
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/ktui-wide-dark-en.webp">
-  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/page/ktui-wide-light-en.webp" width="410" alt="The same team in ktui, the terminal interface of KT">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/ktui-tall-dark-en.webp">
+  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/ktui-tall-light-en.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/ktui-wide-dark-en.webp">
+  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/page/ktui-wide-light-en.webp" width="410" alt="The same team in ktui, the terminal interface of KT">
 </picture>
 </p>
 
@@ -342,10 +342,10 @@ A **creature** is one agent, a **terrarium** is a team of them, and a **laborato
 
 <p>
 <picture>
-  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/layers-tall-dark-en.svg">
-  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/layers-tall-light-en.svg">
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/layers-wide-dark-en.svg">
-  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/layers-wide-light-en.svg" width="100%" alt="A laboratory holds terrariums, a terrarium holds creatures, and inside a creature are its prompt, model, tools, plugins, memory, triggers, sub-agents, input and output">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/layers-tall-dark-en.svg">
+  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/layers-tall-light-en.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/layers-wide-dark-en.svg">
+  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/layers-wide-light-en.svg" width="100%" alt="A laboratory holds terrariums, a terrarium holds creatures, and inside a creature are its prompt, model, tools, plugins, memory, triggers, sub-agents, input and output">
 </picture>
 </p>
 
@@ -355,10 +355,10 @@ It wakes when something happens: you write, a timer fires, a channel or another 
 
 <p>
 <picture>
-  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/body-tall-dark-en.webp">
-  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/body-tall-light-en.webp">
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/body-wide-dark-en.webp">
-  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/body-wide-light-en.webp" width="100%" alt="A creature with names at its parts: controller, input, output, triggers, memory, sub-agents, tools, prompt and plugins">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/body-tall-dark-en.webp">
+  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/body-tall-light-en.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/body-wide-dark-en.webp">
+  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/body-wide-light-en.webp" width="100%" alt="A creature with names at its parts: controller, input, output, triggers, memory, sub-agents, tools, prompt and plugins">
 </picture>
 </p>
 
@@ -368,10 +368,10 @@ A terrarium is a graph: who is there, and which channels and wires connect them.
 
 <p>
 <picture>
-  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/join-tall-dark-en.webp">
-  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/join-tall-light-en.webp">
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/join-wide-dark-en.webp">
-  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/a2ad980ffc9b2f14b05bc85739bd655af8401787/images/readme/join-wide-light-en.webp" width="100%" alt="The terrarium of a clerk and the terrarium of a gardener reach for each other over the channel #care">
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/join-tall-dark-en.webp">
+  <source media="(max-width: 600px) and (prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/join-tall-light-en.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/join-wide-dark-en.webp">
+  <img src="https://raw.githubusercontent.com/Kohaku-Lab/KohakuTerrarium/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/images/readme/join-wide-light-en.webp" width="100%" alt="The terrarium of a clerk and the terrarium of a gardener reach for each other over the channel #care">
 </picture>
 </p>
 
@@ -459,7 +459,7 @@ print(trace.value, trace.tokens)
 | `.until(done)` | again until `done` says so |
 | `.trace(x)` | the result, with a record and the tokens of every step |
 
-Also there: [events, sessions and recipes from Python](https://terrarium.kohaku-lab.org/en/docs/guides/programmatic-usage), typed errors below `KTError`, a scripted model and a fake clock [for your tests](https://terrarium.kohaku-lab.org/en/docs/guides/programmatic-usage#testing-your-integration), and `kt validate`, which checks a package and names file and line. [Examples with code](https://github.com/Kohaku-Lab/KohakuTerrarium/blob/a2ad980ffc9b2f14b05bc85739bd655af8401787/examples)
+Also there: [events, sessions and recipes from Python](https://terrarium.kohaku-lab.org/en/docs/guides/programmatic-usage), typed errors below `KTError`, a scripted model and a fake clock [for your tests](https://terrarium.kohaku-lab.org/en/docs/guides/programmatic-usage#testing-your-integration), and `kt validate`, which checks a package and names file and line. [Examples with code](https://github.com/Kohaku-Lab/KohakuTerrarium/blob/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/examples)
 
 ## What you write for what you want
 
@@ -486,7 +486,7 @@ Also there: [events, sessions and recipes from Python](https://terrarium.kohaku-
 | **the terminal** | `kt` opens [ktui](https://terrarium.kohaku-lab.org/en/docs/guides/ktui) with chat, graph, work, debug and settings |
 | **your phone** | [scan a QR code](https://terrarium.kohaku-lab.org/en/docs/guides/use-from-outside), at home or from anywhere, and answer from the notification |
 | **an Android phone alone** | [the app](https://terrarium.kohaku-lab.org/en/docs/guides/use-from-outside#the-android-app) runs KT itself, with a shell and Git |
-| **VS Code** | [the extension](https://github.com/Kohaku-Lab/KohakuTerrarium/blob/a2ad980ffc9b2f14b05bc85739bd655af8401787/extensions/vscode/README.md): ask, fix and explain on marked lines |
+| **VS Code** | [the extension](https://github.com/Kohaku-Lab/KohakuTerrarium/blob/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/extensions/vscode/README.md): ask, fix and explain on marked lines |
 | **Discord, Telegram, QQ** | [talk to a Gems](https://terrarium.kohaku-lab.org/en/docs/guides/gems#in-discord) |
 
 | Let it work | How |
@@ -505,7 +505,7 @@ With [accounts](https://terrarium.kohaku-lab.org/en/docs/guides/authentication) 
 ## From here
 
 - [Getting started](https://terrarium.kohaku-lab.org/en/docs/guides/getting-started), [short lessons](https://terrarium.kohaku-lab.org/en/docs/tutorials/start-here), and [ready-made teams to try](https://terrarium.kohaku-lab.org/en/examples)
-- [How it works inside](https://terrarium.kohaku-lab.org/en/docs/concepts), and [the source, package by package](https://github.com/Kohaku-Lab/KohakuTerrarium/blob/a2ad980ffc9b2f14b05bc85739bd655af8401787/src/kohakuterrarium/README.md)
-- [Contribute](https://github.com/Kohaku-Lab/KohakuTerrarium/blob/a2ad980ffc9b2f14b05bc85739bd655af8401787/CONTRIBUTING.md), or talk to us on [Discord](https://discord.gg/xWYrkyvJ2s) or in the QQ group `1097666427`
+- [How it works inside](https://terrarium.kohaku-lab.org/en/docs/concepts), and [the source, package by package](https://github.com/Kohaku-Lab/KohakuTerrarium/blob/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/src/kohakuterrarium/README.md)
+- [Contribute](https://github.com/Kohaku-Lab/KohakuTerrarium/blob/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/CONTRIBUTING.md), or talk to us on [Discord](https://discord.gg/xWYrkyvJ2s) or in the QQ group `1097666427`
 
-[KohakuTerrarium License 1.0](https://github.com/Kohaku-Lab/KohakuTerrarium/blob/a2ad980ffc9b2f14b05bc85739bd655af8401787/LICENSE), based on Apache-2.0: works built on it keep "Kohaku" or "Terrarium" in their name and say visibly where they come from. Made at [Kohaku Lab](https://kohaku-lab.org).
+[KohakuTerrarium License 1.0](https://github.com/Kohaku-Lab/KohakuTerrarium/blob/dbaf27ab14e37972c4c2a8caa69c9b6eab22bd43/LICENSE), based on Apache-2.0: works built on it keep "Kohaku" or "Terrarium" in their name and say visibly where they come from. Made at [Kohaku Lab](https://kohaku-lab.org).

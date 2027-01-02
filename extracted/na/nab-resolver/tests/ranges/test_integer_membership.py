@@ -18,9 +18,7 @@ from nab_resolver.ranges import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Hashable
-
-    from nab_resolver.ranges import Interval
+    from nab_resolver.ranges import Bound, Interval
 
 
 class _RejectingRange(Range[int]):
@@ -82,11 +80,11 @@ class _TrackedFloat(float):
     ],
 )
 def test_membership_matches_fresh_and_reused_scan(
-    intervals: tuple[Interval, ...],
-    probes: tuple[Hashable, ...],
+    intervals: tuple[Interval[Bound], ...],
+    probes: tuple[Bound, ...],
     expected: tuple[bool, ...],
 ) -> None:
-    version_range: Range[Hashable] = Range(intervals)
+    version_range: Range[Bound] = Range(intervals)
     lookup = IntegerRangeMembership()
     assert tuple(probe in version_range for probe in probes) == expected
 

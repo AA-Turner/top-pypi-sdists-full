@@ -1,186 +1,133 @@
 from decimal import Decimal
-import simplejson as json
-import requests
-from .converter import RatesNotAvailableError, DecimalFloatMismatchError
+
+from .converter import (DecimalFloatMismatchError, RatesNotAvailableError,
+                        _Cache, _fetch_backup, _fetch_json, _is_future, _to_number)
+
+LATEST_PRICE_URL = 'https://api.coingecko.com/api/v3/simple/price'
 
 
 class BtcConverter(object):
     """
     Get Bitcoin rates and conversion
     """
-    def __init__(self, force_decimal=False):
+    def __init__(self, force_decimal=False, cache_seconds=0):
         self._force_decimal = force_decimal
+        self._cache = _Cache(cache_seconds)
 
-    def _decode_rates(self, response, use_decimal=False):
-        if self._force_decimal or use_decimal:
-            decoded_data = json.loads(response.text, use_decimal=True)
-        else:
-            decoded_data = response.json()
-        return decoded_data
+    def _latest_price(self, currency, use_decimal):
+        return self._cache.get(
+            (currency, use_decimal), lambda: self._ask_latest_price(currency, use_decimal))
+
+    def _ask_latest_price(self, currency, use_decimal):
+        """
+        Return the live price, or the newest daily price if that is not
+        available, or None if neither source knows the currency
+        """
+        try:
+            data = _fetch_json(LATEST_PRICE_URL, {
+                'ids': 'bitcoin', 'vs_currencies': currency.lower()}, use_decimal) or {}
+        except RatesNotAvailableError:
+            data = {}
+        price = data.get('bitcoin', {}).get(currency.lower())
+        if price:
+            return _to_number(price, use_decimal)
+        rows = _fetch_backup('BTC', use_decimal, quotes=currency)
+        return rows[0]['rate'] if rows else None
+
+    def _price_on(self, currency, date_obj, use_decimal):
+        """
+        Return the price on the given date, or None if there is none
+        """
+        date_str = date_obj.strftime('%Y-%m-%d')
+        if _is_future(date_str):
+            return None
+
+        def ask():
+            rows = _fetch_backup('BTC', use_decimal, quotes=currency, date=date_str)
+            return rows[0]['rate'] if rows else None
+
+        return self._cache.get((currency, use_decimal, date_str), ask)
 
     def get_latest_price(self, currency):
         """
         Get latest price of one Bitcoin to valid currency 1BTC => X USD
         """
-        url = 'https://api.coindesk.com/v1/bpi/currentprice/{}.json'.format(currency)
-        response = requests.get(url)
-        if response.status_code == 200:
-            data = response.json()
-            price = data.get('bpi').get(currency, {}).get('rate_float', None)
-            if self._force_decimal:
-                return Decimal(price)
-            return price
-        return None
+        return self._latest_price(currency, self._force_decimal)
 
     def get_previous_price(self, currency, date_obj):
         """
         Get price for one Bitcoin on given date
         """
-        start = date_obj.strftime('%Y-%m-%d')
-        end = date_obj.strftime('%Y-%m-%d')
-        url = (
-            'https://api.coindesk.com/v1/bpi/historical/close.json'
-            '?start={}&end={}&currency={}'.format(
-                   start, end, currency
-               )
-        )
-        response = requests.get(url)
-        if response.status_code == 200:
-            data = response.json()
-            price = data.get('bpi', {}).get(start, None)
-            if self._force_decimal:
-                return Decimal(price)
-            return price
-        raise RatesNotAvailableError("BitCoin Rates Source Not Ready For Given date")
+        price = self._price_on(currency, date_obj, self._force_decimal)
+        if not price:
+            raise RatesNotAvailableError("BitCoin Rates Source Not Ready For Given date")
+        return price
 
     def get_previous_price_list(self, currency, start_date, end_date):
         """
         Get list of Bitcoin prices between two dates
         """
-        start = start_date.strftime('%Y-%m-%d')
-        end = end_date.strftime('%Y-%m-%d')
-        url = (
-            'https://api.coindesk.com/v1/bpi/historical/close.json'
-            '?start={}&end={}&currency={}'.format(
-                   start, end, currency
-               )
-        )
-        response = requests.get(url)
-        if response.status_code == 200:
-            data = self._decode_rates(response)
-            price_dict = data.get('bpi', {})
-            return price_dict
-        return {}
+        rows = _fetch_backup('BTC', self._force_decimal, **{
+            'quotes': currency,
+            'from': start_date.strftime('%Y-%m-%d'),
+            'to': end_date.strftime('%Y-%m-%d')})
+        return {row['date']: row['rate'] for row in rows}
 
     def convert_to_btc(self, amount, currency):
         """
         Convert X amount to Bitcoin
         """
-        if isinstance(amount, Decimal):
-            use_decimal = True
-        else:
-            use_decimal = self._force_decimal
-
-        url = 'https://api.coindesk.com/v1/bpi/currentprice/{}.json'.format(currency)
-        response = requests.get(url)
-        if response.status_code == 200:
-            data = response.json()
-            price = data.get('bpi').get(currency, {}).get('rate_float', None)
-            if price:
-                if use_decimal:
-                    price = Decimal(price)
-                try:
-                    converted_btc = amount/price
-                    return converted_btc
-                except TypeError:
-                    raise DecimalFloatMismatchError("convert_to_btc requires amount parameter is of type Decimal when force_decimal=True")
-        raise RatesNotAvailableError("BitCoin Rates Source Not Ready For Given date")
+        use_decimal = self._force_decimal or isinstance(amount, Decimal)
+        price = self._latest_price(currency, use_decimal)
+        if not price:
+            raise RatesNotAvailableError("BitCoin Rates Source Not Ready For Given date")
+        try:
+            return amount / price
+        except TypeError:
+            raise DecimalFloatMismatchError(
+                "convert_to_btc requires amount parameter is of type Decimal when force_decimal=True")
 
     def convert_btc_to_cur(self, coins, currency):
         """
         Convert X Bitcoin to valid currency amount
         """
-        if isinstance(coins, Decimal):
-            use_decimal = True
-        else:
-            use_decimal = self._force_decimal
-
-        url = 'https://api.coindesk.com/v1/bpi/currentprice/{}.json'.format(currency)
-        response = requests.get(url)
-        if response.status_code == 200:
-            data = response.json()
-            price = data.get('bpi').get(currency, {}).get('rate_float', None)
-            if price:
-                if use_decimal:
-                    price = Decimal(price)
-                try:
-                    converted_amount = coins * price
-                    return converted_amount
-                except TypeError:
-                    raise DecimalFloatMismatchError("convert_btc_to_cur requires coins parameter is of type Decimal when force_decimal=True")
-        raise RatesNotAvailableError("BitCoin Rates Source Not Ready For Given date")
+        use_decimal = self._force_decimal or isinstance(coins, Decimal)
+        price = self._latest_price(currency, use_decimal)
+        if not price:
+            raise RatesNotAvailableError("BitCoin Rates Source Not Ready For Given date")
+        try:
+            return coins * price
+        except TypeError:
+            raise DecimalFloatMismatchError(
+                "convert_btc_to_cur requires coins parameter is of type Decimal when force_decimal=True")
 
     def convert_to_btc_on(self, amount, currency, date_obj):
         """
         Convert X amount to Bitcoin based on a given date's rate
         """
-        if isinstance(amount, Decimal):
-            use_decimal = True
-        else:
-            use_decimal = self._force_decimal
-
-        start = date_obj.strftime('%Y-%m-%d')
-        end = date_obj.strftime('%Y-%m-%d')
-        url = (
-            'https://api.coindesk.com/v1/bpi/historical/close.json'
-            '?start={}&end={}&currency={}'.format(
-                   start, end, currency
-               )
-        )
-        response = requests.get(url)
-        if response.status_code == 200:
-            data = response.json()
-            price = data.get('bpi', {}).get(start, None)
-            if price:
-                if use_decimal:
-                    price = Decimal(price)
-                try:
-                    converted_btc = amount/price
-                    return converted_btc
-                except TypeError:
-                    raise DecimalFloatMismatchError("convert_to_btc_on requires amount parameter is of type Decimal when force_decimal=True")
-        raise RatesNotAvailableError("Bitcoin rates source not ready for given date")
+        use_decimal = self._force_decimal or isinstance(amount, Decimal)
+        price = self._price_on(currency, date_obj, use_decimal)
+        if not price:
+            raise RatesNotAvailableError("BitCoin Rates Source Not Ready For Given date")
+        try:
+            return amount / price
+        except TypeError:
+            raise DecimalFloatMismatchError(
+                "convert_to_btc_on requires amount parameter is of type Decimal when force_decimal=True")
 
     def convert_btc_to_cur_on(self, coins, currency, date_obj):
         """
         Convert X Bitcoin to valid currency amount based on given's date rate
         """
-        if isinstance(coins, Decimal):
-            use_decimal = True
-        else:
-            use_decimal = self._force_decimal
-
-        start = date_obj.strftime('%Y-%m-%d')
-        end = date_obj.strftime('%Y-%m-%d')
-        url = (
-            'https://api.coindesk.com/v1/bpi/historical/close.json'
-            '?start={}&end={}&currency={}'.format(
-                   start, end, currency
-               )
-        )
-        response = requests.get(url)
-        if response.status_code == 200:
-            data = response.json()
-            price = data.get('bpi', {}).get(start, None)
-            if price:
-                if use_decimal:
-                    price = Decimal(price)
-                try:
-                    converted_btc = coins*price
-                    return converted_btc
-                except TypeError:
-                    raise DecimalFloatMismatchError("convert_btc_to_cur_on requires amount parameter is of type Decimal when force_decimal=True")
-        raise RatesNotAvailableError("Bitcoin rates source not ready for given date")
+        use_decimal = self._force_decimal or isinstance(coins, Decimal)
+        price = self._price_on(currency, date_obj, use_decimal)
+        if not price:
+            raise RatesNotAvailableError("BitCoin Rates Source Not Ready For Given date")
+        try:
+            return coins * price
+        except TypeError:
+            raise DecimalFloatMismatchError(
+                "convert_btc_to_cur_on requires coins parameter is of type Decimal when force_decimal=True")
 
     def get_symbol(self):
         """

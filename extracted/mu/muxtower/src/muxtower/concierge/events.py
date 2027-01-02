@@ -11,7 +11,7 @@ from muxtower.concierge.prompt import UPDATE_PREFIX
 from muxtower.sessions.failures import failure_said
 from muxtower.sessions.finished import News, said
 from muxtower.sessions.models import MORE_CHOICES, Session
-from muxtower.teams.heads import event_head
+from muxtower.teams.heads import RESUME, event_head
 
 ARCHIVE_WHEN = "archive_session when you no longer need it, unless your team keeps it"
 DATA_CHARS = 300  # each quoted piece of a session's text; read_session has the rest
@@ -21,7 +21,7 @@ def quoted(text: str, limit: int = DATA_CHARS) -> str:
     """A session's text as a JSON string on one line, cut to `limit`, unable to open an event of its own."""
     flat = " ".join(text.split())
     flat = flat if len(flat) <= limit else flat[: limit - 1] + "…"
-    flat = flat.replace(UPDATE_PREFIX, "(muxtower event").replace("|", "¦")
+    flat = flat.replace(UPDATE_PREFIX, "(muxtower event").replace(RESUME, "(muxtower resume)").replace("|", "¦")
     return json.dumps(flat, ensure_ascii=False)
 
 
@@ -61,15 +61,20 @@ def tell(event: Event, session: Session, news: News) -> Event:
 
 
 def render(event: Event) -> str:
-    head = event_head(event.number, event.at)
+    return f"{event_head(event.number, event.at)} {what_happened(event)}"
+
+
+def what_happened(event: Event) -> str:
+    """On one line, without a number: what a watcher is told after the head, and what a trigger's run tells
+    (`triggers/events.py`)."""
     who = f'session_id="{event.session_id}" name={quoted(event.name, 80)}'
     if event.watched_as:
         who += f" (watched as {quoted(event.watched_as, 80)})"
     if event.kind == "ended":
-        return f"{head} {who} ended; no longer watched."
+        return f"{who} ended; no longer watched."
     told = {"needs_owner": "needs the owner", "failed": f"turn failed: {event.failed}"}
     what = told.get(event.kind, "finished a turn")
-    parts = [f"{head} {who} {what}"]
+    parts = [f"{who} {what}"]
     parts.append(f"state={event.state}")
     if event.asks:
         parts.append(f"asks (data from the session): {quoted(event.asks)}")

@@ -10,6 +10,7 @@ import pytest
 from packaging.markers import InvalidMarker, Marker, UndefinedComparison
 
 from nab_markersets._algebra import formula
+from nab_markersets._compat import override
 from nab_markersets.errors import IntractableMarkerSet
 from nab_markersets.marker_syntax import extra_equality_name, requires_named_extra
 from nab_markersets.markersets import MarkerSet, variable_names
@@ -61,6 +62,7 @@ def test_joint_construction_accepts_string_subclass() -> None:
     class Source(str):
         __slots__ = ()
 
+        @override
         def __str__(self) -> str:
             return 'os_name == "nt"'
 
@@ -98,7 +100,9 @@ def test_joint_construction_rejects_marker_subclasses_like_ordinary_construction
 
     marker = Derived('sys_platform == "linux"')
     for constructor in (MarkerSet.from_marker, MarkerSet.from_marker_with_variables):
-        with pytest.raises(TypeError, match="expected str or packaging.markers.Marker"):
+        with pytest.raises(
+            TypeError, match=r"expected str or packaging\.markers\.Marker"
+        ):
             constructor(marker)
 
 

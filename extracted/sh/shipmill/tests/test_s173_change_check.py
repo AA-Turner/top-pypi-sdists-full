@@ -10,23 +10,48 @@ import pytest
 
 from shipmill.domain.errors import ShipmillError
 from shipmill.domain.reference import ItemRef
+from shipmill.forge.change_check import INCIDENT_FACTS
 from shipmill.reconcile.state_read import StateRead, WatchState
 
-from .change_check_cases import BOT, NOW, RECORD, REPO, Case, Gh, answer, cases, held, pull, ran
+from .change_check_cases import AMY, BOT, NOW, RECORD, REPO, Case, Gh, answer, cases, held, incident, pull, ran
 from .tick_parts import watch_state
 
 RECORDED: dict[str, Any] = {found["case"]: found for found in json.loads(RECORD.read_text(encoding="utf-8"))}
 
 
-def with_landed_title(found: dict[str, Any]) -> dict[str, Any]:
-    """#3948: the one field asked for since 0.415.1, in the same query: the last landed pull request's title, which
-    these answers, recorded without it, don't give"""
+def as_asked_now(found: dict[str, Any]) -> dict[str, Any]:
+    """The fields asked for since 0.415.1, each in the same query: the last landed pull request's title (#3948), which
+    these answers, recorded without it, don't give, and when a listed pull request was opened and whether it conflicts
+    (#3992), and who opened each listed item (#4016), which the change doesn't depend on"""
     text = json.dumps(found).replace("nodes { number mergedAt }", "nodes { number title mergedAt }")
+    asked = "headRefOid headRefName isCrossRepository"
+    text = text.replace(f"{asked} commits(", f"{asked} createdAt mergeable commits(")
+    text = text.replace(
+        "nodes { number title updatedAt labels(",
+        "nodes { number title updatedAt author { __typename login } authorAssociation labels(",
+    )
+    # #4035: each open pull request's base, whether it is stacked on another, which the change doesn't depend on
+    text = text.replace("headRefOid headRefName labels(", "headRefOid headRefName baseRefName labels(")
+    # #4033: each open incident's author's type and association, body and comments, which the change doesn't depend on
+    text = text.replace(
+        "number title createdAt author { login } labels(", f"number title createdAt {INCIDENT_FACTS} labels("
+    )
     wanted: dict[str, Any] = json.loads(text)
     gave = wanted.get("gave")
+    known = gave.get("known") if isinstance(gave, dict) else None
+    for pr in known["prs"] if isinstance(known, dict) else ():  # #4035: --known holds each one's head branch too
+        pr["headRefName"] = f"fix/{pr['number']}"  # as change_check_cases' answers name it
+    for found in known["incidents"] if isinstance(known, dict) else ():  # #4033: and each incident's node as read
+        by = None if found["author"] == "ghost" else AMY
+        found["node"] = incident(found["number"], by, found["closing_prs"])
     flight = gave.get("flight") if isinstance(gave, dict) else None
     if flight is not None and flight["landed"] is not None:
         flight["landed"]["title"] = None
+    items = gave.get("items") if isinstance(gave, dict) else None
+    for item in items.values() if isinstance(items, dict) else ():
+        pulled = item["kind"] == "pull"
+        item |= {"opened": item["updated"] if pulled else None, "conflicts": False if pulled else None}
+        item["author"] = {"login": "amy", "association": "MEMBER", "bot": False}
     return wanted
 
 
@@ -43,7 +68,7 @@ def test_s173_15_the_change_check_asks_and_answers_as_0_415_1_did(case: Case, tm
     def source(root: Path, gh: Gh) -> WatchState:
         return watch_state(REPO, root, read, root / "state", NOW, gh=gh)
 
-    assert ran(case, tmp_path, source, ItemRef, ShipmillError) == with_landed_title(RECORDED[case.name])
+    assert ran(case, tmp_path, source, ItemRef, ShipmillError) == as_asked_now(RECORDED[case.name])
 
 
 @pytest.mark.parametrize(("minutes", "opened"), [(-3, False), (-10, True)])

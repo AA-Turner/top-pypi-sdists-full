@@ -20,13 +20,15 @@ def to_iso_time(value: str | datetime, *, label: str) -> str:
             # A trailing `Z` is UTC; Python 3.10's `fromisoformat` refuses it.
             moment = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text)
         except ValueError:
-            raise errors.ValidationError(
+            raise errors.BadArgument(
                 f"{label} {value!r} is not an ISO 8601 time. Use one with its offset, "
-                "like 2026-11-08T12:00:00+00:00 or 2026-11-08T12:00:00Z."
+                "like 2026-11-08T12:00:00+00:00 or 2026-11-08T12:00:00Z",
+                argument=label,
             ) from None
     if moment.tzinfo is None or moment.utcoffset() is None:
-        raise errors.ValidationError(
+        raise errors.BadArgument(
             f"{label} {value!s} has no UTC offset. Add one, like 2026-11-08T12:00:00+00:00 "
-            "or 2026-11-08T12:00:00Z."
+            "or 2026-11-08T12:00:00Z",
+            argument=label,
         )
     return moment.isoformat()

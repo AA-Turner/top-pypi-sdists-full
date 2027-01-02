@@ -488,6 +488,16 @@ def escape_html(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def redact_message(text: str, parse_mode: str | None) -> str:
+    """Redact secrets without invalidating the caller's Telegram markup."""
+    # Under HTML the markers `<REDACTED>` are not a Telegram tag: escape them,
+    # or the send is refused and falls back to plain text with visible markup.
+    text = redact_secrets(text)
+    if parse_mode == PARSE_MODE_HTML:
+        text = _REDACTION_MARKER_RE.sub(r"&lt;\1&gt;", text)
+    return text
+
+
 def _validate_parse_mode(parse_mode: "str | None") -> None:
     """Fail loud on a mode this module cannot escape or truncate for.
 
@@ -674,6 +684,11 @@ def _escape_markdown(text: str) -> str:
     )
 
 
+def escape_for_delivery(text: str, parse_mode: str | None) -> str:
+    """Escape Markdown once after the body and footer have been assembled."""
+    return _escape_markdown(text) if parse_mode == PARSE_MODE else text
+
+
 #: Callers already warned about omitting severity (one deprecation line each).
 _SEVERITY_DEPRECATION_LOGGED: set[str] = set()
 
@@ -770,20 +785,11 @@ def _fit(
         budget = max(TELEGRAM_MESSAGE_MAX_CHARS - len(fix_line) - 2, 200)
     full_text = main_text if fix_line is None else f"{main_text}\n\n{fix_line}"
 
-    if parse_mode == PARSE_MODE:
-        body_text = _truncate_for_telegram(main_text, budget)
-        if fix_line is not None:
-            body_text = f"{body_text}\n\n{fix_line}"
-        body_text = _escape_markdown(body_text)
-    elif parse_mode == PARSE_MODE_HTML:
-        body_text = _truncate_html(main_text, budget)
-        if fix_line is not None:
-            body_text = f"{body_text}\n\n{fix_line}"
-    else:
-        body_text = _truncate_for_telegram(main_text, budget)
-        if fix_line is not None:
-            body_text = f"{body_text}\n\n{fix_line}"
-    return body_text, full_text
+    truncate = _truncate_html if parse_mode == PARSE_MODE_HTML else _truncate_for_telegram
+    body_text = truncate(main_text, budget)
+    if fix_line is not None:
+        body_text = f"{body_text}\n\n{fix_line}"
+    return escape_for_delivery(body_text, parse_mode), full_text
 
 
 def _post(token: str, body: dict[str, str | int | bool]) -> "tuple[bool, str | None]":
@@ -952,7 +958,7 @@ def send_message(
         already has one it is kept, otherwise this value (or
         :data:`DEFAULT_AUTO_FIX` when ``None``) is appended. The line is kept
         through truncation.
-    :returns: ``True`` if the Telegram API returned HTTP 200, ``False``
+    :returns: ``True`` on storage, handover or Telegram HTTP 200, ``False``
         otherwise (missing secrets, network error, non-200 response). A 400
         caused by unparseable entities (Markdown or HTML) is retried once as
         plain text before ``False`` is returned — see the fallback comment in
@@ -1029,11 +1035,7 @@ def send_message(
     # too: an exception string can name a URL with ?apiKey=, and without this
     # the credential goes to Telegram verbatim.
     # The footer arguments leave the process too, so they get the same rule.
-    # Under HTML the markers `<REDACTED>` are not a Telegram tag: escape them,
-    # or the send is refused and falls back to plain text with visible markup.
-    text = redact_secrets(text)
-    if parse_mode == PARSE_MODE_HTML:
-        text = _REDACTION_MARKER_RE.sub(r"&lt;\1&gt;", text)
+    text = redact_message(text, parse_mode)
     auto_fix = _redacted(auto_fix)
     resolution = _redacted(resolution)
     impact = _redacted(impact)
@@ -1042,6 +1044,31 @@ def send_message(
         text, impact=impact, auto_fix=auto_fix, resolution=resolution,
         action=action, parse_mode=parse_mode,
     )
+
+    def emit(handed_over: bool = False, *, delivered: bool | None = None) -> bool:
+        chat_options: fleet_events.ChatOptions = {"disable_notification": disable_notification}
+        if handed_over:
+            chat_options["handed_over"] = True
+            if parse_mode is not None:
+                chat_options["parse_mode"] = parse_mode
+        return fleet_events.emit_alert_event(
+            origin="telegram.send_message",
+            body=escape_for_delivery(full_text, parse_mode) if handed_over else full_text,
+            severity_raw=_emit_severity(severity, disable_notification),
+            source=source,
+            dedup_key=None,
+            channels={
+                "sns": None,
+                "telegram": delivered,
+                **delivery_evidence(bool(delivered), full_text, action),
+            },
+            send=row.send if row else None,
+            send_rule=row.rule if row else None,
+            **chat_options,
+        )
+
+    if alert_send.try_hand_over(row, chat_id, emit):
+        return True
 
     # Key ORDER is preserved deliberately (chat_id, text, parse_mode,
     # disable_notification) so the default call is byte-identical on the
@@ -1063,20 +1090,6 @@ def send_message(
     # richer event. The not-configured early return above deliberately does
     # NOT emit — no Telegram config means a non-production context.
     if not fleet_events.emission_suppressed():
-        fleet_events.emit_alert_event(
-            origin="telegram.send_message",
-            body=full_text,
-            severity_raw=_emit_severity(severity, disable_notification),
-            source=source,
-            dedup_key=None,
-            channels={
-                "sns": None,
-                "telegram": ok,
-                **delivery_evidence(ok, full_text, action),
-            },
-            disable_notification=disable_notification,
-            send=row.send if row else None,
-            send_rule=row.rule if row else None,
-        )
+        emit(delivered=ok)
 
     return ok

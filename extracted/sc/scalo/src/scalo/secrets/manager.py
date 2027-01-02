@@ -3,23 +3,24 @@
 import annotationlib
 import asyncio
 import builtins
+import functools
 import hashlib
 import inspect
 import json
 import logging
+import math
 import os
 import random
-import re
 import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from scalo._ignored import warn_ignored
+from scalo._ignored import note_ignored
 
 from .._bools import read_bool
-from .._env_compat import control_var, lower_keys
+from .._env_compat import _standard_name, control_var, lower_keys
 from ..crypto import TlsException, exception_from_config
 from .cache import DiskCache
 from .exceptions import (
@@ -34,6 +35,7 @@ from .exceptions import (
     VersioningNotSupportedError,
 )
 from .providers.base import (
+    ON_GONE,
     NoAnswerError,
     SecretProvider,
     VersionedProvider,
@@ -70,6 +72,10 @@ _AUTHORITATIVE = (SecretNotFoundError, SecretPendingDeletionError, SecretPermiss
 _FAULT_LOG = "Health check of provider %s raised %s: %s"
 
 _VAULT_TIMEOUT_SECS = 60
+# A float holds every whole number up to here exactly.
+_LONGEST_AGE_SECS = 2**53
+# The longest closing waits for a refresh read: a provider with no timeout may never end one.
+_REFRESH_STOP_SECS = 10.0
 DEFAULT_BATCH_CONCURRENCY = 20
 # The fewest reads in a row with no answer that batch_get takes for an outage.
 _OUTAGE_READS = 3
@@ -108,14 +114,10 @@ def _vault_token_from_file() -> str | None:
     return token
 
 
-def _vault_timeout() -> int:
+def _vault_timeout() -> float:
     """Return ``VAULT_CLIENT_TIMEOUT`` in whole seconds, a trailing ``s`` allowed, else 60."""
     raw = (os.environ.get("VAULT_CLIENT_TIMEOUT") or "").strip().rstrip("s")
-    if re.fullmatch(r"\+?[0-9]+", raw) and int(raw) < 2**64:
-        return int(raw)
-    if raw:
-        warn_ignored("VAULT_CLIENT_TIMEOUT", raw, "a whole number of seconds", _VAULT_TIMEOUT_SECS)
-    return _VAULT_TIMEOUT_SECS
+    return _number("VAULT_CLIENT_TIMEOUT", raw or None, _VAULT_TIMEOUT_SECS, whole=True)
 
 
 def _openbao_config(cfg: Mapping[str, Any]) -> OpenBaoConfig:
@@ -158,7 +160,7 @@ def _openbao_config(cfg: Mapping[str, Any]) -> OpenBaoConfig:
         skip_verify = os.environ.get("VAULT_SKIP_VERIFY", "").lower() in _VAULT_TRUE
     else:
         skip_verify = read_bool(skip_verify, "secrets.openbao.skip_verify")
-    timeout_secs = cfg.get("timeout_secs")
+    timeout = _number("secrets.openbao.timeout_secs", cfg.get("timeout_secs"), None)
     return OpenBaoConfig(
         address=cfg.get("address") or os.environ.get("VAULT_ADDR", ""),
         auth_method=method,
@@ -171,9 +173,55 @@ def _openbao_config(cfg: Mapping[str, Any]) -> OpenBaoConfig:
         namespace=cfg.get("namespace") or _vault_env("VAULT_NAMESPACE"),
         ca_cert=cfg.get("ca_cert") or _vault_env("VAULT_CACERT"),
         skip_verify=bool(skip_verify),
-        timeout_secs=_vault_timeout() if timeout_secs is None else timeout_secs,
+        timeout_secs=_vault_timeout() if timeout is None else timeout,
         tls_exception=_tls_exception(cfg),
     )
+
+
+def _number[D](setting: str, value: Any, default: D, *, whole: bool = False, endless: bool = False) -> float | D:
+    """Return ``value`` as a number of 0 or more, quoted or not, or ``default`` when it is None.
+
+    One past ``_LONGEST_AGE_SECS`` is infinite when ``endless``. Anything else a thread can't wait for gives
+    ``default`` and a warning that leaves the value out, since it may be a secret.
+    """
+    if value is None:
+        return default
+    try:
+        number = _parse_number(value, whole=whole)
+    except TypeError, ValueError, OverflowError:
+        number = math.nan
+    if 0 <= number <= (_LONGEST_AGE_SECS if endless else threading.TIMEOUT_MAX):
+        return number
+    if endless and number > 0:
+        return math.inf
+    note_ignored(setting)
+    logger.warning(
+        "%s is not a %s of 0 or more, so its default applies", setting, "whole number" if whole else "number"
+    )
+    return default
+
+
+def _parse_number(value: Any, *, whole: bool) -> float:
+    """Return ``value`` as a number, exactly where it is a whole one.
+
+    Raises:
+        TypeError: It is a boolean, or no text or number.
+        ValueError: It is text that is not a number, or has a fraction when ``whole``.
+    """
+    if isinstance(value, bool):
+        raise TypeError("a boolean is not a number")
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            if whole:
+                raise
+    elif isinstance(value, int):
+        return value
+    number = float(value)
+    if whole and not number.is_integer():
+        raise ValueError("a whole number has no fraction")
+    return int(number) if whole else number
 
 
 def _tls_exception(cfg: Mapping[str, Any]) -> TlsException | None:
@@ -453,17 +501,24 @@ class SecretsManager:
         self._rotation_callbacks: list[tuple[RotationCallback, list[str] | None]] = []
         self._refresh_task: asyncio.Task | None = None
         self._refresh_stop_event: asyncio.Event | None = None
+        # One task ends a refresh for every caller, so the refresh is cancelled once.
+        self._refresh_stopper: asyncio.Task | None = None
         # Instance-scoped, so managers for different tenants never share it.
         self._memory_cache: dict[_CacheKey, SecretValue] = {}
         self._memory_cache_lock = threading.Lock()
         # Provider name -> its cache identity, derived on first use.
         self._identities: dict[str, tuple[str, ...]] = {}
-        # Bumped by every change to a path, so a read that began before the change caches nothing.
+        # Bumped by every change to a secret, so a read that began before the change caches nothing.
         self._generations: dict[tuple[str, str], int] = {}
+        # The same for a refused read, which says nothing about the secret's other spellings.
+        self._refusals: dict[tuple[str, str], int] = {}
+        # Groups and parts holding a dropped file that could not be removed, so they are read no more. A part of
+        # None is the whole group.
+        self._unremovable: set[tuple[str, str | None]] = set()
         # Bumped by clear_cache, so a read that began before it caches nothing.
         self._clears = 0
         # Held across a generation check and the cache writes it allows, and across a change's eviction.
-        self._store_lock = threading.Lock()
+        self._store_lock = threading.RLock()
         # Provider name -> error type its health check last raised, so a probe loop logs one outage once.
         self._health_faults: dict[str, str] = {}
 
@@ -526,13 +581,21 @@ class SecretsManager:
         # Parse cache config
         cache_cfg = lower_keys(config.get("cache"))
         encryption_key = cls._get_encryption_key(cache_cfg)
+
+        def cache_number[D](key: str, default: D) -> float | D:
+            return _number(f"secrets.cache.{key}", cache_cfg.get(key), default, endless=True)
+
+        ttl_secs = cache_number("ttl_secs", None)
+        if ttl_secs is None:
+            variable = "SECRETS_CACHE_TTL"
+            ttl_secs = _number(_standard_name(variable), control_var(variable) or None, 3600, endless=True)
         cache_config = CacheConfig(
             enabled=read_bool(cache_cfg.get("enabled"), "secrets.cache.enabled", default=True),
             directory=cache_cfg.get("directory") or control_var("SECRETS_CACHE_DIR"),
-            ttl_secs=cache_cfg.get("ttl_secs", int(control_var("SECRETS_CACHE_TTL") or "3600")),
-            stale_grace_secs=cache_cfg.get("stale_grace_secs", 86400),
-            refresh_interval_secs=cache_cfg.get("refresh_interval_secs", 1800),
-            refresh_jitter_secs=cache_cfg.get("refresh_jitter_secs", 300),
+            ttl_secs=ttl_secs,
+            stale_grace_secs=cache_number("stale_grace_secs", 86400),
+            refresh_interval_secs=cache_number("refresh_interval_secs", 1800),
+            refresh_jitter_secs=cache_number("refresh_jitter_secs", 300),
             encryption_key=encryption_key,
             allow_plaintext_disk_cache=read_bool(
                 cache_cfg.get("allow_plaintext_disk_cache"), "secrets.cache.allow_plaintext_disk_cache", default=False
@@ -569,14 +632,15 @@ class SecretsManager:
         The region comes from config, then ``AWS_REGION``, then ``AWS_DEFAULT_REGION``. With none set it stays
         None and the SDK takes it from the active profile, or cannot build a client.
         """
+        window = cfg.get("recovery_window_days")
         return AWSConfig(
             region=cfg.get("region") or os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or None,
             access_key_id=cfg.get("access_key_id"),
             secret_access_key=cfg.get("secret_access_key"),
             endpoint_url=cfg.get("endpoint_url"),
-            timeout_secs=cfg.get("timeout_secs", 30),
+            timeout_secs=_number("secrets.aws.timeout_secs", cfg.get("timeout_secs"), 30),
             kms_key_id=cfg.get("kms_key_id"),
-            recovery_window_days=cfg.get("recovery_window_days"),
+            recovery_window_days=int(window) if isinstance(window, str) and window.isdecimal() else window,
         )
 
     @staticmethod
@@ -585,7 +649,7 @@ class SecretsManager:
         return GCPConfig(
             project_id=cfg.get("project_id") or os.environ.get("GOOGLE_CLOUD_PROJECT", ""),
             credentials_file=cfg.get("credentials_file") or os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"),
-            timeout_secs=cfg.get("timeout_secs", 30),
+            timeout_secs=_number("secrets.gcp.timeout_secs", cfg.get("timeout_secs"), 30),
         )
 
     @staticmethod
@@ -596,7 +660,7 @@ class SecretsManager:
             tenant_id=cfg.get("tenant_id") or os.environ.get("AZURE_TENANT_ID"),
             client_id=cfg.get("client_id") or os.environ.get("AZURE_CLIENT_ID"),
             client_secret=cfg.get("client_secret") or os.environ.get("AZURE_CLIENT_SECRET"),
-            timeout_secs=cfg.get("timeout_secs", 30),
+            timeout_secs=_number("secrets.azure.timeout_secs", cfg.get("timeout_secs"), 30),
         )
 
     @staticmethod
@@ -615,15 +679,20 @@ class SecretsManager:
             "token_path",
             "ca_cert",
             "namespace_path",
-            "timeout_secs",
-            "conflict_retries",
         )
         settings = {name: cfg[name] for name in optional if name in cfg}
         if "allow_insecure_http" in settings:
             settings["allow_insecure_http"] = read_bool(
                 settings["allow_insecure_http"], "secrets.kubernetes.allow_insecure_http", default=False
             )
-        return KubernetesConfig(secret_name=cfg["secret_name"], tls_exception=_tls_exception(cfg), **settings)
+        retries = _number("secrets.kubernetes.conflict_retries", cfg.get("conflict_retries"), 5, whole=True)
+        return KubernetesConfig(
+            secret_name=cfg["secret_name"],
+            timeout_secs=_number("secrets.kubernetes.timeout_secs", cfg.get("timeout_secs"), 30),
+            conflict_retries=int(retries),
+            tls_exception=_tls_exception(cfg),
+            **settings,
+        )
 
     async def get(
         self,
@@ -949,7 +1018,11 @@ class SecretsManager:
 
         if provider_name == "aws" and hasattr(p, "batch_get_async"):
             # hasattr narrows the attribute to `object`, but the AWS provider defines it as an async method.
-            return await p.batch_get_async(paths)  # ty: ignore[not-callable]
+            token = ON_GONE.set(functools.partial(self._forget_gone, provider_name))
+            try:
+                return await p.batch_get_async(paths)  # ty: ignore[not-callable]
+            finally:
+                ON_GONE.reset(token)
 
         found: dict[str, SecretValue] = {}
         unique = dict.fromkeys(paths)
@@ -965,6 +1038,8 @@ class SecretsManager:
                     found[path] = await p.get_async(path)
                     unanswered = 0
                 except (SecretNotFoundError, ProviderError) as e:
+                    if isinstance(e, _AUTHORITATIVE):
+                        self._forget_gone(provider_name, path)
                     unanswered = unanswered + 1 if isinstance(e, NoAnswerError) else 0
                     logger.warning("batch_get: failed to fetch secret", extra={"path": path, "error": str(e)})
                 # Each read left would wait out the whole timeout as well.
@@ -1008,10 +1083,12 @@ class SecretsManager:
         p = self._get_provider(provider_name)
 
         results: dict[str, SecretValue] = {}
-        for path in paths:
+        for path in dict.fromkeys(paths):
             try:
                 results[path] = p.get_sync(path)
             except (SecretNotFoundError, ProviderError) as e:
+                if isinstance(e, _AUTHORITATIVE):
+                    self._forget_gone(provider_name, path)
                 logger.warning("batch_get_sync: failed to fetch secret", extra={"path": path, "error": str(e)})
         return results
 
@@ -1126,8 +1203,13 @@ class SecretsManager:
         with self._memory_cache_lock:
             return self._memory_cache.get(cache_key)
 
-    def _stale_fallback(self, *candidates: SecretValue | None) -> SecretValue | None:
-        """Return the most recently fetched candidate still inside the stale-grace window, or None."""
+    def _stale_fallback(self, cache_key: _CacheKey) -> SecretValue | None:
+        """Return the most recently cached value still inside the stale-grace window, or None.
+
+        Both tiers are read again, so a value refused or replaced during the read that failed is not served.
+        """
+        with self._store_lock:
+            candidates = (self._memory_get(cache_key), self._disk_get(cache_key))
         cfg = self._cache.config
         freshest: SecretValue | None = None
         for candidate in candidates:
@@ -1153,16 +1235,27 @@ class SecretsManager:
         return json.dumps(named, separators=(",", ":"))
 
     def _disk_group(self, provider_name: str, path: str) -> str:
-        """Group a path's disk entries, every sub-key of it, so one change can drop them all."""
+        """Group a path's disk entries, every sub-key and spelling of it, so one change can drop them all."""
         identity = self._identity(provider_name)
-        return json.dumps([list(identity), path], separators=(",", ":"))
+        secret = self._get_provider(provider_name).canonical_path(path)
+        return json.dumps([list(identity), secret], separators=(",", ":"))
 
     def _disk_get(self, cache_key: _CacheKey) -> SecretValue | None:
         """Return the disk entry, or None for a provider whose secrets stay out of that cache."""
         if not self._identity(cache_key.provider):
             return None
         group = self._disk_group(cache_key.provider, cache_key.path)
-        return self._cache.get(self._disk_key(cache_key), group, _options_digest(cache_key.options))
+        part = self._disk_part(cache_key.provider, cache_key.path, cache_key.options)
+        if not self._unremovable.isdisjoint({(group, None), (group, part)}):
+            return None
+        return self._cache.get(self._disk_key(cache_key), group, part)
+
+    def _disk_part(self, provider_name: str, path: str, options: str) -> str:
+        """Tell one source's entries from the rest of its group, by its spelling of the path and its other keys."""
+        digest = _options_digest(options)
+        if path == self._get_provider(provider_name).canonical_path(path):
+            return digest
+        return json.dumps([path, digest], separators=(",", ":"))
 
     def _identity(self, provider_name: str) -> tuple[str, ...]:
         """Return a provider's cache identity, deriving it once: its credential digests cost a KDF each.
@@ -1184,13 +1277,13 @@ class SecretsManager:
         return identity
 
     def _forget(self, provider_name: str, path: str, options: str | None = None) -> None:
-        """Drop the cached entries for ``path`` from both tiers.
+        """Drop cached entries for ``path`` from both tiers.
 
         Args:
             provider_name: The provider they came from.
             path: The path.
-            options: The other keys of the source whose read was refused, or None after a write, which may change
-                what every source at the path reads.
+            options: The other keys of the source whose read was refused, which drops that source's entries. None
+                after a write, which may change what every source at the path reads, under any spelling of it.
 
         Raises:
             OSError: A disk entry could not be removed, so it could still be served.
@@ -1198,21 +1291,43 @@ class SecretsManager:
         provider = self._get_provider(provider_name)
         # OpenBao's is held under its old name as well.
         names = [name for name, held in self._providers.items() if held is provider]
-        part = None if options is None else _options_digest(options)
+        part = None if options is None else self._disk_part(provider_name, path, options)
+        secret = provider.canonical_path(path)
         with self._store_lock:
+            counts, counted = (self._generations, secret) if part is None else (self._refusals, path)
             for name in names:
-                self._generations[(name, path)] = self._generations.get((name, path), 0) + 1
+                counts[(name, counted)] = counts.get((name, counted), 0) + 1
             with self._memory_cache_lock:
-                for cache_key in [k for k in self._memory_cache if k.provider in names and k.path == path]:
-                    if part in (None, _options_digest(cache_key.options)):
+                for cache_key in [
+                    k for k in self._memory_cache if k.provider in names and provider.canonical_path(k.path) == secret
+                ]:
+                    if part in (None, self._disk_part(provider_name, cache_key.path, cache_key.options)):
                         del self._memory_cache[cache_key]
-            self._cache.delete_group(self._disk_group(provider_name, path), part)
+            group = self._disk_group(provider_name, path)
+            try:
+                self._cache.delete_group(group, part)
+            except OSError:
+                self._unremovable.add((group, part))
+                raise
+            self._unremovable -= {held for held in self._unremovable if held[0] == group and part in (None, held[1])}
 
-    def _generation(self, provider_name: str, path: str) -> tuple[int, int]:
-        """The cache clears and the changes to ``path`` so far: a read records them before it starts."""
-        return self._clears, self._generations.get((provider_name, path), 0)
+    def _forget_gone(self, provider_name: str, path: str, options: str = "") -> None:
+        """Drop what a refused read of ``path`` had cached, logging an entry that can't be removed."""
+        try:
+            self._forget(provider_name, path, options)
+        except OSError as e:
+            logger.error("A dropped secret's cache file can't be removed", extra={"path": path, "error": str(e)})
 
-    def _store(self, cache_key: _CacheKey, value: SecretValue, generation: tuple[int, int], *, fetched: bool) -> None:
+    def _generation(self, provider_name: str, path: str) -> tuple[int, int, int]:
+        """The cache clears, and the changes to and refusals of ``path`` so far: a read records them before it starts."""
+        with self._store_lock:
+            secret = self._get_provider(provider_name).canonical_path(path)
+            changes = self._generations.get((provider_name, secret), 0)
+            return self._clears, changes, self._refusals.get((provider_name, path), 0)
+
+    def _store(
+        self, cache_key: _CacheKey, value: SecretValue, generation: tuple[int, int, int], *, fetched: bool
+    ) -> None:
         """Cache a value read at ``generation``, unless ``path`` has changed since.
 
         A value ``fetched`` from the provider goes to both tiers and is checked for rotation. One
@@ -1226,7 +1341,8 @@ class SecretsManager:
             old_value = self._memory_put(cache_key, value)
             if fetched and self._identity(cache_key.provider):
                 group = self._disk_group(cache_key.provider, cache_key.path)
-                self._cache.set(self._disk_key(cache_key), value, group, _options_digest(cache_key.options))
+                part = self._disk_part(cache_key.provider, cache_key.path, cache_key.options)
+                self._cache.set(self._disk_key(cache_key), value, group, part)
         if fetched:
             self._check_rotation(cache_key.label(), old_value, value)
 
@@ -1368,7 +1484,7 @@ class SecretsManager:
             self._forget(provider_name, path, options)
             raise
         except ProviderError as e:
-            stale = self._stale_fallback(remembered, cached)
+            stale = self._stale_fallback(cache_key)
             if stale is not None:
                 logger.warning(
                     "Provider failed, using stale cache",
@@ -1414,7 +1530,7 @@ class SecretsManager:
             self._forget(provider_name, path, options)
             raise
         except ProviderError as e:
-            stale = self._stale_fallback(remembered, cached)
+            stale = self._stale_fallback(cache_key)
             if stale is not None:
                 logger.warning(
                     "Provider failed, using stale cache",
@@ -1453,8 +1569,8 @@ class SecretsManager:
                     logger.error("Rotation callback failed", extra={"error": str(e)})
 
     async def start_refresh(self) -> None:
-        """Start background refresh task."""
-        if self._refresh_task is not None:
+        """Start the background refresh task, unless it is running or ``refresh_interval_secs`` is 0."""
+        if self._refresh_task is not None or not self._cache.config.refresh_interval_secs:
             return
 
         stop_event = asyncio.Event()
@@ -1463,14 +1579,34 @@ class SecretsManager:
         logger.info("Background refresh started")
 
     async def stop_refresh(self) -> None:
-        """Stop background refresh task."""
-        # start_refresh sets the event and the task together.
-        if self._refresh_task is None or self._refresh_stop_event is None:
-            return
+        """Stop the background refresh, waiting up to ``_REFRESH_STOP_SECS`` for a read it has under way.
 
-        self._refresh_stop_event.set()
-        await self._refresh_task
-        self._refresh_task = None
+        A read still going then is cancelled, and gets as long again to clean up. A caller that is
+        cancelled leaves the refresh stopping.
+        """
+        stopper = self._refresh_stopper
+        # start_refresh sets the event and the task together.
+        if self._refresh_task is not None and self._refresh_stop_event is not None:
+            self._refresh_stop_event.set()
+            task, self._refresh_task = self._refresh_task, None
+            stopper = self._refresh_stopper = asyncio.create_task(self._end_refresh(task))
+        elif stopper is None or stopper.done():
+            return
+        await asyncio.shield(stopper)
+
+    async def _end_refresh(self, task: asyncio.Task) -> None:
+        """Wait for ``task`` to end, cancelling it once, and raise what it raised."""
+        # A finished task may belong to a loop that has closed, which can't be waited on.
+        if not task.done():
+            await asyncio.wait([task], timeout=_REFRESH_STOP_SECS)
+        if not task.done():
+            task.cancel()
+            await asyncio.wait([task], timeout=_REFRESH_STOP_SECS)
+        if not task.done():
+            logger.warning("Background refresh abandoned, its provider did not answer")
+            return
+        if not task.cancelled() and (fault := task.exception()) is not None:
+            raise fault
         logger.info("Background refresh stopped")
 
     async def _refresh_loop(self, stop_event: asyncio.Event) -> None:
@@ -1492,18 +1628,20 @@ class SecretsManager:
                 pass  # Normal timeout, do refresh
 
             # Refresh all cached secrets
-            await self._refresh_all()
+            await self._refresh_all(stop_event)
 
-    async def _refresh_all(self) -> None:
-        """Re-fetch every secret held in the memory cache from its provider, fresh entries included."""
+    async def _refresh_all(self, stop_event: asyncio.Event | None = None) -> None:
+        """Re-fetch every secret in the memory cache, fresh entries included, until ``stop_event`` is set."""
         with self._memory_cache_lock:
             keys = list(self._memory_cache.keys())
 
         for cache_key in keys:
+            if stop_event is not None and stop_event.is_set():
+                return
             try:
                 await self._fetch(cache_key)
             except _AUTHORITATIVE:
-                self._forget(cache_key.provider, cache_key.path, cache_key.options)
+                self._forget_gone(cache_key.provider, cache_key.path, cache_key.options)
             except Exception as e:
                 logger.warning(
                     "Refresh failed",
@@ -1594,10 +1732,12 @@ class SecretsManager:
 
     async def close(self) -> None:
         """Close manager and release resources."""
-        await self.stop_refresh()
-        # OpenBao's is held under its old name as well.
-        for provider in {id(held): held for held in self._providers.values()}.values():
-            await provider.close()
+        try:
+            await self.stop_refresh()
+        finally:
+            # OpenBao's is held under its old name as well.
+            for provider in {id(held): held for held in self._providers.values()}.values():
+                await provider.close()
 
 
 __all__ = ["SecretFilter", "SecretMetadata", "SecretsManager"]

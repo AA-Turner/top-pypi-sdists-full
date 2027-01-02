@@ -51,6 +51,54 @@ def test_a_background_server_is_started_reused_and_replaced_by_a_newer_build(
         stop(daemon.read_state() or {})
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows console control events")
+def test_background_server_terminal_interrupts_powershell(tmp_path, monkeypatch):
+    import shutil
+    from freehand import session
+    from repl_driver import wait_until
+
+    monkeypatch.setenv("SHELL", shutil.which("powershell.exe"))
+    session.set_trust(tmp_path, True)
+    session.save_setting("model_catalog_url", None)
+    daemon.ensure(tmp_path)
+    state = daemon.read_state()
+    try:
+        sid = daemon._call(state, "/api/sessions", {})["id"]
+        route = "/api/workbench/terminal"
+        tid = daemon._call(state, route, {"session": sid, "action": "start"})["id"]
+
+        def write(text):
+            daemon._call(state, route, {"session": sid, "action": "input", "id": tid, "text": text})
+
+        def output():
+            return daemon._call(state, f"{route}s?session={sid}&id={tid}")["items"][0]["output"]
+
+        wait_until(lambda: "PS " in output(), what="PowerShell prompt")
+        write("echo ('sleep'+'ing'); Start-Sleep -Seconds 30; echo ('fin'+'ished')\r")
+        wait_until(lambda: "sleeping" in output(), what="Start-Sleep")
+        write("\x03")
+        wait_until(lambda: "PS " in output().split("sleeping", 1)[1], timeout=2, what="prompt after Ctrl+C")
+        write("echo ('still-'+'running')\r")
+        wait_until(lambda: "still-running" in output(), what="command after Ctrl+C")
+        assert "finished" not in output()
+    finally:
+        stop(state)
+
+
+def test_service_identity_changes_with_credentials_but_not_other_environment(monkeypatch):
+    monkeypatch.delenv("FREEHAND_WEB_BUILD", raising=False)
+    monkeypatch.setattr(daemon, "build_id", lambda: "code")
+    monkeypatch.setenv("MYPROXY_API_KEY", "first")
+    monkeypatch.setenv("UNRELATED_SETTING", "a")
+    first = daemon.service_id()
+    monkeypatch.setenv("MYPROXY_API_KEY", "second")
+    second = daemon.service_id()
+    monkeypatch.setenv("UNRELATED_SETTING", "b")
+    assert first != second
+    assert daemon.service_id() == second
+    assert first.startswith("code:") and "first" not in first and "second" not in second
+
+
 def test_an_out_of_date_server_that_is_working_is_kept(monkeypatch):
     state = {"url": "http://127.0.0.1:1/?token=t", "token": "t"}
     monkeypatch.setattr(daemon, "read_state", lambda: state)

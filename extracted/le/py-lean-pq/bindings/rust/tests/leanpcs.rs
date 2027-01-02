@@ -7,6 +7,9 @@ use std::sync::LazyLock;
 use lean_pq::leanpcs::{self, Claim, Statement};
 use lean_pq::{aggregate, aggregate_only, xmss, Aggregate, Encoding, Error, Message};
 
+/// The `log_inv_rate` of the proofs here.
+const LOG_INV_RATE: usize = 2;
+
 const MESSAGE: Message = [0x33; 40];
 
 /// The commitments, values, opening proof lengths and opening proof hashes (FNV-1a 64 here) the bindings'
@@ -15,31 +18,31 @@ const MESSAGE: Message = [0x33; 40];
 /// `lean_pcs`'s own tests pin leanPCS's bytes.
 const VECTORS: [(&str, &str, usize, u64); 2] = [
     (
-        "8ef755bb2e6a02a3dc65013b7588359d188752d2a3544619ebf65a0e3b8a3134\
-         f2b4bfa4b44751d4073fcdbea74eb845932446d08277f67808023d1fec75c11f",
+        "ecdcd3480e10308e55fc236bb1ee062c154da7b7f67ec513844035b7c5c6be2e\
+         2d8222a36a22789b",
         "0019894023964876000d628cda7e47f100802d6ed580eaaa",
-        233_792,
-        0xe173_9e3b_3232_63da,
+        252_576,
+        0x81ab_0741_3cf7_7a85,
     ),
     (
-        "a7aa20bb59d24b4c116f2cb42c6233d2bf91ac0ce49932b8a7f929c15ab424ac\
-         974465764aa57116c16d436431a78fe22d79db0430af129d036fc7d6671eaa1d",
+        "74238ad694a475af5b9872d97779b565501bdf69e2c944518bd894e4a6600056\
+         eb276416714ce495",
         "02d532bf6ba0c98e015825711195464303a11f9f6b027d42",
-        225_248,
-        0xed0e_ab5d_4174_03e9,
+        257_424,
+        0xd115_5e34_3d52_302a,
     ),
 ];
 
 /// The statements of `[c1, c2]`, `[c2, c1]`, `[c1]`, `[c2]` and `[c1, c1]`. Every binding's tests pin
 /// them, but `[c2]` in some.
 const S12: &str =
-    "17b3d23d42577e94ab46fbd369b404ffc31fda215775c03e65c45c32746903f376ac311c5bb731ca";
+    "dfaa7275922e5c1652ba7ec791b13e6a8491e09177a1189f4767c3b91e762df777e1d9477df048f0";
 const S21: &str =
-    "14aa0b7bae2757529b918bb1283ac41be61bd922cdce8180be2e9b98e46e366b969ea2c754e3deab";
-const S1: &str = "d82410967bb75a5b90e89c2269cc0daca649bdccaa5f4c14cb976ddb065902220513383ba6f78ad1";
-const S2: &str = "d8f0af620fd835a86c409867f75245be0d71b14e1cd8602869280733f716b31e03ccd68a5df6ee41";
+    "0113167a288664e2031ddee260645ff5e02a926c592a7e5f04ebb47a1a0056eb0fb6ebd657e347b4";
+const S1: &str = "0a60b6c51e6d179fb09bc5cd74df9ef77c58c65cf12457ea925a98a03c1319766c55a49610facd3d";
+const S2: &str = "048fa3caaf0b097070e60fb339669ce850db70d2b16ee68395793770fc626e22abdcfa1167f71c45";
 const S11: &str =
-    "353ed062e5e24d31a6b3e2817bdd4042c458ce6c23dc0d7a2f6f5cdd9053c58a1035f00b0b3fa877";
+    "02128962c53fcd755d0279186abd4addd9c7e3874abdaa2355aa8580a2bdd5a82e7d41f3461db520";
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut hex, byte| {
@@ -113,7 +116,7 @@ fn shared_vectors() {
         let bytes = claim.to_bytes();
         let expected = format!("0110{commitment}{}{value}", hex(&point(seed)));
         assert_eq!(hex(&bytes), expected);
-        assert_eq!(bytes.len(), 90 + 24 * 16);
+        assert_eq!(bytes.len(), 66 + 24 * 16);
         assert_eq!(Claim::from_bytes(&bytes).unwrap(), claim);
         assert_eq!(
             (opening_proof.len(), fnv1a(&opening_proof)),
@@ -243,24 +246,25 @@ fn rejects_bytes_that_are_not_a_claim() {
     );
     // Any bytes of a claim's length, with its version and a supported `n`, are a claim.
     for n in [16, 32] {
-        let mut zeros = vec![0; 90 + 24 * usize::from(n)];
+        let mut zeros = vec![0; 66 + 24 * usize::from(n)];
         zeros[..2].copy_from_slice(&[1, n]);
         assert_eq!(Claim::from_bytes(&zeros).unwrap().to_bytes(), zeros);
     }
 }
 
 #[test]
-fn a_statement_takes_1_to_16_claims() {
+fn a_statement_takes_1_to_max_claims() {
     let claim = OPENING_PROOFS[0].0.clone();
-    for count in [0, 17] {
+    let max = leanpcs::MAX_CLAIMS_PER_STATEMENT;
+    for count in [0, max + 1] {
         let error = leanpcs::statement(&vec![claim.clone(); count]).unwrap_err();
         assert_eq!(error, Error::LeanpcsClaimCount { count });
         assert_eq!(
             error.to_string(),
-            format!("a leanPCS statement takes 1 to 16 claims, got {count}")
+            format!("a leanPCS statement takes 1 to {max} claims, got {count}")
         );
     }
-    leanpcs::statement(&vec![claim; leanpcs::MAX_CLAIMS_PER_STATEMENT]).unwrap();
+    leanpcs::statement(&vec![claim; max]).unwrap();
 }
 
 #[test]
@@ -269,7 +273,15 @@ fn aggregates_opening_proofs_alone_with_signatures_and_recursively() {
     let [s12, s21, s1] = [S12, S21, S1].map(statement_of);
 
     // Opening proofs alone: the leaf proves the statement of their claims, not the claims.
-    let leaf = aggregate(&[], &[], &[], &[(c1.clone(), o1.clone()), (c2, o2)]).unwrap();
+    let leaf = aggregate(
+        &[],
+        &[],
+        &[],
+        &[(c1.clone(), o1.clone()), (c2, o2)],
+        None,
+        LOG_INV_RATE,
+    )
+    .unwrap();
     assert_eq!(leaf.leanpcs_statements(), [s12]);
     assert_eq!(
         (leaf.xmss_claims(), leaf.sphincs_claims()),
@@ -277,20 +289,20 @@ fn aggregates_opening_proofs_alone_with_signatures_and_recursively() {
     );
     assert_eq!(
         format!("{leaf:?}"),
-        "Aggregate { xmss_claims: 0, sphincs_claims: 0, leanpcs_statements: 1, .. }"
+        "Aggregate { xmss_claims: 0, sphincs_claims: 0, leanpcs_statements: 1, da_commitment: false, .. }"
     );
 
     // The bytes are the proof alone: the receiver supplies the statements, a repeat counting once.
     let bytes = leaf.to_bytes();
     for statements in [&[s12][..], &[s12, s12]] {
-        let received = Aggregate::from_bytes(&bytes, &[], &[], statements).unwrap();
+        let received = Aggregate::from_bytes(&bytes, &[], &[], statements, None).unwrap();
         assert_eq!(received.leanpcs_statements(), [s12]);
         assert_eq!(received.to_bytes(), bytes);
     }
     // None, the other order's, and one more: each is a different statement of the proof.
     for statements in [&[][..], &[s21], &[s12, s1]] {
         assert_eq!(
-            Aggregate::from_bytes(&bytes, &[], &[], statements).unwrap_err(),
+            Aggregate::from_bytes(&bytes, &[], &[], statements, None).unwrap_err(),
             Error::AggregateRejected
         );
     }
@@ -298,22 +310,52 @@ fn aggregates_opening_proofs_alone_with_signatures_and_recursively() {
     // With a signature and a child: the statements are the union, sorted by their bytes.
     let key = xmss::SecretKey::pruned([8; 32], 3).unwrap();
     let signed = (key.public_key(), MESSAGE, key.sign(&MESSAGE, 0).unwrap());
-    let mixed = aggregate(&[&leaf], &[signed], &[], &[(c1, o1)]).unwrap();
-    assert!(s12 < s1);
-    assert_eq!(mixed.leanpcs_statements(), [s12, s1]);
+    let mixed = aggregate(&[&leaf], &[signed], &[], &[(c1, o1)], None, LOG_INV_RATE).unwrap();
+    assert!(s1 < s12);
+    assert_eq!(mixed.leanpcs_statements(), [s1, s12]);
     assert_eq!(mixed.xmss_claims(), [(key.public_key(), MESSAGE)]);
-    let received =
-        Aggregate::from_bytes(&mixed.to_bytes(), &mixed.xmss_claims(), &[], &[s1, s12]).unwrap();
-    assert_eq!(received.leanpcs_statements(), [s12, s1]);
+    let received = Aggregate::from_bytes(
+        &mixed.to_bytes(),
+        &mixed.xmss_claims(),
+        &[],
+        &[s12, s1],
+        None,
+    )
+    .unwrap();
+    assert_eq!(received.leanpcs_statements(), [s1, s12]);
 
     // Only one statement kept, and no signature claim.
-    let kept = aggregate_only(&[&mixed], &[], &[], &[], &[], &[], &[s1, s1]).unwrap();
+    let kept = aggregate_only(
+        &[&mixed],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[s1, s1],
+        None,
+        None,
+        LOG_INV_RATE,
+    )
+    .unwrap();
     assert_eq!(kept.leanpcs_statements(), [s1]);
     assert_eq!(kept.xmss_claims(), []);
-    Aggregate::from_bytes(&kept.to_bytes(), &[], &[], &[s1]).unwrap();
+    Aggregate::from_bytes(&kept.to_bytes(), &[], &[], &[s1], None).unwrap();
 
     // A statement the inputs do not cover.
-    let uncovered = aggregate_only(&[&leaf], &[], &[], &[], &[], &[], &[s1]).unwrap_err();
+    let uncovered = aggregate_only(
+        &[&leaf],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[s1],
+        None,
+        None,
+        LOG_INV_RATE,
+    )
+    .unwrap_err();
     assert!(
         uncovered.to_string().contains("not covered by the inputs"),
         "{uncovered}"
@@ -328,27 +370,51 @@ fn a_repeated_statement_counts_once_and_a_dropped_one_is_still_verified() {
     let second = [(c2, o2)];
 
     // The same statement raw and from a child: once in the result.
-    let child = aggregate(&[], &[], &[], &first).unwrap();
-    let twice = aggregate(&[&child], &[], &[], &first).unwrap();
+    let child = aggregate(&[], &[], &[], &first, None, LOG_INV_RATE).unwrap();
+    let twice = aggregate(&[&child], &[], &[], &first, None, LOG_INV_RATE).unwrap();
     assert_eq!(twice.leanpcs_statements(), [s1]);
 
     // `aggregate_only` keeps the statements it is given and drops the others.
-    let kept = aggregate_only(&[&child], &[], &[], &[], &[], &second, &[s2]).unwrap();
+    let kept = aggregate_only(
+        &[&child],
+        &[],
+        &[],
+        &[],
+        &[],
+        &second,
+        &[s2],
+        None,
+        None,
+        LOG_INV_RATE,
+    )
+    .unwrap();
     assert_eq!(kept.leanpcs_statements(), [s2]);
-    Aggregate::from_bytes(&kept.to_bytes(), &[], &[], &[s2]).unwrap();
+    Aggregate::from_bytes(&kept.to_bytes(), &[], &[], &[s2], None).unwrap();
     // A dropped statement's opening proofs are verified all the same.
     let forged = [(c1, tampered(&o1))];
-    let error = aggregate_only(&[&kept], &[], &[], &[], &[], &forged, &[s2]).unwrap_err();
+    let error = aggregate_only(
+        &[&kept],
+        &[],
+        &[],
+        &[],
+        &[],
+        &forged,
+        &[s2],
+        None,
+        None,
+        LOG_INV_RATE,
+    )
+    .unwrap_err();
     assert_eq!(error, Error::InvalidLeanpcsInput { index: 0 });
 }
 
 #[test]
-fn sixteen_opening_proofs_leave_no_room_in_the_size_budget() {
+fn a_full_statement_of_opening_proofs_leaves_no_room_in_the_size_budget() {
     // Refused by the prover before it proves anything.
-    let sixteen = vec![OPENING_PROOFS[0].clone(); leanpcs::MAX_CLAIMS_PER_STATEMENT];
+    let full = vec![OPENING_PROOFS[0].clone(); leanpcs::MAX_CLAIMS_PER_STATEMENT];
     let key = xmss::SecretKey::pruned([9; 32], 3).unwrap();
     let signed = (key.public_key(), MESSAGE, key.sign(&MESSAGE, 0).unwrap());
-    let error = aggregate(&[], &[signed], &[], &sixteen).unwrap_err();
+    let error = aggregate(&[], &[signed], &[], &full, None, LOG_INV_RATE).unwrap_err();
     assert_eq!(
         error.to_string(),
         "aggregation failed: invalid input: the node exceeds the size budget"
@@ -364,7 +430,15 @@ fn rejects_an_invalid_raw_opening_proof_by_its_index() {
     //     leanpcs_opening_proofs[1]    valid
     //     leanpcs_opening_proofs[2]    (c1, o1 with a flipped bit)  -> rejected
     let forged = (c1.clone(), tampered(&o1));
-    let error = aggregate(&[], &[], &[], &[(c1, o1), (c2, o2), forged]).unwrap_err();
+    let error = aggregate(
+        &[],
+        &[],
+        &[],
+        &[(c1, o1), (c2, o2), forged],
+        None,
+        LOG_INV_RATE,
+    )
+    .unwrap_err();
     assert_eq!(error, Error::InvalidLeanpcsInput { index: 2 });
     assert_eq!(error.to_string(), "leanPCS opening proof 2 does not verify");
 }
@@ -373,8 +447,9 @@ fn rejects_an_invalid_raw_opening_proof_by_its_index() {
 fn rejects_more_opening_proofs_than_a_statement_takes() {
     // The count is checked before any opening proof is verified.
     let (first, _) = opening_proofs();
-    let error = aggregate(&[], &[], &[], &vec![first; 17]).unwrap_err();
-    assert_eq!(error, Error::LeanpcsClaimCount { count: 17 });
+    let count = leanpcs::MAX_CLAIMS_PER_STATEMENT + 1;
+    let error = aggregate(&[], &[], &[], &vec![first; count], None, LOG_INV_RATE).unwrap_err();
+    assert_eq!(error, Error::LeanpcsClaimCount { count });
 }
 
 #[test]
@@ -413,7 +488,7 @@ fn a_refused_commitment_leaves_the_thread_count_to_setup() {
     // Verifying and hashing a statement do not start the prover.
     let zeros = vec![1, 16]
         .into_iter()
-        .chain(vec![0; 90 + 24 * 16 - 2])
+        .chain(vec![0; 66 + 24 * 16 - 2])
         .collect::<Vec<_>>();
     let claim = Claim::from_bytes(&zeros).unwrap();
     assert_eq!(claim.verify(&[]), Err(Error::LeanpcsVerify));

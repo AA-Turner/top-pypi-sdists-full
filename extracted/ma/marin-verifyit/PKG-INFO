@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: marin-verifyit
-Version: 0.2.590.dev53147639098
+Version: 0.2.594.dev53300372845
 Summary: One grader for TaskTrove Clean tasks: reads tests/verifier.toml, writes /logs/verifier/reward.json.
 Requires-Python: >=3.10
 Requires-Dist: tomli-w>=1.2

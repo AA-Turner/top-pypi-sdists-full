@@ -460,7 +460,9 @@ class _Search:
             None if exit_ is None else int(exit_.id),
         )
         if key not in self._junction_ok:
-            self._junction_ok[key] = self._junction_fits(seg, way, entry, exit_)
+            # A route that ends in this junction takes no exit of its own.
+            taken = exit_ if k + 1 < len(self.spec.segments) else None
+            self._junction_ok[key] = self._junction_fits(seg, way, entry, exit_, taken)
         if not self._junction_ok[key]:
             return False
         before = self.spec.segments[k - 1] if k > 0 else None
@@ -482,9 +484,22 @@ class _Search:
         way: list[ConstLanelet],
         entry: Optional[ConstLanelet],
         exit_: Optional[ConstLanelet],
+        taken: Optional[ConstLanelet],
     ) -> bool:
+        """Whether *way*, entered from *entry* and left onto *exit_*, fits
+        *seg*; *taken* is the lanelet the route goes on to after it (``None``
+        when it ends in the junction)."""
         f = self.features
         if seg.turn != "any" and junction_turn(f, way) != seg.turn:
+            return False
+        # The ego does not turn round (#3608): a way through that does is
+        # another vehicle's (a path with turn u_turn), whatever its tags say.
+        # Onto the exit the route takes; a route ending in the junction, onto
+        # none of them.
+        if taken is not None:
+            if f.turns_round_onto(way, entry, taken):
+                return False
+        elif f.u_turn_exit(way, entry) is not None:
             return False
         if seg.length.min is not None or seg.length.max is not None:
             if not seg.length.contains(math.fsum(f.length(ll) for ll in way)):
@@ -593,9 +608,16 @@ class _Search:
     ) -> list[RegulatoryElement]:
         """The traffic lights governing the way in at junction *way*,
         entered from *entry*: the light whose stop line a lane segment
-        ending there reads (:meth:`_stop_lines_hold`), and a light
-        regulating a lanelet of *way* that has no stop line at all
-        (:meth:`~.stop_index.StopLineIndex.lights_without_line`)."""
+        ending there reads (:meth:`_stop_lines_hold`, which reads the first
+        lanelet of *way* with its twins,
+        :meth:`~.stop_index.StopLineIndex.twins`), and a light regulating a
+        lanelet of *way*, or one of those twins, that has no stop line at
+        all (:meth:`~.stop_index.StopLineIndex.lights_without_line`).
+
+        So a junction is signalised for a route taking a twin of the
+        junction lanelet that holds its light: a map may draw one movement
+        as several near-identical lanelets from the same lane and tie the
+        light to one of them only."""
         f = self.features
         index = f.stop_lines
         lead = [] if entry is None else [entry]
@@ -605,7 +627,8 @@ class _Search:
         ).get(TRAFFIC_LIGHT)
         lights = [] if found is None else [index.element(found[1].element_id)]
         seen = {int(light.id) for light in lights}
-        for lanelet in way:
+        twins = [] if entry is None or not way else index.twins(entry, way[0])
+        for lanelet in [*way, *twins]:
             for element in index.lights_without_line(int(lanelet.id)):
                 if int(element.id) not in seen:
                     seen.add(int(element.id))

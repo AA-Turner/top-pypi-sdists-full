@@ -10,7 +10,7 @@ from pydantic import Field
 
 from ..field_facts import Column, FieldFacts, ValueType, Worked
 from ..records import Record
-from .vocabulary import MessageState, SenderKind
+from .vocabulary import MessageDecision, MessageState, SenderKind
 
 
 class Message(Record):
@@ -23,7 +23,7 @@ class Message(Record):
     thread_id: Annotated[UUID | None, FieldFacts("Thread", ValueType.LINK, home=Column("thread_id", table="thread_events"))] = None
     session_id: Annotated[str | None, FieldFacts("To", ValueType.LINK)] = None
     sender_user_id: Annotated[UUID, FieldFacts("From", ValueType.PERSON)]
-    sender: Annotated[SenderKind, FieldFacts("Sent by", ValueType.CHOICE, home=Worked("app.capture.sessions.messages:sender_kind"))]
+    sender: Annotated[SenderKind, FieldFacts("Sent by", ValueType.CHOICE, home=Worked("app.capture.sessions.inbox.senders:sender_kind"))]
     sender_session_id: Annotated[str | None, FieldFacts("From session", ValueType.LINK)] = None
     body: Annotated[str, FieldFacts("Text", ValueType.TEXT, home=Worked("app.capture.sessions.thread_messages:get_message_body"))]
     links: Annotated[list[UUID], FieldFacts("Evidence", ValueType.LINK, is_list=True, home=Column("link_ids", table="thread_events"))] = Field(default_factory=list)
@@ -34,8 +34,12 @@ class Message(Record):
     delivered_to_agent_at: Annotated[datetime | None, FieldFacts("Read", ValueType.TIME)] = None
     # Its chat was off but still open: it waits `check_in.KEPT_MESSAGE_WAIT_SECONDS`.
     kept_while_off: Annotated[bool, FieldFacts("Kept while off", ValueType.YES_NO)] = False
-    answer: Annotated[str | None, FieldFacts("Answer", ValueType.CHOICE)] = None
+    answer: Annotated[MessageDecision | None, FieldFacts("Answer", ValueType.CHOICE)] = None
     answer_reason: Annotated[str | None, FieldFacts("Why", ValueType.TEXT)] = None
     answer_run_ids: Annotated[list[UUID], FieldFacts("Runs in the answer", ValueType.LINK, is_list=True)] = Field(default_factory=list)
     answered_at: Annotated[datetime | None, FieldFacts("Answered", ValueType.TIME)] = None
     supervisor_user_id: Annotated[UUID | None, FieldFacts("Supervisor", ValueType.PERSON)] = None
+    # The staff message (`ClientMessage.message_id`) this is one person's copy of. Only `SenderKind.PROBE` has one.
+    notice_id: Annotated[str | None, FieldFacts("Probe message", ValueType.TEXT)] = None
+    # No agent may be shown it any more: another chat got the message, or it ended.
+    closed_at: Annotated[datetime | None, FieldFacts("Taken back", ValueType.TIME)] = None

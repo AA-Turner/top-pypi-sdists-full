@@ -25,8 +25,9 @@ from soco.data_structures import (
     DidlPlaylistContainer,
     SearchResult,
 )
-from soco.music_library import MusicLibrary
 from soco.exceptions import SoCoUPnPException
+from soco.music_library import MusicLibrary
+from soco.xml import XML, ns_tag
 
 # Mark all tests in this module with the pytest custom "integration" marker so
 # they can be selected or deselected as a whole, eg:
@@ -124,7 +125,7 @@ class TestVolume:
         wait()
 
     def test_get_and_set(self, soco):
-        """Test if the set functionlity works when given valid arguments."""
+        """Test if the set functionality works when given valid arguments."""
         old = soco.volume
         assert old in self.valid_values
         if old == self.valid_values[0]:
@@ -145,7 +146,7 @@ class TestVolume:
         wait()
         assert soco.volume == 0
 
-    def test_set_0(self):
+    def test_set_0(self, soco):
         """Test whether the volume can be set to 0. Regression test for:
         https://github.com/rahims/soco/issues/29
         """
@@ -173,7 +174,7 @@ class TestBass:
         wait()
 
     def test_get_and_set(self, soco):
-        """Test if the set functionlity works when given valid arguments."""
+        """Test if the set functionality works when given valid arguments."""
         assert soco.bass in self.valid_values
         # Values on the boundaries of the valid equivalence partition
         for value in [self.valid_values[0], self.valid_values[-1]]:
@@ -211,7 +212,7 @@ class TestTreble:
         wait()
 
     def test_get_and_set(self, soco):
-        """Test if the set functionlity works when given valid arguments."""
+        """Test if the set functionality works when given valid arguments."""
         assert soco.treble in self.valid_values
         # Values on the boundaries of the valid equivalence partition
         for value in [self.valid_values[0], self.valid_values[-1]]:
@@ -237,9 +238,7 @@ class TestMute:
     def test(self, soco):
         """Test if the mute method works."""
         old = soco.mute
-        assert old is False, (
-            "The unit should not be muted when running " "the unit tests."
-        )
+        assert old is False, "The unit should not be muted when running the unit tests."
         soco.mute = True
         wait()
         new = soco.mute
@@ -322,6 +321,8 @@ class TestGetCurrentTrackInfo:
 
     info_keys = sorted(
         [
+            "account_serial",
+            "service_id",
             "album",
             "artist",
             "title",
@@ -336,8 +337,8 @@ class TestGetCurrentTrackInfo:
 
     def test_get(self, soco):
         """Test that the return value is a dictionary and contains the following
-        keys: album, artist, title, uri, playlist_position, duration,
-        album_art and position.
+        keys: account_serial, service_id, album, artist, title, uri, metadata,
+        playlist_position, duration, album_art and position.
         """
         info = soco.get_current_track_info()
         assert isinstance(info, dict)
@@ -351,6 +352,7 @@ class TestGetCurrentMediaInfo:
         [
             "uri",
             "channel",
+            "channel_art",
         ]
     )
 
@@ -392,29 +394,43 @@ class TestGetSpeakerInfo:
             assert value is not None
 
 
-# TODO: test GetSpeakersIp
+def test_discover(request):
+    """Check discovery in the selected household without changing playback."""
+    player = soco_module.SoCo(request.config.getoption("--ip"))
+    household = player.household_id
+    visible = soco_module.discover(household_id=household)
+    zones = soco_module.discover(household_id=household, include_invisible=True)
+
+    assert visible == player.visible_zones
+    assert zones == player.all_zones
+    assert player in zones
+    assert visible <= zones
 
 
 class TestGetQueue:
     """Integration test for the get_queue method."""
 
-    # The values in this list must be kept up to date with the values in
-    # the test doc string
-    queue_element_keys = sorted(
-        ["album", "creator", "resources", "album_art_uri", "title"]
-    )
-
     def test_get(self, soco):
-        """Test is return value is a list of DidlMusicTracks and if each of
-        the objects contain the attributes: album, creator, resources,
-        album_art_uri and title.
-        """
+        """Compare queue items with the DIDL metadata supplied by the speaker."""
         queue = full_queue(soco)
+        response, _ = soco.music_library._music_lib_search("Q:0", 0, 1000)
+        items = XML.fromstring(response["Result"])
         assert isinstance(queue, list)
-        for item in queue:
-            assert isinstance(item, DidlMusicTrack)
-            for key in self.queue_element_keys:
-                assert getattr(item, key)
+        assert len(queue) == len(items) > 0
+        for track, item in zip(queue, items):
+            assert isinstance(track, DidlMusicTrack)
+            assert track.get_uri() == item.findtext(ns_tag("", "res"))
+            assert track.title == item.findtext(ns_tag("dc", "title"), "")
+            # Some services omit album, creator or artwork from queue metadata.
+            assert getattr(track, "album", None) == item.findtext(
+                ns_tag("upnp", "album")
+            )
+            assert getattr(track, "creator", None) == item.findtext(
+                ns_tag("dc", "creator")
+            )
+            assert getattr(track, "album_art_uri", None) == item.findtext(
+                ns_tag("upnp", "albumArtURI")
+            )
 
 
 class TestAddToQueue:
@@ -447,7 +463,7 @@ class TestRemoveFromQueue:
         wait()
         new_queue = full_queue(soco)
         assert old_queue != new_queue, (
-            "No difference between " "queues before and after removing the last item"
+            "No difference between queues before and after removing the last item"
         )
         assert len(new_queue) == len(old_queue) - 1
 
@@ -638,10 +654,7 @@ class TestReorderSonosPlaylist:
         que = full_queue(soco)
         assert spl[0].resources[0].uri == que[1].resources[0].uri
         assert spl[1].resources[0].uri == que[0].resources[0].uri
-        # FIXME remove the list on spl and que before slicing, when
-        # the deprecated __getitem__ on ListOfMusicInfoItems is
-        # removed
-        for s_item, q_item in zip(list(spl)[2:], list(que)[2:]):
+        for s_item, q_item in zip(spl[2:], que[2:]):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
     def test_remove_first_track(self, soco):
@@ -664,21 +677,17 @@ class TestReorderSonosPlaylist:
         assert response["length"] == num_tracks - 1
         assert response["update_id"] != 0
         spl = playlist_items(soco, test_playlist)
-        # FIXME remove the list on queue() call, when the deprecated
-        # __getitem__ on ListOfMusicInfoItems is removed
-        que = list(full_queue(soco))[1:]
+        que = full_queue(soco)[1:]
         for s_item, q_item in zip(spl, que):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
     def test_remove_first_track_full(self, soco):
-        """Test removing first track from Sonos Playlist."""
+        """Test removing first track, giving the new position of every track."""
         test_playlist, num_tracks = self._reset_spl_contents(soco)
         tracks = [0] + list(range(num_tracks - 1))  # [0, 0, 1, ..., n-1]
         new_pos = [
             None,
-        ] + list(
-            range(num_tracks - 1)
-        )  # [None, 0, ..., n-1]
+        ] + list(range(num_tracks - 1))  # [None, 0, ..., n-1]
         args = {
             "sonos_playlist": test_playlist.item_id,
             "tracks": tracks,
@@ -689,9 +698,7 @@ class TestReorderSonosPlaylist:
         assert response["length"] == num_tracks - 1
         assert response["update_id"] != 0
         spl = playlist_items(soco, test_playlist)
-        # FIXME remove the list on queue() call, when the deprecated
-        # __getitem__ on ListOfMusicInfoItems is removed
-        que = list(full_queue(soco))[1:]
+        que = full_queue(soco)[1:]
         for s_item, q_item in zip(spl, que):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
@@ -712,9 +719,7 @@ class TestReorderSonosPlaylist:
         assert response["length"] == num_tracks - 1
         assert response["update_id"] != 0
         spl = playlist_items(soco, test_playlist)
-        # FIXME remove the list on queue() call, when the deprecated
-        # __getitem__ on ListOfMusicInfoItems is removed
-        que = list(full_queue(soco))[:-1]
+        que = full_queue(soco)[:-1]
         for s_item, q_item in zip(spl, que):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
@@ -799,7 +804,10 @@ class TestReorderSonosPlaylist:
         assert spl[0].resources[0].uri == que[1].resources[0].uri
 
     def test_object_id_is_object(self, soco):
-        """Test removing all tracks from Sonos Playlist."""
+        """Test passing the playlist object, rather than its item_id.
+
+        All tracks are removed from the Sonos Playlist.
+        """
         test_playlist, num_tracks = self._reset_spl_contents(soco)
         tracks = sorted(range(num_tracks), reverse=True)
         new_pos = [None for _ in tracks]
@@ -828,7 +836,7 @@ class TestReorderSonosPlaylist:
         assert len(spl) == 0
 
     def test_remove_and_reorder_string(self, soco):
-        """test remove then reorder using string arguments."""
+        """Test remove then reorder using string arguments."""
         test_playlist, num_tracks = self._reset_spl_contents(soco)
         tracks = "0,2"  # trackA, trackB, trackC, ...
         new_pos = ",0"  # trackC, trackB, ...
@@ -860,10 +868,7 @@ class TestReorderSonosPlaylist:
         que = full_queue(soco)
         assert spl[0].resources[0].uri == que[1].resources[0].uri
         assert spl[1].resources[0].uri == que[0].resources[0].uri
-        # FIXME remove the list on spl and que before slicing, when
-        # the deprecated __getitem__ on ListOfMusicInfoItems is
-        # removed
-        for s_item, q_item in zip(list(spl)[2:], list(que)[2:]):
+        for s_item, q_item in zip(spl[2:], que[2:]):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
     def test_move_track_int(self, soco):
@@ -884,10 +889,7 @@ class TestReorderSonosPlaylist:
         que = full_queue(soco)
         assert spl[0].resources[0].uri == que[1].resources[0].uri
         assert spl[1].resources[0].uri == que[0].resources[0].uri
-        # FIXME remove the list on spl and que before slicing, when
-        # the deprecated __getitem__ on ListOfMusicInfoItems is
-        # removed
-        for s_item, q_item in zip(list(spl)[2:], list(que)[2:]):
+        for s_item, q_item in zip(spl[2:], que[2:]):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
     def test_clear_sonos_playlist(self, soco):
@@ -924,10 +926,7 @@ class TestReorderSonosPlaylist:
         que = full_queue(soco)
         assert spl[0].resources[0].uri == que[1].resources[0].uri
         assert spl[1].resources[0].uri == que[0].resources[0].uri
-        # FIXME remove the list on spl and que before slicing, when
-        # the deprecated __getitem__ on ListOfMusicInfoItems is
-        # removed
-        for s_item, q_item in zip(list(spl)[2:], list(que)[2:]):
+        for s_item, q_item in zip(spl[2:], que[2:]):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
     def test_remove_from_sonos_playlist(self, soco):
@@ -939,14 +938,12 @@ class TestReorderSonosPlaylist:
         assert response["length"] == num_tracks - 1
         assert response["update_id"] != 0
         spl = playlist_items(soco, test_playlist)
-        # FIXME remove the list on queue() call, when the deprecated
-        # __getitem__ on ListOfMusicInfoItems is removed
-        que = list(full_queue(soco))[1:]
+        que = full_queue(soco)[1:]
         for s_item, q_item in zip(spl, que):
             assert s_item.resources[0].uri == q_item.resources[0].uri
 
     def test_get_sonos_playlist_by_attr(self, soco):
-        """Test test_get_sonos_playlist_by_attr."""
+        """Test get_sonos_playlist_by_attr, by title and by item_id."""
         test_playlist, _ = self._reset_spl_contents(soco)
         by_name = soco.get_sonos_playlist_by_attr("title", self.playlist_name)
         assert test_playlist.item_id == by_name.item_id
@@ -960,7 +957,7 @@ class TestReorderSonosPlaylist:
 
 
 class TestMusicLibrary:
-    """The the music library methods"""
+    """Test the music library methods"""
 
     search_types = list(MusicLibrary.SEARCH_TRANSLATION.keys())
     specific_search_methods = (

@@ -107,10 +107,7 @@ fn is_valid_encoding_of_a_leanisa_program(stacked_bytecode: &[u64]) -> bool {
         let zero_from = |first: usize| (first..1 << BUS_BITS).all(|s| slot(s) == 0);
         (0..3).all(|s| slot(s) == 0)
             && match (0..N_TABLES).find(|&op| slot(3) == 1 << op) {
-                Some(OP_DEREF) => matches!((slot(7), slot(8)), (0, 0) | (1, 0) | (0, 1)) && zero_from(9),
-                Some(OP_KECCAK) => {
-                    keccak_flags_are_valid(slot(KECCAK_BYTECODE_FLAG_SLOT)) && zero_from(KECCAK_BYTECODE_FLAG_SLOT + 1)
-                }
+                Some(OP_KECCAK) => KeccakFlags::of_word(slot(KECCAK_BYTECODE_FLAG_SLOT)).is_some(),
                 Some(OP_SET) => zero_from(8),
                 Some(_) => zero_from(7),
                 None => false,
@@ -122,29 +119,92 @@ fn is_valid_encoding_of_a_leanisa_program(stacked_bytecode: &[u64]) -> bool {
         && (0..n).all(instruction)
 }
 
-/// The bytecode slot of a `KECCAK`'s flag word: after the opcode and the ten offsets.
-pub const KECCAK_BYTECODE_FLAG_SLOT: usize = 14;
-
-/// A `KECCAK`'s flag operand, bit `k` its flag `k` (`g = x`): no bit from `KECCAK_FLAGS` on; exactly one write mode,
-/// the state, its first two cells or a placed write; the odd output layout only for the state; the value slots read
-/// on an even row.
-pub fn keccak_flags_are_valid(word: u64) -> bool {
-    let flag = |k: usize| word >> k & 1 == 1;
-    let modes = (word >> KECCAK_FLAG_PLACE).count_ones()
-        + u32::from(flag(KECCAK_FLAG_STATE))
-        + u32::from(flag(KECCAK_FLAG_TWO));
-    word >> KECCAK_FLAGS == 0
-        && modes == 1
-        && !(flag(KECCAK_FLAG_OUT_ODD) && !flag(KECCAK_FLAG_STATE))
-        && !(flag(KECCAK_FLAG_VAL) && flag(KECCAK_FLAG_IN_ODD))
-}
+/// The bytecode slot of a `KECCAK`'s flag word, the tuple's last.
+const KECCAK_BYTECODE_FLAG_SLOT: usize = (1 << BUS_BITS) - 1;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::field::xorshift;
-    use crate::layout::OP_XOR;
     use crate::multilinear::multilinear_eval;
+
+    /// A program of one instruction of the table `op`, every operand slot set, and the slot after its last operand:
+    /// 7, 8 for a `SET`, 16 for a `KECCAK`, whose last operand is its flag word.
+    fn one_instruction(op: usize) -> (Vec<u64>, usize) {
+        let operands_end = match op {
+            OP_KECCAK => KECCAK_BYTECODE_FLAG_SLOT + 1,
+            OP_SET => 8,
+            _ => 7,
+        };
+        let mut stacked_bytecode = vec![0u64; 1 << BUS_BITS];
+        stacked_bytecode[3] = 1 << op;
+        stacked_bytecode[4..operands_end].fill(1);
+        if op == OP_KECCAK {
+            stacked_bytecode[KECCAK_BYTECODE_FLAG_SLOT] = 1 | 1 << KECCAK_FLAG_OUTPUT;
+        }
+        assert!(Bytecode::new(&stacked_bytecode).is_ok());
+        (stacked_bytecode, operands_end)
+    }
+
+    fn is_refused(stacked_bytecode: &[u64]) -> bool {
+        Bytecode::new(stacked_bytecode).err() == Some(VerifierError::BytecodeShape)
+    }
+
+    /// A slot set past an instruction's operands is no program.
+    #[test]
+    fn a_slot_past_the_operands_is_refused() {
+        for op in 0..N_TABLES {
+            let (mut stacked_bytecode, operands_end) = one_instruction(op);
+            for slot in operands_end..1 << BUS_BITS {
+                stacked_bytecode[slot] = 1;
+                assert!(is_refused(&stacked_bytecode), "table {op}, slot {slot}");
+                stacked_bytecode[slot] = 0;
+            }
+        }
+    }
+
+    /// The three slots before the opcode are zero, whatever the instruction.
+    #[test]
+    fn a_slot_before_the_opcode_is_refused() {
+        for op in 0..N_TABLES {
+            let (mut stacked_bytecode, _) = one_instruction(op);
+            for slot in 0..3 {
+                stacked_bytecode[slot] = 1;
+                assert!(is_refused(&stacked_bytecode), "table {op}, slot {slot}");
+                stacked_bytecode[slot] = 0;
+            }
+        }
+    }
+
+    /// A `KECCAK` whose flag word does not name exactly one input layout and one output layout, or has a bit past the
+    /// flags, is no program.
+    #[test]
+    fn an_invalid_flag_word_is_refused() {
+        let (mut stacked_bytecode, _) = one_instruction(OP_KECCAK);
+        let output = 1 << KECCAK_FLAG_OUTPUT;
+        for word in [
+            0,
+            1,
+            output,
+            3 | output,
+            1 | (3 * output),
+            1 | output | 1 << KECCAK_FLAGS,
+        ] {
+            stacked_bytecode[KECCAK_BYTECODE_FLAG_SLOT] = word;
+            assert!(is_refused(&stacked_bytecode), "{word:#x}");
+        }
+    }
+
+    /// The opcode is the bit of one table: no bit, the bits of two tables and a bit past the last table are no program.
+    #[test]
+    fn an_opcode_that_is_not_one_table_is_refused() {
+        // The operands of an `XOR` are those of a `MUL` too, so the opcode is the only fault.
+        let (mut stacked_bytecode, _) = one_instruction(OP_XOR);
+        for opcode in [0, 1 << OP_XOR | 1 << OP_MUL, 1 << N_TABLES] {
+            stacked_bytecode[3] = opcode;
+            assert!(is_refused(&stacked_bytecode), "opcode {opcode:#b}");
+        }
+    }
 
     #[test]
     fn evaluate_matches_the_fold() {

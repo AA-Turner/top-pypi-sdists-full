@@ -36,6 +36,51 @@ logger = get_logger(__name__)
 
 
 _PLUGIN_MANAGER_MODULE = "praisonaiagents.plugins.manager"
+_BASE_TOOL_CLS = None
+_AGENT_CLS = None
+_MANGLED_STREAM_EMITTER_KEYS_CACHE: "weakref.WeakKeyDictionary[type, tuple[str, ...]]" = (
+    weakref.WeakKeyDictionary()
+)
+_MANGLED_STREAM_EMITTER_KEYS_LOCK = threading.Lock()
+
+
+def _mangled_stream_emitter_keys(cls: type) -> tuple:
+    """Return cached private-mangled ``__stream_emitter`` attribute names for ``cls``."""
+    with _MANGLED_STREAM_EMITTER_KEYS_LOCK:
+        try:
+            keys = _MANGLED_STREAM_EMITTER_KEYS_CACHE.get(cls)
+        except TypeError:
+            logger.debug("Cannot look up mangled stream emitter keys for %r", cls)
+            keys = None
+    if keys is not None:
+        return keys
+    keys = tuple(
+        dict.fromkeys(
+            f"_{stripped}__stream_emitter" if stripped else "__stream_emitter"
+            for c in cls.__mro__
+            if c is not object
+            and (
+                c.__name__ == "Agent"
+                or not (c.__module__ or "").startswith("praisonaiagents.agent.")
+            )
+            for stripped in (c.__name__.lstrip("_"),)
+        )
+    )
+    with _MANGLED_STREAM_EMITTER_KEYS_LOCK:
+        try:
+            _MANGLED_STREAM_EMITTER_KEYS_CACHE[cls] = keys
+        except TypeError:
+            logger.debug("Cannot cache mangled stream emitter keys for %r", cls)
+    return keys
+
+
+def _get_base_tool_cls():
+    """Return ``BaseTool`` lazily so importing ``tool_execution`` stays lightweight."""
+    global _BASE_TOOL_CLS
+    if _BASE_TOOL_CLS is None:
+        from ..tools.base import BaseTool
+        _BASE_TOOL_CLS = BaseTool
+    return _BASE_TOOL_CLS
 
 
 def _has_registered_plugins() -> bool:
@@ -125,13 +170,76 @@ _active_turn_cancel: "contextvars.ContextVar[Optional[tuple]]" = contextvars.Con
     "praisonai_active_turn_cancel", default=None
 )
 
-# Per-turn tool allow-set as ``(agent, frozenset_of_names, tools, shared_by)``. Set by
+# Per-turn tool allow-set as ``(agent, frozenset_of_names, tools, shared_by, outer_scope)``. Set by
 # ``chat``/``achat`` only when the caller passed ``tools=[...]`` (e.g. a handoff
 # ``intersect`` policy) so the subset is enforced at dispatch, not only in the
 # schema sent to the model.
 _turn_tool_scope: "contextvars.ContextVar[Optional[tuple]]" = contextvars.ContextVar(
     "praisonai_turn_tool_scope", default=None
 )
+
+# ``(agent, policy)`` of the turn in this context: the tool policy of its gateway route, or of the
+# scheduled job it runs. The agent is ``None`` on a thread that only keeps the limits of the turn.
+route_tool_policy: "contextvars.ContextVar[Optional[tuple]]" = contextvars.ContextVar(
+    "praisonai_route_tool_policy", default=None
+)
+
+
+def _policy_tool_names(tools) -> set:
+    """Names that ``ToolPolicy`` uses for *tools*, with an MCP server's tools one by one."""
+    from ..gateway.protocols import ToolPolicy
+    server = _loaded_mcp_class() or ()
+    each = [t for tool in tools for t in (tool if isinstance(tool, server) else [tool])]
+    return {t.__name__ if isinstance(getattr(t, "__original_name__", None), str) else ToolPolicy._tool_name(t)
+            for t in each}
+
+
+def turn_tool_limits() -> Optional[Dict[str, Any]]:
+    """Limits that this turn puts on its agent's tools, as ``ScheduleJob.tool_policy``, else ``None``."""
+    agent, policy = route_tool_policy.get() or (None, None)
+    if policy is not None:
+        from ..gateway.protocols import ToolPolicy
+        if type(policy) is ToolPolicy and policy.is_noop:  # a subclass may have rules of its own
+            policy = None
+    allow, tools = getattr(policy, "allow_tools", None), getattr(agent, "tools", None)
+    if policy is not None and tools is not None:
+        # By name, because the job may run on another agent.
+        tools = list(tools) if isinstance(tools, (list, tuple, set, frozenset)) else [tools]
+        allow = _policy_tool_names(policy.filter_tools(tools))
+    scope = _turn_tool_scope.get()
+    while scope is not None:  # the turn, then the turns that started it
+        given = scope[1] | set(getattr(scope[0], "_framework_tool_names", ()))
+        own = getattr(scope[0], "tools", None)
+        hosted = [t for t in own if isinstance(t, dict)] if isinstance(own, (list, tuple)) else []
+        if (any(name not in given for name, _t in scope[0]._iter_active_named_tools())
+                or (hosted and not _policy_tool_names(hosted) <= given)):
+            allow = scope[1] if allow is None else scope[1] & set(allow)
+        scope = scope[4]
+    if allow is None and policy is None:
+        return None
+    return {
+        "allow_tools": None if allow is None else sorted(allow),
+        "deny_tools": sorted(getattr(policy, "deny_tools", ())),
+        "deny_substrings": list(getattr(policy, "deny_substrings", ())),
+    }
+
+
+def keep_tool_limits(func):
+    """Wrap *func* so that a job it makes on another thread has the limits of this turn."""
+    limits = turn_tool_limits()
+    if limits is None:
+        return func
+    from ..gateway.protocols import ToolPolicy
+    policy = ToolPolicy(**limits)
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        token = route_tool_policy.set((None, policy))
+        try:
+            return func(*args, **kwargs)
+        finally:
+            route_tool_policy.reset(token)
+    return wrapper
 
 
 def _tools_shared_with(agent) -> tuple:
@@ -207,6 +315,8 @@ def _offered_first(tools, name):
     A call also finds a tool by its ``__name__``. ``tool(search, name="search_a")`` must not
     take the calls of another tool that is offered as ``search``.
     """
+    if isinstance(tools, (list, tuple)) and len(tools) <= 1:
+        return tools
     return sorted(tools, key=lambda tool: ToolExecutionMixin._get_tool_display_name(tool) != name)
 
 
@@ -1040,6 +1150,58 @@ def _with_text(result: Any, text: str, classify_error: typing.Callable) -> Any:
     return _TruncatedToolError(flags, text or "Tool failed", classify_error(result, None))
 
 
+def _extract_a2ui_payload(result: Any) -> Optional[Dict[str, Any]]:
+    """Return the intact A2UI surface dict from a tool result, or None."""
+    if isinstance(result, dict) and result.get("mime_type"):
+        from ..ui.protocols import is_a2ui_mime_type
+        if is_a2ui_mime_type(result["mime_type"]):  # a surface is of no use cut short
+            payload = {key: result[key] for key in ("surface_id", "surfaceId") if key in result}
+            payload.update(mime_type=result["mime_type"], messages=result.get("messages", []))
+            return payload
+    return None
+
+
+def _serialized_char_len(text: str) -> int:
+    """Upper bound on *text*'s length inside a printed dict or JSON string."""
+    rep = repr(text)
+    rep_len = len(rep) - 2 + (text.count("'") if rep[0] == '"' else 0)
+    json_len = len(json.dumps(text, ensure_ascii=False)) - 2
+    return max(rep_len, json_len)
+
+
+def _fit_serialized_prefix(text: str, budget: int, *, from_end: bool = False) -> str:
+    """Return the longest prefix (or suffix) of *text* whose serialized length fits *budget*."""
+    if budget <= 0 or not text:
+        return ""
+    candidate = text[-budget:] if from_end else text[:budget]
+    if _serialized_char_len(candidate) <= budget:
+        return candidate
+    lo, hi = 0, len(candidate)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        piece = text[-mid:] if from_end else text[:mid]
+        if _serialized_char_len(piece) <= budget:
+            lo = mid
+        else:
+            hi = mid - 1
+    return (text[-lo:] if from_end else text[:lo]) if lo else ""
+
+
+def _slice_serialized_budget(text: str, budget: int, direction: str) -> tuple:
+    """Split *text* into (head, tail) fitting *budget* in serialized dict/JSON form."""
+    if budget <= 0:
+        return "", ""
+    if direction == "head":
+        return _fit_serialized_prefix(text, budget), ""
+    if direction == "tail":
+        return "", _fit_serialized_prefix(text, budget, from_end=True)
+    tail_budget = min(budget // 5, 2000)
+    return (
+        _fit_serialized_prefix(text, budget - tail_budget),
+        _fit_serialized_prefix(text, tail_budget, from_end=True),
+    )
+
+
 def _coerce_parts(raw_parts: List[Any]) -> List[Dict[str, Any]]:
     """Normalize assorted part shapes (incl. MCP) into the canonical schema."""
     parts: List[Dict[str, Any]] = []
@@ -1285,33 +1447,41 @@ class ToolExecutionMixin:
 
     def _get_existing_stream_emitter(self):
         """Return an already-initialized stream emitter without creating one."""
+        global _AGENT_CLS
+        cls = type(self)
+        agent_cls = _AGENT_CLS
+        if agent_cls is None:
+            agent_mod = sys.modules.get("praisonaiagents.agent.agent")
+            if agent_mod is not None:
+                agent_cls = getattr(agent_mod, "Agent", None)
+                _AGENT_CLS = agent_cls
+        if cls is agent_cls:
+            inst_dict = self.__dict__
+            emitter = inst_dict.get("_stream_emitter")
+            if emitter is not None:
+                return emitter
+            return inst_dict.get("_Agent__stream_emitter")
+
         emitter = getattr(self, "_stream_emitter", None)
         if emitter is not None:
             return emitter
-
-        # Support name-mangled private attributes across class renames/inheritance.
-        for cls in type(self).mro():
-            mangled = f"_{cls.__name__}__stream_emitter"
-            if hasattr(self, mangled):
-                emitter = getattr(self, mangled, None)
-                if emitter is not None:
-                    return emitter
+        for mangled in _mangled_stream_emitter_keys(cls):
+            emitter = getattr(self, mangled, None)
+            if emitter is not None:
+                return emitter
         return None
 
     def _tool_stream_event(self, event_type, function_name, arguments,
-                           tool_call_id, result=None, duration_ms=None, *, error=None):
+                           tool_call_id, result=None, duration_ms=None, *, error=None, a2ui=None):
         """Build the same tool lifecycle event for sync and async consumers."""
         from ..streaming.events import StreamEvent, StreamEventType
         tool_call = {"name": function_name, "arguments": arguments, "id": tool_call_id}
         if event_type is not StreamEventType.TOOL_CALL_START:
             # Truncate result for stream event (keep it reasonable for UI display)
             tool_call["result"] = str(result)[:500] if result is not None else None
-            if isinstance(result, dict) and result.get("mime_type"):
-                from ..ui.protocols import is_a2ui_mime_type
-                if is_a2ui_mime_type(result["mime_type"]):  # a surface is of no use cut short
-                    tool_call["a2ui"] = {key: result[key] for key in ("surface_id", "surfaceId") if key in result}
-                    tool_call["a2ui"].update(mime_type=result["mime_type"],
-                                             messages=result.get("messages", []))
+            surface = a2ui if a2ui is not None else _extract_a2ui_payload(result)
+            if surface is not None:
+                tool_call["a2ui"] = surface
         return StreamEvent(
             type=event_type,
             tool_call=tool_call,
@@ -1726,10 +1896,8 @@ class ToolExecutionMixin:
             if isinstance(owner, FunctionTool):
                 func = owner._func
             sig = inspect.signature(func)
-            try:  # resolve postponed (string) annotations
-                hints = typing.get_type_hints(func)
-            except Exception:
-                hints = {}
+            from ..tools.schema import resolve_type_hints
+            hints = resolve_type_hints(func)
             casted_args = {}
             arguments = _clean_argument_names(func, arguments)
             if bind_idempotency_key:
@@ -1877,6 +2045,38 @@ class ToolExecutionMixin:
             return False
         return True
 
+    class _HostSyncedMetadata(dict):
+        """Per-call metadata dict that propagates rebinds of host-shared keys."""
+
+        __slots__ = ("_host", "_shared_keys")
+
+        def __init__(self, host: Dict[str, Any], extras: Dict[str, Any]):
+            super().__init__(host)
+            super().update(extras)
+            self._host = host
+            self._shared_keys = frozenset(k for k in host if k not in extras)
+
+        def __setitem__(self, key: str, value: Any) -> None:
+            super().__setitem__(key, value)
+            if key in self._shared_keys:
+                self._host[key] = value
+
+        def update(self, *args: Any, **kwargs: Any) -> None:
+            other = dict(*args, **kwargs)
+            super().update(other)
+            for key, value in other.items():
+                if key in self._shared_keys:
+                    self._host[key] = value
+
+        def __ior__(self, other: Any):
+            self.update(other)
+            return self
+
+        def setdefault(self, key: str, default: Any = None) -> Any:
+            if key not in self:
+                self[key] = default
+            return self[key]
+
     def _build_agent_state(self, retry_key=None):
         """Construct the AgentState injected into tools for the current call.
 
@@ -1910,6 +2110,12 @@ class ToolExecutionMixin:
             resolved_session_id = conversation_id or owner_session_id or own_session_id
         else:
             resolved_session_id = own_session_id or owner_session_id or conversation_id or 'default'
+        host = get_host_metadata()
+        extras = {
+            'agent_name': self.name,
+            'idempotency_key': idempotency_key or retry_key or uuid4().hex,
+        }
+        metadata = self._HostSyncedMetadata(host, extras) if host else extras
         return AgentState(
             agent_id=self.name,
             run_id=run_id or getattr(self, '_current_run_id', 'unknown'),
@@ -1919,8 +2125,7 @@ class ToolExecutionMixin:
             previous_tool_results=list(_turn_results(self) or ()),
             memory=getattr(self, '_memory_instance', None),
             learn_manager=getattr(getattr(self, '_memory_instance', None), 'learn', None),
-            metadata={**get_host_metadata(), 'agent_name': self.name,
-                      'idempotency_key': idempotency_key or retry_key or uuid4().hex},
+            metadata=metadata,
             cancel_event=self._current_cancel_event(),
             artifact_store=getattr(self, '_artifact_store', None),
         )
@@ -2111,12 +2316,15 @@ class ToolExecutionMixin:
         reusing the existing pool so repeated timeouts can't exhaust process
         resources with an unbounded number of leaked threads.
         """
+        if executor is None:
+            return
         with self._get_tool_executor_lock().sync():
             orphaned = getattr(self, '_tool_executor_orphaned', 0)
             if getattr(self, '_tool_executor', None) is executor and orphaned < _MAX_ORPHANED_TOOL_EXECUTORS:
                 executor.shutdown(wait=False)
                 self._tool_executor = None
-                self._tool_executor_orphaned = orphaned + 1
+                if getattr(executor, '_inflight', 0) > 0:
+                    self._tool_executor_orphaned = orphaned + 1
 
     def _get_turn_tools_lock(self):
         """Return the DualLock guarding the per-turn tool buffer.
@@ -2229,8 +2437,24 @@ class ToolExecutionMixin:
             limit = getattr(self, 'tool_output_limit', DEFAULT_TOOL_OUTPUT_LIMIT)
             # A long error with only a few flags beside it: cut the text of the
             # error, not the printed dict around it. Other fields keep their own limits.
-            if isinstance(error, str) and len(error) > limit and len(result_str) - len(error) < 500:
+            error_unwrapped = (
+                isinstance(error, str)
+                and len(result_str) > limit
+                and len(result_str) - len(error) < 500
+            )
+            wrapper_overhead = 0
+            if error_unwrapped:
                 result_str = error
+                error_flags = {
+                    k: v for k, v in result.items()
+                    if v is None or isinstance(v, (bool, int, float))
+                }
+                wrapper_dict = {**error_flags, "error": ""}
+                wrapper_overhead = len(str(wrapper_dict))
+                if all(isinstance(k, str) for k in wrapper_dict):
+                    wrapper_overhead = max(
+                        wrapper_overhead, len(json.dumps(wrapper_dict, ensure_ascii=False))
+                    )
             
             # Initialize artifact reference before limit check so downstream
             # `if artifact_ref:` guards remain valid on short-result paths.
@@ -2256,8 +2480,12 @@ class ToolExecutionMixin:
                     marker = f"...[{len(lines):,} lines total, showing {max_lines:,}]..."
                     capped_str = "\n".join(kept_head + [marker] + kept_tail)
 
+            wrapped_len = (
+                wrapper_overhead + _serialized_char_len(capped_str)
+                if error_unwrapped else len(capped_str)
+            )
             # Check if we need to spill to artifact store
-            if len(capped_str) > limit or capped_str is not result_str:
+            if wrapped_len > limit or capped_str is not result_str or error_unwrapped:
                 # Try to use artifact store if available
                 if hasattr(self, '_artifact_store') and self._artifact_store is not None:
                     try:
@@ -2282,21 +2510,33 @@ class ToolExecutionMixin:
                     except Exception as e:
                         logger.debug(f"Failed to store artifact: {e}")
                 
-                if len(capped_str) <= limit:
-                    # Only the line cap applied
+                if wrapped_len <= limit:
+                    # Only the line cap (or dropping non-scalar fields around an error) applied
                     truncated = capped_str
                 else:
-                    # Generate truncated preview
-                    if direction == "head":
-                        head, tail = capped_str[:limit], ""
-                    elif direction == "tail":
-                        head, tail = "", capped_str[-limit:]
-                    else:
-                        tail_size = min(limit // 5, 2000)
-                        head = capped_str[:limit - tail_size]
-                        tail = capped_str[-tail_size:] if tail_size > 0 else ""
                     total = "chars total" if artifact_ref else "chars"
-                    truncated = f"{head}\n...[{len(result_str):,} {total}, showing first/last portions]...\n{tail}"
+                    marker = f"\n...[{len(result_str):,} {total}, showing first/last portions]...\n"
+                    if error_unwrapped:
+                        budget = limit - wrapper_overhead - _serialized_char_len(marker)
+                        if budget > 0:
+                            head, tail = _slice_serialized_budget(capped_str, budget, direction)
+                            truncated = f"{head}{marker}{tail}"
+                        else:
+                            head, tail = _slice_serialized_budget(
+                                capped_str, max(0, limit - wrapper_overhead), direction
+                            )
+                            truncated = f"{head}{tail}"
+                    else:
+                        # Generate truncated preview
+                        if direction == "head":
+                            head, tail = capped_str[:limit], ""
+                        elif direction == "tail":
+                            head, tail = "", capped_str[-limit:]
+                        else:
+                            tail_size = min(limit // 5, 2000)
+                            head = capped_str[:limit - tail_size]
+                            tail = capped_str[-tail_size:] if tail_size > 0 else ""
+                        truncated = f"{head}{marker}{tail}"
 
                 # If we stored an artifact, include reference in the output
                 if artifact_ref:
@@ -2321,7 +2561,7 @@ class ToolExecutionMixin:
             # Line counts and token counts can fall even if marker text makes
             # the resulting preview as long as the original.
             line_capped = capped_str is not result_str
-            if line_capped or context_capped or len(truncated) < len(result_str):
+            if line_capped or context_capped or error_unwrapped or len(truncated) < len(result_str):
                 logger.debug(f"Truncated {function_name} output from {len(result_str)} to {len(truncated)} chars")
                 if isinstance(result, dict) and direction == "both" and not line_capped:
                     manager = self.context_manager
@@ -2422,7 +2662,7 @@ class ToolExecutionMixin:
                     str(_failure) if _failure else None,
                 )
 
-        def _end_stream(_result):
+        def _end_stream(_result, *, a2ui=None):
             nonlocal _stream_closed
             _stream_closed = True
             # A time limit or an open breaker ends the call as an error, for progress consumers too.
@@ -2432,7 +2672,7 @@ class ToolExecutionMixin:
                 for _event_type in (StreamEventType.TOOL_CALL_RESULT, StreamEventType.TOOL_CALL_END):
                     _stream_emitter.emit(self._tool_stream_event(
                         _event_type, function_name, arguments, tool_call_id, _result, _duration_ms,
-                        error=_error,
+                        error=_error, a2ui=a2ui,
                     ))
 
         blocked_result = None
@@ -2655,6 +2895,13 @@ class ToolExecutionMixin:
                                     # earns an outer retry pass under the single budget.
                                     result = {"error": f"Tool timed out after {tool_timeout}s", "timeout": True, "_outer_timeout": True}
                                     self._retire_tool_executor(executor)
+                                except KeyboardInterrupt:
+                                    abandoned.set()  # first: a late approval must see it
+                                    if _progress_active is not None:
+                                        _progress_active.clear()
+                                    future.cancel()
+                                    self._retire_tool_executor(executor)
+                                    raise
                                 finally:
                                     # As without a limit, the same call is not asked about again.
                                     from ..approval import get_approval_registry
@@ -2873,9 +3120,14 @@ class ToolExecutionMixin:
                     logger.debug("Could not fence the model-facing view of %r", function_name, exc_info=True)
             
             # Apply tool output truncation to prevent context overflow
-            # Uses context manager budget if enabled, otherwise applies default limit
+            # Uses context manager budget if enabled, otherwise applies default limit.
+            # Preserve any intact A2UI surface before truncation cuts oversized dicts.
+            _a2ui_payload = None
             if result and not _is_multimodal_result:
+                _pre_trunc = result
                 result = self._truncate_tool_result(ran_name, result, tool_call_id)
+                if result is not _pre_trunc:
+                    _a2ui_payload = _extract_a2ui_payload(_pre_trunc)
             
             _end_trace(result)
 
@@ -2930,7 +3182,8 @@ class ToolExecutionMixin:
                 if getattr(after_tool_input, "tool_output", result) is not result:
                     result = after_tool_input.tool_output
                     _model_facing_override = None  # made from the output the hook replaced
-                _end_stream(result)
+                    _a2ui_payload = None
+                _end_stream(result, a2ui=_a2ui_payload)
 
                 # Surface any additional_context returned by AFTER_TOOL hooks
                 # back to the model by appending it to the tool result (mirrors
@@ -2943,7 +3196,7 @@ class ToolExecutionMixin:
                     # it survives the context-economy swap at the end.
                     _model_facing_annotations.append(extra_context)
             else:
-                _end_stream(result)
+                _end_stream(result, a2ui=_a2ui_payload)
             
             # Back-fill the result hash so the result-aware detector can tell a
             # genuine stall (identical output) from legitimate polling (changing
@@ -5061,9 +5314,14 @@ class ToolExecutionMixin:
 
         Only with ToolConfig(allow_global_tools=True): by default an agent is scoped
         strictly to its declared ``tools=[...]`` and cannot execute an @tool-decorated
-        callable it was never given. Shared by the sync and the async dispatch.
+        callable it was never given. Also respects a per-turn ``tools=`` allow-set so
+        explicit turn tools never silently dispatch an unlisted global tool. Shared by
+        the sync and the async dispatch.
         """
         if not getattr(self, "_allow_global_tools", False):
+            return None
+        scope = _turn_tool_scope.get()
+        if scope is not None and scope[0] is self and function_name not in scope[1]:
             return None
         from ..tools.registry import get_registry
         return get_registry().get(function_name)
@@ -5489,12 +5747,12 @@ class ToolExecutionMixin:
 
         # Try to find the function in the agent's tools list first
         func = None
+        BaseTool = _get_base_tool_cls()
         plugin_owners = getattr(self, "_plugin_tool_owners", None)
         for tool in _offered_first(self._dispatch_tools(), function_name):
             if plugin_owners and not self._is_plugin_tool_active(tool):
                 continue
             # Check for BaseTool instances (plugin system)
-            from ..tools.base import BaseTool
             if isinstance(tool, BaseTool) and tool.name == function_name:
                 func = tool
                 break
@@ -5546,7 +5804,6 @@ class ToolExecutionMixin:
                         return _resolve_result(target(**kw))
 
                 # BaseTool instances (plugin system) - call run() method
-                from ..tools.base import BaseTool
                 if isinstance(func, BaseTool):
                     bind_target = func.run
                     # Introspect the real parameters (e.g. the @tool-wrapped
@@ -5890,7 +6147,8 @@ class ToolExecutionMixin:
             t for t in (tools if isinstance(tools, (list, tuple)) else [tools])
             if not isinstance(t, (str, dict))
         )
-        return _turn_tool_scope.set((self, self._turn_tool_names(tools), objs, getattr(tools, "shared_by", ())))
+        return _turn_tool_scope.set((self, self._turn_tool_names(tools), objs, getattr(tools, "shared_by", ()),
+                                     _turn_tool_scope.get()))
 
     def _turn_scope_tools(self):
         """Tool objects passed for the current turn via ``tools=`` (empty when none)."""
@@ -5926,10 +6184,9 @@ class ToolExecutionMixin:
                 names.add(tool)
             elif isinstance(tool, (list, tuple)):  # e.g. the definitions of a whole MCP server
                 pending.extend(tool)
-            elif isinstance(tool, dict):
-                fn = tool.get('function') if isinstance(tool.get('function'), dict) else tool
-                if isinstance(fn.get('name'), str):
-                    names.add(fn['name'])
+            elif isinstance(tool, dict):  # a hosted tool may have no name of its own
+                from ..gateway.protocols import ToolPolicy
+                names.add(ToolPolicy._tool_name(tool))
             elif MCP is not None and isinstance(tool, MCP):
                 try:
                     for sub in tool:

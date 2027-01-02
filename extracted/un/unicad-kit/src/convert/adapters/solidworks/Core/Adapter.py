@@ -117,6 +117,20 @@ from convert.adapters.solidworks.Assembly.Assembly import (
     decode_mate_list as DecodeMateList,
     decode_native_assembly as DecodeNativeAsm,
 )
+from convert.adapters.solidworks.Assembly.InstanceChains import InstanceChains
+from convert.adapters.solidworks.Assembly.PartSelections import (
+    PartLinkMut,
+    LinkSelections,
+    PartSelections,
+)
+from convert.adapters.solidworks.Assembly.NestedOwners import NarrowOwners, OwnerKey
+from convert.adapters.solidworks.Assembly.MatePaths import (
+    IndexMateNames,
+    MapMatePaths,
+    ResolveMate,
+)
+from convert.adapters.solidworks.Assembly.ReadMateSource import ReadMateSource
+from convert.adapters.solidworks.Assembly.ReadSavedRoot import ReadSavedRoot
 from convert.adapters.solidworks.Config.OrdinaryMap import ReadOrdinaryMap
 from convert.adapters.solidworks.Config.RootLayout import KConfigGen
 from convert.adapters.solidworks.Container.Archive import ArchiveError, ContainerMo
@@ -170,6 +184,7 @@ from convert.adapters.solidworks.Core.SketchIdentity import (
     MarkerId as MarkerId,
 )
 from convert.adapters.solidworks.Core.Display import NativeDisplay
+from convert.adapters.solidworks.Core.Properties.DisplayMetadata import DisplayMetadata
 from convert.adapters.solidworks.Core.Properties.WithPartProps import WithPartProps
 from convert.adapters.solidworks.Core.TypedResolved.Geometry.LocalBody.FindLocalOwner import (
     FindLocalOwner,
@@ -188,15 +203,31 @@ from convert.adapters.solidworks.Core.TimelineOrder import TimelineOrder
 from convert.adapters.solidworks.Core.AxisHeader.HeaderAxisSources import (
     BindAxisSources,
 )
+from convert.adapters.solidworks.Core.TypedResolved.Joined.ReadJoinedPart import (
+    ReadJoinedPart,
+)
 from convert.adapters.solidworks.Core.TypedResolved.Geometry.ColdPrism import ColdPrism
 from convert.adapters.solidworks.Core.TypedResolved.Geometry.ColdRectangle import (
     ColdRectangle,
     KCacheStation,
 )
+from convert.adapters.solidworks.Core.TypedResolved.Curves.ArcSketch import ArcSketch
+from convert.adapters.solidworks.Core.TypedResolved.Curves.CurveSketch import (
+    CurveSketch,
+)
 from convert.adapters.solidworks.Core.TypedResolved.Lines.LineSketch import LineSketch
 from convert.adapters.solidworks.Core.TypedResolved.OriginOwner import (
     BindOrigin,
     OriginOwner,
+)
+from convert.adapters.solidworks.Core.TypedResolved.ReadParents import (
+    WithParents,
+)
+from convert.adapters.solidworks.Core.TypedResolved.Sketches.WithSketchRefs import (
+    WithSketchRefs,
+)
+from convert.adapters.solidworks.Core.TypedResolved.StockBodies.ProjectStocks import (
+    ProjectStocks,
 )
 from convert.adapters.solidworks.Core.TypedResolved.TypedProvenance import (
     TypedProvenance,
@@ -237,6 +268,9 @@ from convert.adapters.solidworks.Core.OrdinaryRead import (
 )
 from convert.adapters.solidworks.Core.Rectangle.RectProjection import ProjectRect
 from convert.adapters.solidworks.Core.RectangleOnly.BodyRoster import ProjectRectBody
+from convert.adapters.solidworks.Core.TypedResolved.ProjectSavedIntent import (
+    ProjectIntent,
+)
 from convert.adapters.solidworks.Core.Scope.ScopeDocument import (
     KScopeUnresolved,
     ReadScopeDoc,
@@ -244,6 +278,7 @@ from convert.adapters.solidworks.Core.Scope.ScopeDocument import (
 from convert.adapters.solidworks.Core.TwoPad.PadDocument import ProjectPadDoc
 from convert.adapters.solidworks.Resolved.ResolvedHead import OpenResolved
 from convert.adapters.solidworks.Resolved.SystemPrefix import ReadSysPrefix
+from interchange.Features.SweepFeature import SweepFeature
 from interchange.geometry.Models.GeometryTypes import KGeometryTypes
 from convert.adapters.solidworks.Container.Parasolid import (
     ParasolidPayload,
@@ -403,8 +438,20 @@ def ReadNativePart(
         else ModelValue
     )
     ConfigValues = Configurations(Model, Settings.configuration)
+    OriginValue = CadSource(
+        format_id=KFormatId,
+        path=Label,
+        sha256=Hashlib.sha256(DataValue).hexdigest(),
+        container_version=str(Archive.format_version),
+        attributes=FrozenMapping(
+            {"file_id": Archive.file_id, "stream_count": len(Archive.records)}
+        ),
+    )
+    Joined = ReadJoinedPart(Archive, Model, OriginValue, ConfigValues, Settings)
+    if Joined is not None:
+        return FinishPartRead(Joined, Archive, Label, DataValue)
     UnresolvedTargets: list[Mapping[str, object]] = []
-    ParamValues = Parameters(Model, UnresolvedTargets)
+    ParamValues = (*Parameters(Model, UnresolvedTargets), *DensityParams(Model))
     PlaneValues, SketchValues = PartSketchData(
         Model, {Param.id for Param in ParamValues}
     )
@@ -427,7 +474,11 @@ def ReadNativePart(
             for Operation in Model.operations
             if Operation.kind != "surface"
         )
-    )
+    ) | {
+        FeatureId(Feature.object_id)
+        for Feature in Model.features
+        if Feature.Sweep is not None
+    }
     FinalFeature = (
         FeatureId(LocalOwner.object_id)
         if LocalOwner is not None
@@ -512,15 +563,7 @@ def ReadNativePart(
         + ((LocalDiag,) if LocalDiag is not None else ())
     )
     DocValue = CadDoc(
-        source=CadSource(
-            format_id=KFormatId,
-            path=Label,
-            sha256=Hashlib.sha256(DataValue).hexdigest(),
-            container_version=str(Archive.format_version),
-            attributes=FrozenMapping(
-                {"file_id": Archive.file_id, "stream_count": len(Archive.records)}
-            ),
-        ),
+        source=OriginValue,
         configurations=ConfigValues,
         parameters=ParamValues,
         support_planes=PlaneValues,
@@ -552,19 +595,19 @@ def ReadNativePart(
                     if UnresolvedTargets
                     else {}
                 ),
-                **(
-                    {
-                        "source_display_units": Model.linear_display.UnitName,
-                        "source_display_units_stream": KInformationStream,
-                    }
-                    if Model.linear_display is not None
-                    else {}
-                ),
+                **DisplayMetadata(Model.linear_display),
             }
         ),
         units=UnitSystem.MILLIMETER,
     )
     DocValue = ProjectPartDoc(DocValue, Model, Archive, Payloads, Settings)
+    return FinishPartRead(DocValue, Archive, Label, DataValue)
+
+
+# both typed joins and ordinary native parts require source validation before retaining their archive identity
+def FinishPartRead(
+    DocValue: CadDoc, Archive: SldprtArchive, Label: str, DataValue: bytes
+) -> CadDoc:
     DocValue.assert_valid()
     ValidateSource(Label, False)
     return RetainSource(WithPartProps(DocValue, Archive), DataValue)
@@ -665,11 +708,13 @@ def ProjectPartDoc(
     Settings: ReadOptions,
 ) -> CadDoc:
     DocValue = ProjectCutDoc(DocValue, Model.cut_source)
+    DocValue = ProjectStocks(DocValue, Model.StockBodies)
     DocValue = ProjectScopeDoc(DocValue, Model, Archive, Payloads, Settings)
     DocValue = ProjectPadDoc(DocValue, Archive, Model.active_configuration_id)
     DocValue = BindBossScene(DocValue, Model, Archive)
     DocValue = ProjectSoloDoc(DocValue, Model, Archive)
     DocValue = ProjectRectBody(DocValue, Model, Archive)
+    DocValue = ProjectIntent(DocValue, Model, Archive)
     DocValue = ProjectAnnular(DocValue, Model, Archive)
     return ProjectOffset(
         ProjectThinDoc(
@@ -1008,7 +1053,7 @@ def AsmDoc(
     Label: str,
     Settings: ReadOptions,
 ) -> CadDoc:
-    Native = DecodeNativeAsm(Archive, include_tessellation=True)
+    Native = ReadSavedRoot(Archive, Settings.configuration, IncludeTess=True)
     (
         Model,
         ConfigValues,
@@ -1025,21 +1070,31 @@ def AsmDoc(
     Documents, DocIds, ResolvedPaths, DocDiagnostics = AsmDocuments(
         Adapter, Native, Index if ResolveComponents else {}, Settings
     )
+    LinkedDocuments = {DocValue.id: DocValue.document for DocValue in Documents}
     Definitions = AsmDefinitions(
         Native,
         DocIds,
         ResolvedPaths,
-        {DocValue.id: DocValue.document for DocValue in Documents},
+        LinkedDocuments,
         MeshIds if Settings.include_tessellation else {},
         Label,
         ResolveComponents=ResolveComponents,
     )
     Instances = AsmInstances(Native)
     MateSourceValues, SourceDiagnostics = MateSources(
-        Native, Archive, Label, Index, Settings
+        Native,
+        Archive,
+        Label,
+        Index,
+        Settings,
+        (
+            {Owner: LinkedDocuments[DocId] for Owner, DocId in DocIds.items()}
+            if ResolveComponents
+            else None
+        ),
     )
     MatePayloads, MateEntities, Mates, MateGroups = AsmMates(Native, MateSourceValues)
-    FlatMateValues = FlattenedMates(Native, Mates)
+    PathRecords, FlatMateValues = Flattened(Native, Mates)
     PayloadSettings = Replace(Settings, strict=False)
     BrepValues, PayloadDiagnostics = BrepPayloads(Archive, PayloadSettings)
     CompanionPayloads = (
@@ -1077,8 +1132,6 @@ def AsmDoc(
         + DocDiagnostics
         + SourceDiagnostics
     )
-    PathRecords = Flattened(Native)
-    LinkedDocuments = {DocValue.id: DocValue.document for DocValue in Documents}
     LinkedPartDocuments = tuple(
         (
             DocValue
@@ -1296,7 +1349,7 @@ def FindAsmSources(Native: NativeAssembly, Index: dict[str, tuple[Path, ...]]) -
     return (dict(DefinitionsByPath), ResolvedPaths, Diagnostics)
 
 
-# this definition exists because focused behavior needs one stable owner
+# a missing part configuration must leave only its own definitions unresolved in a partial read
 def AsmDocuments(
     Adapter: SldprtAdapter,
     Native: NativeAssembly,
@@ -1311,13 +1364,9 @@ def AsmDocuments(
     if not Index:
         return ((), {}, {}, ())
     DefinitionsByPath, ResolvedPaths, Diagnostics = FindAsmSources(Native, Index)
-    Documents: list[ComponentDoc] = []
-    DocIds: dict[int, str] = {}
-
-    # this callback exists because local behavior needs one focused transformation
-    for Resolved, Definitions in sorted(
-        DefinitionsByPath.items(), key=lambda ItemValue: str(ItemValue[0]).casefold()
-    ):
+    Loaded: list[tuple[CadDocument, list[NativeAsmDefinition]]] = []
+    Digests: dict[PathValue, str] = {}
+    for Resolved, Definitions in PartSelections(DefinitionsByPath):
         Representative = Definitions[0]
         Values = dict(Settings.values)
         Values["resolve_components"] = False
@@ -1333,6 +1382,7 @@ def AsmDocuments(
         )
         try:
             DocValue = Adapter.read(Resolved, Options)
+            PartLinkMut(DocValue, Representative, Resolved, Digests)
         except (OSError, SldprtFormatError, TypeError, ValueError) as ErrorInfo:
             if Settings.strict:
                 raise
@@ -1351,11 +1401,9 @@ def AsmDocuments(
                 )
             )
             continue
-        DocId = f"sldasm:document:{DocValue.source.sha256[:20]}"
-        Documents.append(ComponentDoc(DocId, DocValue))
-        for Definition in Definitions:
-            DocIds[Definition.object_id] = DocId
-    return (tuple(Documents), DocIds, ResolvedPaths, tuple(Diagnostics))
+        Loaded.append((DocValue, Definitions))
+    Documents, DocIds = LinkSelections(Loaded)
+    return (Documents, DocIds, ResolvedPaths, tuple(Diagnostics))
 
 
 # this definition exists because component faces share one indexed mesh accumulator
@@ -1401,7 +1449,7 @@ def MeshGeometry(
     return (Vertices, Normals, Triangles, Faces)
 
 
-# this definition exists because focused behavior needs one stable owner
+# a display fallback must resolve each segment under its own parent using the mate naming rules
 def AsmMeshes(Native: NativeAssembly) -> tuple[tuple[MeshValue, ...], dict[int, str]]:
     DefinitionByPath = {
         ItemValue.path.casefold(): ItemValue.definition_id
@@ -1414,11 +1462,17 @@ def AsmMeshes(Native: NativeAssembly) -> tuple[tuple[MeshValue, ...], dict[int, 
     }
     Result: list[MeshValue] = []
     MeshIds: dict[int, str] = {}
+    Names = IndexMateNames(Native)
     for Component in Native.display_components:
         DefinitionId = DefinitionByPath.get(Component.occurrence_path.casefold())
         if DefinitionId is None:
             try:
-                PathValue = MateInstance(Native, Identity, Component.occurrence_path)
+                PathValue = ResolveMate(
+                    Native.root_definition_id,
+                    Names,
+                    Identity,
+                    Component.occurrence_path,
+                )
             except SldprtFormatError:
                 PathValue = ()
             if PathValue:
@@ -1603,15 +1657,22 @@ def AsmInstances(Native: NativeAssembly) -> tuple[ComponentInstance, ...]:
     )
 
 
-# this definition exists because focused behavior needs one stable owner
+# a source keeps its accepted definition and path maps with the archive that supplied the mates
+KMateSource = tuple[
+    NativeAsm, SldprtArchive, dict[int, int], dict[str, tuple[int, ...]], str
+]
+
+
+# nested mates must come from the selected child revision even if the sibling file changes during import
 def MateSources(
     RootValue: NativeAssembly,
     Archive: SldprtArchive,
     Label: str,
     Index: dict[str, tuple[Path, ...]],
     Settings: ReadOptions,
+    Linked: Mapping[int, CadDocument] | None,
 ) -> tuple[
-    tuple[tuple[NativeAsm, SldprtArchive, dict[int, int], dict[int, int], str], ...],
+    tuple[KMateSource, ...],
     tuple[DiagValue, ...],
 ]:
     Sources = [
@@ -1622,10 +1683,13 @@ def MateSources(
                 Definition.object_id: Definition.object_id
                 for Definition in RootValue.definitions
             },
-            {
-                ItemValue.object_id: ItemValue.object_id
-                for ItemValue in RootValue.occurrences
-            },
+            MapMatePaths(
+                RootValue,
+                {
+                    ItemValue.object_id: ItemValue.object_id
+                    for ItemValue in RootValue.occurrences
+                },
+            ),
             Label,
         )
     ]
@@ -1651,12 +1715,14 @@ def MateSources(
                 )
             )
             continue
-        NestedArchive = SldprtArchive.open(Resolved)
-        Nested = DecodeNativeAsm(NestedArchive, include_tessellation=False)
         try:
+            Nested, NestedArchive = ReadMateSource(
+                Target, Resolved, Linked, KSourceBytesKey
+            )
             DefinitionMap = NestedMap(RootValue, Nested, Target.object_id)
             ItemMap = NestedItemMap(RootValue, Nested, DefinitionMap)
-        except SldprtFormatError as ErrorInfo:
+            Paths = MapMatePaths(Nested, ItemMap)
+        except (OSError, ValueError, TypeError) as ErrorInfo:
             if Settings.strict:
                 raise
             Diagnostics.append(
@@ -1664,77 +1730,77 @@ def MateSources(
                     code="sldasm.nested_mates_unmapped",
                     message=f"cannot map nested mates from {Resolved}: {ErrorInfo}",
                     severity=Severity.WARNING,
+                    attributes=FrozenMapping(
+                        {
+                            "native_definition_id": Target.object_id,
+                            "configuration": Target.configuration_name,
+                        }
+                    ),
                 )
             )
             continue
-        Sources.append((Nested, NestedArchive, DefinitionMap, ItemMap, str(Resolved)))
+        Sources.append((Nested, NestedArchive, DefinitionMap, Paths, str(Resolved)))
     return (tuple(Sources), tuple(Diagnostics))
 
 
-# this definition exists because focused behavior needs one stable owner
+# part configurations must match the exact selection used to resolve their linked documents
 def NativeKey(Definition: NativeAssemblyDefinition) -> tuple[str, str, str]:
     return (
         ComponentKey(PureWindowsPath(Definition.source_path).name),
-        Definition.configuration_name.casefold(),
+        (
+            Definition.configuration_name
+            if Definition.document_type == "PART"
+            else Definition.configuration_name.casefold()
+        ),
         Definition.document_type.casefold(),
     )
 
 
-# this definition exists because focused behavior needs one stable owner
+# nested mate sources can share part names even when they describe different components
 def NestedMap(
     RootValue: NativeAssembly, Nested: NativeAssembly, TargetRootId: int
 ) -> dict[int, int]:
-    Result = {Nested.root_definition_id: TargetRootId}
-    Targets: Defaultdict[tuple[str, str, str], list[NativeAsmDefinition]] = Defaultdict(
-        list
-    )
+    Targets: Defaultdict[tuple[str, str, str], set[int]] = Defaultdict(set)
     for Definition in RootValue.definitions:
-        Targets[NativeKey(Definition)].append(Definition)
-    for Definition in Nested.definitions:
-        if Definition.object_id == Nested.root_definition_id:
-            continue
-        Candidates = Targets.get(NativeKey(Definition), [])
-        if len(Candidates) != 1:
-            raise SldprtFormatError(
-                f"nested definition {Definition.name!r} has {len(Candidates)} root mappings"
-            )
-        Result[Definition.object_id] = Candidates[0].object_id
-    return Result
+        Targets[NativeKey(Definition)].add(Definition.object_id)
+    Groups = {Label: frozenset(Values) for Label, Values in Targets.items()}
+    Choices: dict[int, frozenset[int]] = {
+        Entry.object_id: Groups.get(NativeKey(Entry), frozenset[int]())
+        for Entry in Nested.definitions
+    }
+    Choices[Nested.root_definition_id] = frozenset((TargetRootId,))
+    return NarrowOwners(RootValue, Nested, Choices)
 
 
-# this definition exists because focused behavior needs one stable owner
+# an accepted definition still needs exactly one distinct occurrence per nested mate reference
 def NestedItemMap(
     RootValue: NativeAssembly, Nested: NativeAssembly, DefinitionMap: dict[int, int]
 ) -> dict[int, int]:
     Result: dict[int, int] = {}
+    Targets: Defaultdict[tuple[tuple[int, str, int, int], int], list[int]] = (
+        Defaultdict(list)
+    )
+    for Target in RootValue.occurrences:
+        Identity = OwnerKey(Target.owner_definition_id, Target)
+        Targets[Identity, Target.definition_id].append(Target.object_id)
     for ItemValue in Nested.occurrences:
         OwnerId = DefinitionMap[ItemValue.owner_definition_id]
         DefinitionId = DefinitionMap[ItemValue.definition_id]
-        Candidates = tuple(
-            (
-                Target
-                for Target in RootValue.occurrences
-                if Target.owner_definition_id == OwnerId
-                and Target.definition_id == DefinitionId
-                and (Target.name.casefold() == ItemValue.name.casefold())
-                and (Target.reference_number == ItemValue.reference_number)
-                and (Target.feature_id == ItemValue.feature_id)
-            )
-        )
+        Candidates = Targets[OwnerKey(OwnerId, ItemValue), DefinitionId]
         if len(Candidates) != 1:
             raise SldprtFormatError(
                 f"nested occurrence {ItemValue.name}-{ItemValue.reference_number} has {len(Candidates)} root mappings"
             )
-        Result[ItemValue.object_id] = Candidates[0].object_id
+        Result[ItemValue.object_id] = Candidates[0]
+    if len(set(Result.values())) != len(Result):
+        raise SldprtFormatError("different nested occurrences share a root mapping")
     return Result
 
 
-# this definition exists because focused behavior needs one stable owner
+# each accepted source publishes only the occurrence paths resolved against its own definition map
 def AsmMates(
     RootValue: NativeAssembly,
-    Sources: tuple[
-        tuple[NativeAssembly, SldprtArchive, dict[int, int], dict[int, int], str], ...
-    ],
+    Sources: tuple[KMateSource, ...],
 ) -> tuple[
     tuple[BrepPayload, ...],
     tuple[MateEntity, ...],
@@ -1749,7 +1815,7 @@ def AsmMates(
         Source,
         Archive,
         DefinitionMap,
-        ItemMap,
+        Paths,
         SourceLabel,
     ) in enumerate(Sources):
         for ListIndex, MateList in enumerate(Source.mate_lists):
@@ -1779,8 +1845,7 @@ def AsmMates(
                         AsmMateEntity(
                             EntityId,
                             OwnerId,
-                            Source,
-                            ItemMap,
+                            Paths[NativeEntity.component_path],
                             NativeEntity,
                             MateValue,
                             StreamName,
@@ -1883,18 +1948,16 @@ def MatePayload(
     )
 
 
-# this definition exists because focused behavior needs one stable owner
+# entity provenance retains the saved component text separately from the checked occurrence ids
 def AsmMateEntity(
     EntityId: str,
     OwnerId: int,
-    Source: NativeAssembly,
-    ItemMap: dict[int, int],
+    PathValue: tuple[int, ...],
     Entity: NativeMateEntity,
     MateValue: NativeMate,
     StreamName: str,
     SourceLabel: str,
 ) -> MateEntity:
-    PathValue = MateInstance(Source, ItemMap, Entity.component_path)
     SourceEntityId = (
         Entity.persistent_references[-1] if Entity.persistent_references else ""
     )
@@ -1917,45 +1980,13 @@ def AsmMateEntity(
     )
 
 
-# this definition exists because focused behavior needs one stable owner
+# mesh selection and direct path lookups use the same local aliases as assembly mates
 def MateInstance(
     Source: NativeAssembly, ItemMap: dict[int, int], ComponentPath: str
 ) -> tuple[int, ...]:
-    if not ComponentPath:
-        return ()
-    Children: Defaultdict[int, list[NativeAsmItem]] = Defaultdict(list)
-    for ItemValue in Source.occurrences:
-        Children[ItemValue.owner_definition_id].append(ItemValue)
-    OwnerId = Source.root_definition_id
-    Result: list[int] = []
-    for RawSegment in ComponentPath.split("/"):
-        Segment = RawSegment.split("@", 1)[0].strip().casefold()
-        Candidates = tuple(
-            (
-                ItemValue
-                for ItemValue in Children.get(OwnerId, [])
-                if Segment
-                in {
-                    ItemValue.name.strip().casefold(),
-                    f"{ItemValue.name}-{ItemValue.reference_number}".strip().casefold(),
-                }
-            )
-        )
-        if not Candidates:
-            return ()
-        if len(Candidates) != 1:
-            raise SldprtFormatError(
-                f"mate component path segment {RawSegment!r} has {len(Candidates)} hierarchy mappings"
-            )
-        ItemValue = Candidates[0]
-        Mapped = ItemMap.get(ItemValue.object_id)
-        if Mapped is None:
-            raise SldprtFormatError(
-                f"mate component path references unmapped occurrence {ItemValue.object_id}"
-            )
-        Result.append(Mapped)
-        OwnerId = ItemValue.definition_id
-    return tuple(Result)
+    return ResolveMate(
+        Source.root_definition_id, IndexMateNames(Source), ItemMap, ComponentPath
+    )
 
 
 # this definition exists because focused behavior needs one stable owner
@@ -2093,46 +2124,33 @@ def MateGroups(
     return tuple(Result)
 
 
-# this definition exists because focused behavior needs one stable owner
-def Flattened(Native: NativeAssembly) -> tuple[dict[str, object], ...]:
-    Identity = {
-        ItemValue.object_id: ItemValue.object_id for ItemValue in Native.occurrences
-    }
-    return tuple(
-        (
-            {
-                "occurrence_id": AsmInstanceId(ItemValue.occurrence_id),
-                "definition_id": AsmDefinitionId(ItemValue.definition_id),
-                "path": ItemValue.path,
-                "instance_path": tuple(
-                    (
-                        AsmInstanceId(Value)
-                        for Value in MateInstance(Native, Identity, ItemValue.path)
-                    )
-                ),
-                "depth": ItemValue.depth,
-            }
-            for ItemValue in Native.occurrence_paths
-        )
-    )
-
-
-# this definition exists because focused behavior needs one stable owner
-def FlattenedMates(
+# the display label can resemble a sibling name so it must remain independent of instance identity
+def Flattened(
     Native: NativeAssembly, Mates: tuple[MateConstraint, ...]
+) -> tuple[tuple[dict[str, object], ...], tuple[dict[str, object], ...]]:
+    Chains = InstanceChains(Native, AsmInstanceId)
+    Paths: tuple[dict[str, object], ...] = tuple(
+        {
+            "occurrence_id": InstanceIds[-1],
+            "definition_id": AsmDefinitionId(ItemValue.definition_id),
+            "path": ItemValue.path,
+            "instance_path": InstanceIds,
+            "depth": ItemValue.depth,
+        }
+        for ItemValue, InstanceIds in zip(Native.occurrence_paths, Chains, strict=True)
+    )
+    return Paths, FlattenedMates(Native, Mates, Chains)
+
+
+# repeated subassemblies share mate definitions but each owner keeps its own expanded chain
+def FlattenedMates(
+    Native: NativeAssembly,
+    Mates: tuple[MateConstraint, ...],
+    Chains: tuple[tuple[str, ...], ...],
 ) -> tuple[dict[str, object], ...]:
-    Identity = {
-        ItemValue.object_id: ItemValue.object_id for ItemValue in Native.occurrences
-    }
     OwnerPaths: Defaultdict[int, list[tuple[str, tuple[str, ...]]]] = Defaultdict(list)
     OwnerPaths[Native.root_definition_id].append(("", ()))
-    for ItemValue in Native.occurrence_paths:
-        InstanceIds = tuple(
-            (
-                AsmInstanceId(Value)
-                for Value in MateInstance(Native, Identity, ItemValue.path)
-            )
-        )
+    for ItemValue, InstanceIds in zip(Native.occurrence_paths, Chains, strict=True):
         OwnerPaths[ItemValue.definition_id].append((ItemValue.path, InstanceIds))
     Result: list[dict[str, object]] = []
     for MateValue in Mates:
@@ -2328,6 +2346,26 @@ def HasTwoBodyScope(ConfigData: bytes, Resolved: bytes, Generation: int | None) 
     return True
 
 
+# requested configuration must resolve before its native stream can be decoded
+def SelectConfig(Initial: NativeModel, InitialId: int, Requested: str | None) -> int:
+    SelectedId = InitialId
+    if Requested is not None:
+        Selected = next(
+            (
+                ItemValue.configuration_id
+                for ItemValue in Initial.configurations
+                if ItemValue.name == Requested
+            ),
+            None,
+        )
+        if Selected is None:
+            raise SldprtFormatError(
+                f"configuration {Requested!r} is unavailable; choices are {sorted((ItemValue.name for ItemValue in Initial.configurations))}"
+            )
+        SelectedId = Selected
+    return SelectedId
+
+
 # this definition exists because focused behavior needs one stable owner
 def NativePartModel(Archive: SldprtArchive, Requested: str | None) -> NativeModel:
     Keywords = Archive.require(KeywordsStream)
@@ -2346,21 +2384,7 @@ def NativePartModel(Archive: SldprtArchive, Requested: str | None) -> NativeMode
         configuration_id=InitialId,
         resolved_stream=InitialStream,
     )
-    SelectedId = InitialId
-    if Requested is not None:
-        Selected = next(
-            (
-                ItemValue.configuration_id
-                for ItemValue in Initial.configurations
-                if ItemValue.name == Requested
-            ),
-            None,
-        )
-        if Selected is None:
-            raise SldprtFormatError(
-                f"configuration {Requested!r} is unavailable; choices are {sorted((ItemValue.name for ItemValue in Initial.configurations))}"
-            )
-        SelectedId = Selected
+    SelectedId = SelectConfig(Initial, InitialId, Requested)
     if SelectedId not in Lanes:
         raise SldprtFormatError(
             f"native data for configuration {SelectedId} is unavailable; available lanes are {sorted(Lanes)}"
@@ -2397,9 +2421,13 @@ def NativePartModel(Archive: SldprtArchive, Requested: str | None) -> NativeMode
         Generation,
         Archive.get(ConfigStream + "-ModelHeader"),
     )
-    Decoded = ReadCutArchive(
-        Ordinary, ConfigData, Resolved, Generation, ConfigStream, SelectedStream
+    Decoded = WithSketchRefs(
+        ReadCutArchive(
+            Ordinary, ConfigData, Resolved, Generation, ConfigStream, SelectedStream
+        ),
+        Archive,
     )
+    Decoded = WithParents(Decoded, Archive)
     if Decoded.cut_source is not None or not HasTwoBodyScope(
         ConfigData, Resolved, Generation
     ):
@@ -2459,6 +2487,7 @@ def Parameters(
             AxisParameter(Feature, AxisName, AxisValue, Coordinate)
             for AxisName, AxisValue, Coordinate in AxisCoordinates(Feature)
         )
+        Parameters.extend((*PointParameters(Feature), *SettingParams(Feature)))
         for Dimension, ParamId in ParamEntries(Feature.object_id, Feature.dimensions):
             NativeValue = (
                 Dimension.native_value
@@ -2553,6 +2582,68 @@ def AxisCoordinates(
         for Coordinate, Component in enumerate(
             ("StartX", "StartY", "StartZ", "EndX", "EndY", "EndZ")
         )
+    )
+
+
+# entered curve points define the curve so their coordinates are driving values
+def PointParameters(Feature: NativeFeature) -> tuple[Param, ...]:
+    if Feature.EnteredPoints is None:
+        return ()
+    return tuple(
+        Param(
+            id=ParamId(Feature.object_id, f"Point{Index}{Component}"),
+            name=f"Point{Index}{Component}",
+            value=ParamValue(Coordinate, ValueKind.LENGTH, "m"),
+            role=ParamRole.DRIVING,
+            owner_id=FeatureId(Feature.object_id),
+            provenance=TypedProvenance(
+                Feature.EnteredPoints.Owner,
+                f"{Feature.object_id}:Point{Index}{Component}",
+            ),
+        )
+        for Index, PointValue in enumerate(Feature.EnteredPoints.Metres, 1)
+        for Component, Coordinate in zip("XYZ", PointValue, strict=True)
+    )
+
+
+# saved choices use their own key so that a dimension with the same name stays separate
+def SettingParams(Feature: NativeFeature) -> tuple[Param, ...]:
+    if Feature.Setting is None:
+        return ()
+    return (
+        Param(
+            id=ParamId(Feature.object_id, f"setting:{Feature.Setting.NameValue}"),
+            name=Feature.Setting.NameValue,
+            value=ParamValue(
+                Feature.Setting.Number,
+                Feature.Setting.KindValue,
+                Feature.Setting.UnitValue,
+            ),
+            role=ParamRole.DRIVING,
+            owner_id=FeatureId(Feature.object_id),
+            provenance=TypedProvenance(
+                Feature.Setting.Owner,
+                f"{Feature.object_id}:{Feature.Setting.NameValue}",
+            ),
+        ),
+    )
+
+
+# an authored density belongs to the body because no feature dimension stores it
+def DensityParams(Model: NativeModel) -> tuple[Param, ...]:
+    if Model.Density is None:
+        return ()
+    return (
+        Param(
+            id=f"{KPartBodyId}:density",
+            name=Model.Density.NameValue,
+            value=ParamValue(
+                Model.Density.Number, Model.Density.KindValue, Model.Density.UnitValue
+            ),
+            role=ParamRole.DRIVING,
+            owner_id=KPartBodyId,
+            provenance=TypedProvenance(Model.Density.Owner, f"{KPartBodyId}:density"),
+        ),
     )
 
 
@@ -3120,6 +3211,39 @@ def ClosedSketch(Sketch: NativeSketch) -> tuple[tuple[str, ...], ...]:
     return tuple(ClosedProfiles)
 
 
+# a complete relation list also proves which relations a sketch does not hold
+def RelationA(
+    Sketch: NativeSketch, MarkerEntities: Mapping[int, str]
+) -> Mapping[str, object]:
+    if Sketch.Relations is None or any(
+        Index not in MarkerEntities
+        for _, Operands in Sketch.Relations
+        for Index in Operands
+    ):
+        return {}
+    return {
+        "native_relations": tuple(
+            FrozenMapping(
+                {
+                    "type": RelationType,
+                    "entity_ids": tuple(MarkerEntities[Index] for Index in Operands),
+                }
+            )
+            for RelationType, Operands in Sketch.Relations
+        ),
+        "native_circular_patterns": tuple(
+            FrozenMapping(
+                {
+                    "type": Pattern.RelationType,
+                    "count": Pattern.Count,
+                    "centre_mm": Sketch.markers[Pattern.CentreMarker].coordinates_mm,
+                }
+            )
+            for Pattern in Sketch.CircularPatterns
+        ),
+    }
+
+
 # this definition exists because focused behavior needs one stable owner
 def SketchA(Sketch: NativeSketch, ParamIds: set[str]) -> SketchData:
     if Sketch.TypedLines is not None:
@@ -3176,9 +3300,14 @@ def SketchA(Sketch: NativeSketch, ParamIds: set[str]) -> SketchData:
                 "support_plane_native_id": Sketch.support_plane_id,
                 "support_plane_source": Sketch.support_source,
                 "unframed_support_plane_native_id": Sketch.unframed_support_plane_id,
+                **RelationA(Sketch, MarkerEntities),
             }
         ),
     )
+    if Sketch.TypedCurve is not None:
+        Neutral = CurveSketch(Neutral, Sketch.TypedCurve)
+    if Sketch.TypedArc is not None:
+        return ArcSketch(Neutral, Sketch.TypedArc)
     return ProjectRect(
         Neutral,
         Sketch.rectangle,
@@ -3259,6 +3388,8 @@ def MarkerGeometry(
 ) -> tuple[GeomKind, KGeometryTypes]:
     if Marker.SpatialMetres is not None:
         return (GeomKind.NATIVE, NativeMarkerA(Marker, "point"))
+    if Marker.SpatialEnds is not None:
+        return (GeomKind.NATIVE, NativeMarkerA(Marker, "line"))
     Linear = MarkerLinear(
         Marker, CoordinatesByPrefix, CoordinatesByIndex, ResolvedSemantic
     )
@@ -3425,7 +3556,7 @@ def MarkerEntity(
 # this definition exists because focused behavior needs one stable owner
 def MarkerCurve(Marker: NativeMarker) -> str:
     Endpoints = Marker.endpoint_indices
-    if Endpoints is None:
+    if Endpoints is None or Marker.semantic == "parabola":
         return Marker.semantic
     Circular = (
         len(Marker.data) >= 102 and Marker.data[86:102] == b"\xfe\xff\xff\xff" * 4
@@ -3720,6 +3851,11 @@ def NativeMarkerA(Marker: NativeMarker, EntityType: str | None = None) -> Native
                     if Marker.SpatialMetres is not None
                     else {}
                 ),
+                **(
+                    {"line_metres_3d": Marker.SpatialEnds}
+                    if Marker.SpatialEnds is not None
+                    else {}
+                ),
             }
         ),
     )
@@ -3759,7 +3895,9 @@ def RuleContextA(
         ParamIds,
         tuple(MarkerValues),
         tuple(
-            Entity for Entity in MarkerValues if isinstance(Entity.geometry, CircleGeom)
+            Entity
+            for Entity in MarkerValues
+            if isinstance(Entity.geometry, (ArcGeom, CircleGeom))
         ),
         ProfileLines,
     )
@@ -3835,6 +3973,11 @@ def BuildSketchRule(
             {
                 "native_code": RuleValue.native_code,
                 "native_references": RuleValue.references,
+                **(
+                    {"native_pattern": RuleValue.Pattern}
+                    if RuleValue.Pattern is not None
+                    else {}
+                ),
                 **(
                     {"native_angle_mode": 3}
                     if Dimension and Dimension.Supplementary and KindValue == "angle"
@@ -3956,7 +4099,60 @@ def Selections(Model: NativeModel) -> tuple[Selection, ...]:
                     ),
                 )
             )
-    return (*Result, *DirectionAxis(Model))
+    return (
+        *Result,
+        *(
+            PickValue
+            for Operation in Model.operations
+            for PickValue in (*EdgeSelections(Operation), *CapSelections(Operation))
+        ),
+        *DirectionAxis(Model),
+    )
+
+
+# a chamfer keeps its edge before the face that owns the first distance
+def EdgeSelections(Operation: NativeOperation) -> tuple[Selection, ...]:
+    Picks = Operation.Picks
+    if Picks is None:
+        return ()
+    return tuple(
+        Selection(
+            id=f"sldprt:selection:{Operation.object_id}:{RoleValue.replace(' ', '-')}",
+            name=f"{Picks.ProducerName} {RoleValue}",
+            path=(
+                SelectionPathElem(
+                    entity_kind="feature",
+                    entity_id=FeatureId(Picks.Producer),
+                    subelement=RoleValue,
+                ),
+            ),
+            point=VectorThree(*PointValue),
+        )
+        for RoleValue, PointValue in (
+            ("edge", Picks.EdgePoint),
+            ("distance face", Picks.FacePoint),
+        )
+    )
+
+
+# a removed end face needs its number because both ends share one producing boss
+def CapSelections(Operation: NativeOperation) -> tuple[Selection, ...]:
+    CapValue = Operation.Cap
+    if CapValue is None:
+        return ()
+    return (
+        Selection(
+            id=f"sldprt:selection:{Operation.object_id}:removed-face",
+            name=f"{CapValue.ProducerName} removed face",
+            path=(
+                SelectionPathElem(
+                    entity_kind="feature",
+                    entity_id=FeatureId(CapValue.Producer),
+                    subelement=f"face:{CapValue.EndNumber}",
+                ),
+            ),
+        ),
+    )
 
 
 # this definition exists because focused behavior needs one stable owner
@@ -4088,6 +4284,7 @@ def BodyRefs(
     Order: int,
     Floor: int,
     Earlier: Mapping[int, bytes],
+    StampGap: int,
 ) -> list[int]:
     Handles, StampAt = BodyRefOffsets(RawData, Orders, Order, Floor, Earlier)
     HandleRuns: list[list[tuple[int, int]]] = []
@@ -4121,13 +4318,20 @@ def BodyRefs(
         for OwnerId, Value in Stamps.items()
         if len(Value) == 1
     )
-    if all(LeftStamp[1] < Right[1] for LeftStamp, Right in zip(Single, Single[1:])):
+    if all(
+        LeftStamp[1] + StampGap <= Right[1]
+        for LeftStamp, Right in zip(Single, Single[1:])
+    ):
         Found.extend(OwnerId for _, _, OwnerId in Single)
     return [
         OwnerId
         for OwnerId in dict.fromkeys(Found)
         if OwnerId in Earlier and Floor < Orders.get(OwnerId, -1) < Order
     ]
+
+
+# stamps count whole seconds so the curves a loft or sweep consumes may share one
+KCurveConsumers = frozenset({"moBlend_c", "moSweep_c"})
 
 
 # datum feature classes have no body dependency to preserve
@@ -4216,8 +4420,14 @@ def TimelineInputs(
             ):
                 return Owners
         Inputs = BodyRefs(
-            Feature.data, Orders, Orders[Feature.object_id], Floor, Earlier
+            Feature.data,
+            Orders,
+            Orders[Feature.object_id],
+            Floor,
+            Earlier,
+            0 if Feature.class_name in KCurveConsumers else 1,
         )
+        Inputs.extend(Feature.ConceptParents)
         if Feature.class_name == "moSplit_c":
             TrimPlane = SplitPlaneInput(Feature, PlaneById)
             if TrimPlane is not None and TrimPlane not in Inputs:
@@ -4263,6 +4473,10 @@ def TimelineOp(
             if SelectionId in SelectionIds
         )
     )
+    Selected += tuple(
+        PickValue.id
+        for PickValue in (*EdgeSelections(Operation), *CapSelections(Operation))
+    )
     return (OperationValue, Selected)
 
 
@@ -4293,6 +4507,8 @@ def TimelineStatus(
         Attributes.update(OperationAttrs(Operation))
         if Operation.kind != "surface":
             PreviousOperation = Operation.object_id
+    if Feature.Sweep is not None and Feature.Sweep.MakesFirstBody:
+        OperationValue = BoolOperation.CREATE
     return Attributes, OperationValue, Selected, PreviousOperation
 
 
@@ -4366,6 +4582,9 @@ def Timeline(
         ParamIds += tuple(
             ParamId(Feature.object_id, AxisName)
             for AxisName, _, _ in AxisCoordinates(Feature)
+        ) + tuple(
+            ParamItem.id
+            for ParamItem in (*PointParameters(Feature), *SettingParams(Feature))
         )
         Attributes, OperationValue, Selected, PreviousOperation = TimelineStatus(
             Feature, Operation, SelectionIds, SketchById, PreviousOperation
@@ -4377,11 +4596,7 @@ def Timeline(
                 kind=FeatureKindA(Feature),
                 order=Order,
                 input_feature_ids=Dependencies,
-                sketch_id=(
-                    SketchId(Operation.profile_id)
-                    if Operation is not None and Operation.profile_id in SketchById
-                    else SketchId(Feature.object_id) if Sketch is not None else None
-                ),
+                sketch_id=TimelineSketch(Feature, Operation, SketchById),
                 parameter_ids=ParamIds,
                 operation=OperationValue,
                 definition=BuildFeature(Feature, Operation, SketchById, PlaneById),
@@ -4391,6 +4606,20 @@ def Timeline(
             )
         )
     return tuple(Result)
+
+
+# a sweep owns its section sketch while its definition keeps the separate path
+def TimelineSketch(
+    Feature: NativeFeature,
+    Operation: NativeOperation | None,
+    SketchById: Mapping[int, NativeSketch],
+) -> str | None:
+    if Feature.Sweep is not None:
+        return SketchId(Feature.Sweep.SectionId)
+    SketchKey = None if Operation is None else Operation.profile_id
+    if SketchKey is not None and SketchKey in SketchById:
+        return SketchId(SketchKey)
+    return SketchId(Feature.object_id) if Feature.object_id in SketchById else None
 
 
 # the timeline keeps observed native metadata alongside its optional typed owner proof
@@ -4563,14 +4792,14 @@ def BuildExtrude(Operation: NativeOperation | None) -> ExtrusionFeature | None:
         if (
             Operation.kind == "cut"
             and Operation.termination_code == 1
-            and Operation.direction_code == 0
+            and Operation.direction_code in (0, 1)
             and Operation.second_length_mm is None
             and Operation.profile_id is not None
         ):
             return ExtrusionFeature(
                 length=None,
                 end_condition=ExtrusionEndCondition.THROUGH_ALL,
-                reversed=True,
+                reversed=Operation.direction_code == 0,
             )
         return None
     return ExtrusionFeature(
@@ -4631,12 +4860,21 @@ def BuildDetail(
         Operation.kind == "chamfer"
         and Operation.length_mm is not None
         and Operation.mode is not None
-        and Operation.mode in {"equal_distance", "distance_angle"}
+        and (
+            Operation.mode in {"equal_distance", "distance_angle"}
+            or Operation.mode == "two_distances"
+            and Operation.second_length_mm is not None
+        )
     ):
         AngleValue = Operation.angle_degrees
         return ChamferFeature(
             distance=ParamValue(Operation.length_mm, ValueKind.LENGTH, "mm"),
             mode=Operation.mode,
+            second_distance=(
+                ParamValue(Operation.second_length_mm, ValueKind.LENGTH, "mm")
+                if Operation.second_length_mm is not None
+                else None
+            ),
             angle=(
                 ParamValue(AngleValue, ValueKind.ANGLE, "deg")
                 if AngleValue is not None
@@ -4645,7 +4883,8 @@ def BuildDetail(
         )
     if Operation.kind == "shell" and Operation.length_mm is not None:
         return ShellFeature(
-            thickness=ParamValue(Operation.length_mm, ValueKind.LENGTH, "mm")
+            thickness=ParamValue(Operation.length_mm, ValueKind.LENGTH, "mm"),
+            outward=None if Operation.Cap is None else False,
         )
     return None
 
@@ -4668,8 +4907,11 @@ def BuildFeature(
     | MoveBodyFeature
     | CombineFeature
     | ScaleFeature
+    | SweepFeature
     | NativeFeatureDefinition
 ):
+    if Feature.Sweep is not None:
+        return SweepFeature(SketchId(Feature.Sweep.PathId))
     Extrusion = BuildExtrude(Operation)
     if Extrusion is not None:
         return BindBossAxis(Extrusion, Operation, Sketches)

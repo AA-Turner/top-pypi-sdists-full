@@ -99,15 +99,27 @@ async def kanal_uyesi_mi(client, kanal: str, kisi_id: int) -> bool:
 
 def arama_mi(event) -> bool:
     """Özel sohbete yazılan kısa düz metin mi (`NewMessage(func=arama_mi)`): komut, medya, yanıt, iletilen ve inline'dan gelen mesaj
-    arama değildir."""
+    arama değildir. Tek karakterse yalnız harf ya da rakam aramadır, emoji değildir."""
     metin = (event.raw_text or "").strip()
     return bool(
         event.is_private
-        and 2 <= len(metin) <= 64
+        and 1 <= len(metin) <= 64
+        and (len(metin) > 1 or metin.isalnum())
         and "\n" not in metin
         and metin[0] not in "/!."
         and not (event.message.media or event.message.via_bot_id or event.message.fwd_from or event.is_reply)
     )
+
+
+async def arama_metni(event, uyari: str, en_az: int = 2) -> str | None:
+    """Özelden yazılan aramanın metni; `en_az` karakterden kısaysa üyeye `uyari`yı yazar, None döner."""
+    metin = event.raw_text.strip()
+    if len(metin) >= en_az:
+        return metin
+
+    await event.reply(uyari)
+
+    return None
 
 
 def kisalt(metin: str, sinir: int = 4096) -> str:

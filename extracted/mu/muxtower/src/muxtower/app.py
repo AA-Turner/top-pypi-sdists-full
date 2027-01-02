@@ -6,6 +6,7 @@ import socket
 import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -129,6 +130,7 @@ from muxtower.sessions.archive import SessionArchive
 from muxtower.sessions.archive_reminder import ArchiveReminder
 from muxtower.sessions.archive_repository import SqliteArchiveRepository
 from muxtower.sessions.archiving import Archiver
+from muxtower.sessions.continues_store import ContinuesStore
 from muxtower.sessions.ended_bridges import EndedBridges
 from muxtower.sessions.finding import StoredFinder
 from muxtower.sessions.former_bridges import FormerBridges
@@ -139,19 +141,25 @@ from muxtower.sessions.held_repository import SqliteHeldInputs
 from muxtower.sessions.launch_prefs import LaunchPrefsStore
 from muxtower.sessions.launcher import Launcher
 from muxtower.sessions.left_running import LeftRunning
+from muxtower.sessions.limit_rounds import LimitRounds
+from muxtower.sessions.limits_over import LimitsOver
 from muxtower.sessions.linking import Linker
 from muxtower.sessions.marks import SessionMarks, SqliteMarksRepository
-from muxtower.sessions.models import Session
+from muxtower.sessions.models import Continues, NotifyLevel, Session
 from muxtower.sessions.monitor import Monitor
 from muxtower.sessions.names import SessionNames
 from muxtower.sessions.placement import Placements
 from muxtower.sessions.ports import ErrorReadingSource, HeadlessStarter, LoopedSource, SessionSource, SessionSourcePort
 from muxtower.sessions.repository import SqliteSessionRepository
+from muxtower.sessions.resume_rounds import ResumeRounds
+from muxtower.sessions.resumes import Resumes
+from muxtower.sessions.resumes_store import ResumesStore
 from muxtower.sessions.service import SessionConfig, SessionService, brings_mcp
 from muxtower.sessions.stopping import StopEscalation
 from muxtower.sessions.titles import Titles
 from muxtower.sessions.transcripts import Transcripts
 from muxtower.sessions.turns import TurnWatcher
+from muxtower.sessions.watch_store import WatchStore
 from muxtower.sessions.watches import SessionWatches
 from muxtower.settings.service import SettingsService
 from muxtower.shared.store import SharedStore
@@ -160,6 +168,7 @@ from muxtower.side_chat.repository import SqliteSideChatStore
 from muxtower.side_chat.service import SideChatService
 from muxtower.slash.service import SlashMemory
 from muxtower.slash.store import SlashCommandStore
+from muxtower.sources.codex.service import CodexSource
 from muxtower.sources.remote_control.lineage_store import SqliteLineageStore, SqlitePlaceStore
 from muxtower.sources.remote_control.ports import RemoteLoginIdentity
 from muxtower.sources.remote_control.service import RemoteControlSource
@@ -188,6 +197,7 @@ from muxtower.triggers.service import TriggerService
 from muxtower.triggers.store import TriggerStore
 from muxtower.triggers.timer_loop import TimerLoop
 from muxtower.triggers.tools import TriggerTools
+from muxtower.triggers.wiring import causes, event_loop
 from muxtower.tts.service import TtsService
 from muxtower.updates.versions import newer
 from muxtower.updates.wiring import wire_hub_installer, wire_update_check
@@ -438,6 +448,7 @@ def create_app(
     monitor.after_tick = [
         directory.deliver_held,  # the owner's messages held for a dialog go in after it
         terminal.submits.check,  # a message typed and not sent gets its Enter again, else says so
+        lambda: sessions.limits.tick(lambda session_id: session_id in sessions.live),
     ]
     terminal.submits.input_lock = directory.input_lock
     sessions.prompt_submitted = terminal.submits.submitted
@@ -452,7 +463,8 @@ def create_app(
     names = SessionNames(db)  # every name a session went by: the rename dialog's suggestions
     sessions.names = directory.name_store = names
     teams.taken_over = names.inherit
-    watches = SessionWatches(directory)  # sessions watching sessions (MCP watch_session)
+    watches = SessionWatches(directory, WatchStore(db))  # sessions watching sessions (MCP watch_session)
+    watches.missing.away = concierge.missing.away = node_sessions.away
 
     def gone(session_id: str) -> None:
         directory.input_ended(session_id)  # interrupted: its held messages stay for the owner
@@ -529,6 +541,8 @@ def create_app(
             loops = {
                 "monitor": monitor.run_loop(bus, settings.tick_seconds),
                 "push": push.run_loop(bus),
+                "limits": limits.run_loop(bus),
+                "resumes": resume_rounds.run_loop(bus),
                 "turns": turn_watcher.run_loop(bus, directory.list),
                 "transcripts": transcripts.run_loop(bus, directory.transcript_paths),
                 "auto-approve": AutoApprover(approvals, audit).run_loop(bus),
@@ -551,6 +565,7 @@ def create_app(
                 "shared": shared.run_loop(),
                 "inbox": inbox_schedule.run_loop(),
                 "timers": timer_loop.run_loop(bus),
+                "trigger-events": trigger_events.run_loop(bus),
                 "plan-usage": plan_reader.run_loop(),
                 "update-check": update_check.run_loop(),
                 "update-runs": hub_installer.run_loop(),
@@ -677,6 +692,7 @@ def create_app(
     def triggers_changed() -> None:
         bus.publish("sessions", None)
         timer_loop.wake()
+        trigger_events.wake()
 
     triggers.changed = triggers_changed
     chip_groups, project_order = ChipGroupStore(db), ProjectOrderStore(db)
@@ -699,6 +715,51 @@ def create_app(
         guarded.starts.unverified = lambda text: inbox.add(NewInboxItem(text=text), "muxtower")
     inbox_schedule = InboxSchedule(inbox_work, lambda: hub_store.load() is None)
 
+    # Sessions whose agent waits out a usage limit and goes on by itself: the hub says so, and when it has not.
+    limits = LimitRounds(
+        LimitsOver(ContinuesStore(db), lambda: datetime.now(UTC), lambda sid: NotifyLevel(marks.get(sid).notify)),
+        directory.list,
+        lambda: dict[str | None, bool]({None: True}) | nodes.reporting(),
+        node_sessions.kept_lists,
+        lambda: hub_store.load() is not None,
+        lambda: bus.publish("sessions", None),
+        lambda: sessions.says_wait() or nodes.says_wait(),
+    )
+    limits.attach(push, machine_labels.shown)
+
+    def plan_limit(session: Session) -> datetime | None:
+        plan = specs[session.runtime].plan if session.runtime in specs else None
+        return plan_book.limited_until(session.node or daemon_name, plan, session.account_id)
+
+    # Those the owner asked to resume after one: muxtower types a line there once it is over.
+    resumes = Resumes(ResumesStore(db), lambda: datetime.now(UTC), plan_limit, limits.joined)
+    limits.over.resumes = resumes
+
+    def goes_on_by_itself(session: Session) -> Continues | None:
+        said = resumes.continues(session, limits.over.continues(session))
+        held = said is not None and any(w(session.id) for w in (team_tasks.waits_for, *team_tasks.others))
+        return said.model_copy(update={"holds": True}) if said is not None and held else said
+
+    directory.goes_on = goes_on_by_itself
+    directory.limit_read = lambda session: not limits.looking.still(session)
+    team_tasks.releases.goes_on = lambda session: limits.goes_on(session) or resumes.holds(session)
+    resume_rounds = ResumeRounds(
+        resumes,
+        directory.list,
+        directory.find,
+        limits.here,
+        limits.kept,
+        lambda sid, since, check_only, running: directory.resume_after_limit(
+            sid, since, check_only=check_only, though_running=running
+        ),
+        team_tasks.releases,
+        limits.changed,
+        lambda: sessions.says_limit()
+        or nodes.says_limit()
+        or any(s.failed() for s in looped if isinstance(s, CodexSource)),
+    )
+    directory.way_for, directory.dropping = resume_rounds.way_for, resume_rounds.dropping
+
     # When each of the daemon's own notices is settled, so a push names it for its notification to go.
     push.notices = {
         "plan_usage": notices.plan_usage(plan_book.limited),
@@ -710,6 +771,7 @@ def create_app(
         "ended": notices.ended(),
         "team_trust": notices.fresh_start(lambda sid: directory.find(sid) is not None),  # news, as a fresh start's
         "undelivered": notices.ended(),  # news: settled once old
+        "limit_over": limits.settled,
     }
     if remote_control is not None:
         push.notices["login"] = notices.login(lambda: remote_control.login_expired)
@@ -842,6 +904,7 @@ def create_app(
         lambda runtime: settings.launch.of(runtime)[0], lambda: settings.launch.agents_may_escalate,
     )  # fmt: skip
     trigger_service.modes = start_modes
+    trigger_service.remind = push.notify_reminder
     # Timers: triggers that go off by the clock, by the hub's own loop (`triggers/engine.py`).
     trigger_service.keeps_timers = lambda: hub_store.load() is None
     trigger_service.planner.setting = lambda: settings.inbox.timezone
@@ -861,6 +924,7 @@ def create_app(
 
     if concierge is not None:
         concierge.starts.carry = hand_on
+        concierge.starts.carry_settings = carry.settings
 
     def has_tools(session: Session) -> bool:
         """Whether its agent can call muxtower's tools, timers' words among them. On a node, which alone knows the
@@ -905,6 +969,7 @@ def create_app(
 
     timer_engine.new.archive = archive_made
     timer_engine.new.box = directory.box_state
+    timer_engine.fresh.resumes = resumes.keeps
     timer_engine.fresh.clear = lambda sid: directory.fresh_start(sid, check_only=False)
     push.runs_fresh_failed = timer_engine.fresh.failed
     team_tasks.runs = timer_engine.metre
@@ -918,6 +983,8 @@ def create_app(
     turn_watcher = TurnWatcher(directory.turn_finished, results)
     timer_engine.settling = turn_watcher.settling
     timer_loop = TimerLoop(timer_engine, lambda: hub_store.load() is None)
+    trigger_events = event_loop(timer_engine, nodes.reporting, goes_on, lambda: hub_store.load() is None, daemon_name)
+    session_causes = causes(timer_engine, trigger_events, mcp, nodes, bus.publish)
 
     # An agent's own triggers, kept on the hub (a node's are asked of it), each waiting for the owner's approval.
     def ask_owner(trigger: Trigger, who: str) -> None:
@@ -954,6 +1021,7 @@ def create_app(
         triggers, team_tasks, audit, ask_owner, trigger_service.planner, results, hub.team_tool
     )
     trigger_tools.refuse_prompt = mcp.session_tools.refuse_prompt
+    trigger_tools.machine_node, trigger_tools.members = mcp.session_tools.machine_node, teams.members
     trigger_tools.is_concierge = lambda sid: mcp.is_concierge(Caller("session", sid))
     mcp.concierge_tools["set_timer_for"] = trigger_tools.for_concierge()
     mcp.concierge_sees["create_trigger"] = trigger_tools.concierges_create()
@@ -997,10 +1065,11 @@ def create_app(
         ),
         search=search, indexer=indexer, listen=listen, tts=tts,
         triggers=triggers, trigger_service=trigger_service, timer_engine=timer_engine, turn_watcher=turn_watcher,
-        fresh_failures=fresh_failures,
+        fresh_failures=fresh_failures, trigger_events=trigger_events, session_causes=session_causes,
         account_logins=account_logins, node_sessions=node_sessions, mcp=mcp, asr=asr, asr_dictionary=dictionary_store,
         diagnostics=DiagnosticsService(settings.state_dir / "diagnostics"),
-        terminal=terminal, approvals=approvals, audit=audit, push=push,
+        terminal=terminal, approvals=approvals, audit=audit, push=push, limits=limits,
+        resume_rounds=resume_rounds,
         pairing=pairing, pair_requests=pair_requests, own_addresses=OwnAddresses(),
         pairing_latch=pairing_latch, command_notices=command_notices, cli_confirmations=cli_confirmations,
         tell_owner=tell_owner, lan=lan,

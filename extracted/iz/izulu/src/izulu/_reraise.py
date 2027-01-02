@@ -1,0 +1,320 @@
+from __future__ import annotations
+
+import contextlib
+import typing as t
+
+from izulu import _utils
+
+
+_T_KWARGS = dict[str, t.Any]
+_T_EXC_CLASS_OR_TUPLE = type[Exception] | tuple[type[Exception], ...]
+_T_FACTORY = t.Callable[
+    [type[Exception], Exception, _T_KWARGS],
+    Exception | None,
+]
+_T_ACTION = str | type[Exception] | _T_FACTORY | None
+_T_RULE = tuple[tuple[_T_EXC_CLASS_OR_TUPLE, _T_ACTION], ...]
+_T_RULES = bool | _T_RULE  # tup, chain?
+_T_RERAISING = (
+    _T_RULE  # tup, chain?
+    | bool
+    | None
+)
+_T_COMPILED_ACTION = t.Callable[[Exception, _T_KWARGS], Exception | None]
+_T_COMPILED_RULES = (
+    bool | tuple[tuple[_T_EXC_CLASS_OR_TUPLE, _T_COMPILED_ACTION], ...]
+)
+
+_MISSING = object()
+
+DecParam = t.ParamSpec("DecParam")
+DecReturnType = t.TypeVar("DecReturnType")
+
+
+class FatalMixin:
+    """
+    Mark exception as non-recoverable.
+
+    Should be directly inherited. You can't inherit from fatal exception.
+    Fatal exceptions are by-passed by ``ReraisingMixin`` tools.
+    """
+
+    def __init_subclass__(cls, **kwargs: t.Any) -> None:  # ruff: ignore[any-type]
+        if FatalMixin not in cls.__bases__:
+            raise TypeError("Fatal can't be indirectly inherited")
+        super().__init_subclass__(**kwargs)
+
+
+class ReraisingMixin:
+    __reraising__: _T_RULES = False
+
+    __reraising: _T_COMPILED_RULES
+
+    def __init_subclass__(cls, **kwargs: t.Any) -> None:  # ruff: ignore[any-type]
+        super().__init_subclass__(**kwargs)
+        rules = cls.__dict__.get("__reraising__", False)
+        cls.__reraising = cls.__compile_rules(rules)
+
+    @classmethod
+    def __compile_rules(cls, rules: _T_RULES) -> _T_COMPILED_RULES:
+        if isinstance(rules, bool):
+            return rules
+
+        return tuple(
+            (exc_type, cls.__compile_action(action))
+            for exc_type, action in rules
+        )
+
+    @classmethod
+    def __compile_action(  # ruff: ignore[complex-structure]
+        cls,
+        action: _T_ACTION,
+    ) -> _T_COMPILED_ACTION:
+        if action is None:
+
+            def compiled_action(
+                orig: Exception,  # ruff: ignore[unused-function-parameter]
+                kwargs: _T_KWARGS,  # ruff: ignore[unused-function-parameter]
+            ) -> Exception | None:
+                return None
+
+        # TODO(d.burmistrov): temporary ignore
+        elif action is t.Self:  # type: ignore[comparison-overlap]
+
+            def compiled_action(
+                orig: Exception,  # ruff: ignore[unused-function-parameter]
+                kwargs: _T_KWARGS,
+            ) -> Exception | None:
+                kls = t.cast("type[Exception]", cls)
+                return kls(**kwargs)
+
+        elif isinstance(action, str):
+
+            def compiled_action(
+                orig: Exception,
+                kwargs: _T_KWARGS,
+            ) -> Exception | None:
+                action_ = t.cast(
+                    "t.Callable[[Exception, _T_KWARGS], Exception | None]",
+                    getattr(cls, action),
+                )
+                return action_(orig, kwargs)
+
+        elif isinstance(action, type) and issubclass(action, Exception):
+
+            def compiled_action(
+                orig: Exception,  # ruff: ignore[unused-function-parameter]
+                kwargs: _T_KWARGS,
+            ) -> Exception | None:
+                return action(**kwargs)
+
+        elif callable(action):
+
+            def compiled_action(
+                orig: Exception,
+                kwargs: _T_KWARGS,
+            ) -> Exception | None:
+                kls = t.cast("type[Exception]", cls)
+                return t.cast("_T_FACTORY", action)(kls, orig, kwargs)
+
+        else:
+            raise ValueError(f"Unsupported action: {action}")
+
+        return compiled_action
+
+    @classmethod
+    def remap(
+        cls,
+        exc: Exception,
+        *,
+        reraising: _T_RERAISING = None,
+        remap_kwargs: _T_KWARGS | None = None,
+        original_over_none: bool = False,
+    ) -> Exception | None:
+        """
+        Return remapped exception instance.
+
+        Remapping rules:
+
+        1. if the result of remapping is to leave the original exception
+           method will return
+
+           a. ``None`` for ``original_over_none=False``,
+           b. original exception for ``original_over_none=True``.
+
+        2. early-return rule works first to abort remapping process for:
+
+           a. exception with ``FatalMixin``,
+           b. descendant exceptions for used class.
+
+        3. Default behaviour is not to remap exception.
+
+        4. Rules: ...
+
+        Args:
+            exc: original exception to be remapped
+            reraising: manual overriding reraising rules
+            remap_kwargs: provide kwargs for reraise exception
+            original_over_none: if ``True`` return original
+                                exception instead of ``None``
+
+        Returns:
+            reraising context manager
+
+        """
+        reraising_ = cls.__reraising
+        if reraising is not None:
+            reraising_ = cls.__compile_rules(reraising)
+
+        if (
+            isinstance(exc, cls)
+            or not reraising_
+            or FatalMixin in exc.__class__.__bases__
+        ):
+            if original_over_none:
+                return exc
+            return None
+
+        remap_kwargs = remap_kwargs or {}
+
+        # greedy remapping (any occurred exception)
+        if reraising_ is True:
+            kls = t.cast("type[Exception]", cls)
+            return kls(**remap_kwargs)
+
+        for match, rule in reraising_:
+            if not isinstance(exc, match):
+                continue
+
+            e = rule(exc, remap_kwargs)
+            if e is None:
+                break
+
+            return e
+
+        if original_over_none:
+            return exc
+        return None
+
+    @classmethod
+    @contextlib.contextmanager
+    def reraise(  # type: ignore[no-untyped-def] # ruff: ignore[missing-return-annotation-for-class-method]
+        cls,
+        reraising: _T_RERAISING = None,
+        remap_kwargs: _T_KWARGS | None = None,
+    ):
+        """
+        Context Manager & Decorator to raise class exception over original.
+
+        Args:
+            reraising: manual overriding reraising rules
+            remap_kwargs: provide kwargs for reraise exception
+
+        """
+        try:
+            yield
+        except Exception as e:  # ruff: ignore[catch-exception-or-base-exception]
+            orig = e
+        else:
+            return
+
+        exc = cls.remap(
+            exc=orig,
+            reraising=reraising,
+            remap_kwargs=remap_kwargs,
+        )
+        if exc is None:
+            raise  # ruff: ignore[misplaced-bare-raise]
+
+        raise exc from orig
+
+    @classmethod
+    @contextlib.asynccontextmanager
+    async def async_reraise(  # type: ignore[no-untyped-def] # ruff: ignore[missing-return-annotation-for-class-method]
+        cls,
+        reraising: _T_RERAISING = None,
+        remap_kwargs: _T_KWARGS | None = None,
+    ):
+        """
+        Async version of `reraise`.
+
+        Args:
+            reraising: manual overriding reraising rules
+            remap_kwargs: provide kwargs for reraise exception
+
+        """
+        with cls.reraise(reraising=reraising, remap_kwargs=remap_kwargs):
+            yield
+
+
+def skip(target: type[Exception]) -> _T_RULE:
+    return ((target, None),)
+
+
+def catch(
+    target: type[Exception] = Exception,
+    *,
+    exclude: type[Exception] | None = None,
+    new: t.Any = t.Self,  # ruff: ignore[any-type]
+) -> _T_RULE:
+    rule = (target, new)
+    if exclude:
+        return (exclude, None), rule
+    return (rule,)
+
+
+# TODO(d.burmistrov): async?
+@contextlib.contextmanager
+def add_note(
+    note: str,
+    *,
+    target: type[Exception] = Exception,
+    exclude: type[Exception] | None = None,
+) -> t.Generator[None, None, None]:
+    try:
+        yield
+    except target as exc:
+        if exclude and isinstance(exc, exclude):
+            raise
+        exc.add_note(note)
+        raise
+
+
+class chain:  # ruff: ignore[non-camel-case-class-name]
+    def __init__(self, kls: ReraisingMixin, *klasses: ReraisingMixin) -> None:
+        self._klasses = (kls, *klasses)
+
+    def __call__(
+        self,
+        actor: type[Exception],  # ruff: ignore[unused-method-parameter]
+        exc: Exception,
+        reraising: _T_RERAISING = None,  # ruff: ignore[unused-method-parameter]
+        remap_kwargs: _T_KWARGS | None = None,
+    ) -> Exception | None:
+        for kls in self._klasses:
+            remapped = kls.remap(exc=exc, remap_kwargs=remap_kwargs)
+            if remapped is not None:
+                return remapped
+        return None
+
+    @classmethod
+    def from_subtree(cls, klass: type[ReraisingMixin]) -> chain:
+        it = (
+            t.cast("ReraisingMixin", kls)
+            for kls in _utils.traverse_tree(klass)
+        )
+        return cls(*it)
+
+    @classmethod
+    def from_names(cls, name: str, *names: str) -> chain:
+        objects = globals()
+        err_klasses = []
+        for name in (name, *names):  # ruff: ignore[loop-variable-overrides-iterator, redefined-parameter-from-local]
+            kls = objects.get(name, _MISSING)
+            if kls is _MISSING:
+                msg = f"module '{__name__}' has no attribute '{name}'"
+                raise AttributeError(msg)
+
+            err_klasses.append(kls)
+
+        return cls(*err_klasses)

@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "scalo"
-version = "2.32.65"
+version = "2.32.68"
 description = "Python DevOps in a package"
 readme = "docs/pypi.md"
 requires-python = ">=3.15"
@@ -44,7 +44,7 @@ dependencies = [
     "dynaconf>=3.2.13",
     "loguru>=0.8.0",
     "python-dotenv>=1.0.0",
-    "pyyaml>=6.0.4",
+    "pyyaml>=6.0.5",
     "tomli-w>=1.0.0",
     "typer>=0.29.3",
     "rich>=15.0.0",
@@ -79,7 +79,7 @@ cli = [
 ]
 mcp = [
     "scalo[api]",
-    "mcp>=2.3.0",
+    "mcp>=2.4.1",
     "httpx2>=2.18.0",
     "jsonschema>=4.26.0",
 ]
@@ -158,7 +158,7 @@ Changelog = "https://github.com/hyperi-io/scalo-py/blob/main/CHANGELOG.md"
 
 [tool.uv]
 index-strategy = "unsafe-best-match"
-exclude-newer = "2026-12-08T21:30:00Z"
+exclude-newer = "7 days"
 override-dependencies = [
     "aiohttp>=3.14.3",
     "pyjwt>=2.15.0",
@@ -181,7 +181,6 @@ module-root = "src"
 
 [tool.uv.exclude-newer-package]
 grippo = false
-pytest-httpx = "2026-12-26T00:00:00Z"
 
 [tool.pytest.ini_options]
 minversion = "8.0"
@@ -338,17 +337,17 @@ no_tips = true
 
 [tool.hatch.build.targets.sdist]
 exclude = [
-    "/.windsurf",
-    "/hyperi-ai",
-    "/.gemini",
-    "/CURSOR.md",
-    "/CLAUDE.md",
-    "/GEMINI.md",
-    "/.cursor",
-    "/.github/copilot-instructions.md",
-    "/STATE.md",
-    "/.claude",
     "/ci",
+    "/.github/copilot-instructions.md",
+    "/hyperi-ai",
+    "/.windsurf",
+    "/CURSOR.md",
+    "/STATE.md",
+    "/.cursor",
+    "/.gemini",
+    "/GEMINI.md",
+    "/CLAUDE.md",
+    "/.claude",
 ]
 
 [dependency-groups]
@@ -357,7 +356,7 @@ dev = [
     "azure-keyvault-secrets>=4.11.0",
     "fastapi>=0.165.2",
     "google-cloud-secret-manager>=2.28.0",
-    "mcp>=2.3.0",
+    "mcp>=2.4.1",
     "httpx2>=2.18.0",
     "pytest-xdist>=3.8.0",
     "clickhouse-connect>=1.11.0",

@@ -73,9 +73,12 @@ class WriterLeaseMixin:
             )
 
     def _release_body(self, status: str) -> dict:
-        """A release names its writer, so a lease no beat registered still counts."""
+        """A release names its writer and says what it is, so a lease no beat registered still counts."""
         writer = {k: v for k, v in (self._lease or {}).items() if k != "session_id"}
-        return {"write_epoch": self.write_epoch or 1, "exit_status": status, "writer": writer}
+        return {
+            "write_epoch": self.write_epoch or 1, "exit_status": status, "writer": writer,
+            "capabilities": self._get_command_capabilities(),
+        }  # fmt: skip
 
     def _send_release(self, status: str, *, sync: bool, strict: bool | None):
         """POST this writer's release through `Client.write` (journaled on a

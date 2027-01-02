@@ -16,6 +16,7 @@ import os
 import stat
 import struct
 import sys
+import sysconfig
 import textwrap
 import threading
 import warnings
@@ -51,6 +52,13 @@ _PY_START = getattr(
 )
 MIN_EPHEMERAL_COLD_FILES = 16
 MAX_PREWARM_FILES = 4096
+
+
+class _PlainClass:
+    pass
+
+
+_PLAIN_DICT_DESCRIPTOR = vars(_PlainClass)["__dict__"]
 
 
 def _valid_ephemeral_dir(path):
@@ -206,6 +214,14 @@ def _unobserved_monitoring(codes=()):
     return True
 
 
+def _global_lazy_imports():
+    return (
+        sys.version_info[:2] == (3, 15)
+        and hasattr(sys, "get_lazy_imports")
+        and sys.get_lazy_imports() == "all"
+    )
+
+
 def _observed_runtime(codes=()):
     return (
         bool(sys.gettrace())
@@ -333,6 +349,7 @@ def _unchanged_class(check):
 def _lookup_checks(cls, fields):
     if type(cls) is not type or cls.__bases__ != (object,):
         raise ValueError("modified config inheritance")
+    shared_heap_dict = sys.version_info[:2] == (3, 15)
     checks = []
     for owner in cls.__mro__:
         own = vars(owner)
@@ -349,7 +366,14 @@ def _lookup_checks(cls, fields):
                     if key == "__getattribute__"
                     else GetSetDescriptorType
                 )
-                if (
+                if shared_heap_dict and owner is cls and key == "__dict__":
+                    if (
+                        type(value) is not GetSetDescriptorType
+                        or value is not _PLAIN_DICT_DESCRIPTOR
+                        or value.__name__ != "__dict__"
+                    ):
+                        raise ValueError("modified config lookup")
+                elif (
                     key not in ("__getattribute__", "__dict__", "__class__")
                     or type(value) is not descriptor_type
                     or value.__objclass__ is not owner
@@ -426,14 +450,18 @@ class Controller:
 
 def install_native(native, config=None, *, state=None):
     controller = Controller(state)
-    spec = (
-        fingerprints.VERSIONS.get(pytest.__version__)
-        if sys.implementation.name == "cpython" and sys.version_info[:2] == (3, 14)
+    py_spec = (
+        fingerprints.PYTHON_VERSIONS.get(sys.version_info[:2])
+        if sys.implementation.name == "cpython"
         else None
     )
+    spec = fingerprints.VERSIONS.get(pytest.__version__) if py_spec else None
     if (
         spec is None
+        or py_spec is None
+        or sysconfig.get_config_var("Py_GIL_DISABLED")
         or not sys._is_gil_enabled()
+        or _global_lazy_imports()
         or _observed_runtime(_initial_monitored_codes())
     ):
         controller._report()
@@ -449,7 +477,7 @@ def install_native(native, config=None, *, state=None):
         ):
             raise ValueError("assertion native helper unavailable")
         rewrite_source, rewrite_code = _compiled_module(rewrite, spec["rewrite_sha256"])
-        _, ast_code = _compiled_module(ast, fingerprints.AST_SHA256)
+        _, ast_code = _compiled_module(ast, py_spec["ast_sha256"])
         rewriter_type = rewrite.AssertionRewriter
         class_code = _child_code(rewrite_code, "AssertionRewriter")
         visitor_code = _child_code(ast_code, "NodeVisitor")
@@ -510,7 +538,7 @@ def install_native(native, config=None, *, state=None):
             "parse",
             _child_code(ast_code, "parse"),
             ("<unknown>", "exec"),
-            dict(type_comments=False, feature_version=None, optimize=-1),
+            py_spec["parse_kwdefaults"],
         )
         rewrite_helpers = ("_rewrite_test", "traverse_node") + (
             ("_walrus_targets",) if spec["source_hash"] else ()
@@ -665,6 +693,7 @@ def install_native(native, config=None, *, state=None):
                 and not sys.gettrace()
                 and not sys.getprofile()
                 and sys._is_gil_enabled()
+                and not _global_lazy_imports()
                 and _unobserved_monitoring(monitored_codes)
                 and all(
                     vars(owner).get(name) is value for owner, name, value in bindings
@@ -1001,10 +1030,12 @@ def install(config, state):
     )
     if (
         sys.implementation.name != "cpython"
-        or sys.version_info[:2] != (3, 14)
+        or sys.version_info[:2] not in fingerprints.PYTHON_VERSIONS
         or pytest.__version__ not in fingerprints.VERSIONS
         or type(config) is not Config
+        or sysconfig.get_config_var("Py_GIL_DISABLED")
         or not sys._is_gil_enabled()
+        or _global_lazy_imports()
         or _observed_runtime(_initial_monitored_codes())
     ):
         return None

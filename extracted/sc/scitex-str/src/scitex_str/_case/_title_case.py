@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 # Timestamp: 2026-01-26
-# File: /home/ywatanabe/proj/scitex-python/src/scitex/str/_title_case.py
 
 """Title case conversion for strings."""
 

@@ -1,31 +1,74 @@
 """Bound receiver methods used as callback registration decorators."""
 
 from __future__ import annotations
+
 import ast
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Sequence
-from skylos.deadcode.python_ast import ParsedPythonFile
+from typing import Any
+
 from skylos.deadcode._registration_common import (
     _FUNCTION_NODES,
-    _own_body_nodes,
-    _resolved,
+    _iter_all_statements,
     _is_signature_stub,
     _is_static,
+    _own_body_nodes,
+    _resolved,
 )
-from skylos.deadcode._registration_flow import _method_index, _RegistrationFlow
+from skylos.deadcode._registration_flow import _RegistrationFlow
 from skylos.deadcode._registration_receivers import _RegistrationReceivers
+from skylos.deadcode.python_ast import ParsedPythonFile, parsed_source
+
+
+def _defined_method_names(parsed_files: Sequence[ParsedPythonFile]) -> set[str]:
+    names: set[str] = set()
+    for parsed in parsed_files:
+        source = parsed_source(parsed)
+        if source is not None and "class " not in source:
+            continue
+        for node in _iter_all_statements(parsed.tree):
+            if not isinstance(node, ast.ClassDef):
+                continue
+            for stmt in node.body:
+                if isinstance(stmt, _FUNCTION_NODES):
+                    names.add(stmt.name)
+    return names
 
 
 def find_method_registered_targets(
     definitions: dict[str, Any],
     parsed_files: Sequence[ParsedPythonFile],
 ) -> list[Any]:
-    method_index = _method_index(parsed_files)
-    if not method_index:
+    parsed_list = list(parsed_files)
+    file_candidates: list[tuple[ParsedPythonFile, list[tuple[ast.AST, list[tuple[bool, ast.Attribute]]]]]] = []
+    decorated_attrs: set[str] = set()
+    for parsed in parsed_list:
+        source = parsed_source(parsed)
+        if source is not None and "@" not in source:
+            continue
+        nodes_in_file = []
+        for node in _iter_all_statements(parsed.tree):
+            if not isinstance(node, _FUNCTION_NODES) or not node.decorator_list:
+                continue
+            attr_decorators = []
+            for decorator in node.decorator_list:
+                factory = isinstance(decorator, ast.Call)
+                member = decorator.func if factory else decorator
+                if isinstance(member, ast.Attribute):
+                    attr_decorators.append((factory, member))
+                    decorated_attrs.add(member.attr)
+            if attr_decorators:
+                nodes_in_file.append((node, attr_decorators))
+        if nodes_in_file:
+            file_candidates.append((parsed, nodes_in_file))
+    if not file_candidates:
         return []
-    flow = _RegistrationFlow(method_index)
-    receivers = _RegistrationReceivers(definitions, parsed_files)
-    verdicts: dict[tuple[int, int], bool] = {}
+    method_names = _defined_method_names(parsed_list)
+    if not (method_names & decorated_attrs):
+        return []
+    flow = _RegistrationFlow({})
+    receivers = _RegistrationReceivers(definitions, parsed_list)
+    verdicts: dict[tuple[int, int] | tuple[int, int, str], bool] = {}
 
     def registering(owner, name: str, binding: str) -> bool:
         scope = receivers.method_scope(owner)
@@ -106,19 +149,20 @@ def find_method_registered_targets(
 
     targets: list[Any] = []
     seen: set[int] = set()
-    for parsed in parsed_files:
+    for parsed, nodes_in_file in file_candidates:
         file_key = None
-        for node in ast.walk(parsed.tree):
-            if not isinstance(node, _FUNCTION_NODES):
-                continue
-            for decorator in node.decorator_list:
-                factory = isinstance(decorator, ast.Call)
-                member = decorator.func if factory else decorator
-                if not isinstance(member, ast.Attribute):
+        prepared = False
+        for node, attr_decorators in nodes_in_file:
+            for factory, member in attr_decorators:
+                if member.attr not in method_names:
                     continue
-                receivers.prepare(parsed)
-                receiver = receivers.resolve(member.value, receivers.context(node))
+                if not prepared:
+                    receivers.prepare(parsed)
+                    prepared = True
+                node_context = receivers.context(node)
+                receiver = receivers.resolve(member.value, node_context)
                 check = registering_factory if factory else registering
+                attr_name = receivers.mangle_attr(member.attr, node_context)
                 if (
                     receiver is None
                     or receiver[1] not in {"class", "instance"}
@@ -126,10 +170,10 @@ def find_method_registered_targets(
                         member.value,
                         receiver[0],
                         member.attr,
-                        receivers.context(node),
+                        node_context,
                         instance=receiver[1] == "instance",
                     )
-                    or not check(receiver[0], member.attr, receiver[1])
+                    or not check(receiver[0], attr_name, receiver[1])
                 ):
                     continue
                 if file_key is None:
@@ -144,11 +188,7 @@ def find_method_registered_targets(
 
 def _returns_registering_closure(method, scope, flow: _RegistrationFlow) -> bool:
     """Whether every return hands back a nested function that stores its argument."""
-    nested = {
-        statement.name: statement
-        for statement in _own_body_nodes(method)
-        if isinstance(statement, _FUNCTION_NODES)
-    }
+    nested = scope.nested_functions(method, _own_body_nodes(method))
     returned = [node.value for node in _own_returns(method)]
     # Applying a decorator that came back as None raises, so it decorates nothing.
     returned = [

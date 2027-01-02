@@ -1,7 +1,8 @@
-"""What a trainer integration knows about its run, sent once per run per process as an automatic declaration (0515,
+"""What a trainer integration knows about its run, sent once per attempt of a run per process as an automatic declaration (0515,
 D3/D4): its type (TRL's SFTTrainer is `sft`) and its total steps (HF/TRL `max_steps`, Lightning
 `estimated_stepping_batches`, Miles `num_rollout` x updates per rollout, verl/SkyRL `total_training_steps`). Automatic
-means the server fills only what nobody set. Never raises: a fact Probe cannot send never costs the training.
+means the server never overrides what someone set: it fills an undeclared type, and a total nobody set or an earlier
+attempt's trainer counted (a job continued for longer). Never raises: a fact Probe cannot send never costs the training.
 
 `total_steps` is the step the run's last point is logged at, on the run's own step axis, because the run's
 `current_step` is the newest step it logged: a finished run then reads total/total whatever its trainer counts
@@ -17,8 +18,9 @@ from ..values.total_steps import read_total_steps
 
 logger = logging.getLogger(__name__)
 
-#: (run id, fact) pairs this process already sent, or the server refused for good (a 4xx).
-_SENT: set[tuple[str, str]] = set()
+#: (run id, its write epoch, fact) this process already sent, or the server refused for good (a 4xx). A reopen moves the
+#: epoch, so a continued run's trainer says its new count.
+_SENT: set[tuple[str, Any, str]] = set()
 
 
 def send_total_steps(run: Any, value: Any, *, is_zero_based: bool = False) -> None:
@@ -39,7 +41,8 @@ def send_run_type(run: Any, run_type: str) -> None:
 
 def _send_once(run: Any, fact: str, send: Any) -> None:
     run_id = str(getattr(run, "id", "") or "")
-    if not run_id or (run_id, fact) in _SENT:
+    sent = (run_id, getattr(run, "write_epoch", None), fact)
+    if not run_id or sent in _SENT:
         return
     from probe.sdk.guard import raise_to_caller
 
@@ -51,4 +54,4 @@ def _send_once(run: Any, fact: str, send: Any) -> None:
         status = getattr(exc, "status", None)
         if not (isinstance(status, int) and 400 <= status < 500):
             return  # transient: the next call tries again
-    _SENT.add((run_id, fact))
+    _SENT.add(sent)

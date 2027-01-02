@@ -31,8 +31,8 @@ def _builds_as(error: BaseException, cls: type) -> bool:
 _E = TypeVar("_E", bound=BaseException)
 
 # COMPAT(1.9): everything from here to _also_catchable_as exists only so code
-# written for fish-audio-sdk <= 1.9.x keeps catching the httpx and httpx-ws
-# classes it caught then. Deprecated; to be removed in the next major version.
+# written for fish-audio-sdk <= 1.9.x keeps catching the httpx, httpx-ws and
+# OSError classes it caught then. Deprecated; to be removed in the next major version.
 
 # (SDK class, original class) -> the class that is both; built on first use.
 _ALSO_CLASSES: dict[
@@ -292,8 +292,10 @@ class APIError(FishAudioError):
         data: The body parsed as JSON, or None if it is not JSON
         reason: Machine-readable reason from the body's ``reason`` or ``code``,
             such as ``draft_changed`` or ``concurrency_limit_exceeded``, or None
-        errors: The invalid fields the body names (usually a 422), or an empty
-            list
+        errors: The invalid fields the JSON body names in its ``errors`` list
+            (usually a 422), or an empty list. It is also empty when the body
+            has the details in another shape, such as a ``detail`` list: read
+            them from ``data``
         retry_after: Seconds to wait before calling again, if the API said so
         request_id: ``headers["x-request-id"]`` or the body's ``request_id``,
             or None
@@ -355,8 +357,14 @@ class PaymentRequiredError(APIError):
     """Raised when the account has no credit or plan for the request (402)."""
 
 
-class PermissionError(APIError):
+class PermissionDeniedError(APIError):
     """Raised when permission is denied (403)."""
+
+
+# The name before PermissionDeniedError: the same class, so code that catches
+# it keeps working. It hides the builtin of that name where it is imported.
+PermissionError = PermissionDeniedError
+"""The older name of ``PermissionDeniedError``: the same class."""
 
 
 class NotFoundError(APIError):
@@ -545,8 +553,22 @@ class TTSStreamError(FishAudioError):
         return super().__reduce__()
 
 
+class PlaybackError(FishAudioError):
+    """Raised by ``fishaudio.stream()`` when mpv cannot be started or fails to
+    play the audio. Its ``__cause__`` is the ``OSError`` of the start or of the
+    write to mpv, or a ``subprocess.CalledProcessError`` with mpv's exit status.
+
+    Attributes:
+        audio: The complete audio, also what mpv did not play
+    """
+
+    def __init__(self, message: str, *, audio: bytes = b""):
+        self.audio = audio
+        super().__init__(message)
+
+
 class ValidationError(FishAudioError):
-    """Raised when request validation fails."""
+    """Never raised by the SDK. A 422 is an ``UnprocessableEntityError``."""
 
 
 class DependencyError(FishAudioError):

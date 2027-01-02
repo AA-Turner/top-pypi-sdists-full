@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-treebeard
-Version: 7.0.3
+Version: 7.1.0
 Summary: Efficient tree implementations for Django
 Author-email: Gustavo Picon <tabo@tabo.pe>
 License-Expression: Apache-2.0
@@ -20,6 +20,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Operating System :: OS Independent
 Classifier: Topic :: Software Development :: Libraries
 Classifier: Topic :: Utilities
@@ -72,14 +73,14 @@ You can find the documentation at <https://django-treebeard.readthedocs.io/en/la
 django-treebeard officially supports:
 
 -   Django 5.2 and higher
--   Python 3.10 and higher
+-   Python 3.11 and higher
 -   PostgreSQL, MySQL, MSSQL, SQLite database back-ends.
 
 ## Supported versions
 
 The following versions of Treebeard are actively maintained:
 
-- v5.x: security and bugfix support until April 2030.
+- v5.x: security and critical bugfix support until April 2030.
 - v6.x: security and bugfix support until April 2028.
 - v7.x: current stable release.
 

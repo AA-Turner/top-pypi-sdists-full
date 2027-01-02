@@ -326,13 +326,13 @@ class AuthMixin:
             CLIENT_INSTALLATIONS_CURRENT_CAPTURE_CREDENTIAL, {"source": source}
         )
 
-    def set_capture_setting(self, source: str, state: str, *, changed_by: str) -> dict:
+    def set_capture_setting(self, source: str, state: str) -> dict:
         """Turn one coding agent's transcripts `on` or `off` for THIS machine, with its own `api`
         credential and `X-Probe-Device`; no key is cancelled. 400 without a machine id, 403
         `other_machine` from a copy of the key, 404 from an older server or a key with no machine."""
         return self.transport.put(
             CLIENT_INSTALLATIONS_CURRENT_CAPTURE_BY_SOURCE.format(source=source),
-            {"state": state, "changed_by": changed_by},
+            {"state": state},
         )
 
     def get_capture_setting(self, source: str) -> dict:
@@ -350,8 +350,13 @@ class AuthMixin:
             CLIENT_INSTALLATIONS_CURRENT_MACHINE_KEY, {"release": list(release or [])}
         )
 
-    def list_client_installations(self) -> dict:
-        """Unified view of installs, API/MCP credentials, and capture devices."""
+    def list_client_installations(self, *, is_current_only: bool = False) -> dict:
+        """List installs and credentials, or request only the computer identified by this transport.
+
+        A server predating current_only still sends the complete listing.
+        """
+        if is_current_only:
+            return self.transport.get(CLIENT_INSTALLATIONS, params={"current_only": True})
         return self.transport.get(CLIENT_INSTALLATIONS)
 
     def retire_client_installations(self, ids: list[str]) -> dict:
@@ -375,6 +380,11 @@ class AuthResource(Resource):
         """`Client.list_team_keys` as `ServiceTokenOut`s."""
         return self._to_models(ServiceTokenOut, self._client.list_team_keys())
 
-    def list_installations(self) -> ClientInstallationsOut:
+    def list_installations(self, *, is_current_only: bool = False) -> ClientInstallationsOut:
         """`Client.list_client_installations` as a `ClientInstallationsOut`."""
-        return self._to_model(ClientInstallationsOut, self._client.list_client_installations())
+        listing = (
+            self._client.list_client_installations(is_current_only=is_current_only)
+            if is_current_only
+            else self._client.list_client_installations()
+        )
+        return self._to_model(ClientInstallationsOut, listing)

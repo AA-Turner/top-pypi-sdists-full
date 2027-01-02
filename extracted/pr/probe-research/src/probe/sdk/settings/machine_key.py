@@ -135,13 +135,15 @@ def load_machine_key(context: Mapping | None) -> str | None:
     return token.strip()
 
 
-def can_capture_with_machine_key(folder: Path, context: Mapping, pinned_url: str | None = None) -> bool:
-    """The local tap must be enabled and its server must match this computer's active key."""
+def can_capture_with_machine_key(folder: Path, context: Mapping, pinned_url: str | None = None, *,
+                                 should_ignore_stop: bool = False) -> bool:
+    """The local tap must be enabled (`should_ignore_stop`: or would be, its `.disabled` gone) and its server must match
+    this computer's active key."""
     from probe.sdk.settings.hosted import is_same_service
     from probe.sdk.settings.settings import normalize_endpoint
 
     key = load_machine_key(context)
-    if not folder.is_dir() or (folder / ".disabled").exists() or key is None:
+    if not folder.is_dir() or key is None or ((folder / ".disabled").exists() and not should_ignore_stop):
         return False
     home = normalize_endpoint(str(context.get("base_url") or ""))
     url = normalize_endpoint(os.environ.get("PROBE_BASE_URL")) or normalize_endpoint(pinned_url) or home

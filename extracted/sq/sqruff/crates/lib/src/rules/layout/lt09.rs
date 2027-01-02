@@ -171,11 +171,12 @@ impl RuleLT09 {
             let select_head = selects.first().unwrap();
             if let Some(first_comment) = children
                 .iter_after_while(select_head, |seg| {
-                    seg.is_type(SyntaxKind::Comment)
+                    seg.is_comment()
                         | seg.is_type(SyntaxKind::Whitespace)
+                        | seg.is_type(SyntaxKind::SelectClauseModifier)
                         | seg.is_meta()
                 })
-                .find(|seg| seg.is_type(SyntaxKind::Comment))
+                .find(|seg| seg.is_comment())
             {
                 comment_after_select_idx = children.find(first_comment);
             }
@@ -228,7 +229,19 @@ impl RuleLT09 {
         let mut fixes = Vec::new();
 
         let select_clause_raws = segment.get_raw_segments();
-        let mut previous_code: Option<ErasedSegment> = None;
+        let segments = segment.segments();
+        let target_indices = std::cell::LazyCell::new(|| {
+            segments
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, seg)| {
+                    seg.is_type(SyntaxKind::SelectClauseElement).then_some(idx)
+                })
+                .collect::<Vec<_>>()
+        });
+        // Each search starts just after the previous code, not at the start of
+        // the clause, so that wide select clauses take linear time.
+        let mut search_start = 0;
 
         for (i, select_target) in enumerate(select_targets_info.select_targets.iter()) {
             let target_start_line = select_target.get_position_marker().unwrap().working_line_no;
@@ -243,56 +256,42 @@ impl RuleLT09 {
             // before this target's initial code segment (and strictly after the
             // previously matched code segment). Comparing against the previous
             // target's *end* line is more robust for multiline targets than
-            // comparing the previous target's *start* line.
-            let start_index = previous_code
-                .as_ref()
-                .and_then(|prev| select_clause_raws.iter().position(|it| it == prev))
-                .map_or(0, |idx| idx + 1);
-            let stop_index = select_clause_raws
+            // comparing the previous target's *start* line. Both scans resume
+            // from `search_start`, so the whole loop stays linear.
+            let stop_index = select_clause_raws[search_start..]
                 .iter()
                 .position(|it| it == target_initial_code)
-                .unwrap_or(select_clause_raws.len());
+                .map_or(select_clause_raws.len(), |rel| search_start + rel);
 
-            let previous_code_seg = select_clause_raws[start_index..stop_index]
-                .iter()
-                // A comma separates select targets rather than belonging to either
-                // one. In leading-comma style it sits on the current target's line,
-                // so it must not be treated as the previous target's final code.
-                .rfind(|it| it.is_code() && !it.is_type(SyntaxKind::Comma))
-                .cloned()
-                .expect("no previous code segment found before select target");
+            let previous_index = search_start
+                + select_clause_raws[search_start..stop_index]
+                    .iter()
+                    // A comma separates select targets rather than belonging to
+                    // either one. In leading-comma style it sits on the current
+                    // target's line, so it must not be treated as the previous
+                    // target's final code.
+                    .rposition(|it| it.is_code() && !it.is_type(SyntaxKind::Comma))
+                    .expect("no previous code segment found before select target");
+            let previous_code_seg = select_clause_raws[previous_index].clone();
 
             let previous_end_line = previous_code_seg
                 .get_position_marker()
                 .unwrap()
                 .working_line_no;
-            previous_code = Some(previous_code_seg);
+            search_start = previous_index + 1;
 
             // Check whether this target *starts* on the same line that the
             // previous one *ends* on. If they are on the same line, insert a
             // newline.
             if target_start_line == previous_end_line {
-                let mut start_seg = select_targets_info.select_idx.unwrap();
-                let modifier =
-                    segment.child(const { &SyntaxSet::new(&[SyntaxKind::SelectClauseModifier]) });
-
-                if let Some(modifier) = modifier {
-                    start_seg = segment
-                        .segments()
+                let start_position = if i == 0 {
+                    segments
                         .iter()
-                        .position(|it| it == &modifier)
-                        .unwrap();
-                }
-
-                let segments = segment.segments();
-
-                let start = if i == 0 {
-                    &segments[start_seg]
+                        .position(|seg| seg.is_type(SyntaxKind::SelectClauseModifier))
+                        .unwrap_or_else(|| select_targets_info.select_idx.unwrap())
                 } else {
-                    &select_targets_info.select_targets[i - 1]
+                    target_indices[i - 1]
                 };
-
-                let start_position = segments.iter().position(|it| it == start).unwrap();
                 let ws_to_delete = segments[start_position + 1..]
                     .iter()
                     .take_while(|it| {
@@ -468,8 +467,15 @@ impl RuleLT09 {
                 }
 
                 if let Some(stop_seg) = to_delete.last() {
-                    let move_after_select_clause =
-                        select_children.between_exclusive(&start_seg, stop_seg);
+                    // NOTE: Exclude meta segments. Some dialects place the
+                    // select clause's `Indent` after the leading whitespace,
+                    // i.e. inside this range. Moving it would insert a
+                    // zero-width segment and orphan its `Dedent`.
+                    let move_after_select_clause = select_children
+                        .between_exclusive(&start_seg, stop_seg)
+                        .into_iter()
+                        .filter(|seg| !seg.is_meta())
+                        .collect_vec();
                     let mut all_deletes = fixes
                         .iter()
                         .filter(|fix| matches!(fix, LintFix::Delete { .. }))

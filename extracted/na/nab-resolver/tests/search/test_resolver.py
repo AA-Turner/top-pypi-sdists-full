@@ -8,7 +8,6 @@ import sys
 from collections import defaultdict
 from collections.abc import Hashable, Mapping
 from copy import deepcopy
-from typing import Any
 
 import pytest
 
@@ -19,6 +18,7 @@ from nab_resolver._search.conflict import (
     apply_targeted_backtrack,
     conflict_resolution,
     find_most_recent_satisfier,
+    force_targeted_backtrack,
     is_terminal_incompatibility,
     maybe_restart,
     recompute_previous_level,
@@ -63,6 +63,8 @@ from ..solver_fixtures import (
     CallLogProvider,
     DecisionLogObserver,
     DictProvider,
+    Graph,
+    IntegerProvider,
     LogEntry,
     is_proven_conflict,
 )
@@ -96,7 +98,7 @@ class _PendingClauseProvider(DictProvider):
 
     def __init__(
         self,
-        packages: dict[str, dict[int, dict[str, Range]]],
+        packages: Graph,
         clauses: list[Incompatibility[str, int]],
         *,
         discover_on: str | None = None,
@@ -131,7 +133,7 @@ class _NoCandidateProvider(DictProvider):
 
     def __init__(
         self,
-        packages: dict[str, dict[int, dict[str, Range]]],
+        packages: Graph,
         target: str,
         clauses: list[Incompatibility[str, int]],
     ) -> None:
@@ -314,6 +316,15 @@ class TestBacktracking:
 
 
 class TestConflictLearning:
+    def test_missing_dependency_credits_the_parent_that_required_it(self) -> None:
+        provider = DictProvider({"app": {2: {"missing": Range.full()}, 1: {}}})
+        resolver = Resolver(provider)
+
+        pins = resolver.resolve({"app": Range.full()})
+
+        assert pins == {"app": 1}
+        assert resolver.stats.package_culprit_counts == {"app": 1}
+
     def test_shared_conflict(self) -> None:
         """Many versions of A all require D>=2, E requires D<1.
         Impossible. Tests that the resolver terminates and reports error."""
@@ -349,6 +360,45 @@ class TestConflictLearning:
 
 
 class TestMultiLevelConflict:
+    @pytest.mark.parametrize("needs_older", [False, True])
+    def test_repeated_blocker_keeps_unrelated_decisions(
+        self, *, needs_older: bool
+    ) -> None:
+        full = Range[int].full()
+
+        # Several app releases require a newer core. A plugin discovered
+        # after deciding "other" encounters the same conflict.
+        graph: Graph = {
+            "core": {1: {}},
+            "app": {1: {"other": full, "viewer": full}},
+            "other": {1: {}, 2: {}},
+            "viewer": {1: {}, 2: {"peer": full, "plugin": full}},
+            "peer": {1: {}, 2: {}},
+            "plugin": {1: {}, 2: {"core": Range.at_least(2)}},
+        }
+        for i in range(Resolver.CULPRIT_THRESHOLD):
+            graph["app"][i + 2] = {"core": Range.at_least(2)}
+        if needs_older:
+            graph["plugin"][1] = {"peer": Range.singleton(1)}
+
+        log: list[LogEntry] = []
+        resolver = Resolver(DictProvider(graph), observer=DecisionLogObserver(log))
+
+        pins = resolver.resolve({"core": full, "app": full})
+
+        # Preserve the earlier choice of "other", but let the older plugin
+        # constrain its peer before choosing it again.
+        assert pins == {
+            "core": 1,
+            "app": 1,
+            "viewer": 2,
+            "plugin": 1,
+            "other": 2,
+            "peer": 1 if needs_older else 2,
+        }
+        assert log.count(("decide", "other", 2)) == 1
+        assert resolver.stats.conflicts == Resolver.CULPRIT_THRESHOLD + 1
+
     def test_deep_backtracking(self) -> None:
         """A scenario requiring multiple levels of backtracking.
 
@@ -372,6 +422,51 @@ class TestMultiLevelConflict:
         # a@2 path fails because c >= 3 doesn't exist
         assert result["a"] == 1
         assert result["c"] in (1, 2)
+
+    @pytest.mark.parametrize("outcome", ["older-plugin", "older-root", "impossible"])
+    def test_repeated_deep_conflicts_keep_the_chain_prefix(self, outcome: str) -> None:
+        full = Range[int].full()
+        graph = {
+            "lib": {1: {}, 2: {}},
+            "plugin": {
+                1: {"lib": Range.singleton(2)},
+                2: {"lib": Range.singleton(1)},
+            },
+        }
+
+        # Both releases of each intermediate package require the next one.
+        # Rebuilding the whole chain for each rejected release is quadratic.
+        depth = 64
+        for i in range(depth):
+            dependencies = (
+                {"lib": Range.singleton(2)}
+                if i == depth - 1
+                else {f"step{i + 1}": full}
+            )
+            graph[f"step{i}"] = {1: dependencies, 2: dependencies}
+
+        roots = {"step0": full, "plugin": full}
+        if outcome != "older-plugin":
+            roots["plugin"] = Range.singleton(2)
+        if outcome == "older-root":
+            graph["step0"][1] = {}
+
+        # Allow one pass per conflict before targeted backtracking, then
+        # a decision and conflict per release plus a final traversal.
+        budget = (Resolver.TARGETED_BT_MIN_CONFLICTS + 5) * len(graph)
+        resolver = Resolver(DictProvider(graph), max_iterations=budget)
+
+        if outcome == "impossible":
+            with pytest.raises(ResolutionError, check=is_proven_conflict):
+                resolver.resolve(roots)
+            return
+
+        pins = resolver.resolve(roots)
+
+        if outcome == "older-root":
+            assert pins == {"step0": 1, "plugin": 2, "lib": 1}
+        else:
+            assert pins == {**dict.fromkeys(graph, 2), "plugin": 1}
 
     def test_conflict_with_multiple_parents(self) -> None:
         """Two packages both constrain a shared dependency conflictingly.
@@ -400,7 +495,7 @@ class OrderedProvider(DictProvider):
 
     def __init__(
         self,
-        packages: dict[str, dict[int, dict[str, Range]]],
+        packages: Graph,
         order: dict[str, int],
     ) -> None:
         super().__init__(packages)
@@ -581,8 +676,8 @@ class TestNoExtraPackages:
 
 
 def record_resolve(
-    packages: dict[str, dict[int, dict[str, Range]]],
-    requirements: dict[str, Range],
+    packages: Graph,
+    requirements: dict[str, Range[int]],
 ) -> tuple[list[LogEntry], Solution[str, int]]:
     """Resolve, logging every version choice, decision and dependency question."""
     log: list[LogEntry] = []
@@ -807,7 +902,7 @@ class TestConflictProgressGuard:
         assert max(observer.steps_per_conflict) < 32
 
 
-class EventTrackingObserver(ResolverObserver):
+class EventTrackingObserver(ResolverObserver[str, int]):
     """Observer that records all events to a list for test assertions."""
 
     def __init__(self) -> None:
@@ -947,8 +1042,9 @@ class TestResolverInternals:
         then triggers conflict resolution on {x==2, y==3}.  The resolver
         should jump back to level 1 (before the y decision).
         """
-        solution = PartialSolution()
-        inc_root = Incompatibility(
+        resolver = Resolver(DictProvider({}))
+        solution = resolver.solution
+        inc_root = Incompatibility[str, int](
             [Term("x", Range.full())], cause=IncompatibilityCause.ROOT
         )
         solution.derive("x", Range.at_least(1), positive=True, cause=inc_root)
@@ -956,7 +1052,7 @@ class TestResolverInternals:
         solution.derive("y", Range.at_least(1), positive=True, cause=inc_root)
         solution.decide("y", 3)
 
-        conflict = Incompatibility(
+        conflict = Incompatibility[str, int](
             [
                 Term("x", Range.singleton(2)),
                 Term("y", Range.singleton(3)),
@@ -964,10 +1060,8 @@ class TestResolverInternals:
             cause=IncompatibilityCause.DERIVED,
         )
 
-        resolver = Resolver(DictProvider({}))
-        resolver.solution = solution
-
         conflict_resolution(resolver, conflict)
+
         assert resolver.solution.decision_level == 1
 
     def test_explain_incompatibility(self) -> None:
@@ -1128,15 +1222,12 @@ class TestResolverInternals:
         so 1 >= 1 triggers the clamp: backjump_target = 1 - 1 = 0.
         Target 0 means the conflict is at the root, so ResolutionError.
         """
-        solution = PartialSolution()
-        solution.decide("x", 1)  # level 1
-
-        conflict = Incompatibility(
-            [Term("x", Range.singleton(1))],
-            cause=IncompatibilityCause.DERIVED,
-        )
         resolver = Resolver(DictProvider({}))
-        resolver.solution = solution
+        resolver.solution.decide("x", 1)
+        conflict = Incompatibility[str, int](
+            [Term("x", Range.singleton(1))], cause=IncompatibilityCause.DERIVED
+        )
+
         with pytest.raises(ResolutionError, check=is_proven_conflict):
             conflict_resolution(resolver, conflict)
 
@@ -1173,143 +1264,104 @@ class TestResolverInternals:
         The raise sits at the top of the loop, ahead of any satisfier
         lookup, so an empty solution is enough to reach it.
         """
-        conflict = Incompatibility(
+        resolver = Resolver(IntegerProvider[Hashable]({}))
+        conflict = Incompatibility[Hashable, int](
             [Term(ROOT, Range.singleton(1))],
             cause=IncompatibilityCause.DERIVED,
         )
-        resolver = Resolver(DictProvider({}))
-        with pytest.raises(ResolutionError) as exc_info:
+
+        with pytest.raises(ResolutionError, check=is_proven_conflict) as caught:
             conflict_resolution(resolver, conflict)
-        assert exc_info.value.incompatibility is conflict
+
+        assert caught.value.incompatibility is conflict
 
     def test_recompute_previous_level_no_cause(self) -> None:
-        """recompute_previous_level returns unchanged when cause is None."""
-        resolver = Resolver(DictProvider({}))
-        satisfier = PartialSolution()
-        satisfier.decide("x", 1)
-        assignment = satisfier.assignments_for("x")[0]
-        # Decisions have cause=None, so recompute should return as-is.
-        term = Term("x", Range.singleton(1))
-        result = recompute_previous_level(resolver.solution, assignment, term, 5)
-        assert result == 5
+        solution = PartialSolution[str, int]()
+        solution.decide("x", 1)
+        assignment = solution.assignments_for("x")[0]
+        term = Term[str, int]("x", Range.singleton(1))
+
+        assert recompute_previous_level(solution, assignment, term, 5) == 5
 
     def test_recompute_previous_level_no_matching_cause_term(self) -> None:
-        """recompute_previous_level returns unchanged when cause has no
-        term for the satisfier's package."""
-        resolver = Resolver(DictProvider({}))
-        # Create a derivation whose cause doesn't mention "x"
-        cause = Incompatibility(
+        solution = PartialSolution[str, int]()
+        cause = Incompatibility[str, int](
             [Term("other", Range.singleton(1))],
             cause=IncompatibilityCause.DEPENDENCY,
         )
-        solution = PartialSolution()
         solution.derive("x", Range.at_least(1), positive=True, cause=cause)
         assignment = solution.assignments_for("x")[0]
-        term = Term("x", Range.at_least(1))
-        result = recompute_previous_level(resolver.solution, assignment, term, 3)
-        assert result == 3
+        term = Term[str, int]("x", Range.at_least(1))
+
+        assert recompute_previous_level(solution, assignment, term, 3) == 3
 
     def test_recompute_previous_level_no_difference_satisfier(self) -> None:
-        """If satisfier(difference) is None, previous_level is unchanged."""
-        resolver = Resolver(DictProvider({}))
-        cause = Incompatibility(
+        """The latest derivation alone can leave part of the conflict open."""
+        solution = PartialSolution[str, int]()
+        cause = Incompatibility[str, int](
             [Term("x", Range.at_least(3), positive=False)],
             cause=IncompatibilityCause.DEPENDENCY,
         )
-        solution = PartialSolution()
         solution.derive("x", Range.at_least(3), positive=True, cause=cause)
-
-        # Force satisfier() to return None to exercise the defensive
-        # branch in recompute_previous_level. In normal resolution this
-        # branch is unreachable because the partial solution always
-        # contains an assignment that excludes the difference.
-        solution.satisfier = lambda _term: None  # type: ignore[method-assign]
-
-        term = Term("x", Range.between(1, 5))
+        term = Term[str, int]("x", Range.between(1, 5))
         assignment = solution.assignments_for("x")[-1]
-        resolver.solution = solution
-        result = recompute_previous_level(resolver.solution, assignment, term, 7)
-        assert result == 7
 
-    def test_recompute_previous_level_partial_positive_satisfier(self) -> None:
-        """The satisfier's own assertion overshoots the term.
+        assert recompute_previous_level(solution, assignment, term, 7) == 7
 
-        The trail must also exclude the overshoot, so the level of the
-        earlier assignment that does is folded in.
-        """
-        resolver = Resolver(DictProvider({}))
-        solution = PartialSolution()
-        solution.decide("a", 1)  # level 1
-        narrow_cause = Incompatibility(
-            [Term("x", Range.between(1, 6), positive=False)],
+    @pytest.mark.parametrize(
+        ("earlier", "latest", "target", "expected"),
+        [
+            pytest.param(
+                Range.between(1, 6),
+                Term("x", Range.between(3, 9)),
+                Range.between(3, 7),
+                1,
+                id="partial-positive",
+            ),
+            pytest.param(
+                Range.between(1, 10),
+                Term("x", Range.between(5, 10), positive=False),
+                Range.between(1, 5),
+                1,
+                id="partial-negative",
+            ),
+            pytest.param(
+                Range.between(1, 9),
+                Term("x", Range.between(3, 5)),
+                Range.between(2, 6),
+                0,
+                id="latest-alone",
+            ),
+        ],
+    )
+    def test_previous_level_includes_only_required_derivations(
+        self,
+        earlier: Range[int],
+        latest: Term[str, int],
+        target: Range[int],
+        expected: int,
+    ) -> None:
+        solution = PartialSolution[str, int]()
+        solution.decide("a", 1)
+        first = Incompatibility[str, int](
+            [Term("x", earlier, positive=False)],
             cause=IncompatibilityCause.DEPENDENCY,
         )
-        solution.derive("x", Range.between(1, 6), positive=True, cause=narrow_cause)
-        solution.decide("b", 1)  # level 2
-        cause = Incompatibility(
-            [Term("x", Range.between(3, 9), positive=False)],
-            cause=IncompatibilityCause.DEPENDENCY,
-        )
-        solution.derive("x", Range.between(3, 9), positive=True, cause=cause)
+        solution.derive("x", earlier, positive=True, cause=first)
 
-        term = Term("x", Range.between(3, 7))
+        solution.decide("b", 1)
+        second = Incompatibility(
+            [latest.negate()], cause=IncompatibilityCause.DEPENDENCY
+        )
+        solution.derive(
+            "x", latest.constraint, positive=latest.is_positive(), cause=second
+        )
         assignment = solution.assignments_for("x")[-1]
-        resolver.solution = solution
-        # The satisfier's own [3,9) leaves [7,9) outside the term; the
-        # level-1 derivation [1,6) is what excludes it.
-        result = recompute_previous_level(resolver.solution, assignment, term, 0)
-        assert result == 1
+        term = Term[str, int]("x", target)
 
-    def test_recompute_previous_level_partial_negative_satisfier(self) -> None:
-        """A negative satisfier needs the earlier positive range.
+        level = recompute_previous_level(solution, assignment, term, 0)
 
-        Excluding [5,10) only satisfies x [1,5) together with the
-        level-1 derivation [1,10), so that level is folded in.
-        """
-        resolver = Resolver(DictProvider({}))
-        solution = PartialSolution()
-        solution.decide("a", 1)  # level 1
-        pos_cause = Incompatibility(
-            [Term("x", Range.between(1, 10), positive=False)],
-            cause=IncompatibilityCause.DEPENDENCY,
-        )
-        solution.derive("x", Range.between(1, 10), positive=True, cause=pos_cause)
-        solution.decide("b", 1)  # level 2
-        neg_cause = Incompatibility(
-            [Term("x", Range.between(5, 10), positive=True)],
-            cause=IncompatibilityCause.DEPENDENCY,
-        )
-        solution.derive("x", Range.between(5, 10), positive=False, cause=neg_cause)
-
-        term = Term("x", Range.between(1, 5))
-        assignment = solution.assignments_for("x")[-1]
-        resolver.solution = solution
-        result = recompute_previous_level(resolver.solution, assignment, term, 0)
-        assert result == 1
-
-    def test_recompute_previous_level_sole_satisfier(self) -> None:
-        """No refinement when the satisfier's own assertion covers the term."""
-        resolver = Resolver(DictProvider({}))
-        solution = PartialSolution()
-        solution.decide("a", 1)  # level 1
-        wide_cause = Incompatibility(
-            [Term("x", Range.between(1, 9), positive=False)],
-            cause=IncompatibilityCause.DEPENDENCY,
-        )
-        solution.derive("x", Range.between(1, 9), positive=True, cause=wide_cause)
-        solution.decide("b", 1)  # level 2
-        cause = Incompatibility(
-            [Term("x", Range.between(3, 5), positive=False)],
-            cause=IncompatibilityCause.DEPENDENCY,
-        )
-        solution.derive("x", Range.between(3, 5), positive=True, cause=cause)
-
-        # Own assertion [3,5) is a subset of the term [2,6).
-        term = Term("x", Range.between(2, 6))
-        assignment = solution.assignments_for("x")[-1]
-        resolver.solution = solution
-        result = recompute_previous_level(resolver.solution, assignment, term, 0)
-        assert result == 0
+        assert level == expected
 
     def test_previous_level_includes_partial_satisfier_contribution(self) -> None:
         """A partial satisfier raises previous_level past the other terms.
@@ -1318,10 +1370,10 @@ class TestResolverInternals:
         conflicting term x [3,7); the level-2 derivation [1,6) supplies
         the rest, so the previous satisfier level is 2, not r's level 1.
         """
-        solution = PartialSolution()
+        solution = PartialSolution[str, int]()
         solution.decide("r", 1)  # level 1
         solution.decide("a", 1)  # level 2
-        cause_a = Incompatibility(
+        cause_a = Incompatibility[str, int](
             [
                 Term("a", Range.singleton(1)),
                 Term("x", Range.between(1, 6), positive=False),
@@ -1329,8 +1381,9 @@ class TestResolverInternals:
             cause=IncompatibilityCause.DEPENDENCY,
         )
         solution.derive("x", Range.between(1, 6), positive=True, cause=cause_a)
+
         solution.decide("b", 1)  # level 3
-        cause_b = Incompatibility(
+        cause_b = Incompatibility[str, int](
             [
                 Term("b", Range.singleton(1)),
                 Term("x", Range.between(3, 9), positive=False),
@@ -1339,15 +1392,13 @@ class TestResolverInternals:
         )
         solution.derive("x", Range.between(3, 9), positive=True, cause=cause_b)
 
-        resolver = Resolver(DictProvider({}))
-        resolver.solution = solution
-        conflict = Incompatibility(
+        conflict = Incompatibility[str, int](
             [Term("r", Range.singleton(1)), Term("x", Range.between(3, 7))],
             cause=IncompatibilityCause.DEPENDENCY,
         )
-        satisfier, term, previous_level = find_most_recent_satisfier(
-            resolver.solution, conflict
-        )
+
+        satisfier, term, previous_level = find_most_recent_satisfier(solution, conflict)
+
         assert satisfier.decision_level == 3
         assert term.package == "x"
         assert previous_level == 2
@@ -1558,404 +1609,227 @@ class TestRestart:
 
 
 class TestTargetedBacktrack:
-    """Cover ``apply_targeted_backtrack`` and the call site that wires
-    its triggering package back into the main loop.
-
-    Why direct unit tests: the targeted backtrack only fires when a
-    culprit has accumulated five hits AND the resolver has logged at
-    least thirty conflicts in the current restart segment. The default
-    thresholds make this hard to reach without a contrived integration
-    scenario, so we lower them for the integration test and exercise
-    the helper's own branches directly.
-    """
-
-    def _resolver(self) -> Resolver:
-        """Build a Resolver with state primed (matches a fresh resolve)."""
-        provider = DictProvider({"root": {1: {}}})
-        resolver = Resolver(provider)
-        resolver._reset(None)
-        return resolver
-
     def test_returns_none_when_cap_reached(self) -> None:
-        r = self._resolver()
-        r.stats.targeted_backtracks = r.MAX_TARGETED_BACKTRACKS
-        r.pending_targeted_backtrack.append("a")
-        assert apply_targeted_backtrack(r) is None
-        assert r.pending_targeted_backtrack == []
+        resolver = Resolver(DictProvider({}))
+        resolver.stats.targeted_backtracks = resolver.MAX_TARGETED_BACKTRACKS
+        resolver.pending_targeted_backtrack.append("a")
 
-    def test_returns_none_when_no_decision_for_culprit(self) -> None:
-        r = self._resolver()
-        # Pending package has no matching decision in the partial
-        # solution, so triggering_package stays None.
-        r.pending_targeted_backtrack.append("ghost")
-        assert apply_targeted_backtrack(r) is None
+        assert apply_targeted_backtrack(resolver) is None
+        assert resolver.pending_targeted_backtrack == []
 
-    def test_returns_none_when_target_level_not_smaller(self) -> None:
-        r = self._resolver()
-        # Decide root at level 1, then a culprit at the same level via
-        # a derivation. With no decision for "a", the inner break does
-        # not fire and triggering_package remains None.
-        r.solution.decide(ROOT, 1)
-        r.pending_targeted_backtrack.append("a")
-        assert apply_targeted_backtrack(r) is None
+    @pytest.mark.parametrize("root_decided", [False, True])
+    def test_no_assignment_for_culprit(self, *, root_decided: bool) -> None:
+        resolver = Resolver(DictProvider({}))
+        if root_decided:
+            resolver.solution.decide_root(resolver.root_version)
+        resolver.pending_targeted_backtrack.append("absent")
+        level = resolver.solution.decision_level
 
-    def test_successful_backtrack_returns_triggering_package(self) -> None:
-        r = self._resolver()
-        # Two decisions; the culprit is the second one. target_level
-        # should land before that decision and the package returns.
-        r.solution.decide(ROOT, 1)
-        r.solution.decide("a", 1)
-        r.solution.decide("b", 1)
-        before = r.solution.decision_level
-        r.pending_targeted_backtrack.append("b")
-        assert apply_targeted_backtrack(r) == "b"
-        assert r.solution.decision_level < before
-        assert r.stats.targeted_backtracks == 1
-        assert r.pending_targeted_backtrack == []
+        assert apply_targeted_backtrack(resolver) is None
+        assert resolver.solution.decision_level == level
 
-    def test_backtrack_lands_on_root_level(self) -> None:
-        r = self._resolver()
-        # Culprit decision at level 2; target = 1 (just before "a").
-        # Root stays decided at level 1.
-        r.solution.decide(ROOT, 1)
-        r.solution.decide("a", 1)
-        r.pending_targeted_backtrack.append("a")
-        assert apply_targeted_backtrack(r) == "a"
-        assert r.solution.decision_level == 1
-
-    def test_skips_culprit_already_at_higher_level(self) -> None:
-        """Cover the inner-loop branch where a second pending culprit's
-        decision level is not lower than the running ``target_level``."""
-        r = self._resolver()
-        r.solution.decide(ROOT, 1)
-        r.solution.decide("low", 1)  # level 2
-        r.solution.decide("high", 1)  # level 3
-        # Order matters: process "low" first, target_level becomes 1;
-        # then "high" with candidate=2, which is NOT < 1, so the inner
-        # ``if candidate < target_level`` evaluates False and we break.
-        r.pending_targeted_backtrack.extend(["low", "high"])
-        assert apply_targeted_backtrack(r) == "low"
-        assert r.solution.decision_level == 1
-
-    def test_targets_propagated_culprit(self) -> None:
-        """A culprit whose only trail entry is a derivation still triggers
-        a backtrack: we look at the first assignment of any kind at level
-        >= 2, since the level-1 floor preserves ROOT.
-        """
-        r = self._resolver()
-        r.solution.decide(ROOT, 1)
-        r.solution.decide("a", 1)  # level 2
-        # Add a derivation for "p" at level 2 with a synthetic cause.
-        cause = Incompatibility(
-            [Term(ROOT, Range.full(), positive=True)],
-            cause=IncompatibilityCause.DEPENDENCY,
-        )
-        r.solution.derive("p", Range.full(), positive=True, cause=cause)
-        r.pending_targeted_backtrack.append("p")
-        assert apply_targeted_backtrack(r) == "p"
-        # Backtrack lands at level 1: above ROOT, below "a"/"p" derivation.
-        assert r.solution.decision_level == 1
-
-    def test_skips_root_level_derivation(self) -> None:
-        """Derivations forced at level 1 (right after ROOT) cannot be
-        moved by a backtrack, so the helper skips them rather than
-        attempting to backtrack past ROOT.
-        """
-        r = self._resolver()
-        r.solution.decide(ROOT, 1)
-        # Derivation at level 1: backtracking to level 0 would remove ROOT.
-        cause = Incompatibility(
-            [Term(ROOT, Range.full(), positive=True)],
-            cause=IncompatibilityCause.DEPENDENCY,
-        )
-        r.solution.derive("p", Range.full(), positive=True, cause=cause)
-        r.pending_targeted_backtrack.append("p")
-        assert apply_targeted_backtrack(r) is None
-        # ROOT preserved: level still at 1.
-        assert r.solution.decision_level == 1
-
-    def test_call_site_uses_triggering_as_changed_package(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """End-to-end cover for lines 303-309: the targeted-backtrack
-        call site fires, returns a triggering package, and that package
-        becomes the next ``changed_package`` for re-propagation.
-
-        We lower the thresholds so a single backtracking scenario triggers
-        compaction, and we raise the restart threshold so restart never
-        fires (which would clear the pending queue first).
-        """
-        monkeypatch.setattr(Resolver, "TARGETED_BT_MIN_CONFLICTS", 1)
-        monkeypatch.setattr(Resolver, "CULPRIT_THRESHOLD", 1)
-        monkeypatch.setattr(Resolver, "_RESTART_THRESHOLD", 10_000)
-        provider = DictProvider(
-            {
-                "root": {1: {"a": Range.full(), "b": Range.full()}},
-                "a": {v: {"b": Range.at_least(v)} for v in range(5, 0, -1)},
-                "b": {1: {}},
-            }
-        )
-        resolver = Resolver(provider)
-        result = resolver.resolve({"root": Range.singleton(1)})
-        assert result["a"] == 1
-        assert result["b"] == 1
-        assert resolver.stats.targeted_backtracks >= 1
-
-    def test_call_site_handles_none_triggering(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Cover branch 308->318: compaction runs, ``_apply`` returns
-        ``None`` (cap reached), and ``changed_package`` is left alone.
-
-        We lower the threshold to trigger on the first conflict and set the cap
-        to zero so the helper short-circuits immediately. The resolver
-        still completes because the cap clears the pending
-        queue and the loop continues normally.
-        """
-        monkeypatch.setattr(Resolver, "TARGETED_BT_MIN_CONFLICTS", 1)
-        monkeypatch.setattr(Resolver, "CULPRIT_THRESHOLD", 1)
-        monkeypatch.setattr(Resolver, "MAX_TARGETED_BACKTRACKS", 0)
-        monkeypatch.setattr(Resolver, "_RESTART_THRESHOLD", 10_000)
-        provider = DictProvider(
-            {
-                "root": {1: {"a": Range.full(), "b": Range.full()}},
-                "a": {v: {"b": Range.at_least(v)} for v in range(5, 0, -1)},
-                "b": {1: {}},
-            }
-        )
-        resolver = Resolver(provider)
-        result = resolver.resolve({"root": Range.singleton(1)})
-        assert result["a"] == 1
-        assert result["b"] == 1
-        assert resolver.stats.targeted_backtracks == 0
-
-
-class _ForceBackTrackProvider(DictProvider):
-    """Provider that returns a force-backtrack target after N calls.
-
-    ``fire_after`` is the number of ``choose_version`` calls that must
-    happen before the next drain returns the target. Counting choose
-    calls lets the test build up decision-level state before firing.
-    """
-
-    def __init__(
+    @pytest.mark.parametrize(
+        ("decisions", "pending", "trigger", "remaining"),
+        [
+            (("a", "b"), ("b",), "b", {"a": 1}),
+            (("a",), ("a",), "a", {}),
+            (("low", "high"), ("low", "high"), "low", {}),
+            (("low", "high"), ("high", "low"), "low", {}),
+        ],
+    )
+    def test_jump_before_the_earliest_culprit(
         self,
-        packages: dict[str, dict[int, dict[str, Range]]],
-        target: str,
-        fire_after: int = 0,
+        decisions: tuple[str, ...],
+        pending: tuple[str, ...],
+        trigger: str,
+        remaining: dict[str, int],
     ) -> None:
-        super().__init__(packages)
-        self._target = target
-        self._fire_after = fire_after
-        self._choose_count = 0
-        self._fired = False
+        resolver = Resolver(DictProvider({}))
+        resolver.solution.decide_root(resolver.root_version)
+        for package in decisions:
+            resolver.solution.decide(package, 1)
+        resolver.pending_targeted_backtrack.extend(pending)
 
-    @override
-    def choose_version(
-        self, package: str, version_range: RangeProtocol[int]
-    ) -> int | None:
-        self._choose_count += 1
-        return super().choose_version(package, version_range)
+        triggered = apply_targeted_backtrack(resolver)
+
+        assert triggered == trigger
+        assert resolver.solution.decisions() == remaining
+        assert resolver.solution.decision_level == len(remaining) + 1
+        assert resolver.stats.targeted_backtracks == 1
+        assert not resolver.pending_targeted_backtrack
+
+    @pytest.mark.parametrize("parent", [None, "a"])
+    def test_only_derivations_above_the_root_trigger_a_jump(
+        self, parent: str | None
+    ) -> None:
+        resolver = Resolver(DictProvider({}))
+        package, constraint = resolver.solution.decide_root(resolver.root_version)
+        if parent is not None:
+            package = parent
+            constraint = resolver.solution.decide(parent, 1)
+
+        cause = Incompatibility[str, int](
+            [Term(package, constraint), Term("p", Range.full(), positive=False)],
+            cause=IncompatibilityCause.DEPENDENCY,
+        )
+        resolver.solution.derive("p", Range.full(), positive=True, cause=cause)
+        resolver.pending_targeted_backtrack.append("p")
+
+        triggered = apply_targeted_backtrack(resolver)
+
+        assert triggered == (None if parent is None else "p")
+        assert resolver.solution.decision_level == 1
+
+    @pytest.mark.parametrize("cap", [0, Resolver.MAX_TARGETED_BACKTRACKS])
+    def test_resolution_with_and_without_targeted_backtracking(
+        self, monkeypatch: pytest.MonkeyPatch, cap: int
+    ) -> None:
+        # Trigger on the first conflict and keep restarts from clearing the queue.
+        monkeypatch.setattr(Resolver, "TARGETED_BT_MIN_CONFLICTS", 1)
+        monkeypatch.setattr(Resolver, "CULPRIT_THRESHOLD", 1)
+        monkeypatch.setattr(Resolver, "MAX_TARGETED_BACKTRACKS", cap)
+        monkeypatch.setattr(Resolver, "_RESTART_THRESHOLD", 10_000)
+        provider = DictProvider(
+            {
+                "root": {1: {"a": Range.full(), "b": Range.full()}},
+                "a": {v: {"b": Range.at_least(v)} for v in range(5, 0, -1)},
+                "b": {1: {}},
+            }
+        )
+        resolver = Resolver(provider)
+
+        result = resolver.resolve({"root": Range.singleton(1)})
+
+        assert result == {"root": 1, "a": 1, "b": 1}
+        assert (resolver.stats.targeted_backtracks > 0) == (cap > 0)
+
+
+class _ForcedBacktrackProvider(DictProvider):
+    """Ask to reconsider package ``a`` on a specific version choice."""
+
+    def __init__(self, choice: int) -> None:
+        super().__init__(
+            {
+                "root": {1: {"a": Range.singleton(1), "b": Range.singleton(1)}},
+                "a": {1: {}},
+                "b": {1: {}},
+            }
+        )
+        self._remaining = choice
 
     @override
     def consume_force_backtrack_targets(self) -> list[str]:
-        if self._fired or self._choose_count <= self._fire_after:
-            return []
-        self._fired = True
-        return [self._target]
+        self._remaining -= 1
+        return ["a"] if self._remaining == 0 else []
 
 
 class TestForceBacktrack:
-    """Cover ``force_targeted_backtrack`` and its resolver call site."""
-
     def test_empty_packages_returns_none(self) -> None:
-        provider = DictProvider({"root": {1: {}}})
-        resolver = Resolver(provider)
-        resolver._reset(None)
-        from nab_resolver._search.conflict import force_targeted_backtrack
+        resolver = Resolver(DictProvider({}))
 
         assert force_targeted_backtrack(resolver, []) is None
 
-    def test_bumps_count_and_queues(self) -> None:
-        provider = DictProvider({"root": {1: {"a": Range.singleton(1)}}, "a": {1: {}}})
-        resolver = Resolver(provider)
-        resolver._reset(None)
-        resolver.solution.decide(ROOT, resolver.root_version)
-        resolver.solution.decide("a", 1)
-        from nab_resolver._search.conflict import force_targeted_backtrack
+    @pytest.mark.parametrize(("choice", "jumps"), [(1, 0), (3, 1)])
+    def test_provider_can_request_a_jump_before_or_after_a_decision(
+        self, choice: int, jumps: int
+    ) -> None:
+        resolver = Resolver(_ForcedBacktrackProvider(choice))
 
-        force_targeted_backtrack(resolver, ["a"])
-        assert resolver.stats.package_culprit_counts["a"] >= resolver.CULPRIT_THRESHOLD
+        pins = resolver.resolve({"root": Range.singleton(1)})
 
-    def test_resolver_calls_force_backtrack_target(self) -> None:
-        provider = _ForceBackTrackProvider(
-            {
-                "root": {1: {"a": Range.singleton(1), "b": Range.singleton(1)}},
-                "a": {1: {}},
-                "b": {1: {}},
-            },
-            target="a",
-        )
-        resolver = Resolver(provider)
-        resolver.resolve({"root": Range.singleton(1)})
-        assert provider._fired
-
-    def test_resolver_triggers_backtrack_path(self) -> None:
-        """Resolver returns from _decide_next via the triggering branch."""
-        provider = _ForceBackTrackProvider(
-            {
-                "root": {1: {"a": Range.singleton(1), "b": Range.singleton(1)}},
-                "a": {1: {}},
-                "b": {1: {}},
-            },
-            target="a",
-            fire_after=2,
-        )
-        resolver = Resolver(provider)
-        resolver.resolve({"root": Range.singleton(1)})
-        assert provider._fired
-
-    def test_force_backtrack_triggering_returns_package(self) -> None:
-        """When the queued target has a decision, force_targeted_backtrack
-        returns it and the resolver wires it as the next changed package."""
-        # Construct a state where "a" is decided at level 2, force-backtrack
-        # the resolver to before that level.
-        provider = DictProvider(
-            {
-                "root": {1: {"a": Range.singleton(1), "b": Range.singleton(1)}},
-                "a": {1: {}},
-                "b": {1: {}},
-            }
-        )
-        resolver = Resolver(provider)
-        resolver._reset(None)
-        resolver.solution.decide(ROOT, resolver.root_version)
-        resolver.solution.decide("b", 1)
-        resolver.solution.decide("a", 1)
-        from nab_resolver._search.conflict import force_targeted_backtrack
-
-        triggering = force_targeted_backtrack(resolver, ["a"])
-        assert triggering == "a"
-
-    def test_skips_count_bump_when_already_at_threshold(self) -> None:
-        """Packages already at or above the threshold keep their count."""
-        provider = DictProvider({"root": {1: {"a": Range.singleton(1)}}, "a": {1: {}}})
-        resolver = Resolver(provider)
-        resolver._reset(None)
-        resolver.solution.decide(ROOT, resolver.root_version)
-        resolver.solution.decide("a", 1)
-        resolver.stats.package_culprit_counts["a"] = resolver.CULPRIT_THRESHOLD + 7
-        from nab_resolver._search.conflict import force_targeted_backtrack
-
-        force_targeted_backtrack(resolver, ["a"])
-        assert (
-            resolver.stats.package_culprit_counts["a"] == resolver.CULPRIT_THRESHOLD + 7
-        )
-
-    def test_skips_queue_when_already_pending(self) -> None:
-        """A package already in the queue is not re-added before apply."""
-        provider = DictProvider({"root": {1: {"a": Range.singleton(1)}}, "a": {1: {}}})
-        resolver = Resolver(provider)
-        resolver._reset(None)
-        # Pre-populate pending without applying; force_targeted_backtrack
-        # then calls apply_targeted_backtrack which clears the queue.
-        # No decisions exist for "a" so apply returns None.
-        resolver.pending_targeted_backtrack.append("a")
-        from nab_resolver._search.conflict import force_targeted_backtrack
-
-        result = force_targeted_backtrack(resolver, ["a"])
-        # Still no triggering package, but the bump still happened.
-        assert result is None
+        assert pins == {"root": 1, "a": 1, "b": 1}
+        assert resolver.stats.targeted_backtracks == jumps
         assert resolver.stats.package_culprit_counts["a"] == resolver.CULPRIT_THRESHOLD
 
+    @pytest.mark.parametrize(
+        ("earlier", "count"),
+        [((), 0), (("b",), 0), ((), Resolver.CULPRIT_THRESHOLD + 7)],
+    )
+    def test_jump_preserves_earlier_choices_and_larger_counts(
+        self, earlier: tuple[str, ...], count: int
+    ) -> None:
+        resolver = Resolver(DictProvider({}))
+        resolver.solution.decide_root(resolver.root_version)
+        for package in earlier:
+            resolver.solution.decide(package, 1)
+        resolver.solution.decide("a", 1)
+        resolver.stats.package_culprit_counts["a"] = count
 
-class TestDependencyMerge:
-    """Cover the dependency-clause merge helpers."""
+        triggering = force_targeted_backtrack(resolver, ["a"])
 
-    def _resolver(self) -> Resolver:
-        provider = DictProvider({"root": {1: {}}})
-        resolver = Resolver(provider)
-        resolver._reset(None)
-        return resolver
-
-    def test_non_dependency_clause_is_stored_without_a_merge_key(self) -> None:
-        """A non-DEPENDENCY clause is never mergeable."""
-        inc = Incompatibility(
-            [
-                Term("a", Range.singleton(1), positive=True),
-                Term("b", Range.singleton(1), positive=True),
-            ],
-            cause=IncompatibilityCause.NO_VERSIONS,
+        assert triggering == "a"
+        assert resolver.solution.decisions() == dict.fromkeys(earlier, 1)
+        assert resolver.stats.package_culprit_counts["a"] == max(
+            count, resolver.CULPRIT_THRESHOLD
         )
-        resolver = self._resolver()
-        add_incompatibility(resolver, inc)
-        assert resolver.incompatibilities == [inc]
-        assert resolver.dependency_index == {}
 
-    def test_merge_key_skips_negative_first_term(self) -> None:
-        """A dependency clause whose first term is negative is unmergeable.
+    def test_already_pending_culprit_still_gets_credit(self) -> None:
+        resolver = Resolver(DictProvider({}))
+        resolver.pending_targeted_backtrack.append("a")
 
-        The resolver and look-ahead helpers always emit positive-
-        first DEPENDENCY clauses; the helper still guards against
-        a hand-built clause that doesn't follow that convention.
-        """
-        r = self._resolver()
-        inc = Incompatibility(
-            [
-                Term("a", Range.singleton(1), positive=False),
-                Term("b", Range.singleton(1), positive=True),
-            ],
-            cause=IncompatibilityCause.DEPENDENCY,
-        )
-        add_incompatibility(r, inc)
-        assert r.incompatibilities == [inc]
-        assert r.dependency_index == {}
+        result = force_targeted_backtrack(resolver, ["a"])
 
-    def test_merge_unions_package_ranges(self) -> None:
-        """Two clauses with the same dep term merge into one."""
-        r = self._resolver()
-        first = Incompatibility(
-            [
-                Term("a", Range.singleton(1), positive=True),
-                Term("b", Range.at_least(2), positive=False),
-            ],
-            cause=IncompatibilityCause.DEPENDENCY,
-        )
-        add_incompatibility(r, first)
-        second = Incompatibility(
-            [
-                Term("a", Range.singleton(2), positive=True),
-                Term("b", Range.at_least(2), positive=False),
-            ],
-            cause=IncompatibilityCause.DEPENDENCY,
-        )
-        add_incompatibility(r, second)
-        assert len(r.incompatibilities) == 1
-        merged = r.incompatibilities[0]
-        assert 1 in merged.terms[0].constraint
-        assert 2 in merged.terms[0].constraint
+        assert result is None
+        assert resolver.stats.package_culprit_counts["a"] == resolver.CULPRIT_THRESHOLD
+        assert not resolver.pending_targeted_backtrack
 
-    def test_merge_subsumed_clause_is_dropped(self) -> None:
-        """A clause whose package range is already covered is a no-op."""
-        r = self._resolver()
-        first = Incompatibility(
-            [
-                Term("a", Range.at_least(1), positive=True),
-                Term("b", Range.at_least(2), positive=False),
-            ],
-            cause=IncompatibilityCause.DEPENDENCY,
-        )
-        add_incompatibility(r, first)
-        second = Incompatibility(
-            [
-                Term("a", Range.singleton(3), positive=True),
-                Term("b", Range.at_least(2), positive=False),
-            ],
-            cause=IncompatibilityCause.DEPENDENCY,
-        )
-        add_incompatibility(r, second)
-        assert len(r.incompatibilities) == 1
-        assert r.incompatibilities[0] is first
+
+def _dependency(versions: Range[int]) -> Incompatibility[str, int]:
+    """Require b >= 2 for the given versions of a."""
+    return Incompatibility(
+        [
+            Term("a", versions, positive=True),
+            Term("b", Range.at_least(2), positive=False),
+        ],
+        cause=IncompatibilityCause.DEPENDENCY,
+    )
+
+
+@pytest.mark.parametrize(
+    ("cause", "positive"),
+    [
+        (IncompatibilityCause.NO_VERSIONS, True),
+        (IncompatibilityCause.DEPENDENCY, False),
+    ],
+)
+def test_only_dependencies_with_a_positive_parent_get_a_merge_key(
+    cause: IncompatibilityCause, *, positive: bool
+) -> None:
+    resolver = Resolver(DictProvider({}))
+    clause = Incompatibility[str, int](
+        [
+            Term("a", Range.singleton(1), positive=positive),
+            Term("b", Range.singleton(1), positive=True),
+        ],
+        cause=cause,
+    )
+
+    add_incompatibility(resolver, clause)
+
+    assert resolver.incompatibilities == [clause]
+    assert resolver.dependency_index == {}
+
+
+def test_equal_dependencies_merge_parent_versions() -> None:
+    resolver = Resolver(DictProvider({}))
+
+    add_incompatibility(resolver, _dependency(Range.singleton(1)))
+    add_incompatibility(resolver, _dependency(Range.singleton(2)))
+
+    (merged,) = resolver.incompatibilities
+    assert merged.terms[0].constraint == Range.singleton(1) | Range.singleton(2)
+    assert merged.terms[1].constraint == Range.at_least(2)
+
+
+def test_covered_dependency_keeps_the_original_clause() -> None:
+    resolver = Resolver(DictProvider({}))
+    first = _dependency(Range.at_least(1))
+
+    add_incompatibility(resolver, first)
+    add_incompatibility(resolver, _dependency(Range.singleton(3)))
+
+    (remaining,) = resolver.incompatibilities
+    assert remaining is first
 
 
 class TestErrorMessages:
@@ -2083,10 +1957,8 @@ class TestErrorMessages:
 
     def test_clause_holding_only_the_root_states_the_conclusion(self) -> None:
         """A clause left with the virtual root alone has no package to name."""
-        # Term[Any, int] sidesteps the invariant PackageType TypeVar so
-        # ROOT and str entries can share a list.
-        root_term: Term[Any, int] = Term(ROOT, Range.singleton(0), positive=True)
-        absent_baz: Term[Any, int] = Term("baz", Range.full(), positive=False)
+        root_term: Term[Hashable, int] = Term(ROOT, Range.singleton(0), positive=True)
+        absent_baz: Term[Hashable, int] = Term("baz", Range.full(), positive=False)
         project = Incompatibility(
             [root_term, absent_baz],
             cause=IncompatibilityCause.ROOT,
@@ -2148,7 +2020,7 @@ def bracketed(constraint: object) -> str:
 
 
 # foo and bar each depend on a half of baz the other rules out.
-CONFLICTING: dict[str, dict[int, dict[str, Range]]] = {
+CONFLICTING: Graph = {
     "root": {1: {"foo": Range.full(), "bar": Range.full()}},
     "foo": {1: {"baz": Range.at_least(2)}},
     "bar": {1: {"baz": Range.less_than(2)}},
@@ -2238,7 +2110,7 @@ class TestFormatRangeHook:
             [Term("example", Range.at_least(1))], cause=IncompatibilityCause.CONSTRAINT
         )
         with pytest.raises(
-            ValueError, match="constraint for 'example'.*declared range"
+            ValueError, match=r"constraint for 'example'.*declared range"
         ):
             format_error(incomplete)
 
@@ -2774,26 +2646,18 @@ class TestForceResolutionStep:
     when the preconditions or post-resolve invariants don't hold.
     """
 
-    def _resolver(self) -> Resolver:
-        provider = DictProvider({"root": {1: {}}})
-        resolver = Resolver(provider)
-        resolver._reset(None)
-        return resolver
-
     def test_returns_none_when_resolved_clause_cant_backjump(self) -> None:
         """If the force-resolved clause's most-recent satisfier is itself
         a derivation at the same decision level as the next-most-recent
         satisfier, the resolved clause cannot drive a backjump.  In
         that case the function aborts and the caller stays with the
         original clause."""
-        resolver = self._resolver()
+        resolver = Resolver(IntegerProvider[Hashable]({}))
         sol = resolver.solution
 
         sol.decide(ROOT, 1)
 
-        # Term[Any, int] sidesteps the invariant PackageType TypeVar so
-        # ROOT and str entries can share a list.
-        root_y_terms: list[Term[Any, int]] = [
+        root_y_terms: list[Term[Hashable, int]] = [
             Term(ROOT, Range.singleton(1), positive=True),
             Term("y", Range.between(1, 10), positive=False),
         ]
@@ -2802,7 +2666,7 @@ class TestForceResolutionStep:
         )
         sol.derive("y", Range.between(1, 10), positive=True, cause=inc_root_y_wide)
 
-        root_x_terms: list[Term[Any, int]] = [
+        root_x_terms: list[Term[Hashable, int]] = [
             Term(ROOT, Range.singleton(1), positive=True),
             Term("x", Range.singleton(1), positive=False),
         ]
@@ -2811,7 +2675,7 @@ class TestForceResolutionStep:
         )
         sol.derive("x", Range.singleton(1), positive=True, cause=inc_root_x)
 
-        inc_x_y_narrow = Incompatibility(
+        inc_x_y_narrow = Incompatibility[Hashable, int](
             [
                 Term("x", Range.singleton(1), positive=True),
                 Term("y", Range.between(3, 10), positive=False),
@@ -2820,7 +2684,7 @@ class TestForceResolutionStep:
         )
         sol.derive("y", Range.between(3, 5), positive=True, cause=inc_x_y_narrow)
 
-        no_versions = Incompatibility(
+        no_versions = Incompatibility[Hashable, int](
             [Term("y", Range.between(3, 5), positive=True)],
             cause=IncompatibilityCause.NO_VERSIONS,
         )
@@ -2930,12 +2794,12 @@ class TestHashOrderIndependence:
         assert forward == backward
 
     def _culprit_queue_order(self, hashes: list[int]) -> list[str]:
-        resolver: Resolver[Any, int] = Resolver(DictProvider({}))
+        resolver = Resolver(IntegerProvider[_SeededPackage]({}))
         packages = [
             _SeededPackage(n, h) for n, h in zip(self._NAMES, hashes, strict=True)
         ]
         affected = _SeededPackage("affected", 100)
-        incompatibility = Incompatibility(
+        incompatibility = Incompatibility[_SeededPackage, int](
             [Term(p, Range.singleton(1)) for p in [affected, *packages]],
             cause=IncompatibilityCause.DERIVED,
         )
@@ -2943,19 +2807,21 @@ class TestHashOrderIndependence:
             resolver.stats.package_culprit_counts[package] = (
                 resolver.CULPRIT_THRESHOLD - 1
             )
-        satisfier = Assignment(
+        satisfier = Assignment[_SeededPackage, int](
             package=affected,
             accumulated_range=Range.singleton(1),
             decision_level=1,
             is_decision=True,
         )
-        update_culprit_counts(resolver, incompatibility, affected, satisfier)
+
+        update_culprit_counts(resolver, incompatibility, satisfier)
+
         return [package.name for package in resolver.pending_targeted_backtrack]
 
     def test_culprit_queue_order_ignores_package_hashes(self) -> None:
         forward = self._culprit_queue_order(list(range(8)))
         backward = self._culprit_queue_order(list(range(7, -1, -1)))
-        assert forward == backward
+        assert forward == backward == list(self._NAMES)
 
 
 class TestClassifyRelation:
@@ -3215,7 +3081,7 @@ class LowestVersionProvider(DictProvider):
         return None
 
 
-def climbing_packages(count: int) -> dict[str, dict[int, dict[str, Range]]]:
+def climbing_packages(count: int) -> Graph:
     """Package data whose lowest-first resolve tries every version of ``a``.
 
     Version ``i`` of ``a`` needs ``b`` at exactly ``i`` and only the last ``b``
@@ -3231,8 +3097,8 @@ def climbing_packages(count: int) -> dict[str, dict[int, dict[str, Range]]]:
 
 
 def stamp_stands(
-    solution: PartialSolution[object, Hashable],
-    stamp: tuple[Assignment[object, Hashable], int, int] | None,
+    solution: PartialSolution[str, int],
+    stamp: tuple[Assignment[str, int], int, int] | None,
 ) -> bool:
     """Whether a clause's stamp still lets unit propagation skip it."""
     if stamp is None:
@@ -3290,12 +3156,12 @@ class TestSettledClauseSkip:
     ) -> None:
         """A contradicted term settles a clause until its trail entry goes."""
         evaluate = propagate._evaluate
-        settled: dict[int, tuple[Assignment[object, Hashable], int, int]] = {}
+        settled: dict[int, tuple[Assignment[str, int], int, int]] = {}
         repeats: list[Incompatibility[str, int]] = []
 
         def record(
             resolver: Resolver[str, int], incompatibility: Incompatibility[str, int]
-        ) -> tuple[object, Term[str, int] | None]:
+        ) -> tuple[IncompatibilityState | None, Term[str, int] | None]:
             """Note any clause evaluated again while its contradiction stands."""
             solution = resolver.solution
             if stamp_stands(solution, settled.get(id(incompatibility))):
@@ -3347,7 +3213,7 @@ class TestSettledClauseSkip:
 
         def record(
             resolver: Resolver[str, int], incompatibility: Incompatibility[str, int]
-        ) -> tuple[object, Term[str, int] | None]:
+        ) -> tuple[IncompatibilityState | None, Term[str, int] | None]:
             evaluated.append(incompatibility)
             return evaluate(resolver, incompatibility)
 
@@ -3436,7 +3302,7 @@ class TestSettledClauseSkip:
         rollback happens in between, so propagation has to notice within the
         call and derive from that clause after all.
         """
-        setup_cause = Incompatibility(
+        setup_cause = Incompatibility[str, int](
             [Term("p", Range.at_least(5))], cause=IncompatibilityCause.NO_VERSIONS
         )
         stamped: Incompatibility[str, int] = Incompatibility(
@@ -3586,27 +3452,19 @@ class TestResolverStats:
 
     def test_equality_covers_every_counter_and_declines_other_types(self) -> None:
         """Vary one counter at a time, so none can drop out of __eq__."""
-        counters: dict[str, Any] = {
-            "rounds": 1,
-            "decisions": 2,
-            "conflicts": 3,
-            "derivations": 4,
-            "backjumps": 5,
-            "restarts": 6,
-            "targeted_backtracks": 7,
-            "incompatibilities_learned": 8,
-            "package_conflict_counts": defaultdict(int, {"a": 1}),
-            "package_culprit_counts": defaultdict(int, {"b": 2}),
-        }
-        assert tuple(sorted(counters)) == ResolverStats.__slots__
+        stats = ResolverStats[str]()
+        assert stats == ResolverStats[str]()
 
-        stats: ResolverStats[str] = ResolverStats(**counters)
+        # Walk the declared slots so a newly added counter is checked too.
+        for name in ResolverStats.__slots__:
+            changed = ResolverStats[str]()
+            value = getattr(changed, name)
+            if isinstance(value, int):
+                setattr(changed, name, value + 1)
+            else:
+                value["a"] += 1
 
-        assert stats == ResolverStats(**counters)
-        for name, value in counters.items():
-            other = value + 1 if isinstance(value, int) else defaultdict(int, {"z": 9})
-            changed: dict[str, Any] = {**counters, name: other}
-            assert stats != ResolverStats(**changed), name
+            assert stats != changed, name
 
         assert stats.__eq__("stats") is NotImplemented
 

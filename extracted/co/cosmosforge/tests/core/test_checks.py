@@ -148,7 +148,7 @@ def test_cuda_rejection_is_not_retried(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("backend", ["docker", "k8s"])
-@pytest.mark.parametrize("stage", ["rubrics", "tbs-analyze", "trace-audit"])
+@pytest.mark.parametrize("stage", checks.MODEL_CHECKS)
 def test_harbor_review_wrapper(tmp_path, monkeypatch, backend, stage):
     import asyncio
     import toml

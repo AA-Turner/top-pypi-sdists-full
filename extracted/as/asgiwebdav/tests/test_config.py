@@ -60,6 +60,8 @@ def test_defalut_config() -> None:
 
     assert config.logging.enable is True
     assert config.logging.level == LoggingLevel.INFO
+    assert config.logging.access_log is True
+    assert config.logging.admin_log is False
     assert config.compression.content_minimum_length == (
         DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH
     )
@@ -71,6 +73,15 @@ def test_defalut_config() -> None:
     )
     assert config.dav_lock.timeout_max == DAVLockTimeoutMaxValue
     assert config.dav_lock.request_ifs_strict is False
+
+
+def test_logging_config_flags_from_dict() -> None:
+    config = generate_config_from_dict(
+        {"logging": {"access_log": False, "admin_log": True}}
+    )
+
+    assert config.logging.access_log is False
+    assert config.logging.admin_log is True
 
 
 def test_generate_config_from_dict() -> None:
@@ -382,6 +393,37 @@ def test_provider_put_buffer_max_size_key_ignored() -> None:
     )
     assert config.provider_mapping[0].prefix == "/fs"
     assert config.provider_mapping[0].uri == "file:///tmp/fs"
+
+
+def test_provider_allow_symlinks_default_and_config(tmp_path: Path) -> None:
+    assert Provider(prefix="/", uri="file:///tmp").allow_symlinks is False
+
+    config = generate_config_from_dict(
+        {
+            "provider_mapping": [
+                {"prefix": "/fs", "uri": "file:///tmp/fs", "allow_symlinks": True},
+            ],
+        }
+    )
+    assert config.provider_mapping[0].allow_symlinks is True
+
+    toml_file = tmp_path / "webdav.toml"
+    toml_file.write_text(
+        'provider_mapping = [{ prefix = "/fs", uri = "file:///tmp/fs", allow_symlinks = true }]\n',
+        encoding="utf-8",
+    )
+    toml_config = generate_config_from_file(toml_file, complete_config=True)
+    assert toml_config is not None
+    assert toml_config.provider_mapping[0].allow_symlinks is True
+
+    json_file = tmp_path / "webdav.json"
+    json_file.write_text(
+        '{"provider_mapping": [{"prefix": "/fs", "uri": "file:///tmp/fs", "allow_symlinks": true}]}',
+        encoding="utf-8",
+    )
+    json_config = generate_config_from_file(json_file, complete_config=True)
+    assert json_config is not None
+    assert json_config.provider_mapping[0].allow_symlinks is True
 
 
 def test_provider_max_depth_default_and_validation() -> None:

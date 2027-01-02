@@ -45,8 +45,15 @@ class WildcardBinFactory(object):
         return (value,mask)
     
     @classmethod
-    def valmask2binlist(cls, value, mask):
-        """Converts value/mask representation to a list of bin specifications"""
+    def str2width(cls, val) -> int:
+        """Returns the number of bits specified by a wildcard string"""
+        bits_per_digit = {"b": 1, "o": 3, "x": 4}[val[1].lower()]
+        return bits_per_digit * len(val[2:].replace("_", ""))
+
+    @classmethod
+    def valmask2binlist(cls, value, mask, width=None):
+        """Converts value/mask representation to a list of bin specifications.
+        Specify 'width' to expand wildcard bits above the top bit of the mask"""
         
         n_bits = 0
         
@@ -71,6 +78,17 @@ class WildcardBinFactory(object):
                 mask_t >>= 1
                 bit_i += 1
                 
+        if width is not None and width > bit_i:
+            directives.append((bit_i, width-bit_i))
+            total_mask_bits += width-bit_i
+
+        # Wildcard bits at the bottom form a range, and need not be expanded
+        low_mask = 0
+        if len(directives) > 0 and directives[0][0] == 0:
+            low_n_bits = directives.pop(0)[1]
+            low_mask = (1 << low_n_bits)-1
+            total_mask_bits -= low_n_bits
+
         if total_mask_bits > 20:
             raise Exception("Wildcard array bins limited to 20 mask bits")
         
@@ -84,9 +102,9 @@ class WildcardBinFactory(object):
                 val_i >>= d[1]
                 
             if len(ranges) > 0 and ranges[-1][1]+1 == val_t:
-                ranges[-1] = (ranges[-1][0], val_t)
+                ranges[-1] = (ranges[-1][0], val_t | low_mask)
             else:  
-                ranges.append((val_t, val_t))
+                ranges.append((val_t, val_t | low_mask))
 
         return ranges
 

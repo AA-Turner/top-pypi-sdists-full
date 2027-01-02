@@ -71,7 +71,7 @@ pub fn raw_dialect() -> Dialect {
     sqlite_dialect.insert_lexer_matchers(
         vec![Matcher::regex(
             "hexadecimal_literal",
-            r"0x[\da-fA-F]+",
+            r"0[xX][\da-fA-F]+",
             SyntaxKind::NumericLiteral,
         )],
         "numeric_literal",
@@ -686,6 +686,36 @@ pub fn raw_dialect() -> Dialect {
             .into(),
         ),
         (
+            "CollateGrammar".into(),
+            Sequence::new(vec![
+                Ref::keyword("COLLATE").to_matchable(),
+                Ref::new("CollationReferenceSegment").to_matchable(),
+            ])
+            .to_matchable()
+            .into(),
+        ),
+        (
+            "IndexHintClauseSegment".into(),
+            NodeMatcher::new(SyntaxKind::IndexHintClause, |_| {
+                one_of(vec![
+                    Sequence::new(vec![
+                        Ref::keyword("INDEXED").to_matchable(),
+                        Ref::keyword("BY").to_matchable(),
+                        Ref::new("IndexReferenceSegment").to_matchable(),
+                    ])
+                    .to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("NOT").to_matchable(),
+                        Ref::keyword("INDEXED").to_matchable(),
+                    ])
+                    .to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
             // SQLite does not support quantified comparison operators.
             "Expression_A_Grammar".into(),
             Sequence::new(vec![
@@ -989,7 +1019,54 @@ pub fn raw_dialect() -> Dialect {
                 Sequence::new(vec![
                     Ref::keyword("ON").to_matchable(),
                     Ref::keyword("CONFLICT").to_matchable(),
-                    Ref::new("ConflictTargetSegment").optional().to_matchable(),
+                    Ref::new("ConflictTargetSegment").to_matchable(),
+                    Ref::keyword("DO").to_matchable(),
+                    one_of(vec![
+                        Ref::keyword("NOTHING").to_matchable(),
+                        Sequence::new(vec![
+                            Ref::keyword("UPDATE").to_matchable(),
+                            Ref::keyword("SET").to_matchable(),
+                            MetaSegment::indent().to_matchable(),
+                            Delimited::new(vec![
+                                Sequence::new(vec![
+                                    one_of(vec![
+                                        Ref::new("SingleIdentifierGrammar").to_matchable(),
+                                        Ref::new("BracketedColumnReferenceListGrammar")
+                                            .to_matchable(),
+                                    ])
+                                    .to_matchable(),
+                                    Ref::new("EqualsSegment").to_matchable(),
+                                    Ref::new("ExpressionSegment").to_matchable(),
+                                ])
+                                .to_matchable(),
+                            ])
+                            .to_matchable(),
+                            MetaSegment::dedent().to_matchable(),
+                            Sequence::new(vec![
+                                Ref::keyword("WHERE").to_matchable(),
+                                Ref::new("ExpressionSegment").to_matchable(),
+                            ])
+                            .config(|this| this.optional())
+                            .to_matchable(),
+                        ])
+                        .to_matchable(),
+                    ])
+                    .to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            // An UPSERT clause without a conflict target, allowed only as the
+            // final clause. Mirrors UpsertClauseSegment but omits
+            // ConflictTargetSegment.
+            "TargetlessUpsertClauseSegment".into(),
+            NodeMatcher::new(SyntaxKind::UpsertClause, |_| {
+                Sequence::new(vec![
+                    Ref::keyword("ON").to_matchable(),
+                    Ref::keyword("CONFLICT").to_matchable(),
                     Ref::keyword("DO").to_matchable(),
                     one_of(vec![
                         Ref::keyword("NOTHING").to_matchable(),
@@ -1063,7 +1140,11 @@ pub fn raw_dialect() -> Dialect {
                     one_of(vec![
                         Sequence::new(vec![
                             Ref::new("ValuesClauseSegment").to_matchable(),
-                            Ref::new("UpsertClauseSegment").optional().to_matchable(),
+                            AnyNumberOf::new(vec![Ref::new("UpsertClauseSegment").to_matchable()])
+                                .to_matchable(),
+                            Ref::new("TargetlessUpsertClauseSegment")
+                                .optional()
+                                .to_matchable(),
                         ])
                         .to_matchable(),
                         Sequence::new(vec![
@@ -1071,7 +1152,11 @@ pub fn raw_dialect() -> Dialect {
                                 Ref::new("SelectableGrammar").to_matchable(),
                             ])
                             .to_matchable(),
-                            Ref::new("UpsertClauseSegment").optional().to_matchable(),
+                            AnyNumberOf::new(vec![Ref::new("UpsertClauseSegment").to_matchable()])
+                                .to_matchable(),
+                            Ref::new("TargetlessUpsertClauseSegment")
+                                .optional()
+                                .to_matchable(),
                         ])
                         .to_matchable(),
                         Ref::new("DefaultValuesGrammar").to_matchable(),
@@ -1119,6 +1204,9 @@ pub fn raw_dialect() -> Dialect {
                     MetaSegment::indent().to_matchable(),
                     Ref::new("TableReferenceSegment").to_matchable(),
                     Ref::new("AliasExpressionSegment").optional().to_matchable(),
+                    Ref::new("PostTableExpressionGrammar")
+                        .optional()
+                        .to_matchable(),
                     MetaSegment::dedent().to_matchable(),
                     Ref::new("SetClauseListSegment").to_matchable(),
                     Ref::new("FromClauseSegment").optional().to_matchable(),
@@ -1583,6 +1671,19 @@ pub fn raw_dialect() -> Dialect {
                                 .to_matchable(),
                             ])
                             .to_matchable(),
+                            Sequence::new(vec![
+                                one_of(vec![
+                                    Ref::new("SingleIdentifierGrammar").to_matchable(),
+                                    TypedParser::new(
+                                        SyntaxKind::SingleQuote,
+                                        SyntaxKind::QuotedIdentifier,
+                                    )
+                                    .to_matchable(),
+                                ])
+                                .to_matchable(),
+                                Ref::keyword("UNINDEXED").to_matchable(),
+                            ])
+                            .to_matchable(),
                             Ref::new("QuotedLiteralSegment").to_matchable(),
                             Ref::new("NumericLiteralSegment").to_matchable(),
                             Ref::new("SingleIdentifierGrammar").to_matchable(),
@@ -1836,6 +1937,11 @@ pub fn raw_dialect() -> Dialect {
         .to_matchable()
         .into(),
     )]);
+
+    sqlite_dialect.replace_grammar(
+        "PostTableExpressionGrammar",
+        Ref::new("IndexHintClauseSegment").to_matchable(),
+    );
 
     sqlite_dialect
 }

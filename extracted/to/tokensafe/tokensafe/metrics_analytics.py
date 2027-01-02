@@ -439,6 +439,30 @@ class _MetricsAnalyticsMixin:
         except Exception:
             return None
 
+    def get_usage_session_spend(self, row: Dict[str, Any]) -> Dict[str, Any]:
+        """List price of one usage_sessions row; a price can depend on each request's
+        length, so the stored requests are priced one by one when they exist."""
+        from tokensafe import pricing
+
+        total = pricing.usd(row.get("model") or "", int(row.get("miss_tokens") or 0),
+                            int(row.get("cache_read_tokens") or 0), int(row.get("output_tokens") or 0),
+                            int(row.get("cache_write_tokens") or 0))
+        if not total["priced"] or not any(name in str(row.get("model") or "").lower().replace(".", "-")
+                                          for name in pricing.LONG_PROMPTS):
+            return total
+        try:
+            with self._get_connection() as conn:
+                turns = conn.cursor().execute(
+                    "SELECT model, fresh_tokens, cache_read_tokens, cache_write_tokens, output_tokens "
+                    "FROM usage_turns WHERE session_id = ?", (row.get("session_id"),)).fetchall()
+        except Exception:
+            return total
+        costs = [pricing.usd(model or row.get("model") or "", fresh, cached, output, write, fresh + cached + write)
+                 for model, fresh, cached, write, output in map(tuple, turns)]
+        if costs and all(cost["priced"] for cost in costs):
+            total["usd"] = round(sum(cost["usd"] for cost in costs), 6)
+        return total
+
     def upsert_usage(
         self,
         session_id: str,
@@ -622,7 +646,7 @@ class _MetricsAnalyticsMixin:
                     pass
             return text
 
-        def add(model: str, fresh: int, cached: int, write: int, output: int) -> None:
+        def add(model: str, fresh: int, cached: int, write: int, output: int, prompt: int = 0) -> None:
             nonlocal unpriced_tokens
             entry = by_model.setdefault(
                 model or "unknown",
@@ -633,7 +657,7 @@ class _MetricsAnalyticsMixin:
             entry["cache_read"] += cached
             entry["cache_write"] += write
             entry["output"] += output
-            cost = pricing.usd(model, fresh, cached, output, write)
+            cost = pricing.usd(model, fresh, cached, output, write, prompt)
             if cost["priced"]:
                 entry["usd"] = round(entry["usd"] + float(cost["usd"]), 6)
                 entry["priced"] = True
@@ -649,7 +673,7 @@ class _MetricsAnalyticsMixin:
             buckets["cache_read"] += cached
             buckets["cache_write"] += write
             buckets["output"] += output
-            add(clean_model(row.get("model")), fresh, cached, write, output)
+            add(clean_model(row.get("model")), fresh, cached, write, output, fresh + cached + write)
 
         # Sessions parsed before v10 have no per-turn rows: price their totals
         # from the session row. `miss_tokens` is the uncached part where the
@@ -1358,6 +1382,9 @@ class _MetricsAnalyticsMixin:
         window = "none"
         unknown_reason = ""
 
+        # A subagent's calls carry `<conversation>:subagent:<id>`. The user sees only
+        # this footer, so their savings belong in it (";" follows ":").
+        sub_range = (f"{conv}:subagent:", f"{conv}:subagent;")
         if conv:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
@@ -1451,8 +1478,9 @@ class _MetricsAnalyticsMixin:
                     "  'TURN_STEP','TURN_STEP_REMINDER')"
                         " AND NOT (event_type IN ('MCP_TOOL_USED','TOOL_CALL')"
                         "          AND details LIKE '%\"tool\": \"session_context\"%')"
-                        " AND (conversation_id = ? OR (conversation_id IS NULL AND session_id = ?))",
-                        (window_id, conv, conv),
+                        " AND (conversation_id = ? OR (conversation_id IS NULL AND session_id = ?)"
+                        "      OR (conversation_id >= ? AND conversation_id < ?))",
+                        (window_id, conv, conv, *sub_range),
                     )
                     row = cursor.fetchone()
                     turn_events = int(row["events"] or 0)
@@ -1498,13 +1526,14 @@ class _MetricsAnalyticsMixin:
                         basis = "none"
                     try:
                         crow = cursor.execute(
-                            "SELECT measured_saved, estimated_saved FROM conversation_totals "
-                            "WHERE conversation_id = ?",
-                            (conv,),
+                            "SELECT SUM(measured_saved) AS measured_saved, SUM(estimated_saved) AS estimated_saved,"
+                            " MAX(conversation_id = ?) AS own FROM conversation_totals "
+                            "WHERE conversation_id = ? OR (conversation_id >= ? AND conversation_id < ?)",
+                            (conv, conv, *sub_range),
                         ).fetchone()
                     except sqlite3.Error:
                         crow = None
-                    if crow is not None:
+                    if crow is not None and crow["own"]:
                         session_measured = int(crow["measured_saved"] or 0)
                         session_estimated = int(crow["estimated_saved"] or 0)
                         session_saved = session_measured + session_estimated
@@ -1519,8 +1548,9 @@ class _MetricsAnalyticsMixin:
                             "SELECT COALESCE(SUM(CASE WHEN measurement = 'measured' THEN saved_tokens ELSE 0 END), 0) AS measured,"
                             " COALESCE(SUM(CASE WHEN measurement = 'estimated' THEN saved_tokens ELSE 0 END), 0) AS estimated"
                             " FROM events WHERE id >= ? AND measurement <> 'invalid'"
-                            " AND (conversation_id = ? OR (conversation_id IS NULL AND session_id = ?))",
-                            (first_id, conv, conv),
+                            " AND (conversation_id = ? OR (conversation_id IS NULL AND session_id = ?)"
+                            "      OR (conversation_id >= ? AND conversation_id < ?))",
+                            (first_id, conv, conv, *sub_range),
                         ).fetchone()
                         session_measured = int(srow["measured"] or 0) if srow else 0
                         session_estimated = int(srow["estimated"] or 0) if srow else 0

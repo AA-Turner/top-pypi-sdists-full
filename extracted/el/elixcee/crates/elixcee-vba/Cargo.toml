@@ -1,6 +1,6 @@
 [package]
 name = "elixcee-vba"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["kent-tokyo <kent-tokyo@users.noreply.github.com>"]
@@ -19,3 +19,7 @@ elixcee-types = { path = "../elixcee-types", version = "0.7.0" }
 
 [package.metadata.docs.rs]
 features = ["host"]
+
+# `cfg(kani)` marks proofs run by the Kani verifier (formal/README.md).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

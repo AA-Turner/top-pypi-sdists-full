@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xvfbwrapper"
-version = "0.2.39"
+version = "0.2.40"
 description = "Manage headless displays with Xvfb (X virtual framebuffer)"
 requires-python = ">= 3.11"
 license = "MIT"
@@ -44,7 +44,7 @@ docs = [
     "pdoc==16.0.0",
 ]
 lint = [
-    "ruff==0.17.7",
+    "ruff==0.17.8",
 ]
 test = [
     "psutil==7.2.2",
@@ -52,7 +52,7 @@ test = [
 ]
 type = [
     "mypy==2.5.0",
-    "types-psutil==7.2.2.20261216",
+    "types-psutil==7.2.2.20261223",
 ]
 validate = [
     "validate-pyproject[all]==0.27",

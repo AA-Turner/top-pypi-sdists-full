@@ -1,7 +1,8 @@
-"""Frozen CPython 3.14 AST metadata for guarded location updates."""
+"""Frozen CPython 3.14 and 3.15 AST metadata for guarded location updates."""
 
 import _ast
 import ast
+import sys
 from types import GenericAlias, UnionType
 
 LOCATIONS = ("lineno", "col_offset", "end_lineno", "end_col_offset")
@@ -282,6 +283,42 @@ match_case|pattern=pattern;guard=union(expr,NoneType);body=list(stmt)
 withitem|context_expr=expr;optional_vars=union(expr,NoneType)
 """
 
+_ROWS_OVERRIDES = {
+    (3, 14): {},
+    (3, 15): {
+        "DictComp": (
+            "key,value,generators",
+            "lineno,col_offset,end_lineno,end_col_offset",
+            "DictComp,expr,AST,object",
+            "value",
+        ),
+        "Import": (
+            "names,is_lazy",
+            "lineno,col_offset,end_lineno,end_col_offset",
+            "Import,stmt,AST,object",
+            "is_lazy",
+        ),
+        "ImportFrom": (
+            "module,names,level,is_lazy",
+            "lineno,col_offset,end_lineno,end_col_offset",
+            "ImportFrom,stmt,AST,object",
+            "module,level,is_lazy",
+        ),
+    },
+}
+
+_FIELD_TYPES_OVERRIDES = {
+    (3, 14): {},
+    (3, 15): {
+        "DictComp": "key=expr;value=union(expr,NoneType);generators=list(comprehension)",
+        "Import": "names=list(alias);is_lazy=union(int,NoneType)",
+        "ImportFrom": (
+            "module=union(str,NoneType);names=list(alias);"
+            "level=union(int,NoneType);is_lazy=union(int,NoneType)"
+        ),
+    },
+}
+
 
 def _type_name(value, known):
     if type(value) is type and value in known:
@@ -302,9 +339,18 @@ def _type_name(value, known):
 
 
 def schemas():
+    minor = sys.version_info[:2]
+    row_overrides = _ROWS_OVERRIDES.get(minor)
+    field_type_overrides = _FIELD_TYPES_OVERRIDES.get(minor)
+    if row_overrides is None or field_type_overrides is None:
+        raise ValueError("unsupported CPython AST schema version")
     standard = {}
     for row in _ROWS.strip().splitlines():
         name, *columns = row.split("|")
+        standard[name] = tuple(
+            tuple(part.split(",")) if part else () for part in columns
+        )
+    for name, columns in row_overrides.items():
         standard[name] = tuple(
             tuple(part.split(",")) if part else () for part in columns
         )
@@ -360,6 +406,7 @@ def schemas():
     expected_types = dict(
         row.split("|", 1) for row in _FIELD_TYPES.strip().splitlines()
     )
+    expected_types.update(field_type_overrides)
     field_maps = []
     for name, cls in classes.items():
         mapping = vars(cls).get("_field_types", MISSING)

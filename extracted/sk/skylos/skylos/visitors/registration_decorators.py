@@ -40,21 +40,28 @@ def _imported_instances(node: ast.Module) -> set[str]:
             if not _is_standard_library(stmt.module):
                 for alias in stmt.names:
                     opaque.add(alias.asname or alias.name)
-    assigned: dict[str, int] = {}
-    for stmt in node.body:
-        for target in _assigned_names(stmt):
-            assigned[target] = assigned.get(target, 0) + 1
-    instances = set()
+    if not opaque:
+        return set()
+
+    candidates: set[str] = set()
     for stmt in node.body:
         target, value = _single_assignment(stmt)
-        if target is None or assigned.get(target) != 1 or not isinstance(value, ast.Call):
+        if target is None or not isinstance(value, ast.Call):
             continue
         root = value.func
         while isinstance(root, ast.Attribute):
             root = root.value
         if isinstance(root, ast.Name) and root.id in opaque:
-            instances.add(target)
-    return instances
+            candidates.add(target)
+    if not candidates:
+        return set()
+
+    assigned: dict[str, int] = {}
+    for stmt in node.body:
+        for target in _assigned_names(stmt):
+            if target in candidates:
+                assigned[target] = assigned.get(target, 0) + 1
+    return {target for target in candidates if assigned.get(target) == 1}
 
 
 def _is_standard_library(module: str) -> bool:
@@ -127,14 +134,16 @@ def _is_registration_decorator(
         return False
 
     direct_param = param_names[0]
-    if _function_registers_name(node, direct_param):
-        return _function_returns_name(node, direct_param)
+    if _function_returns_name(node, direct_param) and _function_registers_name(
+        node, direct_param
+    ):
+        return True
 
     returned_inner_names = _returned_local_function_names(node)
     if not returned_inner_names:
         return False
 
-    for stmt in _iter_function_body_nodes(node):
+    for stmt in _iter_own_statements(node.body):
         if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         if stmt.name not in returned_inner_names:
@@ -143,7 +152,7 @@ def _is_registration_decorator(
         if not nested_params:
             continue
         registered_param = nested_params[0]
-        if _function_registers_name(stmt, registered_param) and _function_returns_name(
+        if _function_returns_name(stmt, registered_param) and _function_registers_name(
             stmt, registered_param
         ):
             return True
@@ -158,10 +167,49 @@ def _positional_param_names(node: ast.FunctionDef | ast.AsyncFunctionDef) -> lis
     return [arg.arg for arg in args]
 
 
+_LEAF_AST_TYPES = (
+    ast.Name,
+    ast.Constant,
+    ast.Load,
+    ast.Store,
+    ast.Del,
+    ast.Pass,
+    ast.Break,
+    ast.Continue,
+    ast.operator,
+    ast.unaryop,
+    ast.cmpop,
+    ast.boolop,
+)
+
+
+def _iter_own_statements(body: list[ast.stmt]):
+    stack: list[ast.stmt] = list(reversed(body))
+    while stack:
+        stmt = stack.pop()
+        yield stmt
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        for attr in ("finalbody", "orelse", "body"):
+            sub = getattr(stmt, attr, None)
+            if sub:
+                stack.extend(reversed(sub))
+        handlers = getattr(stmt, "handlers", None)
+        if handlers:
+            for handler in reversed(handlers):
+                if handler.body:
+                    stack.extend(reversed(handler.body))
+        cases = getattr(stmt, "cases", None)
+        if cases:
+            for case in reversed(cases):
+                if case.body:
+                    stack.extend(reversed(case.body))
+
+
 def _function_returns_name(
     node: ast.FunctionDef | ast.AsyncFunctionDef, name: str
 ) -> bool:
-    for child in _iter_function_body_nodes(node):
+    for child in _iter_own_statements(node.body):
         if isinstance(child, ast.Return) and isinstance(child.value, ast.Name):
             if child.value.id == name:
                 return True
@@ -171,18 +219,14 @@ def _function_returns_name(
 def _returned_local_function_names(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> set[str]:
-    local_functions = {
-        stmt.name
-        for stmt in _iter_function_body_nodes(node)
-        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
-    }
-    returned = set()
-    for stmt in _iter_function_body_nodes(node):
-        if not isinstance(stmt, ast.Return):
-            continue
-        if isinstance(stmt.value, ast.Name) and stmt.value.id in local_functions:
-            returned.add(stmt.value.id)
-    return returned
+    local_functions: set[str] = set()
+    returned_names: set[str] = set()
+    for stmt in _iter_own_statements(node.body):
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            local_functions.add(stmt.name)
+        elif isinstance(stmt, ast.Return) and isinstance(stmt.value, ast.Name):
+            returned_names.add(stmt.value.id)
+    return local_functions & returned_names
 
 
 def _function_registers_name(
@@ -196,14 +240,34 @@ def _function_registers_name(
     return False
 
 
+def _push_non_leaf_reversed(node: ast.AST, stack: list[ast.AST]) -> None:
+    children: list[ast.AST] = []
+    for field_name in node._fields:
+        value = getattr(node, field_name, None)
+        if isinstance(value, list):
+            children.extend(
+                item
+                for item in value
+                if isinstance(item, ast.AST) and not isinstance(item, _LEAF_AST_TYPES)
+            )
+        elif isinstance(value, ast.AST) and not isinstance(value, _LEAF_AST_TYPES):
+            children.append(value)
+    if children:
+        children.reverse()
+        stack.extend(children)
+
+
 def _iter_function_body_nodes(node: ast.FunctionDef | ast.AsyncFunctionDef):
-    stack = list(reversed(node.body))
+    stack: list[ast.AST] = list(reversed(node.body))
     while stack:
         current = stack.pop()
         yield current
-        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        if isinstance(
+            current,
+            (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, *_LEAF_AST_TYPES),
+        ):
             continue
-        stack.extend(reversed(list(ast.iter_child_nodes(current))))
+        _push_non_leaf_reversed(current, stack)
 
 
 def _is_registration_assignment(node: ast.AST, name: str) -> bool:
@@ -217,11 +281,9 @@ def _is_registration_assignment(node: ast.AST, name: str) -> bool:
 def _assignment_registers_name(
     targets: list[ast.expr], value: ast.AST | None, name: str
 ) -> bool:
-    if value is None:
+    if value is None or not any(_is_registry_target(target) for target in targets):
         return False
-    if not _expr_mentions_name(value, name):
-        return False
-    return any(_is_registry_target(target) for target in targets)
+    return _expr_mentions_name(value, name)
 
 
 def _is_registry_target(node: ast.AST) -> bool:

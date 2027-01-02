@@ -9,11 +9,13 @@ See external [documentation](https://mlir.llvm.org/docs/Dialects/EmitC/).
 
 import abc
 from collections.abc import Iterable, Mapping, Sequence
-from typing import ClassVar, Generic, Literal, Self
+from collections.abc import Set as AbstractSet
+from typing import ClassVar, Generic, Literal, Self, cast
 
 from typing_extensions import TypeVar
 
 from xdsl.dialects.builtin import (
+    I64,
     ArrayAttr,
     BFloat16Type,
     ContainerType,
@@ -32,8 +34,9 @@ from xdsl.dialects.builtin import (
     TupleType,
     UnitAttr,
     i1,
+    i64,
 )
-from xdsl.interfaces import HasFolderInterface
+from xdsl.interfaces import ConditionallySpeculatableInterface, HasFolderInterface
 from xdsl.ir import (
     Attribute,
     BlockArgument,
@@ -47,8 +50,10 @@ from xdsl.ir import (
 from xdsl.irdl import (
     AttrConstraint,
     IntConstraint,
+    IntSetConstraint,
     IRDLOperation,
     ParamAttrConstraint,
+    ParsePropInAttrDict,
     VarConstraint,
     VerificationContext,
     irdl_attr_definition,
@@ -63,11 +68,27 @@ from xdsl.irdl import (
     var_operand_def,
     var_result_def,
 )
+from xdsl.irdl.declarative_assembly_format import (
+    AttributeVariable,
+    CustomDirective,
+    ParsingState,
+    PrintingState,
+    irdl_custom_directive,
+)
 from xdsl.parser import AttrParser, Parser
 from xdsl.printer import Printer
-from xdsl.traits import ConstantLike, MemoryWriteEffect, Pure
+from xdsl.traits import (
+    ConstantLike,
+    EffectInstance,
+    MemoryEffect,
+    MemoryEffectKind,
+    MemoryReadEffect,
+    MemoryWriteEffect,
+    Pure,
+)
 from xdsl.utils.exceptions import VerifyException
 from xdsl.utils.hints import isa
+from xdsl.utils.str_enum import StrEnum
 
 
 @irdl_attr_definition
@@ -461,6 +482,26 @@ class EmitC_AddressOfOp(IRDLOperation):
         super().__init__(operands=[reference], result_types=[result_type])
 
 
+def verify_assignment_op(var: SSAValue, value: SSAValue) -> str | None:
+    """
+    Check an assignment of `value` to the variable `var`.
+
+    Returns the error message if the assignment is invalid, and `None` otherwise.
+    """
+    if isinstance(var, BlockArgument):
+        return "cannot assign to block argument"
+
+    assert isinstance(var.type, EmitC_LValueType)
+    variable_type = var.type.value_type
+    if variable_type != value.type:
+        return (
+            f"requires value's type ({value.type}) to match "
+            f"variable's type ({variable_type})"
+        )
+
+    return None
+
+
 @irdl_op_definition
 class EmitC_AssignOp(IRDLOperation):
     """
@@ -496,16 +537,116 @@ class EmitC_AssignOp(IRDLOperation):
         super().__init__(operands=[var, value])
 
     def verify_(self) -> None:
-        if isinstance(self.var, BlockArgument):
-            raise VerifyException("cannot assign to block argument")
+        if (error := verify_assignment_op(self.var, self.value)) is not None:
+            raise VerifyException(error)
 
-        assert isinstance(self.var.type, EmitC_LValueType)
-        variable_type = self.var.type.value_type
-        if variable_type != self.value.type:
-            raise VerifyException(
-                f"requires value's type ({self.value.type}) to match "
-                f"variable's type ({variable_type})"
-            )
+
+class EmitC_CompoundAssignOperation(IRDLOperation, abc.ABC):
+    """Base class for compound assignment operations."""
+
+    var = operand_def(EmitC_LValueType)
+    value = operand_def(EmitCTypeConstr)
+
+    traits = traits_def(MemoryReadEffect(), MemoryWriteEffect())
+
+    assembly_format = "$value `:` type($value) `to` $var `:` type($var) attr-dict"
+
+    def __init__(self, var: SSAValue | Operation, value: SSAValue | Operation):
+        super().__init__(operands=[var, value])
+
+    def verify_(self) -> None:
+        if (error := verify_assignment_op(self.var, self.value)) is not None:
+            raise VerifyException(error)
+
+
+@irdl_op_definition
+class EmitC_AddAssignOp(EmitC_CompoundAssignOperation):
+    """
+    Addition assignment operation.
+
+    The `emitc.add_assign` operation applies the C/C++ `+=` operator to an
+    lvalue.
+
+    Example:
+
+    ```mlir
+    emitc.add_assign %value : i32 to %var : !emitc.lvalue<i32>
+    ```
+    """
+
+    name = "emitc.add_assign"
+
+
+@irdl_op_definition
+class EmitC_SubAssignOp(EmitC_CompoundAssignOperation):
+    """
+    Subtraction assignment operation.
+
+    The `emitc.sub_assign` operation applies the C/C++ `-=` operator to an
+    lvalue.
+
+    Example:
+
+    ```mlir
+    emitc.sub_assign %value : i32 to %var : !emitc.lvalue<i32>
+    ```
+    """
+
+    name = "emitc.sub_assign"
+
+
+@irdl_op_definition
+class EmitC_MulAssignOp(EmitC_CompoundAssignOperation):
+    """
+    Multiplication assignment operation.
+
+    The `emitc.mul_assign` operation applies the C/C++ `*=` operator to an
+    lvalue.
+
+    Example:
+
+    ```mlir
+    emitc.mul_assign %value : i32 to %var : !emitc.lvalue<i32>
+    ```
+    """
+
+    name = "emitc.mul_assign"
+
+
+@irdl_op_definition
+class EmitC_DivAssignOp(EmitC_CompoundAssignOperation):
+    """
+    Division assignment operation.
+
+    The `emitc.div_assign` operation applies the C/C++ `/=` operator to an
+    lvalue.
+
+    Example:
+
+    ```mlir
+    emitc.div_assign %value : i32 to %var : !emitc.lvalue<i32>
+    ```
+    """
+
+    name = "emitc.div_assign"
+
+
+@irdl_op_definition
+class EmitC_RemAssignOp(EmitC_CompoundAssignOperation):
+    """
+    Remainder assignment operation.
+
+    The `emitc.rem_assign` operation applies the C/C++ `%=` operator to an
+    lvalue.
+
+    Example:
+
+    ```mlir
+    emitc.rem_assign %value : i32 to %var : !emitc.lvalue<i32>
+    ```
+    """
+
+    name = "emitc.rem_assign"
 
 
 @irdl_op_definition
@@ -709,6 +850,232 @@ class EmitC_CallOpaqueOp(IRDLOperation):
         for res_type in self.res.types:
             if isinstance(res_type, EmitC_ArrayType):
                 raise VerifyException("cannot return array type")
+
+
+def are_cast_compatible(source_type: Attribute, dest_type: Attribute) -> bool:
+    """
+    Check whether a value of `source_type` can be cast to `dest_type` with
+    `emitc.cast`.
+
+    An `!emitc.array` can only be cast to an `!emitc.ptr` to its element type, and
+    only if it has a single dimension of at least one element. Otherwise both
+    types must be an integer, index, opaque, pointer-wide, float or `!emitc.ptr`
+    type.
+    """
+    if isa(source_type, EmitC_ArrayType):
+        if not isinstance(dest_type, EmitC_PointerType):
+            return False
+        shape = source_type.get_shape()
+        return (
+            source_type.get_element_type() == dest_type.pointee_type
+            and len(shape) == 1
+            and shape[0] >= 1
+        )
+
+    return all(
+        EmitCArrayElementTypeConstr.verifies(t) or isinstance(t, EmitC_PointerType)
+        for t in (source_type, dest_type)
+    )
+
+
+_CAST_OP_EFFECTS = frozenset(
+    (
+        EffectInstance(MemoryEffectKind.READ),
+        EffectInstance(MemoryEffectKind.WRITE),
+    )
+)
+"""
+The memory effects of an `emitc.cast` that is not marked `pure`.
+"""
+
+
+class EmitC_CastOpMemoryEffect(MemoryEffect):
+    """
+    An `emitc.cast` has no memory effects if it is marked `pure`, and may read and
+    write memory otherwise.
+    """
+
+    @classmethod
+    def get_effects(cls, op: Operation) -> AbstractSet[EffectInstance]:
+        if cast("EmitC_CastOp", op).pure is not None:
+            return frozenset()
+        return _CAST_OP_EFFECTS
+
+
+@irdl_op_definition
+class EmitC_CastOp(IRDLOperation, ConditionallySpeculatableInterface):
+    """
+    Cast operation.
+
+    The `emitc.cast` operation performs an explicit type conversion and is emitted
+    as a C-style cast expression. It can be applied to integer, float, index
+    and EmitC types.
+
+    Example:
+
+    ```mlir
+    // Cast from `int32_t` to `float`
+    %0 = emitc.cast %arg0: i32 to f32
+
+    // Cast from `void` to `int32_t` pointer
+    %1 = emitc.cast %arg1 :
+        !emitc.ptr<!emitc.opaque<"void">> to !emitc.ptr<i32>
+    ```
+
+    In general, C++ cast expressions cannot always be assumed to be pure:
+    they may invoke user-defined conversions or be affected by floating-point
+    environment settings. However, in many practical cases, such as integer
+    casts without operator overloading, the cast is pure and can be treated as
+    speculatable and side-effect-free. For such cases, the `pure` attribute
+    may be used.
+
+    When `pure` attribute is set, `getSpeculatability()` returns `Speculatable`
+    and `getEffects()` reports no effects. It is UB if the `pure` attribute is
+    set and the actual conversion is not pure, e.g. when the user-defined
+    conversion has memory effects.
+    """
+
+    name = "emitc.cast"
+
+    source = operand_def(EmitCTypeConstr)
+    pure = opt_prop_def(UnitAttr)
+    dest = result_def(EmitCTypeConstr)
+
+    traits = traits_def(EmitC_CastOpMemoryEffect())
+
+    irdl_options = (ParsePropInAttrDict(),)
+
+    assembly_format = "$source attr-dict `:` type($source) `to` type($dest)"
+
+    def __init__(
+        self,
+        source: SSAValue | Operation,
+        result_type: Attribute,
+        pure: bool = False,
+    ):
+        super().__init__(
+            operands=[source],
+            result_types=[result_type],
+            properties={"pure": UnitAttr() if pure else None},
+        )
+
+    def is_speculatable(self) -> bool:
+        return self.pure is not None
+
+    def verify_(self) -> None:
+        if not are_cast_compatible(self.source.type, self.dest.type):
+            raise VerifyException(
+                f"operand type '{self.source.type}' and result type "
+                f"'{self.dest.type}' are cast incompatible"
+            )
+
+
+class CmpPredicate(StrEnum):
+    """
+    The comparison operators of `emitc.cmp`.
+
+    The position of each case is the integer value that MLIR stores in the
+    `predicate` property.
+    """
+
+    EQ = "eq"
+    NE = "ne"
+    LT = "lt"
+    LE = "le"
+    GT = "gt"
+    GE = "ge"
+    THREE_WAY = "three_way"
+
+
+_CMP_PREDICATES = tuple(CmpPredicate)
+
+
+@irdl_custom_directive
+class CmpPredicateDirective(CustomDirective):
+    """
+    Parses and prints the `predicate` property of `emitc.cmp` as its mnemonic
+    (e.g. `eq`) rather than as the `i64` it is stored as.
+    """
+
+    predicate: AttributeVariable
+
+    def parse(self, parser: Parser, state: ParsingState):
+        predicate = parser.parse_str_enum(CmpPredicate)
+        self.predicate.set(state, IntegerAttr(_CMP_PREDICATES.index(predicate), i64))
+
+    def print(self, printer: Printer, state: PrintingState, op: IRDLOperation) -> None:
+        attr = self.predicate.get(op)
+        # The op verifier guarantees the value indexes _CMP_PREDICATES.
+        assert isa(attr, IntegerAttr[I64])
+        printer.print_string(" ")
+        printer.print_string(_CMP_PREDICATES[attr.value.data].value)
+
+
+@irdl_op_definition
+class EmitC_CmpOp(EmitC_BinaryOperation):
+    """
+    Comparison operation.
+
+    With the `emitc.cmp` operation the comparison operators ==, !=, <, <=, >, >=, <=>
+    can be applied.
+
+    Its first argument is an attribute that defines the comparison operator:
+
+    - equal to (mnemonic: `"eq"`; integer value: `0`)
+    - not equal to (mnemonic: `"ne"`; integer value: `1`)
+    - less than (mnemonic: `"lt"`; integer value: `2`)
+    - less than or equal to (mnemonic: `"le"`; integer value: `3`)
+    - greater than (mnemonic: `"gt"`; integer value: `4`)
+    - greater than or equal to (mnemonic: `"ge"`; integer value: `5`)
+    - three-way-comparison (mnemonic: `"three_way"`; integer value: `6`)
+
+    Example:
+    ```mlir
+    // Custom form of the cmp operation.
+    %0 = emitc.cmp eq, %arg0, %arg1 : (i32, i32) -> i1
+    %1 = emitc.cmp lt, %arg2, %arg3 :
+        (
+          !emitc.opaque<"std::valarray<float>">,
+          !emitc.opaque<"std::valarray<float>">
+        ) -> !emitc.opaque<"std::valarray<bool>">
+    ```
+    ```c++
+    // Code emitted for the operations above.
+    bool v5 = v1 == v2;
+    std::valarray<bool> v6 = v3 < v4;
+    ```
+    """
+
+    name = "emitc.cmp"
+
+    predicate = prop_def(
+        IntegerAttr.constr(
+            value=IntSetConstraint(frozenset(range(len(_CMP_PREDICATES)))), type=i64
+        )
+    )
+
+    assembly_format = (
+        "custom<CmpPredicateDirective>($predicate) `,` operands attr-dict `:` "
+        "functional-type(operands, results)"
+    )
+
+    custom_directives = (CmpPredicateDirective,)
+
+    def __init__(
+        self,
+        predicate: CmpPredicate,
+        lhs: SSAValue,
+        rhs: SSAValue,
+        result_type: Attribute,
+    ):
+        IRDLOperation.__init__(
+            self,
+            operands=[lhs, rhs],
+            result_types=[result_type],
+            properties={
+                "predicate": IntegerAttr(_CMP_PREDICATES.index(predicate), i64)
+            },
+        )
 
 
 def verify_initialization_attribute(
@@ -1376,6 +1743,7 @@ class EmitC_VerbatimOp(IRDLOperation):
 EmitC = Dialect(
     "emitc",
     [
+        EmitC_AddAssignOp,
         EmitC_AddOp,
         EmitC_AddressOfOp,
         EmitC_AssignOp,
@@ -1386,8 +1754,11 @@ EmitC = Dialect(
         EmitC_BitwiseRightShiftOp,
         EmitC_BitwiseXorOp,
         EmitC_CallOpaqueOp,
+        EmitC_CastOp,
+        EmitC_CmpOp,
         EmitC_ConstantOp,
         EmitC_DereferenceOp,
+        EmitC_DivAssignOp,
         EmitC_DivOp,
         EmitC_IncludeOp,
         EmitC_LiteralOp,
@@ -1395,8 +1766,11 @@ EmitC = Dialect(
         EmitC_LogicalAndOp,
         EmitC_LogicalNotOp,
         EmitC_LogicalOrOp,
+        EmitC_MulAssignOp,
         EmitC_MulOp,
+        EmitC_RemAssignOp,
         EmitC_RemOp,
+        EmitC_SubAssignOp,
         EmitC_SubOp,
         EmitC_UnaryMinusOp,
         EmitC_UnaryPlusOp,

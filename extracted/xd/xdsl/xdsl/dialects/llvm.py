@@ -93,6 +93,7 @@ from xdsl.irdl import (
 from xdsl.parser import AttrParser, Parser
 from xdsl.printer import Printer
 from xdsl.traits import (
+    IsolatedFromAbove,
     IsTerminator,
     NoMemoryEffect,
     Pure,
@@ -1886,6 +1887,24 @@ class UndefOp(IRDLOperation):
         super().__init__(result_types=[result_type])
 
 
+@irdl_op_definition
+class PoisonOp(IRDLOperation):
+    """
+    See external [documentation](https://mlir.llvm.org/docs/Dialects/LLVM/#llvmmlirpoison-llvmpoisonop).
+    """
+
+    name = "llvm.mlir.poison"
+
+    assembly_format = "attr-dict `:` type($res)"
+
+    res = result_def(Attribute)
+
+    traits = traits_def(NoMemoryEffect())
+
+    def __init__(self, result_type: Attribute):
+        super().__init__(result_types=[result_type])
+
+
 @dataclass(frozen=True)
 class ShuffleVectorResultConstraint(AttrConstraint[VectorType]):
     """
@@ -2364,7 +2383,7 @@ class FuncOp(IRDLOperation):
     tune_cpu = opt_prop_def(StringAttr)
     unnamed_addr = opt_prop_def(IntegerAttr)
 
-    traits = traits_def(SymbolOpInterface())
+    traits = traits_def(IsolatedFromAbove(), SymbolOpInterface())
 
     def __init__(
         self,
@@ -2637,7 +2656,7 @@ class CallIntrinsicOp(IRDLOperation):
     )
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -2716,7 +2735,7 @@ class CallOp(IRDLOperation):
 
     traits = traits_def(CallOpSymbolUserOpInterface())
 
-    irdl_options = (AttrSizedOperandSegments(as_property=True),)
+    irdl_options = (AttrSizedOperandSegments(),)
 
     def __init__(
         self,
@@ -3452,6 +3471,39 @@ class FLog2Op(IRDLOperation):
 
 
 @irdl_op_definition
+class FLog10Op(IRDLOperation):
+    T: ClassVar = VarConstraint.get("T", AnyFloat | VectorType[AnyFloat])
+
+    name = "llvm.intr.log10"
+
+    arg = operand_def(T)
+    res = result_def(T)
+
+    fastmathFlags = prop_def(FastMathAttr, default_value=FastMathAttr(None))
+
+    assembly_format = (
+        "`(` operands `)` attr-dict `:` functional-type(operands, results)"
+    )
+
+    irdl_options = (ParsePropInAttrDict(),)
+
+    traits = traits_def(Pure())
+
+    def __init__(
+        self,
+        arg: OperandArg,
+        fast_math: FastMathAttr | FastMathFlag | None = None,
+    ):
+        if not isinstance(fast_math, FastMathAttr):
+            fast_math = FastMathAttr([fast_math] if fast_math is not None else None)
+        super().__init__(
+            operands=[arg],
+            result_types=[SSAValue.get(arg).type],
+            properties={"fastmathFlags": fast_math},
+        )
+
+
+@irdl_op_definition
 class FNegOp(IRDLOperation):
     T: ClassVar = VarConstraint.get("T", AnyFloat | VectorType[AnyFloat])
 
@@ -3569,7 +3621,7 @@ class CondBrOp(IRDLOperation):
     then_arguments = var_operand_def()
     else_arguments = var_operand_def()
 
-    irdl_options = (AttrSizedOperandSegments(as_property=True),)
+    irdl_options = (AttrSizedOperandSegments(),)
 
     then_block = successor_def()
     else_block = successor_def()
@@ -4023,6 +4075,7 @@ LLVM = Dialect(
         FExp2Op,
         FLogOp,
         FLog2Op,
+        FLog10Op,
         FMAOp,
         FMaximumOp,
         FMinimumOp,
@@ -4050,6 +4103,7 @@ LLVM = Dialect(
         MaskedStoreOp,
         MulOp,
         OrOp,
+        PoisonOp,
         PtrToIntOp,
         ReturnOp,
         SDivOp,

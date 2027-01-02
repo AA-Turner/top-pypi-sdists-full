@@ -24,6 +24,8 @@ TARGET_PATH = PARENT_PATH.add_child("target")
 CHILD_PATH = TARGET_PATH.add_child("child")
 SIBLING_PATH = PARENT_PATH.add_child("sibling")
 OTHER_PATH = DAVPath("/other")
+NAMESPACE_ALICE = "alice"
+NAMESPACE_BOB = "bob"
 
 FAKE_CLOCK_INITIAL = 1000.0
 FAKE_CLOCK_ADVANCE = 20.0
@@ -888,3 +890,200 @@ def test_DAVLockKeeper_concurrent_create_same_path_serializes() -> None:
 
     assert sorted(results) == [False, True]
     assert len(lock_keeper.snapshot().locks_rooted_at_or_under(DAVPath("/"))) == 1
+
+
+def test_DAVLockKeeper_namespace_isolates_path_queries() -> None:
+    lock_keeper = DAVLockKeeper()
+    alice_lock = lock_keeper.create(
+        owner=RES_OWNER_1,
+        path=PARENT_PATH,
+        depth=DAVDepth.INFINITY,
+        scope=DAVLockScope.EXCLUSIVE,
+        timeout=DAVLockTimeoutMaxValue,
+        namespace=NAMESPACE_ALICE,
+    ).lock_obj
+    assert alice_lock is not None
+    assert alice_lock.namespace == NAMESPACE_ALICE
+    assert alice_lock.with_timeout(SHORT_LOCK_TIMEOUT).namespace == NAMESPACE_ALICE
+
+    bob_lock = lock_keeper.create(
+        owner=RES_OWNER_1,
+        path=PARENT_PATH,
+        depth=DAVDepth.INFINITY,
+        scope=DAVLockScope.EXCLUSIVE,
+        timeout=DAVLockTimeoutMaxValue,
+        namespace=NAMESPACE_BOB,
+    ).lock_obj
+    assert bob_lock is not None
+
+    snapshot = lock_keeper.snapshot()
+    assert snapshot.locks_for_path(PARENT_PATH, namespace=NAMESPACE_ALICE) == (
+        alice_lock,
+    )
+    assert snapshot.locks_for_path(PARENT_PATH, namespace=NAMESPACE_BOB) == (bob_lock,)
+    assert snapshot.locks_for_path(PARENT_PATH, namespace="") == ()
+    assert snapshot.locks_for_path_tree(PARENT_PATH, namespace=NAMESPACE_ALICE) == (
+        alice_lock,
+    )
+    assert snapshot.blocking_descendant_locks(
+        DAVPath("/"), namespace=NAMESPACE_ALICE
+    ) == (alice_lock,)
+    assert snapshot.blocking_descendant_locks(
+        DAVPath("/"), namespace=NAMESPACE_BOB
+    ) == (bob_lock,)
+    assert snapshot.locks_rooted_at_or_under(
+        DAVPath("/"), namespace=NAMESPACE_ALICE
+    ) == (alice_lock,)
+    assert snapshot.locks_rooted_at_or_under(DAVPath("/"), namespace=NAMESPACE_BOB) == (
+        bob_lock,
+    )
+
+    assert (
+        snapshot.is_valid_lock_token(
+            alice_lock.token, TARGET_PATH, namespace=NAMESPACE_ALICE
+        )
+        is True
+    )
+    assert (
+        snapshot.is_valid_lock_token(
+            alice_lock.token, TARGET_PATH, namespace=NAMESPACE_BOB
+        )
+        is False
+    )
+    assert snapshot.get(alice_lock.token, namespace=NAMESPACE_ALICE) is alice_lock
+    assert snapshot.get(alice_lock.token, namespace=NAMESPACE_BOB) is None
+    assert snapshot.contains_token(alice_lock.token, namespace=NAMESPACE_ALICE) is True
+    assert snapshot.contains_token(alice_lock.token, namespace=NAMESPACE_BOB) is False
+
+    assert lock_keeper.get(alice_lock.token, namespace=NAMESPACE_BOB) is None
+    assert (
+        lock_keeper.refresh(
+            alice_lock.token, SHORT_LOCK_TIMEOUT, namespace=NAMESPACE_BOB
+        )
+        is None
+    )
+    assert lock_keeper.release(alice_lock.token, namespace=NAMESPACE_BOB) is False
+    assert (
+        lock_keeper.release_locks_rooted_under(DAVPath("/"), namespace=NAMESPACE_BOB)
+        == 1
+    )
+    assert lock_keeper.get(alice_lock.token, namespace=NAMESPACE_ALICE) is not None
+    assert (
+        lock_keeper.release_locks_rooted_under(DAVPath("/"), namespace=NAMESPACE_ALICE)
+        == 1
+    )
+    assert lock_keeper.get(alice_lock.token, namespace=NAMESPACE_ALICE) is None
+
+
+def test_DAVLockKeeper_namespace_token_queries_and_new() -> None:
+    lock_keeper = DAVLockKeeper()
+    alice_lock = lock_keeper.new(
+        owner=RES_OWNER_1,
+        path=PARENT_PATH,
+        depth=DAVDepth.INFINITY,
+        scope=DAVLockScope.EXCLUSIVE,
+        timeout=DAVLockTimeoutMaxValue,
+        namespace=NAMESPACE_ALICE,
+    )
+    assert alice_lock is not None
+    assert alice_lock.namespace == NAMESPACE_ALICE
+    shared_lock = lock_keeper.new(
+        owner=RES_OWNER_1,
+        path=PARENT_PATH,
+        depth=DAVDepth.INFINITY,
+        scope=DAVLockScope.EXCLUSIVE,
+        timeout=DAVLockTimeoutMaxValue,
+    )
+    assert shared_lock is not None
+    assert shared_lock.namespace == ""
+
+    snapshot = lock_keeper.snapshot()
+    assert snapshot.locks_for_path(PARENT_PATH, namespace=NAMESPACE_ALICE) == (
+        alice_lock,
+    )
+    assert snapshot.locks_for_path(PARENT_PATH) == (shared_lock,)
+    assert snapshot.get(alice_lock.token) is None
+    assert snapshot.get(alice_lock.token, namespace=NAMESPACE_ALICE) is alice_lock
+    assert snapshot.get(shared_lock.token) is shared_lock
+    assert snapshot.contains_token(alice_lock.token) is False
+    assert snapshot.contains_token(alice_lock.token, namespace=NAMESPACE_ALICE) is True
+    assert snapshot.contains_token(shared_lock.token) is True
+
+    assert lock_keeper.get(alice_lock.token) is None
+    assert lock_keeper.get(shared_lock.token) is shared_lock
+    assert lock_keeper.refresh(alice_lock.token) is None
+    assert lock_keeper.release(alice_lock.token) is False
+    assert lock_keeper.get(alice_lock.token, namespace=NAMESPACE_ALICE) is alice_lock
+    assert lock_keeper.release(shared_lock.token) is True
+
+
+def test_DAVLockKeeper_namespace_snapshot_updates(mocker: MockerFixture) -> None:
+    now = _set_clock(mocker)
+    lock_keeper = DAVLockKeeper()
+    alice_lock = lock_keeper.create(
+        owner=RES_OWNER_1,
+        path=PARENT_PATH,
+        depth=DAVDepth.INFINITY,
+        scope=DAVLockScope.EXCLUSIVE,
+        timeout=SHORT_LOCK_TIMEOUT,
+        namespace=NAMESPACE_ALICE,
+    ).lock_obj
+    assert alice_lock is not None
+    bob_lock = lock_keeper.create(
+        owner=RES_OWNER_1,
+        path=PARENT_PATH,
+        depth=DAVDepth.INFINITY,
+        scope=DAVLockScope.EXCLUSIVE,
+        timeout=LONG_LOCK_TIMEOUT,
+        namespace=NAMESPACE_BOB,
+    ).lock_obj
+    assert bob_lock is not None
+
+    before_refresh = lock_keeper.snapshot()
+    refreshed = lock_keeper.refresh(
+        alice_lock.token,
+        SHORT_LOCK_TIMEOUT,
+        namespace=NAMESPACE_ALICE,
+    )
+    assert refreshed is not None
+    assert refreshed is not alice_lock
+    assert refreshed.namespace == NAMESPACE_ALICE
+    current = lock_keeper.snapshot()
+    assert current.get(alice_lock.token, namespace=NAMESPACE_ALICE) is refreshed
+    assert before_refresh.get(alice_lock.token, namespace=NAMESPACE_ALICE) is alice_lock
+    assert current.locks_for_path(PARENT_PATH, namespace=NAMESPACE_BOB) == (bob_lock,)
+
+    now[0] += FAKE_CLOCK_ADVANCE
+    snapshot = lock_keeper.snapshot()
+    assert snapshot.locks_for_path(PARENT_PATH, namespace=NAMESPACE_ALICE) == ()
+    cleaned = snapshot.without_expired(now[0])
+    assert cleaned.contains_token(alice_lock.token, namespace=NAMESPACE_ALICE) is False
+    assert (NAMESPACE_ALICE, PARENT_PATH.raw) not in cleaned._by_path
+    assert cleaned.locks_for_path(PARENT_PATH, namespace=NAMESPACE_BOB) == (bob_lock,)
+
+    token_keeper = DAVLockKeeper()
+    alice_token_lock = token_keeper.create(
+        owner=RES_OWNER_1,
+        path=PARENT_PATH,
+        depth=DAVDepth.INFINITY,
+        scope=DAVLockScope.EXCLUSIVE,
+        timeout=DAVLockTimeoutMaxValue,
+        namespace=NAMESPACE_ALICE,
+    ).lock_obj
+    assert alice_token_lock is not None
+    bob_token_lock = token_keeper.create(
+        owner=RES_OWNER_1,
+        path=PARENT_PATH,
+        depth=DAVDepth.INFINITY,
+        scope=DAVLockScope.EXCLUSIVE,
+        timeout=DAVLockTimeoutMaxValue,
+        namespace=NAMESPACE_BOB,
+    ).lock_obj
+    assert bob_token_lock is not None
+    without_token = token_keeper.snapshot().without_tokens({alice_token_lock.token})
+    assert without_token.get(alice_token_lock.token, namespace=NAMESPACE_ALICE) is None
+    assert (NAMESPACE_ALICE, PARENT_PATH.raw) not in without_token._by_path
+    assert (NAMESPACE_BOB, PARENT_PATH.raw) in without_token._by_path
+    assert without_token.locks_for_path(PARENT_PATH, namespace=NAMESPACE_BOB) == (
+        bob_token_lock,
+    )

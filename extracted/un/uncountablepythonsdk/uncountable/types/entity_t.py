@@ -94,6 +94,7 @@ __all__: list[str] = [
         "custom_font_face": "Custom Font Face",
         "custom_font_family": "Custom Font",
         "data_pipeline": "Data Pipeline",
+        "data_pipeline_node": "Data Pipeline Node",
         "dataset_binding": "Dataset Binding",
         "default_permissions_new_project": "Default Permissions New Project",
         "definition_trigger_set": "Definition Trigger Set",
@@ -614,6 +615,7 @@ class EntityType(StrEnum):
     CUSTOM_FONT_FACE = "custom_font_face"
     CUSTOM_FONT_FAMILY = "custom_font_family"
     DATA_PIPELINE = "data_pipeline"
+    DATA_PIPELINE_NODE = "data_pipeline_node"
     DATASET_BINDING = "dataset_binding"
     DEFAULT_PERMISSIONS_NEW_PROJECT = "default_permissions_new_project"
     DEFINITION_TRIGGER_SET = "definition_trigger_set"

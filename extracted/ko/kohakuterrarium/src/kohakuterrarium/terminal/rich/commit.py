@@ -41,6 +41,7 @@ from kohakuterrarium.session.history.replay import (
     select_live_event_ids,
 )
 from kohakuterrarium.utils.logging import get_logger
+from kohakuterrarium.utils.steps.typed import line_without_typed, without_typed
 
 if TYPE_CHECKING:
     from kohakuterrarium.terminal.rich.app.app import RichCLIApp
@@ -333,7 +334,7 @@ class SessionReplay:
             block = ToolCallBlock(
                 job_id=call_id,
                 name=data.get("name", ""),
-                args_preview=_format_args(data.get("args", {})),
+                args_preview=_format_args(data.get("name", ""), data.get("args", {})),
                 kind="tool",
             )
             self._pending_tool_blocks[call_id] = block
@@ -392,7 +393,7 @@ class SessionReplay:
                 child = ToolCallBlock(
                     job_id=f"{parent_id}::sub::{own}",
                     name=tool_name,
-                    args_preview=detail,
+                    args_preview=line_without_typed(tool_name, detail),
                     kind="tool",
                     parent_job_id=parent_id,
                 )
@@ -473,8 +474,9 @@ class SessionReplay:
         self._committer.assistant_message(text)
 
 
-def _format_args(args: dict) -> str:
+def _format_args(name: str, args: dict) -> str:
     """Format a compact key-value argument preview."""
+    args = without_typed(name, args)
     if not isinstance(args, dict) or not args:
         return ""
     parts = []

@@ -1,17 +1,17 @@
 Metadata-Version: 2.5
 Name: basstler-review-triage
-Version: 7.33.3
+Version: 7.38.4
 Summary: Telling a pull request's mechanical files from those a reviewer has to read.
 Project-URL: Source, https://github.com/KAOS-public/basstler
 Project-URL: Bug Tracker, https://github.com/KAOS-public/basstler/issues
 Author-email: Abdelrhman Bassiouny <bido.bassuny@gmail.com>
 License-Expression: Apache-2.0
 Requires-Python: >=3.12
-Requires-Dist: basstler-core==7.33.3
-Requires-Dist: basstler-git==7.33.3
-Requires-Dist: basstler-github==7.33.3
-Requires-Dist: basstler-notes==7.33.3
-Requires-Dist: basstler-rules==7.33.3
+Requires-Dist: basstler-core==7.38.4
+Requires-Dist: basstler-git==7.38.4
+Requires-Dist: basstler-github==7.38.4
+Requires-Dist: basstler-notes==7.38.4
+Requires-Dist: basstler-rules==7.38.4
 Requires-Dist: cyclopts>=5.3
 Requires-Dist: pydantic>=2.12
 Requires-Dist: pyrefly==1.4.1

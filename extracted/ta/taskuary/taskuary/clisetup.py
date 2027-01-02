@@ -5,7 +5,8 @@ The terminal accepts the owner's input directly and has no saved transcript. Onl
 recipes may start. A completion message, process exit or native status can trigger a
 check. A CLI must answer the test prompt before setup reports a working connection.
 """
-import os, re, threading, time, webbrowser
+import json, os, re, threading, time, webbrowser
+from pathlib import Path
 from . import aisetup, cliinstall, redact
 from loguru import logger
 
@@ -23,13 +24,15 @@ open_task = aisetup.open_task         # ...and so is reusing the task a dead pan
 # devin belongs here twice over: its installer already tried to run `devin setup` and could not
 # (no terminal), and its sign-in is a browser round trip that falls back to pasting a token back
 # into the CLI - a conversation that needs the pane, not a spawn nobody can see.
-SETUP = frozenset({'claude', 'codex', 'gemini', 'qwen', 'opencode', 'kimi', 'copilot', 'cursor', 'muse', 'devin'})
+SETUP = frozenset({'claude', 'codex', 'gemini', 'qwen', 'opencode', 'kimi', 'copilot', 'cursor', 'muse', 'devin', 'grok'})
 
 
 # ...except the sign-in itself, where the CLI has a command for exactly that: plain Codex led with its own "Update available"
 # menu and the sign-in came somewhere after it (the owner, 2026-10-15). Gemini has none, so it opens plain.
-LOGIN = {'codex': ['login'], 'claude': ['auth', 'login'], 'copilot': ['login'],
-         'devin': ['auth', 'login'], 'opencode': ['auth', 'login'], 'kimi': ['login'], 'cursor': ['login']}
+LOGIN = {'codex': ['login'], 'claude': ['auth', 'login'], 'copilot': ['login', '--device-code'],
+         'devin': ['auth', 'login'], 'opencode': ['auth', 'login'], 'kimi': ['login'], 'cursor': ['login'], 'muse': ['login'],
+         # ...a link and a code to confirm there: its other way waits on a browser it opens itself, which the wall keeps off his screen
+         'grok': ['login', '--device-auth']}
 
 
 def tag(name: str) -> str: return f'cli:{name}'
@@ -64,10 +67,83 @@ def signed_in(name: str):
     except Exception: return None
 
 
+# ...and the command that ends it (the owner, 2027-01-01: "i hit disconnect and then connect it just puts back the same thing")
+LOGOUT = {'claude': ['auth', 'logout'], 'codex': ['logout'], 'grok': ['logout']}
+
+
+def sign_out(name: str) -> bool:
+    """End the agents' own sign-in by the CLI's own command, as the user who signed in: its file is that user's, and refused to his. Only theirs -
+    where the agents share his terminal's sign-in, his terminal keeps it."""
+    if name not in LOGOUT or not own_sign_in(name): return False
+    import subprocess
+    from . import spawn
+    p = None
+    try:
+        p = spawn.agent([*argv(name), *LOGOUT[name]], env={**os.environ, **agent_env()}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ok = p.wait(30) == 0
+    except Exception as e:
+        ok = False; logger.warning(f'{name}: its sign-out did not run - {e}')
+        if p and p.poll() is None: p.kill()
+    if not ok: logger.warning(f'{name} was disconnected, and its own sign-out did not finish')
+    return ok
+
+
+# WHICH ACCOUNT A CARD IS ON (the owner, 2027-01-01: "If i click on connected card how do i see any info about it. waht account it's connect to"): asked of the
+# tool, or read from its own sign-in file - the address alone is kept, never a token
+SAYS = {'claude': ['auth', 'status'], 'devin': ['auth', 'status'], 'cursor': ['about', '--format', 'json']}
+SIGNED = {'codex': ('CODEX_HOME', '.codex'), 'grok': ('GROK_HOME', '.grok')}
+ACCOUNTS, _MAIL = 'cli_accounts', re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')
+
+
+def _mail(text: str) -> str:
+    "The address a sign-in file names: written out, or inside the signed token that carries it."
+    import base64
+    said = [str(text or '')]
+    for p in re.findall(r'eyJ[\w-]+\.([\w-]+)\.', said[0]):
+        try: said.append(base64.urlsafe_b64decode(p + '=' * (-len(p) % 4)).decode('utf-8', 'replace'))
+        except ValueError: pass
+    return next((m.group(0) for s in said if (m := _MAIL.search(s))), '')
+
+
+def account(name: str) -> str:
+    """The address the agents' sign-in of this CLI is on, '' where it does not say."""
+    import subprocess
+    from . import spawn
+    env = {**os.environ, **agent_env()}
+    if name in SAYS: return _mail(spawn.run(argv(name) + SAYS[name], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30, env=env).stdout)
+    if not (at := SIGNED.get(name)): return ''
+    f = Path(env.get(at[0]) or Path.home() / at[1]) / 'auth.json'
+    try: return _mail(f.read_text(encoding='utf-8'))
+    except FileNotFoundError: return ''
+    except PermissionError: pass                         # ...Grok shuts its file to everyone but the user who signed in: the agents', so it is read as them
+    p = spawn.agent(['cmd', '/c', 'type', str(f)] if os.name == 'nt' else ['cat', str(f)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    out, _ = p.communicate(timeout=30)
+    return _mail(out.decode('utf-8', 'replace') if isinstance(out, bytes) else out)
+
+
+def accounts(store) -> dict:
+    try: return dict(json.loads(store.get_setting(ACCOUNTS) or '{}'))
+    except (TypeError, ValueError): return {}
+
+
+def keep_account(store, name: str) -> str:
+    "Read again and kept: after a sign-in or a Test, and on the kept lists' clock - never on a page's request."
+    try: got = account(name)
+    except Exception as e: logger.info(f'{name}: its account was not read - {e}'); return ''
+    if got != accounts(store).get(name, ''): store.set_setting(ACCOUNTS, json.dumps({**accounts(store), name: got}), 'system')
+    return got
+
+
+def refresh_accounts(store) -> None:
+    from . import cli_connections, config
+    for c in (config.load().get('cli_connections') or {}).values():
+        if (k := cli_connections.cli_key(c.get('cmd'))) in {*SAYS, *SIGNED}: keep_account(store, k)
+
+
 def own_sign_in(name: str) -> bool:
     "Do the agents keep a sign-in of their own for this CLI, apart from his terminal's (agent_env)?"
     from . import sandbox
-    return sandbox.on() and name in STATUS
+    return sandbox.own_home(name)
 
 
 def refused(name: str) -> bool:

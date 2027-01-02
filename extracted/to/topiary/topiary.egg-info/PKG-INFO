@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: topiary
-Version: 6.73.8
+Version: 6.74.1
 Summary: Predict, filter, and rank MHC-presented peptides from any antigen source
 Author: Alex Rubinsteyn, Tavi Nathanson
 License-Expression: Apache-2.0

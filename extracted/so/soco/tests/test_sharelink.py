@@ -5,7 +5,6 @@ from unittest import mock
 import pytest
 
 from soco.exceptions import SoCoException
-from soco.xml import XML, ns_tag
 from soco.plugins.sharelink import (
     AppleMusicShare,
     DeezerShare,
@@ -13,11 +12,27 @@ from soco.plugins.sharelink import (
     SpotifyShare,
     TIDALShare,
 )
+from soco.xml import XML, ns_tag
 
 
 @pytest.mark.parametrize(
     "service, uri, canonical",
     [
+        (
+            SpotifyShare,
+            "https://open.spotify.com/track/abc?next=/album/xyz",
+            "spotify:track:abc",
+        ),
+        (
+            TIDALShare,
+            "https://tidal.com/browse/track/123#/album/456",
+            "tidal:track:123",
+        ),
+        (
+            DeezerShare,
+            "https://deezer.com/album/123?next=/track/456",
+            "deezer:album:123",
+        ),
         (
             SpotifyShare,
             "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC?si=abc",

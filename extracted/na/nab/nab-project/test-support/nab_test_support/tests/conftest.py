@@ -7,30 +7,39 @@ import errno
 import io
 import json
 import os
+import stat
 import sys
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-from unittest.mock import patch
+from typing import TYPE_CHECKING, Generic, TypeVar, overload
+from unittest.mock import DEFAULT, patch
 
 import pytest
+
+from nab_test_support import get_int_max_str_digits
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from contextlib import AbstractContextManager
     from types import TracebackType
+    from typing import IO, ParamSpec
 
     from typing_extensions import Self
 
+    _FileOptions = ParamSpec("_FileOptions")
+    _FileResult = TypeVar("_FileResult")
 
-class _CappedHandle:
+_Contents = TypeVar("_Contents", str, bytes)
+
+
+class _CappedHandle(Generic[_Contents]):
     """A writable file handle that stops accepting content past a budget."""
 
-    def __init__(self, handle: Any, budget: int) -> None:
-        self._handle = handle
+    def __init__(self, handle: IO[_Contents], budget: int) -> None:
+        self._handle: IO[_Contents] = handle
         self._budget = budget
 
-    def write(self, payload: Any) -> int:
+    def write(self, payload: _Contents) -> int:
         if len(payload) > self._budget:
             self._handle.write(payload[: self._budget])
             self._handle.flush()
@@ -39,15 +48,13 @@ class _CappedHandle:
             raise OSError(errno.ENOSPC, msg)
 
         self._budget -= len(payload)
-        written: int = self._handle.write(payload)
-        return written
+        return self._handle.write(payload)
 
     def flush(self) -> None:
         self._handle.flush()
 
     def fileno(self) -> int:
-        fd: int = self._handle.fileno()
-        return fd
+        return self._handle.fileno()
 
     def __enter__(self) -> Self:
         return self
@@ -61,34 +68,54 @@ class _CappedHandle:
         self._handle.close()
 
 
+if TYPE_CHECKING:
+    _OpenFile = IO[str] | IO[bytes]
+    _LimitedFile = _OpenFile | _CappedHandle[str] | _CappedHandle[bytes]
+
+
+# The same opener handles both modes. Each file keeps its own payload type.
+@overload
+def _cap_handle(handle: IO[str], budget: int) -> _CappedHandle[str]: ...
+@overload
+def _cap_handle(handle: IO[bytes], budget: int) -> _CappedHandle[bytes]: ...
+def _cap_handle(handle: IO[_Contents], budget: int) -> _CappedHandle[_Contents]:
+    return _CappedHandle(handle, budget)
+
+
+def _limited_open(
+    open_file: Callable[_FileOptions, _OpenFile], budget: int
+) -> Callable[_FileOptions, _LimitedFile]:
+    def limited(
+        *args: _FileOptions.args, **kwargs: _FileOptions.kwargs
+    ) -> _LimitedFile:
+        handle = open_file(*args, **kwargs)
+        if not handle.writable():
+            return handle
+
+        return _cap_handle(handle, budget)
+
+    return limited
+
+
 @contextmanager
 def _cap_writes(budget: int) -> Generator[None, None, None]:
-    real_open = io.open
-
-    def capped_open(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
-        handle = real_open(file, mode, *args, **kwargs)
-        if "w" not in mode:
-            return handle
-        return _CappedHandle(handle, budget)
-
-    io.open = capped_open  # type: ignore[assignment]
-    try:
+    # Python 3.10 binds its opener inside pathlib. Route both entry points
+    # through the same function so a file gets exactly one budget.
+    limited = _limited_open(io.open, budget)
+    with patch.object(io, "open", limited), patch.object(Path, "open", limited):
         yield
-    finally:
-        io.open = real_open  # type: ignore[assignment]
 
 
 @contextmanager
 def _refuse_over_nested(payload: bytes) -> Generator[None, None, None]:
-    real_loads = json.loads
-
-    def refusing_loads(raw: Any, *args: Any, **kwargs: Any) -> Any:
+    def refuse(raw: str | bytes | bytearray, **_options: object) -> object:
         if raw == payload:
             msg = "maximum recursion depth exceeded while decoding a JSON array"
             raise RecursionError(msg)
-        return real_loads(raw, *args, **kwargs)
 
-    with patch.object(json, "loads", refusing_loads):
+        return DEFAULT
+
+    with patch.object(json, "loads", wraps=json.loads, side_effect=refuse):
         yield
 
 
@@ -101,7 +128,7 @@ def _record_parses() -> Generator[list[str], None, None]:
     parsed: list[str] = []
     real_loads = toml_io.loads
 
-    def recording_loads(text: str | bytes) -> dict[str, Any]:
+    def recording_loads(text: str | bytes) -> dict[str, object]:
         parsed.append(text.decode() if isinstance(text, bytes) else text)
         return real_loads(text)
 
@@ -109,33 +136,70 @@ def _record_parses() -> Generator[list[str], None, None]:
         yield parsed
 
 
+def _on_path(
+    target: Path,
+    operation: Callable[_FileOptions, _FileResult],
+    result: _FileResult | None = None,
+) -> Callable[_FileOptions, _FileResult]:
+    """Return a fixed result or refuse access to one path, forwarding other calls."""
+    selected = os.fspath(target)
+
+    def checked(*args: _FileOptions.args, **kwargs: _FileOptions.kwargs) -> _FileResult:
+        # os.stat accepts encoded paths and file descriptors as well as text.
+        path = args[0] if args else kwargs.get("path")
+        if (
+            not isinstance(path, (str, bytes, os.PathLike))
+            or os.fsdecode(path) != selected
+        ):
+            return operation(*args, **kwargs)
+
+        if result is None:
+            raise PermissionError(errno.EACCES, "Permission denied", selected)
+
+        return result
+
+    return checked
+
+
 @contextmanager
-def _deny_access(target: Path) -> Generator[None, None, None]:
-    real_os_stat, real_path_stat, real_open = os.stat, Path.stat, Path.open
-    denied = os.fspath(target)
-
-    def refuse(candidate: Any) -> None:
-        if isinstance(candidate, (str, os.PathLike)) and os.fspath(candidate) == denied:
-            raise PermissionError(errno.EACCES, "Permission denied", denied)
-
-    def denying_os_stat(path: Any, *args: Any, **kwargs: Any) -> Any:
-        refuse(path)
-        return real_os_stat(path, *args, **kwargs)
-
-    def denying_path_stat(self: Path, *args: Any, **kwargs: Any) -> Any:
-        refuse(self)
-        return real_path_stat(self, *args, **kwargs)
-
-    def denying_open(self: Path, *args: Any, **kwargs: Any) -> Any:
-        refuse(self)
-        return real_open(self, *args, **kwargs)
-
+def _patch_stat(
+    target: Path, result: os.stat_result | None = None
+) -> Generator[None, None, None]:
+    # Python 3.10 binds os.stat inside pathlib at import time.
     with (
-        patch.object(os, "stat", denying_os_stat),
-        patch.object(Path, "stat", denying_path_stat),
-        patch.object(Path, "open", denying_open),
+        patch.object(os, "stat", _on_path(target, os.stat, result)),
+        patch.object(Path, "stat", _on_path(target, Path.stat, result)),
     ):
         yield
+
+
+@contextmanager
+def _deny_open(target: Path) -> Generator[None, None, None]:
+    with patch.object(Path, "open", _on_path(target, Path.open)):
+        yield
+
+
+@contextmanager
+def _deny_access(target: Path) -> Generator[None, None, None]:
+    with _patch_stat(target), _deny_open(target):
+        yield
+
+
+def _as_fifo(target: Path) -> AbstractContextManager[None]:
+    fifo = os.stat_result((stat.S_IFIFO | 0o644, *([0] * 9)))
+    return _patch_stat(target, fifo)
+
+
+@pytest.fixture
+def as_fifo() -> Callable[[Path], AbstractContextManager[None]]:
+    """Report one path as a named pipe on platforms with or without os.mkfifo."""
+    return _as_fifo
+
+
+@pytest.fixture
+def deny_open() -> Callable[[Path], AbstractContextManager[None]]:
+    """Refuse to open one file while still allowing its presence check."""
+    return _deny_open
 
 
 @pytest.fixture
@@ -152,11 +216,7 @@ def record_parses() -> Callable[[], AbstractContextManager[list[str]]]:
 
 @pytest.fixture
 def deny_access() -> Callable[[Path], AbstractContextManager[None]]:
-    """Make stat and open raise ``EACCES`` for one path on every platform.
-
-    Python 3.10 captures the stat function inside pathlib, so patch both
-    ``Path.stat`` and ``os.stat``.
-    """
+    """Make stat and open raise ``EACCES`` for one path on every platform."""
     return _deny_access
 
 
@@ -174,13 +234,10 @@ def oversized_integer() -> str:
     ``sys.get_int_max_str_digits()`` digits, so a literal this long fails the
     parse without being a syntax error.
     """
-    get_limit = getattr(sys, "get_int_max_str_digits", None)
-    if get_limit is None:
-        pytest.skip("requires an interpreter integer conversion limit")
-    limit = get_limit()
-    assert isinstance(limit, int)
+    limit = get_int_max_str_digits()
     if not limit:
         pytest.skip("requires an enabled interpreter integer conversion limit")
+
     return "1" * (limit + 1)
 
 

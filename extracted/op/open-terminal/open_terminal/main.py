@@ -1003,7 +1003,7 @@ async def read_file(
         os.close(fd)
         try:
             result = json.loads(await run_worker(
-                [sys.executable, "-m", "open_terminal.utils.documents"],
+                [sys.executable, "-P", "-m", "open_terminal.utils.documents"],
                 json.dumps({"path": target, "output": extracted_path}).encode(),
                 request=http_request, timeout=None,
             ))
@@ -1950,6 +1950,8 @@ async def execute(
             # Lets windows opened by commands appear on the user's running desktop.
             env = {**desktop.command_env, **(env or {})}
 
+    # Commands run without a human reader, so skip pagers by default.
+    env = {"PAGER": "cat", "GIT_PAGER": "cat", **(env or {})}
     runner = await create_runner(request.command, cwd, env, run_as_user=fs.username)
 
     process_id = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]

@@ -19,12 +19,16 @@ pub use verifier::{MAX_LOG_INV_RATE, MIN_LOG_INV_RATE};
 /// (0: one per physical core, less one performance core on a host with efficiency cores), picks the prover's CPU tier,
 /// and builds the aggregation program.
 ///
+/// # Errors
+/// If the pool cannot start its threads. Proving, and committing to or opening a leanPCS polynomial, then panic.
+///
 /// # Panics
 /// If the pool already runs with another thread count, or `LEANVM_TIER` names a tier this build does not run on this CPU.
-pub fn setup(threads: usize) {
+pub fn setup(threads: usize) -> Result<(), String> {
     P::set_num_threads(threads);
-    P::init();
+    P::init()?;
     aggregation::unified_guest();
+    Ok(())
 }
 
 /// When `on`, the prover keeps an L0 codeword only up to 1 GiB, not 4 GiB: lower peak memory for large proofs, slower
@@ -49,8 +53,8 @@ pub fn __map_collect<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T>
 /// - `blobs`: the encoded blobs, if any ([`lean_da::BlobMatrix::build`]).
 /// - `output`: which covered claims the proof attests.
 /// - `log_inv_rate`: the code rate's log, in [`MIN_LOG_INV_RATE`]..=[`MAX_LOG_INV_RATE`]; higher gives a smaller proof
-///   but slower proving.
-/// - The node weighs at most `200000`: `8200` a child, `800` a blob, `16` a raw leanXMSS claim, `100` a raw
+///   but slower proving and more memory.
+/// - The node weighs at most `800000`: `8200` a child, `800` a blob, `16` a raw leanXMSS claim, `100` a raw
 ///   leanSPHINCS claim, `12500` a raw leanPCS opening proof, `1` a child's claim of any list.
 ///
 /// # Errors
@@ -58,6 +62,8 @@ pub fn __map_collect<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T>
 /// [`AggregateError`] says why there is no proof.
 ///
 /// Calls run one at a time: a second waits for the first.
+///
+/// Running out of memory kills the process, with no error: see "Peak memory" in `bindings/README.md`.
 ///
 /// # Panics
 /// As [`setup`] does, when it has not run.
@@ -108,7 +114,7 @@ pub mod lean_pcs {
         Commitment, Committed, DIGEST_BYTES, Digest, LeanPcsClaim, MAX_CLAIMS_PER_STATEMENT, MAX_VARIABLES,
         MIN_VARIABLES, STATEMENT_BYTES, VERSION, commit, open, statement, verify,
     };
-    /// The field of a claim's out-of-domain value, point and value.
+    /// The field of a claim's point and value.
     pub use verifier::E;
 }
 
@@ -121,6 +127,6 @@ pub mod lean_vrf {
 pub mod lean_da {
     pub use lean_da::{
         BLOB_SYMBOLS, Blob, BlobCountError, BlobMatrix, CELL_SYMBOLS, CELLS_PER_ROW, Codeword, DA_MAX_ROWS,
-        MERKLE_PATH_LEN, Symbol, verify_cell,
+        DIGEST_BYTES, Digest, MERKLE_PATH_LEN, Symbol, verify_cell,
     };
 }

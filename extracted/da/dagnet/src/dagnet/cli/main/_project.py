@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from dagnet._native import named_jobs
 from dagnet.artifacts.exceptions import ArtifactError
-from dagnet.cli._helpers.build_settings import build_settings, read_files
+from dagnet.cli._helpers.build_settings import build_settings, override_jobs, read_files
 from dagnet.cli._helpers.load_environment import load_environment
 from dagnet.cli._helpers.orchestration import target_groups
 from dagnet.cli.constants import CHECK, CLONE, DAG, DEBUG, JANITOR
@@ -21,6 +21,8 @@ def configure_project(args: SimpleNamespace) -> SimpleNamespace:
     args.job_config = {}
     args.job_nodes = ({}, {})
     args.job_retries = {}
+    args.job_resources = {}
+    args.reuse_jobs = set()
     if not janitor:
         args.job = None
     elif args.job is not None:
@@ -65,9 +67,18 @@ def _select_jobs(args: SimpleNamespace) -> SimpleNamespace:
     exclude, excluded = named_jobs(" ".join(args.exclude), set(active), members)
     args.select = [select]
     args.exclude = [exclude]
+    if selected and args.job_settings:
+        args.reuse_jobs = {
+            name for name in selected if active[name].get("settings", {}).get("reuse")
+        }
+        args.job_resources = {
+            name: active[name].get("settings", {}).get("resources", [])
+            for name in sorted(selected)
+        }
+    scoped: set[str] = override_jobs(args=args, active=active, members=members)
     requested: dict = {
         name: _read_job(jobs=active, name=name, janitor=False)
-        for name in sorted(selected | excluded)
+        for name in sorted(selected | excluded | scoped)
     }
     args.job_nodes = (
         {
@@ -88,10 +99,15 @@ def _select_jobs(args: SimpleNamespace) -> SimpleNamespace:
             for name in selected
             if (retry := requested[name].get("retry"))
         }
+
+        def shared_settings(name: str) -> dict:
+            settings: dict = requested[name].get("settings", {}).copy()
+            settings.pop("resources", None)
+            settings.pop("reuse", None)
+            return settings
+
         for name in sorted(selected - {first}):
-            if requested[name].get("settings", {}) != args.job_config.get(
-                "settings", {}
-            ):
+            if shared_settings(name) != shared_settings(first):
                 raise ArtifactError(
                     f"Jobs {first} and {name} set different build settings; use --no-job-settings"
                 )

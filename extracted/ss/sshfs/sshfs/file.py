@@ -7,6 +7,7 @@ from sshfs.utils import (
     READ_BLOCK_SIZE,
     WRITE_BLOCK_SIZE,
     _mirror_method,
+    open_on_channel,
     wrap_exceptions,
 )
 
@@ -29,9 +30,7 @@ class SSHFile(io.IOBase):
         # shutil.copyfileobj(src, dst, length=file.blocksize) and since we are
         # using pipelining, we are going to reflect the total size rather than
         # a size of chunk to our limits.
-        self.blocksize = (
-            None if block_size is None else block_size * self.max_requests
-        )
+        self.blocksize = block_size * self.max_requests if block_size else None
 
         self.kwargs = kwargs
 
@@ -73,7 +72,8 @@ class SSHFile(io.IOBase):
                 self.blocksize = (
                     self._determine_block_size(channel) * self.max_requests
                 )
-            return await channel.open(
+            return await open_on_channel(
+                channel,
                 self.path,
                 self.mode,
                 block_size=self.blocksize // self.max_requests,
@@ -97,7 +97,22 @@ class SSHFile(io.IOBase):
         return True
 
     def writable(self):
-        return any(x in self.mode for x in ["a", "w", "+"])
+        return any(x in self.mode for x in ["a", "w", "x", "+"])
+
+    _stat = _mirror_method("stat")
+
+    @property
+    def size(self):
+        return self._stat().size
+
+    def readinto(self, buffer):
+        with memoryview(buffer).cast("B") as view:
+            data = self.read(len(view))
+            view[: len(data)] = data
+            return len(data)
+
+    def readall(self):
+        return self.read()
 
     def close(self):
         if self._closed:
@@ -115,3 +130,14 @@ class SSHFile(io.IOBase):
     @property
     def closed(self):
         return self._closed
+
+
+class BufferedSSHFile(io.BufferedReader):
+    """Reads at least one block at a time. Without it, readline() would send
+    a request for every byte."""
+
+    def __init__(self, file):
+        super().__init__(file, file.blocksize // file.max_requests)
+
+    def __getattr__(self, name):
+        return getattr(self.raw, name)

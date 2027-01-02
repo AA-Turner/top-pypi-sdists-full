@@ -13,13 +13,6 @@ Usage::
     python3 -m krepis.router resolve ultra
     # → moonshotai/kimi-k3
 
-    # resolve-shell-env — print KEY=value lines for `eval` in a shell caller.
-    # Replaces a bash-side `resolve --json` + contract-checking `python3 -c`
-    # heredoc with one krepis-side derivation.
-    eval "$(python3 -m krepis.router resolve-shell-env med)"
-    # → RESOLVED_MODEL, ROUTE, PROVIDER, ANTHROPIC_BASE_URL, DEPLOYMENT_ID,
-    #   AUTH_TYPE set in the calling shell
-
     # List all groups
     python3 -m krepis.router groups
 
@@ -53,7 +46,7 @@ import sys
 import urllib.parse
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NotRequired, Optional, Protocol, TextIO, TypedDict, cast, get_args
+from typing import TYPE_CHECKING, NotRequired, Optional, Protocol, TextIO, TypedDict, cast, get_args
 
 if TYPE_CHECKING:
     from _thread import LockType
@@ -1199,9 +1192,8 @@ class _StderrOnlyHandler(logging.StreamHandler[TextIO]):
 def _pin_litellm_logs_to_stderr() -> None:
     """Replace litellm's own log handlers with stderr-pinned equivalents.
 
-    ``python -m krepis.router groups|models|resolve|resolve-shell-env`` is a
-    MACHINE interface — shell consumers ``eval`` its output and read
-    ``resolve``'s single line. litellm's ``LevelRoutingStreamHandler`` sends
+    ``python -m krepis.router groups|models|resolve`` is a MACHINE
+    interface — shell consumers read ``resolve``'s single line. litellm's ``LevelRoutingStreamHandler`` sends
     every record below WARNING to **stdout**, so building a Router prints
     ``LiteLLM Router:INFO: Routing strategy: simple-shuffle`` into that data
     channel: a line we did not write, in the output someone is parsing.
@@ -2345,8 +2337,8 @@ def _route_to_spec(
     # The router route is the EDGE, not the in-process Router.
     #
     # `resolve_group_structured` reports `provider: "litellm"` for the proxy
-    # route, and ModelSpec maps that name to TRANSPORT_LITELLM — which is
-    # `get_router()`, an in-process LiteLLM Router built from the registry
+    # route. That is REFUSED_IN_PROCESS_PROVIDER, which ModelSpec refuses: it
+    # names `get_router()`, an in-process LiteLLM Router built from the registry
     # that calls each provider DIRECTLY from the consumer, reading
     # OPENROUTER_API_KEY out of the environment as it goes.
     #
@@ -2520,112 +2512,14 @@ def resolve_group_spec(
     return spec, route
 
 
+# ── Complexity tier → registry model group ───────────────────────────────
 
-# ── Complexity tier → registry model group (the ONE mapping, fleet-wide) ──
-#
-# Every call funnels through the krepis router; there is no parallel setup. A
-# consumer that turns a tier into a MODEL ID from its own table is a second
-# routing plane: it names model IDs and providers at the call site, it cannot
-# honour `reachable_from`, and a silent fallback ladder behind it is an
-# unannounced provider switch.
-#
-# The mapping a consumer legitimately owns is tier → GROUP. Everything below
-# the group — which model, which provider, which endpoint, which credential,
-# which reasoning params, and the cross-provider fallback chain — is a
-# registry decision resolved here. A group name is not a model ID, a base
-# URL, or a provider name.
-#
-# The alias would sit better in `LLM_MODEL_REGISTRY.yaml` itself, covered by
-# the registry validator; that needs a schema change, a validator change and a
-# reader here, so this table stands until then.
-
-#: Complexity tiers, cheapest first. These are the `complexity:*` issue-label
-#: values — NOT registry group names.
-COMPLEXITY_TIERS: tuple[str, ...] = ("low", "mid", "high")
-
-#: Complexity tier → registry model group. The ONLY place this mapping
-#: exists. `mid` maps to `med` because the tier vocabulary and the registry
-#: group vocabulary were named independently; the map exists to reconcile
-#: exactly that, and carries no model, provider, endpoint or price.
+#: The registry model group that serves each ``complexity:*`` tier. It names groups, never a model.
 TIER_GROUPS: dict[str, str] = {
     "low": "low",
     "mid": "med",
     "high": "high",
 }
-
-
-def group_for_tier(tier: str) -> str:
-    """Return the registry model group serving complexity tier *tier*.
-
-    Raises
-    ------
-    ValueError
-        *tier* is not a declared complexity tier. It REFUSES rather than
-        defaulting to a middle tier: every table this replaced defaulted a
-        typo to `mid`, which silently bills a wrong tier and looks healthy.
-    """
-    try:
-        return TIER_GROUPS[tier]
-    except KeyError:
-        raise ValueError(
-            f"Unknown complexity tier {tier!r}. Declared tiers are "
-            f"{list(COMPLEXITY_TIERS)}. A tier is not a model group — the "
-            f"registry groups are addressed by name via resolve_group_spec()."
-        ) from None
-
-
-def resolve_tier_structured(
-    tier: str,
-    *,
-    exec_context: str | None = None,
-    wire: str = DEFAULT_WIRE,
-    requires: tuple[str, ...] = (),
-) -> Route:
-    """Resolve a complexity *tier* to a full routing decision.
-
-    Exactly :func:`resolve_group_structured` on :func:`group_for_tier`'s
-    answer, and it is the supported entry point for any consumer that thinks in
-    complexity tiers. It FAILS CLOSED: an unresolvable tier raises, and there
-    is deliberately no hardcoded model ladder behind it to fall through to.
-    """
-    return resolve_group_structured(
-        group_for_tier(tier),
-        exec_context=exec_context,
-        wire=wire,
-        requires=requires,
-    )
-
-
-def reasoning_params(route: Route) -> dict[str, object] | None:
-    """The registry's declared reasoning params for a resolved *route*.
-
-    Returns the registry's own ``params.reasoning`` mapping (e.g.
-    ``{"effort": "max"}``) or ``None`` when the served entry declares no
-    reasoning configuration — which is how the registry says "thinking off".
-
-    This exists so a consumer that must render reasoning settings into a
-    subprocess environment or a request body reads them from the registry
-    instead of keeping a per-tier thinking/effort table beside its model
-    table. Both of the tables this replaces carried one.
-
-    Raises
-    ------
-    RuntimeError
-        *route* carries a ``schema_version`` this function was not written
-        against. Consumers MUST branch on schema_version rather than probing
-        for fields, so reading an unknown one refuses rather than guessing.
-    """
-    version = route.get("schema_version")
-    if version != RESOLVE_SCHEMA_VERSION:
-        raise RuntimeError(
-            f"reasoning_params() understands resolve schema_version "
-            f"{RESOLVE_SCHEMA_VERSION}, got {version!r}. Refusing to guess "
-            f"field meanings on an unknown contract version."
-        )
-    params = route.get("params") or RegistryParams()
-    reasoning = params.get("reasoning")
-    return dict(reasoning) if reasoning else None
-
 
 
 # ── Thinking levels (krepis.thinking) ────────────────────────────────────
@@ -3048,79 +2942,6 @@ def resolve_model_spec(
 
 # ── CLI ──────────────────────────────────────────────────────────────────
 
-#: Fields a shell consumer needs to configure the Claude CLI environment, and
-#: the ``KEY=`` name each is printed under by ``resolve-shell-env``. This is
-#: one krepis-side derivation, so no shell caller parses the JSON itself.
-_ShellEnvField = Literal[
-    "model", "route", "provider", "api_base_url", "deployment_id", "auth_token_type"
-]
-
-_SHELL_ENV_FIELDS: tuple[tuple[_ShellEnvField, str], ...] = (
-    ("model", "RESOLVED_MODEL"),
-    ("route", "ROUTE"),
-    ("provider", "PROVIDER"),
-    ("api_base_url", "ANTHROPIC_BASE_URL"),
-    ("deployment_id", "DEPLOYMENT_ID"),
-    ("auth_token_type", "AUTH_TYPE"),
-)
-
-
-def _resolve_shell_env(argv: list[str]) -> None:
-    """``resolve-shell-env <group>`` — print ``KEY=value`` lines for ``eval``.
-
-    One resolve, one contract check, one output format, so a shell caller
-    needs no JSON parsing of its own.
-
-    Exits nonzero with a stderr message on failure: unresolvable group (a
-    :class:`ValueError`/:class:`FileNotFoundError` from resolution) or a
-    resolved dict missing a required field (a contract mismatch, which would
-    otherwise silently produce an empty environment). Prints nothing to stdout
-    on failure, so a caller doing
-    ``out="$(... resolve-shell-env ...)" || true; [ -z "$out" ]`` still
-    detects the failure.
-    """
-    if not argv:
-        print(
-            "Usage: python3 -m krepis.router resolve-shell-env <low|med|high|ultra> "
-            "[--exec-context <ctx>] [--wire <fmt>]",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    group = argv[0]
-    exec_context: str | None = None
-    wire = DEFAULT_WIRE
-    for i, arg in enumerate(argv):
-        if arg == "--exec-context" and i + 1 < len(argv):
-            exec_context = argv[i + 1]
-        elif arg == "--wire" and i + 1 < len(argv):
-            wire = argv[i + 1]
-
-    info = resolve_group_structured(group, exec_context=exec_context, wire=wire)
-
-    missing = [field for field, _ in _SHELL_ENV_FIELDS if field not in info]
-    if missing:
-        print(
-            f"krepis.router resolve-shell-env: resolved JSON missing fields: {missing}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-
-    for field, key in _SHELL_ENV_FIELDS:
-        value = info[field]
-        # Values come from the registry (operator-controlled YAML) and the
-        # router's own resolution, not free-form user input, but a bare
-        # newline in one would still split into a second, unintended
-        # `eval`-able line. Refuse rather than emit a shell statement no
-        # caller wrote.
-        if "\n" in str(value):
-            print(
-                f"krepis.router resolve-shell-env: field {field!r} contains a "
-                f"newline, cannot be emitted as a shell KEY=value line",
-                file=sys.stderr,
-            )
-            sys.exit(1)
-        print(f"{key}={value}")
-
 
 def _agent_command_cli(argv: list[str]) -> int:
     """Print a resolved agent command with the caller's flags."""
@@ -3147,7 +2968,6 @@ def _cli() -> None:
     if len(sys.argv) < 2:
         print("Usage: python3 -m krepis.router <command> [args]", file=sys.stderr)
         print("  resolve <group> [--json]  — print first healthy model for group", file=sys.stderr)
-        print("  resolve-shell-env <group> — print KEY=value lines for `eval` (shell consumers)", file=sys.stderr)
         print("  resolve-target <name>     — JSON for a plan, API model/group (kind api) or agent CLI (kind agent)", file=sys.stderr)
         print("  agent-command <name> [--flag F ...] — JSON for an agent's final argv and prompt channel", file=sys.stderr)
         print("  plans                     — list paid plans and the registry name serving each", file=sys.stderr)
@@ -3157,10 +2977,7 @@ def _cli() -> None:
 
     cmd = sys.argv[1]
 
-    if cmd == "resolve-shell-env":
-        _resolve_shell_env(sys.argv[2:])
-
-    elif cmd == "agent-command":
+    if cmd == "agent-command":
         sys.exit(_agent_command_cli(sys.argv[2:]))
 
     elif cmd == "resolve-target":

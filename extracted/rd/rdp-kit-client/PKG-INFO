@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: rdp-kit-client
-Version: 20270101.5
+Version: 20270102.2
 Summary: A small cross-platform Tkinter launcher for the FreeRDP 3 SDL remote desktop client
 Project-URL: Homepage, https://github.com/congzhangzh/rdp-kit-client
 Project-URL: Issues, https://github.com/congzhangzh/rdp-kit-client/issues

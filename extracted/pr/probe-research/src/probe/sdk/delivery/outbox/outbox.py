@@ -172,6 +172,8 @@ def run(directory: str | None = None) -> int:
     from ..journal.journal import Journal
     from .. import sink  # noqa: F401 -- sets the home's helper (`run_on_home`) before the first look: the open's spool look
 
+    if directory is not None and not os.path.isdir(directory):
+        return 0  # deleted since this drain was asked for (`lease.delete_queue`): never made again
     journal = Journal(directory)
     journal._ensure()
     # A credential queue nothing live handed its key to: the key its writes were written under, kept beside them (D6.2).

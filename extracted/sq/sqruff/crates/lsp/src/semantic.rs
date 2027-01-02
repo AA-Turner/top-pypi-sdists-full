@@ -8,6 +8,7 @@
 //! listed so new dialect kinds require a deliberate classification.
 
 use lsp_types::{SemanticToken, SemanticTokenType, SemanticTokensLegend};
+use sqruff_lib::core::linter::common::NewlineMap;
 use sqruff_lib::core::linter::core::Linter;
 use sqruff_lib_core::dialects::syntax::SyntaxKind;
 use sqruff_lib_core::parser::segments::{ErasedSegment, Tables};
@@ -155,7 +156,9 @@ pub(crate) fn classify(kind: SyntaxKind) -> Option<Highlight> {
         | SystemFunctionName => Highlight::Function,
 
         // Type names.
-        CharacterSet | DataTypeIdentifier | PrimitiveType => Highlight::Type,
+        CharacterSet | CharacterSetIntroducer | DataTypeIdentifier | PrimitiveType => {
+            Highlight::Type
+        }
 
         // Parameters.
         Parameter | PipelineParameter => Highlight::Parameter,
@@ -204,6 +207,7 @@ pub(crate) fn classify(kind: SyntaxKind) -> Option<Highlight> {
         | ExtensionReference
         | TagReference
         | ColumnDefinition
+        | ProjectionDefinition
         | ColumnConstraintSegment
         | CommentClause
         | CheckOptionClause
@@ -290,6 +294,7 @@ pub(crate) fn classify(kind: SyntaxKind) -> Option<Highlight> {
         | AggregateOrderByClause
         | FunctionName
         | CaseExpression
+        | CaseStatement
         | WhenClause
         | ElseClause
         | PreWhereClause
@@ -313,6 +318,7 @@ pub(crate) fn classify(kind: SyntaxKind) -> Option<Highlight> {
         | StructType
         | StructLiteral
         | TypedStructLiteral
+        | IntroducedLiteral
         | IntervalExpression
         | ArrayType
         | ArrayTypeSuffix
@@ -467,6 +473,7 @@ pub(crate) fn classify(kind: SyntaxKind) -> Option<Highlight> {
         | DropPolicyStatement
         | LoadStatement
         | ResetStatement
+        | LinenoStatement
         | ListenStatement
         | NotifyStatement
         | UnlistenStatement
@@ -580,6 +587,7 @@ pub(crate) fn classify(kind: SyntaxKind) -> Option<Highlight> {
         | UsingExternalFunctionStatement
         | AlterUserStatement
         | AlterSessionStatement
+        | AlterSessionPolicyStatement
         | AlterSessionSetStatement
         | AlterSessionUnsetClause
         | AlterTaskStatement
@@ -630,6 +638,7 @@ pub(crate) fn classify(kind: SyntaxKind) -> Option<Highlight> {
         | DescribeDetailStatement
         | GenerateManifestFileStatement
         | ConvertToDeltaStatement
+        | ExecuteImmediateStatement
         | RestoreDatabaseStatement
         | RestoreTableStatement
         | ConstraintStatement
@@ -809,6 +818,7 @@ pub(crate) fn classify(kind: SyntaxKind) -> Option<Highlight> {
         | AlterRowAccessPolicyStatement
         | AlterSecurityPolicyStatement
         | AlterStatisticsStatement
+        | AlterStorageLifecyclePolicyStatement
         | AlterStreamlitStatement
         | AlterSubscription
         | AlterTableSwitchStatement
@@ -836,6 +846,7 @@ pub(crate) fn classify(kind: SyntaxKind) -> Option<Highlight> {
         | CharacteristicStatement
         | CheckConstraintGrammar
         | CheckTableStatement
+        | CheckpointStatement
         | ChecksumTableStatement
         | CloseCursorStatement
         | ClusterbyClause
@@ -851,6 +862,7 @@ pub(crate) fn classify(kind: SyntaxKind) -> Option<Highlight> {
         | CommandCell
         | CompatibilityLevel
         | CompositeValueExpansion
+        | CompoundStatement
         | ComputedColumnDefinition
         | ConflictClause
         | ConnectionConstraintGrammar
@@ -894,6 +906,8 @@ pub(crate) fn classify(kind: SyntaxKind) -> Option<Highlight> {
         | CreateReservationStatement
         | CreateResourceMonitorStatement
         | CreateRowAccessPolicyStatement
+        | CreateStorageLifecyclePolicyStatement
+        | CreateSessionPolicyStatement
         | CreateSearchIndexStatement
         | CreateSecurityPolicyStatement
         | CreateServerRoleStatement
@@ -921,6 +935,7 @@ pub(crate) fn classify(kind: SyntaxKind) -> Option<Highlight> {
         | DatabaseRoleReference
         | DateFormat
         | DeallocateCursorStatement
+        | EndConversationStatement
         | DeallocateSegment
         | DeallocateStatement
         | DeclareOrReplaceVariableStatement
@@ -1020,8 +1035,8 @@ pub(crate) fn classify(kind: SyntaxKind) -> Option<Highlight> {
         | IdentifierClauseSegment
         | IdentityGrammar
         | IfClause
-        | IfStatementList
         | IfThenStatement
+        | StatementList
         | IndexHintClause
         | IndexOption
         | IndexReference
@@ -1227,10 +1242,14 @@ pub(crate) fn classify(kind: SyntaxKind) -> Option<Highlight> {
         | AlterTableColumnClauses
         | AlterTableConstraintClauses
         | IndexTypeReference
+        | ExecuteDbtProjectStatement
         | ExecuteFileStatement
         | SlashBufferExecutor
         | OracleBatch
         | SqlplusSetStatement
+        | SqlplusShowStatement
+        | SqlplusCharacter
+        | SqlplusText
         | OracleCommentStatement
         | OracleCreateProcedureStatement
         | OracleDropProcedureStatement
@@ -1310,7 +1329,6 @@ pub(crate) fn classify(kind: SyntaxKind) -> Option<Highlight> {
         | OracleTransactionStatement
         | OracleValuesClause
         | OracleTableConstraint
-        | OracleFunctionName
         | OracleOrderByClause
         | EngineType
         | PartitionSegment
@@ -1404,7 +1422,9 @@ pub(crate) fn classify(kind: SyntaxKind) -> Option<Highlight> {
         | RejectClause
         | ScriptContent
         | ScriptReference
+        | SecretOptions
         | SessionParameter
+        | SessionPolicyOptions
         | SystemParameter
         | SystemPrivilege
         | TableConstraintDefinition
@@ -1482,7 +1502,11 @@ pub(crate) fn classify(kind: SyntaxKind) -> Option<Highlight> {
         | WhereCurrentOfCursorSegment
         | WithinGroupClauseStatement
         | AlterXmlSchemaCollectionStatement
-        | DropXmlSchemaCollectionStatement => return None,
+        | DropXmlSchemaCollectionStatement
+        | ProjectionBody
+        | CreateHypotheticalProjectionStatement
+        | DropHypotheticalProjectionStatement
+        | DropAllHypotheticalProjectionsStatement => return None,
     };
 
     Some(highlight)
@@ -1500,7 +1524,7 @@ pub fn semantic_tokens(
     match linter.parse_string(&tables, source, filename) {
         Ok(parsed) => parsed
             .tree
-            .map(|tree| build_semantic_tokens(&tree, source))
+            .map(|tree| build_semantic_tokens(&tree, source, &parsed.newline_map))
             .unwrap_or_default(),
         Err(e) => {
             eprintln!("Failed to parse for semantic tokens: {}", e.value);
@@ -1510,7 +1534,11 @@ pub fn semantic_tokens(
 }
 
 /// Build delta-encoded LSP semantic tokens from a parsed `tree` over `source`.
-pub(crate) fn build_semantic_tokens(tree: &ErasedSegment, source: &str) -> Vec<SemanticToken> {
+fn build_semantic_tokens(
+    tree: &ErasedSegment,
+    source: &str,
+    newline_map: &NewlineMap,
+) -> Vec<SemanticToken> {
     let line_index = LineIndex::new(source);
     let mut tokens: Vec<RawToken> = Vec::new();
 
@@ -1522,11 +1550,10 @@ pub(crate) fn build_semantic_tokens(tree: &ErasedSegment, source: &str) -> Vec<S
             continue;
         };
 
-        let range = marker.source_slice.clone();
-        if range.is_empty() || range.end > source.len() {
+        let range = newline_map.to_original_range(marker.source_slice.clone());
+        let Some(text) = source.get(range.clone()) else {
             continue;
-        }
-        let text = &source[range.clone()];
+        };
         let token_type = highlight.token_type();
 
         // The LSP wire format cannot represent a token spanning multiple lines,
@@ -1587,15 +1614,9 @@ struct LineIndex<'a> {
 
 impl<'a> LineIndex<'a> {
     fn new(source: &'a str) -> Self {
-        let mut line_starts = vec![0];
-        for (offset, byte) in source.bytes().enumerate() {
-            if byte == b'\n' {
-                line_starts.push(offset + 1);
-            }
-        }
         Self {
             source,
-            line_starts,
+            line_starts: super::line_starts(source).collect(),
         }
     }
 
@@ -1615,10 +1636,9 @@ impl<'a> LineIndex<'a> {
     /// lengths. Trailing newline / carriage-return characters are excluded.
     fn split_lines(&self, start: usize, text: &str, mut emit: impl FnMut(u32, u32, u32)) {
         let mut offset = start;
-        for piece in text.split_inclusive('\n') {
-            // Strip the line terminator (`\n`, and a preceding `\r` if present).
-            let content = piece.strip_suffix('\n').unwrap_or(piece);
-            let content = content.strip_suffix('\r').unwrap_or(content);
+        for piece in text.split_inclusive(['\r', '\n']) {
+            // The LF half of CRLF has no content and only advances the byte offset.
+            let content = piece.trim_end_matches(['\r', '\n']);
             if !content.is_empty() {
                 let (line, column) = self.position(offset);
                 emit(line, column, utf16_len(content));
@@ -1690,6 +1710,10 @@ mod tests {
     #[test]
     fn highlights_character_set_names_as_types() {
         assert_eq!(classify(SyntaxKind::CharacterSet), Some(Highlight::Type));
+        assert_eq!(
+            classify(SyntaxKind::CharacterSetIntroducer),
+            Some(Highlight::Type)
+        );
     }
 
     #[test]
@@ -1713,6 +1737,25 @@ mod tests {
         assert_eq!(comment_tokens.len(), 2);
         assert_eq!(comment_tokens[0].0, 0);
         assert_eq!(comment_tokens[1].0, 1);
+    }
+
+    #[test]
+    fn token_ranges_account_for_a_leading_bom_and_crlf() {
+        let decoded = tokens("\u{feff}SELECT 'éa';\r\nSELECT 1;");
+        assert_eq!(decoded[0], (0, 1, 6, Highlight::Keyword.token_type()));
+        assert_eq!(decoded[1], (0, 8, 4, Highlight::String.token_type()));
+        assert!(decoded.contains(&(1, 0, 6, Highlight::Keyword.token_type())));
+    }
+
+    #[test]
+    fn token_positions_count_mixed_line_endings() {
+        let source = "a\rb\r\nc\nd";
+        let index = LineIndex::new(source);
+        let mut spans = Vec::new();
+        index.split_lines(0, source, |line, column, length| {
+            spans.push((line, column, length));
+        });
+        assert_eq!(spans, [(0, 0, 1), (1, 0, 1), (2, 0, 1), (3, 0, 1)]);
     }
 
     #[test]

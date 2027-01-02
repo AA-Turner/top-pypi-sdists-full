@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from shipmill import cli_command
 from shipmill.commands import status
 from shipmill.domain.gate.gate_records import InFlight, Landed, Running, TickRecord
 from shipmill.domain.gate.launch import Launch, Launches, Process
@@ -69,13 +70,14 @@ def test_3943_the_text_says_since_when_each_question_waits_what_runs_and_what_la
     gate_records(gated(root))
     given, _ = no_live(tmp_path, now=lambda: LATER)
     lines = shipmill(given, "--repo", str(root), "status", "--text").out.splitlines()
-    assert f"    answer: {URL}/issues/5 (asked {T0:%Y-%m-%d})" in lines
-    assert f"    answer: {URL}/issues/13" in lines  # the cache keeps no facts of it: no date
-    at = lines.index("  running: 1")
+    assert f"    answer: {URL}/issues/5 (waiting since {T0:%Y-%m-%d})" in lines
+    assert f"    answer: {URL}/pull/13" in lines  # the cache keeps no facts of it: no date
+    at = lines.index(f"  running: 1 (workflow runs not read; {cli_command()} status {REPO} --fresh reads them)")
     began = LATER - dt.timedelta(minutes=5 + 12)  # 12 minutes at the tick, 5 minutes ago
     assert lines[at + 1] == f"    gate session {SESSION[:8]}, since {began:%Y-%m-%d %H:%M}Z: {URL}/issues/42"
     landed = LATER - dt.timedelta(hours=20)
-    assert f"  last landed: {URL}/pull/770 {landed:%Y-%m-%d %H:%M}Z" in lines
+    seen = LATER - dt.timedelta(hours=1)  # #4028: the record it comes from
+    assert f"  last landed: {URL}/pull/770 {landed:%Y-%m-%d %H:%M}Z, as recorded {seen:%Y-%m-%d %H:%M}Z" in lines
     assert lines[-1] == f"  oldest fact: {LATER - dt.timedelta(hours=3):%Y-%m-%d %H:%M}Z"
 
 
@@ -89,7 +91,7 @@ def test_3943_a_default_run_asks_github_no_more_than_without_the_records(tmp_pat
             gate_records(state)
         given, reads = no_live(tmp_path, now=lambda: LATER)
         ran = shipmill(given, "--repo", str(root), "status", "--text")
-        assert (f"(asked {T0:%Y-%m-%d})" in ran.out) is records
+        assert (f"(waiting since {T0:%Y-%m-%d})" in ran.out) is records
         asked_gh.append(reads.gh)
     bare, recorded = asked_gh
     # the default branch's name, which this config doesn't give, and the issues of its pending upgrades
@@ -101,7 +103,11 @@ def test_3943_with_nothing_running_and_no_landing_recorded_the_lines_say_so(tmp_
     gated(root)
     given, _ = no_live(tmp_path, now=lambda: LATER)
     lines = shipmill(given, "--repo", str(root), "status", "--text").out.splitlines()
-    assert "  running: nothing" in lines and "  last landed: not recorded here" in lines
+    assert (
+        f"  running: no gate session (workflow runs not read; {cli_command()} status {REPO} --fresh reads them)"
+        in lines
+        and "  last landed: not recorded here" in lines
+    )
 
 
 def test_3943_with_no_gate_here_a_record_it_left_says_nothing_of_now_or_last(tmp_path: Path) -> None:
@@ -122,9 +128,9 @@ def test_3943_the_last_landed_is_the_newest_record_that_holds_one(tmp_path: Path
     journal = tmp_path / "ticks.jsonl"
     journal.write_text(tick_line(T0, landed) + tick_line(LATER, newer) + "not json\n" + tick_line(LATER, None))
     gate = status.Gate(None, False, False, None, None, None, None, None)
-    assert status.kept_flight(gate, tmp_path) == newer  # past the line it can't read and the tick with none
+    assert status.kept_flight(gate, tmp_path) == (newer, LATER)  # past the line it can't read and the tick with none
     ticked = replace(gate, tick=TickRecord(LATER, "QUIET", "nothing", None, None, in_flight=landed))
-    assert status.kept_flight(ticked, tmp_path) == landed  # tick.json's is the newest tick's
+    assert status.kept_flight(ticked, tmp_path) == (landed, LATER)  # tick.json's is the newest tick's
     assert status.kept_flight(gate, tmp_path / "none") is None
 
 

@@ -576,6 +576,229 @@ fn yields_to_a_cyclist_coming_up_on_the_inside_of_a_turn() {
     assert!(run.final_x > 90.0, "stuck at {}", run.final_x);
 }
 
+/// What [`turn_across_a_truck`] saw.
+#[derive(Debug)]
+struct OncomingRun {
+    /// The least gap between the ego's box and the truck's.
+    nearest: f64,
+    /// Whether the ego stopped for the truck (`oncoming_yielding_to`).
+    yielded: bool,
+    /// How many steps `safe_headway` had a vehicle to follow (its slack
+    /// short of `limits.saturation_m`): the truck, the only one there.
+    followed: usize,
+    fallbacks: usize,
+    final_x: f64,
+}
+
+/// [`turn_route`]'s turn mirrored, to the right.
+fn right_turn_route(s: f64) -> ([f64; 2], f64) {
+    let (p, a) = turn_route(s, true);
+    ([p[0], -p[1]], -a)
+}
+
+/// Where traffic keeps left, the ego turning right through the junction of
+/// [`turn_with_a_cyclist`] under a 10 km/h cap, from 40 m short of it at
+/// 6 m/s, across a truck [`TRUCK_SIZE`] coming the other way, `start_m`
+/// along its lane from where the junction starts, going straight on in the
+/// oncoming lane 3.5 m right of the ego's at 8 m/s, never giving way. With
+/// `bend`, that lane comes in round a bend: beyond 30 m past where the
+/// junction starts it curves away to the right on a `bend` m radius, over
+/// 30 degrees, so that coming round it the truck heads in towards the ego's
+/// route ahead, as an S-curved oncoming lane does.
+fn turn_across_a_truck(start_m: f64, bend: Option<f64>) -> OncomingRun {
+    turn_across(start_m, bend, 8.0, TRUCK_SIZE, (20.0, 6.0))
+}
+
+/// [`turn_across_a_truck`] with a road user `size` m driving its lane at
+/// `speed` m/s.
+fn turn_across(
+    start_m: f64,
+    bend: Option<f64>,
+    speed: f64,
+    size: [f64; 2],
+    (ego_x, ego_speed): (f64, f64),
+) -> OncomingRun {
+    let mut config = common::ego_config();
+    config.turning.speed_mps = Some(2.778);
+    config.driving_side = Some("left".to_string());
+    let limits = config.limits.clone();
+    let mut driver = StlDriver::new(config).unwrap();
+    let mut world = World::new();
+    world.x = ego_x;
+    world.speed = ego_speed;
+    world.lead_x = None;
+    world.green_at_s = 0.0;
+    world.stop_line_x = 1e6;
+    let (entry_x, exit_x) = (60.0, 80.0);
+    let truck_speed = speed;
+    // Where the truck is `m` along its lane from where the junction
+    // starts, and its heading, driving it towards the junction.
+    let on_way = |m: f64| -> ([f64; 2], f64) {
+        let straight_m = 30.0;
+        let Some(radius) = bend.filter(|_| m > straight_m) else {
+            return ([entry_x + m, -3.5], std::f64::consts::PI);
+        };
+        let top = 30f64.to_radians();
+        let turned = ((m - straight_m) / radius).min(top);
+        let past = (m - straight_m - radius * turned).max(0.0);
+        let (sin, cos) = turned.sin_cos();
+        let x = entry_x + straight_m + radius * sin + past * cos;
+        let y = -3.5 - radius * (1.0 - cos) - past * sin;
+        ([x, y], std::f64::consts::PI - turned)
+    };
+    let mut truck_m = start_m;
+    let mut run = OncomingRun {
+        nearest: f64::INFINITY,
+        yielded: false,
+        followed: 0,
+        fallbacks: 0,
+        final_x: 0.0,
+    };
+    for _ in 0..400 {
+        let mut input = world.input();
+        let (here, heading) = right_turn_route(world.x);
+        let (sin, cos) = heading.sin_cos();
+        // The rig frame, as seen from the straight-line pose `world.input`
+        // gives.
+        let to_local = |p: [f64; 2]| {
+            let (dx, dy) = (p[0] - here[0], p[1] - here[1]);
+            [world.x + cos * dx + sin * dy, -sin * dx + cos * dy]
+        };
+        input.route = (0..80)
+            .map(|i| {
+                let r = to_local(right_turn_route(world.x + i as f64 * 2.0).0);
+                [r[0] - world.x, r[1], 0.0]
+            })
+            .collect();
+        if world.x < exit_x {
+            input.junction_ahead_m = Some((entry_x - world.x).max(0.0));
+            input.junction_exit_m = Some(exit_x - world.x);
+        }
+        let (xy, truck_yaw) = on_way(truck_m);
+        let at = to_local(xy);
+        let v = [truck_speed * truck_yaw.cos(), truck_speed * truck_yaw.sin()];
+        input.actors = vec![Actor {
+            pose: Pose::from_xyz_yaw(at[0], at[1], 0.0, truck_yaw - heading),
+            velocity_mps: [cos * v[0] + sin * v[1], -sin * v[0] + cos * v[1], 0.0],
+            size_m: size,
+            heading_unknown: false,
+            pedestrian: false,
+            two_wheeler: false,
+            static_object: false,
+        }];
+        input.actor_lanes = vec![vec![(0..=300)
+            .map(|k| to_local(on_way(truck_m - k as f64).0))
+            .collect()]];
+        let output = driver.step(&input);
+        if output.scalar("stl_fallback") == Some(1.0) {
+            run.fallbacks += 1;
+        }
+        run.yielded |= output
+            .scalar("oncoming_yielding_to")
+            .is_some_and(|n| n > 0.0);
+        if output
+            .scalar("min_headway_slack_m")
+            .is_some_and(|m| m < limits.saturation_m)
+        {
+            run.followed += 1;
+        }
+        let dt = (output.trajectory[0].timestamp_us - world.time_us) as f64 * 1e-6;
+        world.advance(&output);
+        truck_m -= truck_speed * dt;
+
+        let (p, h) = right_turn_route(world.x);
+        let ego = Vehicle {
+            xy: [
+                p[0] + h.cos() * limits.ego_rear_axle_to_centre_m,
+                p[1] + h.sin() * limits.ego_rear_axle_to_centre_m,
+            ],
+            yaw: h,
+            speed: world.speed,
+            size: [limits.ego_length_m, limits.ego_width_m],
+        };
+        let (xy, yaw) = on_way(truck_m);
+        let truck = Vehicle {
+            xy,
+            yaw,
+            speed: truck_speed,
+            size,
+        };
+        run.nearest = run.nearest.min(ego.gap(&truck));
+    }
+    run.final_x = world.x;
+    run
+}
+
+/// An 8.2 m truck, 2.5 m wide.
+const TRUCK_SIZE: [f64; 2] = [8.2, 2.5];
+
+/// The ego of [`turn_across_a_truck`], the truck started where the ego
+/// stops for it inside the turn as it comes by, yields to it -- short of
+/// where the truck's box, swept along its lane, reaches the ego's way --
+/// stands clear of it as it goes by, then turns.
+#[test]
+fn stands_clear_of_a_long_truck_coming_the_other_way_at_a_turn_across_it() {
+    for start_m in [130.0, 150.0] {
+        let run = turn_across_a_truck(start_m, None);
+        let case = format!("truck from {start_m} m: {run:?}");
+        assert!(run.yielded, "never yielded to the truck: {case}");
+        assert!(run.nearest > 0.0, "ran into the truck: {case}");
+        assert_eq!(run.fallbacks, 0, "needed the emergency plan: {case}");
+        assert!(run.final_x > 90.0, "stuck: {case}");
+    }
+}
+
+/// The truck of [`turn_across_a_truck`] following a vehicle ahead in the
+/// ego's lane would be a misread: it is coming the other way. Whether its
+/// lane runs straight on past the junction or comes round a bend that heads
+/// it in towards the ego's route -- its front within the lane's capture half
+/// width of the route, ahead -- `safe_headway` never takes it for the
+/// vehicle ahead. (It did: it kept a following distance behind it as
+/// behind one standing there.)
+/// A van 5 m long and 1.9 m wide.
+const VAN_SIZE: [f64; 2] = [5.0, 1.9];
+
+/// The ego of [`turn_across`] setting out from rest `ego_x` m along the road
+/// (the junction starts at 60 m) across a slow van coming the other way at
+/// `speed` (1.5 or 2.2 m/s), `start_m` along its lane from where the
+/// junction starts, never giving way: far enough off that the ego may be
+/// taken to go first, near enough that it is not far first. Its plans stopped
+/// in the van's way inside the turn, the van reaching it there only after
+/// the horizon, which such a plan read as clear -- or taken to come where
+/// its way enters the ego's, not where it first reaches it, the van came
+/// before the ego had gone through -- and the van ran into it standing
+/// there, every time. It goes on through, or waits short of the van's way,
+/// and is never hit.
+#[test]
+fn does_not_stop_in_the_way_of_a_slow_van_coming_the_other_way() {
+    for (ego_x, start_m, speed) in [
+        (50.0, 38.0, 2.2),
+        (56.0, 30.0, 2.2),
+        (60.0, 26.0, 2.2),
+        (48.0, 32.0, 1.5),
+        (56.0, 28.0, 1.5),
+    ] {
+        let run = turn_across(start_m, None, speed, VAN_SIZE, (ego_x, 0.0));
+        let case = format!("from {ego_x} m, the van at {speed} m/s from {start_m} m: {run:?}");
+        assert!(run.nearest > 0.0, "the van ran into the ego: {case}");
+        assert_eq!(run.fallbacks, 0, "needed the emergency plan: {case}");
+        assert!(run.final_x > 90.0, "stuck: {case}");
+    }
+}
+
+#[test]
+fn a_truck_coming_the_other_way_round_a_bend_is_not_followed() {
+    for bend in [None, Some(25.0)] {
+        let run = turn_across_a_truck(130.0, bend);
+        let case = format!("bend {bend:?}: {run:?}");
+        assert_eq!(run.followed, 0, "followed the oncoming truck: {case}");
+        assert!(run.yielded, "never yielded to the truck: {case}");
+        assert!(run.nearest > 0.0, "ran into the truck: {case}");
+        assert_eq!(run.fallbacks, 0, "needed the emergency plan: {case}");
+        assert!(run.final_x > 90.0, "stuck: {case}");
+    }
+}
+
 /// What [`pass_a_pedestrian`] saw.
 #[derive(Debug)]
 struct PassRun {
@@ -588,6 +811,18 @@ struct PassRun {
     clearance: f64,
     fallbacks: usize,
     widened: f64,
+    /// How far on the ego's front got while the light was red.
+    furthest_front_on_red: f64,
+}
+
+/// A red light ahead of [`pass_a_pedestrian_by`]'s pedestrian, and what
+/// the runtime reports the pedestrian as.
+#[derive(Clone, Copy)]
+struct PassSetting {
+    /// Where the light's stop line is along the road; it stays red.
+    red_line_x: Option<f64>,
+    /// Reported as a pedestrian (a `walker.`), not as a vehicle.
+    pedestrian: bool,
 }
 
 /// A pedestrian standing still `ped_y` left of the centre of an empty
@@ -601,6 +836,23 @@ fn pass_a_pedestrian(
     ped_y: f64,
     steps: usize,
 ) -> PassRun {
+    let setting = PassSetting {
+        red_line_x: None,
+        pedestrian: false,
+    };
+    pass_a_pedestrian_by(config, speed0, ped_x, ped_y, steps, setting)
+}
+
+/// [`pass_a_pedestrian`] with a red light ahead, or the pedestrian
+/// reported as one ([`PassSetting`]).
+fn pass_a_pedestrian_by(
+    config: StlDriverConfig,
+    speed0: f64,
+    ped_x: f64,
+    ped_y: f64,
+    steps: usize,
+    setting: PassSetting,
+) -> PassRun {
     let limits = config.limits.clone();
     let (ego_offsets, ego_radius) = config.ego_footprint();
     let ped_size = [0.33, 0.33];
@@ -613,8 +865,10 @@ fn pass_a_pedestrian(
     let mut world = World::new();
     world.speed = speed0;
     world.lead_x = None;
-    world.green_at_s = 0.0;
-    world.stop_line_x = 1e6;
+    (world.green_at_s, world.stop_line_x) = match setting.red_line_x {
+        Some(line_x) => (f64::INFINITY, line_x),
+        None => (0.0, 1e6),
+    };
     world.speed_limit = 13.9;
     let (mut y, mut yaw) = (0.0f64, 0.0f64);
     let mut run = PassRun {
@@ -623,6 +877,7 @@ fn pass_a_pedestrian(
         clearance: f64::INFINITY,
         fallbacks: 0,
         widened: 0.0,
+        furthest_front_on_red: f64::NEG_INFINITY,
     };
     for _ in 0..steps {
         let mut input = world.input();
@@ -643,7 +898,7 @@ fn pass_a_pedestrian(
             velocity_mps: [0.0, 0.0, 0.0],
             size_m: ped_size,
             heading_unknown: false,
-            pedestrian: false,
+            pedestrian: setting.pedestrian,
             two_wheeler: false,
             static_object: false,
         }];
@@ -662,6 +917,11 @@ fn pass_a_pedestrian(
         yaw += first.yaw;
 
         let (sin, cos) = yaw.sin_cos();
+        if world.red() {
+            run.furthest_front_on_red = run
+                .furthest_front_on_red
+                .max(world.x + cos * limits.ego_front_m());
+        }
         let centre = [
             world.x + cos * limits.ego_rear_axle_to_centre_m,
             y + sin * limits.ego_rear_axle_to_centre_m,
@@ -799,17 +1059,69 @@ fn goes_round_a_pedestrian_standing_at_the_lane_edge() {
     }
 }
 
+/// A pedestrian standing at the lane's edge, with a red light's line
+/// further on than the ego needs to get past it: the light is not what the
+/// pedestrian stands for, so it is gone round as with no light, and the ego
+/// stops at the line. (Held back for the light, the ego stood behind the
+/// pedestrian for as long as the light was red.) The same box reported as
+/// a vehicle is still waited behind: it may be queued at the light.
+#[test]
+fn goes_round_a_pedestrian_at_the_lane_edge_short_of_a_red_light() {
+    let front = bus().limits.ego_front_m();
+    let (ped_x, line_x) = (30.0, 100.0);
+    let by = |pedestrian| {
+        let setting = PassSetting {
+            red_line_x: Some(line_x),
+            pedestrian,
+        };
+        pass_a_pedestrian_by(bus(), 0.0, ped_x, 1.1, 400, setting)
+    };
+    let run = by(true);
+    assert!(
+        run.final_x > ped_x + 20.0,
+        "stuck behind the pedestrian: {run:?}"
+    );
+    assert!(
+        run.furthest_front_on_red <= line_x,
+        "crossed the line on red: {run:?}"
+    );
+    assert!(run.clearance >= 0.0, "broke collision_free: {run:?}");
+    assert!(
+        run.side_gap >= bus().passing.side_margin_m,
+        "passed too close: {run:?}"
+    );
+    assert_eq!(run.fallbacks, 0, "needed the emergency plan: {run:?}");
+    let run = by(false);
+    assert!(
+        run.final_x + front < ped_x,
+        "went round what may be queued: {run:?}"
+    );
+}
+
 /// From a standstill 2.6 m short of a pedestrian at the lane's edge, no
 /// plan forward can take on the shift before it is beside it: the pass
 /// stalls, widens its shift until a plan gets by, and goes round. (Without
-/// the widening it waited there for ever.)
+/// the widening it waited there for ever.) A red light far beyond the
+/// pedestrian is not what holds it there, and it widens all the same.
 #[test]
 fn a_pass_stalled_beside_its_obstacle_widens_until_it_gets_by() {
-    let run = pass_a_pedestrian(bus(), 0.0, 6.5, 1.1, 300);
-    assert!(run.widened > 0.0, "never widened: {run:?}");
-    assert!(run.final_x > 20.0, "stuck behind the pedestrian: {run:?}");
-    assert!(run.clearance >= 0.0, "broke collision_free: {run:?}");
-    assert_eq!(run.fallbacks, 0, "needed the emergency plan: {run:?}");
+    let under_red = PassSetting {
+        red_line_x: Some(80.0),
+        pedestrian: true,
+    };
+    for run in [
+        pass_a_pedestrian(bus(), 0.0, 6.5, 1.1, 300),
+        pass_a_pedestrian_by(bus(), 0.0, 6.5, 1.1, 300, under_red),
+    ] {
+        assert!(run.widened > 0.0, "never widened: {run:?}");
+        assert!(run.final_x > 20.0, "stuck behind the pedestrian: {run:?}");
+        assert!(run.clearance >= 0.0, "broke collision_free: {run:?}");
+        assert!(
+            run.furthest_front_on_red <= 80.0,
+            "crossed the line on red: {run:?}"
+        );
+        assert_eq!(run.fallbacks, 0, "needed the emergency plan: {run:?}");
+    }
 }
 
 /// `passing.side_margin_m` is the least edge-to-edge gap of a pass: at
@@ -1543,4 +1855,447 @@ fn a_car_goes_round_a_pedestrian_at_the_kerb() {
     );
     assert!(run.final_x > ped.xy[0] + 10.0, "never got by: {run:?}");
     assert!(run.nearest >= 1.0 - 1e-6, "passed too close: {run:?}");
+}
+
+/// A run on an empty straight under a `posted` limit, from `v0`, the runtime
+/// setting the ego a velocity limit of `before` until `drop_s`, then
+/// `after` (`None`: none set); the ego's speed each step.
+fn under_a_velocity_limit(
+    v0: f64,
+    posted: f64,
+    before: Option<f64>,
+    after: Option<f64>,
+    drop_s: f64,
+    steps: usize,
+) -> Vec<f64> {
+    let mut driver = StlDriver::new(common::ego_config()).unwrap();
+    let mut world = World::new();
+    world.speed = v0;
+    world.lead_x = None;
+    world.green_at_s = 0.0;
+    world.stop_line_x = 1e6;
+    world.speed_limit = posted;
+    let mut speeds = Vec::with_capacity(steps);
+    for _ in 0..steps {
+        let mut input = world.input();
+        // 200 m of road ahead, as the runtime walks it.
+        let start = (world.x / 2.0).floor() * 2.0;
+        input.route = (0..100)
+            .map(|i| [start + i as f64 * 2.0, 0.0, 0.0])
+            .collect();
+        input.traffic_light = None;
+        input.velocity_limit_mps = if world.time_s() < drop_s - 1e-9 {
+            before
+        } else {
+            after
+        };
+        let output = driver.step(&input);
+        world.advance(&output);
+        speeds.push(world.speed);
+    }
+    speeds
+}
+
+/// Over its last `n` steps, the least and the most of `speeds`.
+fn settled(speeds: &[f64], n: usize) -> (f64, f64) {
+    let tail = &speeds[speeds.len() - n..];
+    (
+        tail.iter().copied().fold(f64::INFINITY, f64::min),
+        tail.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+    )
+}
+
+/// A low velocity limit holds within `speed_limit`'s tolerance whichever
+/// side the ego comes to it from (#3631). From 12 m/s to a limit of 2 it
+/// settled at about 3 m/s, and from rest about 3.1: `makes_progress` paid
+/// for distance past what the limit allows, worth more than `speed_limit`
+/// charged for the speed it took. At each limit, it still makes progress.
+#[test]
+fn a_low_velocity_limit_holds_from_above_and_from_below() {
+    let tolerance = StlDriverConfig::default().limits.speed_tolerance_mps;
+    for limit in [1.0, 2.0, 3.0, 5.0] {
+        let cases = [
+            (
+                "from above",
+                under_a_velocity_limit(12.0, 20.0, Some(12.0), Some(limit), 5.0, 250),
+            ),
+            (
+                "from rest",
+                under_a_velocity_limit(0.0, 20.0, Some(limit), Some(limit), 0.0, 250),
+            ),
+        ];
+        for (side, speeds) in cases {
+            let (low, high) = settled(&speeds, 50);
+            assert!(
+                high <= limit + tolerance,
+                "{side} to {limit} m/s: settled up to {high} m/s"
+            );
+            assert!(
+                low >= limit - tolerance,
+                "{side} to {limit} m/s: settled down to {low} m/s"
+            );
+        }
+    }
+}
+
+/// A velocity limit above the cruise speed is driven to and held
+/// (`test_it_drives_to_a_velocity_limit_above_its_cruise_and_holds_it` in
+/// the Python suite): not paying for speed past the target kept it from
+/// getting there no later than the Python test asks.
+#[test]
+fn a_velocity_limit_above_the_cruise_is_driven_to_and_held() {
+    let speeds = under_a_velocity_limit(0.0, 8.33, Some(19.44), Some(19.44), 0.0, 150);
+    let held = &speeds[110..];
+    let tolerance = StlDriverConfig::default().limits.speed_tolerance_mps;
+    assert!(held.iter().all(|s| *s > 0.97 * 19.44), "{held:?}");
+    assert!(held.iter().all(|s| *s < 19.44 + tolerance), "{held:?}");
+}
+
+/// What [`a_car_cutting_in`] saw.
+#[derive(Debug)]
+struct CutInRun {
+    /// When the ego first braked (its acceleration below -0.5 m/s^2), s.
+    braked_s: Option<f64>,
+    /// The hardest it braked, m/s^2 (negative).
+    hardest_mps2: f64,
+    /// Steps whose plan braked beyond comfort.
+    beyond_comfort: usize,
+    /// Steps that needed the emergency plan.
+    fallbacks: usize,
+    /// The least gap between the two boxes, m.
+    nearest: f64,
+}
+
+/// The made-up lateral bounds of a vehicle in these scenes
+/// (`road_users.vehicle_lateral_*`): 1.6 m/s^2 and 1.2 m/s sideways.
+const CUT_IN_LATERAL_ACCEL_MPS2: f64 = 1.6;
+const CUT_IN_LATERAL_SPEED_MPS: f64 = 1.2;
+
+/// The ego at 7.1 m/s on the centre of a straight lane along x, and a car in
+/// the next lane to the left, 3.5 m over, its rear 6.45 m ahead of the ego's
+/// front at 2.85 m/s, that cuts in straight away: across towards the ego's
+/// lane at its lateral bounds -- speeding up at 1.6 m/s^2 to 1.2 m/s, braking
+/// that at 1.6 m/s^2 to settle on the lane's centre -- and on at its speed.
+/// With `map`, the ego is told the car's way along its lane (its lane's
+/// centre); without, nothing says where its lane is, no acceleration is read
+/// (`perception::ActorTracks`), and it is predicted as the decay alone did.
+fn a_car_cutting_in(map: bool) -> CutInRun {
+    let mut config = common::ego_config();
+    config.road_users.vehicle_lateral_accel_max_mps2 = Some(CUT_IN_LATERAL_ACCEL_MPS2);
+    config.road_users.vehicle_lateral_speed_max_mps = Some(CUT_IN_LATERAL_SPEED_MPS);
+    config.road_users.vehicle_decel_max_mps2 = Some(8.0);
+    let limits = config.limits.clone();
+    let front = limits.ego_front_m();
+    let mut driver = StlDriver::new(config).unwrap();
+    let mut world = World::new();
+    world.speed = 7.1;
+    world.lead_x = None;
+    world.green_at_s = 0.0;
+    world.stop_line_x = 1e6;
+    let mut car = Vehicle::at(world.x + front + 6.45 + 2.25, 3.5, 0.0, 2.85);
+    let mut vy = 0.0f64;
+    let mut run = CutInRun {
+        braked_s: None,
+        hardest_mps2: 0.0,
+        beyond_comfort: 0,
+        fallbacks: 0,
+        nearest: f64::INFINITY,
+    };
+    for _ in 0..60 {
+        let mut input = world.input();
+        input.actors = vec![Actor {
+            pose: Pose::from_xyz_yaw(car.xy[0], car.xy[1], 0.0, car.yaw),
+            velocity_mps: [car.speed * car.yaw.cos(), vy, 0.0],
+            size_m: car.size,
+            heading_unknown: false,
+            pedestrian: false,
+            two_wheeler: false,
+            static_object: false,
+        }];
+        if map {
+            // Its way starts where it is and runs on along its lane's
+            // centre: ours once it is more over ours than its own.
+            let lane_y = if car.xy[1] > 1.75 { 3.5 } else { 0.0 };
+            let x = car.xy[0];
+            input.actor_lanes = vec![vec![vec![
+                [x, car.xy[1]],
+                [x + 1.0, lane_y],
+                [x + 5.0, lane_y],
+                [x + 40.0, lane_y],
+            ]]];
+        }
+        let output = driver.step(&input);
+        if output.scalar("stl_beyond_comfort") == Some(1.0) {
+            run.beyond_comfort += 1;
+        }
+        if output.scalar("stl_fallback") == Some(1.0) {
+            run.fallbacks += 1;
+        }
+        let dt = (output.trajectory[0].timestamp_us - world.time_us) as f64 * 1e-6;
+        world.advance(&output);
+        run.hardest_mps2 = run.hardest_mps2.min(world.accel);
+        if world.accel < -0.5 && run.braked_s.is_none() {
+            run.braked_s = Some(world.time_s());
+        }
+        // Across at its bounds, braking in time to stop on our centre.
+        let y = car.xy[1];
+        let braking = vy * vy / (2.0 * CUT_IN_LATERAL_ACCEL_MPS2);
+        vy = if y - braking <= 0.0 {
+            (vy + CUT_IN_LATERAL_ACCEL_MPS2 * dt).min(0.0)
+        } else {
+            (vy - CUT_IN_LATERAL_ACCEL_MPS2 * dt).max(-CUT_IN_LATERAL_SPEED_MPS)
+        };
+        car.xy[0] += car.speed * dt;
+        car.xy[1] = (y + vy * dt).max(0.0);
+        let ego = Vehicle {
+            xy: [world.x + limits.ego_rear_axle_to_centre_m, 0.0],
+            yaw: 0.0,
+            speed: world.speed,
+            size: [limits.ego_length_m, limits.ego_width_m],
+        };
+        run.nearest = run.nearest.min(ego.gap(&car));
+    }
+    run
+}
+
+#[test]
+fn brakes_early_and_within_comfort_for_a_car_cutting_in() {
+    let max_decel = common::ego_config().limits.max_decel_mps2;
+    let seen = a_car_cutting_in(true);
+    let decayed = a_car_cutting_in(false);
+    // Predicted from its lateral rate alone, decayed, the car reaches our
+    // lane late: the ego brakes at 0.7 s, then at up to 7 m/s^2, beyond the
+    // 4 m/s^2 it may brake by in comfort.
+    assert!(
+        decayed.hardest_mps2 < -max_decel,
+        "the decay alone kept to comfort: {decayed:?}"
+    );
+    // Its shift read as it sets out -- from its third sighting, two plan
+    // periods in -- the ego brakes from then on, earlier, and never harder
+    // than comfort allows.
+    let (early, late) = (seen.braked_s.unwrap(), decayed.braked_s.unwrap());
+    assert!(
+        early <= 0.45 && early < late,
+        "braked at {early} s, not before {late} s"
+    );
+    assert!(
+        seen.hardest_mps2 >= -max_decel,
+        "braked beyond comfort: {seen:?}"
+    );
+    for run in [&seen, &decayed] {
+        assert!(run.nearest > 0.5, "came too near: {run:?}");
+        assert_eq!(run.fallbacks, 0, "needed the emergency plan: {run:?}");
+    }
+}
+
+/// What a cut-in left the ego with, over `steps` steps of 0.1 s.
+struct CutIn {
+    /// The time headway, centre to centre over the ego's speed, each step.
+    headways: Vec<f64>,
+    /// The ego's acceleration each step, m/s².
+    accels: Vec<f64>,
+    /// How many steps needed the emergency plan.
+    fallbacks: usize,
+}
+
+/// A car cuts in 0.9 s ahead of the ego, centre to centre, at 10 m/s
+/// while the ego does 11 on a road it may do 12 on, and holds its speed:
+/// the ego under `time_headway_s` (`None`, no requirement), from the
+/// moment the car is in its lane.
+fn after_a_cut_in(time_headway_s: Option<f64>, steps: usize) -> CutIn {
+    let mut config = StlDriverConfig {
+        cruise_speed_mps: 12.0,
+        ..common::ego_config()
+    };
+    config.limits.time_headway_s = time_headway_s;
+    let centre = config.limits.ego_rear_axle_to_centre_m;
+    let mut driver = StlDriver::new(config).unwrap();
+    let mut world = World::new();
+    world.speed = 11.0;
+    world.green_at_s = 0.0;
+    world.stop_line_x = 1e6;
+    world.speed_limit = 12.0;
+    world.lead_speed = 10.0;
+    world.lead_x = Some(centre + 0.9 * world.speed);
+    let (mut headways, mut accels, mut fallbacks) = (Vec::new(), Vec::new(), 0);
+    for _ in 0..steps {
+        let mut input = world.input();
+        let start = (world.x / 2.0).floor() * 2.0;
+        input.route = (0..100)
+            .map(|i| [start + i as f64 * 2.0, 0.0, 0.0])
+            .collect();
+        input.traffic_light = None;
+        let output = driver.step(&input);
+        if output.scalar("stl_fallback") == Some(1.0) {
+            fallbacks += 1;
+        }
+        world.advance(&output);
+        let gap = world.lead_x.unwrap() - (world.x + centre);
+        headways.push(gap / world.speed.max(1e-3));
+        accels.push(world.accel);
+    }
+    CutIn {
+        headways,
+        accels,
+        fallbacks,
+    }
+}
+
+/// The first step from which the headway stays at least `headway_s` (less
+/// a hundredth of a second), as a time, s; `None` if it never does.
+fn recovered_by_s(run: &CutIn, headway_s: f64) -> Option<f64> {
+    let last_short = run.headways.iter().rposition(|h| *h < headway_s - 0.01);
+    match last_short {
+        None => Some(0.0),
+        Some(k) if k + 1 < run.headways.len() => Some((k + 1) as f64 * 0.1),
+        Some(_) => None,
+    }
+}
+
+/// Right after a cut-in a requirement's 1.5 s of time headway is out of
+/// reach; the ego brakes towards it as hard as the comfort envelope allows
+/// and keeps it within a scenario's usual 2 s of grace (from 1.4 s on).
+/// Without the requirement `safe_headway` alone asks for the gap, and the
+/// RSS distance is as far out of reach: the soft rule traded off, the ego
+/// barely braked and the headway stayed at 0.7-0.9 s for the 10 s.
+#[test]
+fn recovers_a_time_headway_after_a_cut_in() {
+    let headway_s = 1.5;
+    let kept = after_a_cut_in(Some(headway_s), 100);
+    let free = after_a_cut_in(None, 100);
+    let by = recovered_by_s(&kept, headway_s);
+    let free_by = recovered_by_s(&free, headway_s);
+    assert_eq!(kept.fallbacks, 0);
+    let by = by.expect("never kept the headway");
+    assert!(by <= 2.0, "kept the headway only from {by} s");
+    let decel = StlDriverConfig::default().limits.max_decel_mps2;
+    let hardest = kept.accels.iter().copied().fold(f64::INFINITY, f64::min);
+    assert!(hardest > -decel, "braked at {hardest} m/s²");
+    assert!(
+        free_by.is_none_or(|free_by| free_by > by + 1.0),
+        "free by {free_by:?}"
+    );
+}
+
+/// How a pass from rest round a pedestrian under a reported range went
+/// ([`pass_a_pedestrian_from_rest_seen_to`]).
+#[derive(Debug)]
+struct SeenPass {
+    final_x: f64,
+    /// Where along the road the ego's rear got past the pedestrian's
+    /// front, and its speed then.
+    let_go: Option<(f64, f64)>,
+    /// Where it was back within `lane_change_settled_m` of its lane's
+    /// centre after that.
+    back_x: Option<f64>,
+    /// The sight the way round was last reckoned to need while held.
+    sight_needed: Option<f64>,
+}
+
+/// An ego at rest on an empty straight road posted at `limit_mps`, a
+/// pedestrian standing still `ped_x` ahead of its rig and `ped_y` left of
+/// the lane's centre, the runtime reporting road users as far as
+/// `range_m`; driven for `steps` policy steps as [`pass_a_pedestrian`]
+/// drives it.
+fn pass_a_pedestrian_from_rest_seen_to(
+    config: StlDriverConfig,
+    ped_x: f64,
+    ped_y: f64,
+    limit_mps: f64,
+    range_m: f64,
+    steps: usize,
+) -> SeenPass {
+    let limits = config.limits.clone();
+    let settled = config.signalling.lane_change_settled_m;
+    let ego_rear = limits.ego_length_m / 2.0 - limits.ego_rear_axle_to_centre_m;
+    let ped_size = [0.33, 0.33];
+    let mut driver = StlDriver::new(config).unwrap();
+    let mut world = World::new();
+    world.speed = 0.0;
+    world.lead_x = None;
+    world.green_at_s = 0.0;
+    world.stop_line_x = 1e6;
+    world.speed_limit = limit_mps;
+    let (mut y, mut yaw) = (0.0f64, 0.0f64);
+    let mut run = SeenPass {
+        final_x: 0.0,
+        let_go: None,
+        back_x: None,
+        sight_needed: None,
+    };
+    for _ in 0..steps {
+        let mut input = world.input();
+        input.actor_range_m = Some(range_m);
+        let (sin, cos) = yaw.sin_cos();
+        let to_rig = |px: f64, py: f64| {
+            let (dx, dy) = (px - world.x, py - y);
+            [cos * dx + sin * dy, -sin * dx + cos * dy]
+        };
+        input.route = (0..80)
+            .map(|i| {
+                let r = to_rig(world.x + i as f64 * 2.0, 0.0);
+                [r[0], r[1], 0.0]
+            })
+            .collect();
+        input.anchor = Some(Pose::from_xyz_yaw(world.x, y, 0.0, yaw));
+        input.actors = vec![Actor {
+            pose: Pose::from_xyz_yaw(ped_x, ped_y, 0.0, 0.0),
+            velocity_mps: [0.0, 0.0, 0.0],
+            size_m: ped_size,
+            heading_unknown: false,
+            pedestrian: true,
+            two_wheeler: false,
+            static_object: false,
+        }];
+        let output = driver.step(&input);
+        if let Some(needed) = output.scalar("pass_sight_needed_m") {
+            run.sight_needed = Some(needed);
+        }
+        let first = output.trajectory[0];
+        let x0 = world.x;
+        world.advance(&output);
+        world.x = x0 + cos * first.x - sin * first.y;
+        y += sin * first.x + cos * first.y;
+        yaw += first.yaw;
+        if run.let_go.is_none() && world.x - ego_rear > ped_x + ped_size[0] / 2.0 {
+            run.let_go = Some((world.x, world.speed));
+        }
+        if run.let_go.is_some() && run.back_x.is_none() && y.abs() < settled {
+            run.back_x = Some(world.x);
+        }
+    }
+    run.final_x = world.x;
+    run
+}
+
+/// From rest 10 m behind a pedestrian at the lane's edge on a 60 km/h
+/// road, road users reported as far as 300 m (the runtime's default
+/// `actor_horizon_m`): the pass is let go of at the speed the ego has
+/// got to by then, and the plans settle it back onto the route over as
+/// far as a plan does at that speed, not the cruise speed's 44 m. The way
+/// round, reckoned so, needs less than the range, and the ego goes round
+/// -- back in its lane by then. (Reckoned at the cruise speed, it needed
+/// more than 300 m of sight, and the ego waited behind the pedestrian for
+/// good.)
+#[test]
+fn goes_round_a_pedestrian_from_rest_with_the_sight_the_runtime_gives() {
+    let mut config = bus();
+    config.limits.max_accel_mps2 = 1.0;
+    config.limits.pace_accel_mps2 = 1.0;
+    let (ped_x, limit, range) = (10.0, 16.7, 300.0);
+    let run = pass_a_pedestrian_from_rest_seen_to(config.clone(), ped_x, 1.7, limit, range, 400);
+    assert!(
+        run.final_x > ped_x + 40.0,
+        "stuck behind the pedestrian: {run:?}"
+    );
+    let (let_go_x, speed) = run.let_go.expect("never got past the pedestrian");
+    let back_x = run.back_x.expect("never got back into its lane");
+    let settle = stl_driver_core::rollout::offset_settle_at_m(&config, speed);
+    assert!(
+        back_x <= let_go_x + settle,
+        "back in its lane later than reckoned: {run:?}, settle {settle}"
+    );
+    if let Some(needed) = run.sight_needed {
+        assert!(needed <= range, "held for sight: {run:?}");
+    }
 }

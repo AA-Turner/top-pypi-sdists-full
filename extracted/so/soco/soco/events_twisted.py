@@ -1,10 +1,7 @@
-# pylint: disable=not-context-manager,import-error,wrong-import-position
+# pylint: disable=not-context-manager,import-error
 
-# NOTE: The pylint not-content-manager warning is disabled pending the fix of
+# NOTE: The pylint not-context-manager warning is disabled pending the fix of
 # a bug in pylint. See https://github.com/PyCQA/pylint/issues/782
-
-# Disable while we have Python 2.x compatability
-# pylint: disable=useless-object-inheritance
 
 
 """Classes to handle Sonos UPnP Events and Subscriptions.
@@ -17,7 +14,6 @@ Example:
 
     Run this code, and change your volume, tracks etc::
 
-        from __future__ import print_function
         import logging
         logging.basicConfig()
         import soco
@@ -38,10 +34,8 @@ Example:
             # the group coordinator
             device = soco.discover().pop().group.coordinator
             print (device.player_name)
-            sub = device.renderingControl.subscribe().subscription
-            sub2 = device.avTransport.subscribe().subscription
-            sub.callback = print_event
-            sub2.callback = print_event
+            sub = device.renderingControl.subscribe(callback=print_event).subscription
+            sub2 = device.avTransport.subscribe(callback=print_event).subscription
 
             def before_shutdown():
                 sub.unsubscribe()
@@ -62,37 +56,26 @@ twisted.python.failure.Failure.html
 
 """
 
-import sys
 import logging
 
-# Hack to make docs build without twisted installed
-if "sphinx" in sys.modules:
-
-    class Resource:  # pylint: disable=no-init
-        """Fake Resource class to use when building docs"""
-
-else:
-    from twisted.internet import reactor
-    from twisted.web.server import Site
-    from twisted.web.resource import Resource
-    import twisted.internet.error
-    from twisted.internet import task, defer
-    from twisted.python.failure import Failure
-    from twisted.web.client import Agent, BrowserLikeRedirectAgent
-    from twisted.web.http_headers import Headers
+import twisted.internet.error
+from twisted.internet import defer, reactor, task
+from twisted.python.failure import Failure
+from twisted.web.client import Agent, BrowserLikeRedirectAgent
+from twisted.web.http_headers import Headers
+from twisted.web.resource import Resource
+from twisted.web.server import Site
 
 # Event is imported for compatibility with events.py
 # pylint: disable=unused-import
-from .events_base import Event  # noqa: F401
-
-from .events_base import (  # noqa: E402
-    EventNotifyHandlerBase,
+from .events_base import (
+    Event,  # noqa: F401
     EventListenerBase,
+    EventNotifyHandlerBase,
     SubscriptionBase,
     SubscriptionsMap,
 )
-
-from .exceptions import SoCoException  # noqa: E402
+from .exceptions import SoCoException
 
 log = logging.getLogger(__name__)  # pylint: disable=C0103
 
@@ -165,7 +148,6 @@ class EventListener(EventListenerBase):
             The port on which the event listener listens is configurable.
             See `config.EVENT_LISTENER_PORT`
         """
-        # pylint: disable=possibly-used-before-assignment
         factory = Site(EventNotifyHandler())
         for port_number in range(
             self.requested_port_number, self.requested_port_number + 100
@@ -178,7 +160,7 @@ class EventListener(EventListenerBase):
                     port_number, factory, interface=ip_address
                 )
                 break
-            # pylint: disable=invalid-name,used-before-assignment
+            # pylint: disable=invalid-name
             except twisted.internet.error.CannotListenError as e:
                 log.warning(e)
                 continue
@@ -323,7 +305,6 @@ class Subscription(SubscriptionBase):
 
     def _auto_renew_start(self, interval):
         """Starts the auto_renew loop."""
-        # pylint: disable=possibly-used-before-assignment
         self._auto_renew_loop = task.LoopingCall(
             self.renew, is_autorenew=True, strict=False
         )
@@ -353,7 +334,6 @@ class Subscription(SubscriptionBase):
                 no parameters.
 
         """
-        # pylint: disable=possibly-used-before-assignment
         agent = BrowserLikeRedirectAgent(Agent(reactor))
 
         if headers:
@@ -388,7 +368,7 @@ class Subscription(SubscriptionBase):
         """This is a wrapper for `Subscription.subscribe`, `Subscription.renew`
         and `Subscription.unsubscribe` which:
 
-            * Returns a deferred, the result of which will be the`Subscription`
+            * Returns a deferred, the result of which will be the `Subscription`
               instance.
             * Sets deferred.subscription to point to the `Subscription`
               instance so a calling function can access the Subscription
@@ -408,7 +388,7 @@ class Subscription(SubscriptionBase):
                   flag was set to False, logs the Failure instead.
 
             * Calls the `subscribing` and `finished_subscribing` methods of
-              self.subscriptions_map, so that `count` property of
+              self.subscriptions_map, so that the `count` property of
               self.subscriptions_map includes pending subscriptions.
             * Serialises calls to the wrapped methods, so that, for example, a
               call to unsubscribe will not commence until a call to subscribe
@@ -437,13 +417,12 @@ class Subscription(SubscriptionBase):
                 d.callback(None)
 
         def handle_outcome(outcome):
-            """A callback / errback to handle the outcome ofmethod,
+            """A callback / errback to handle the outcome of method,
             after it has been executed
             """
             # We start by assuming no Failure occurred
             failure = None
 
-            # pylint: disable=possibly-used-before-assignment
             if isinstance(outcome, Failure):
                 failure = outcome
                 # If a Failure or Exception occurred during execution of
@@ -493,9 +472,9 @@ class Subscription(SubscriptionBase):
             # If a Failure occurred and we're in strict mode, reraise it
             if failure and strict:
                 failure.trap()
+            return self
 
         # Create a deferred
-        # pylint: disable=possibly-used-before-assignment
         d = defer.Deferred()  # pylint: disable=invalid-name
         # Set its subscription property to refer to this Subscription
         d.subscription = self

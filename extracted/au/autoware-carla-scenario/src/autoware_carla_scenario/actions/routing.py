@@ -57,6 +57,7 @@ from ..trajectory.model import (
     TrajectoryFollowingMode,
     TrajectoryTiming,
     TrajectoryVertex,
+    shifts_lanes,
 )
 from ..utils.clearance import HIDDEN_BELOW_M
 from ..waypoint_arrival import WaypointArrival
@@ -65,6 +66,7 @@ from ._road_threat import DEFAULT_TURN_BACK_WITHIN_M
 from ._trajectory_run import (
     ARRIVAL_TOLERANCE_M,
     TrajectoryRun,
+    _assign,
     _entity_actor,
 )
 from ..control_domain import ControlDomain, movement_of
@@ -389,7 +391,13 @@ class RoutingAction(TrajectoryRun):
             when the run starts; ``driver``: its driver's).
         stop_at_end: Brake a vehicle to a stop where a ``follow`` or
             ``position`` run ends (default; ``follow``: on its own brakes,
-            a little past the end, the run ending once it is at rest).
+            a little past the end, the run ending once it is at rest, no
+            harder than *end_deceleration*).
+        end_deceleration: ``follow``: the hardest (m/s², > 0) a vehicle
+            is braked at to its stop at the end -- the scenario's bound for
+            its kind of road user, which a declarative scenario gives it
+            (``<kind>_decel_max_mps2``); ``None`` (default) brakes it on
+            full brake (see :class:`~._trajectory_run.TrajectoryRun`).
         stop_for_walkers: In ``follow`` mode, brake a vehicle for a walker
             in its way, as the TrafficManager would (default); ``False``
             drives it on along its route whatever is in its way (a test's
@@ -438,7 +446,9 @@ class RoutingAction(TrajectoryRun):
             in ``driver`` mode, a *lane_offset_m* that is not a finite number
             (a boolean included), or given in a mode other than ``driver``, a
             *cross_factor* that is a boolean or outside 0..1, a *mode* that
-            names no :class:`RoutingMode`, or what
+            names no :class:`RoutingMode`, a lane shift
+            (:attr:`~autoware_carla_scenario.trajectory.RouteLanePose.lateral_speed`)
+            in ``driver`` mode, or what
             :class:`~._trajectory_run.TrajectoryRun` refuses.
     """
 
@@ -505,6 +515,7 @@ class RoutingAction(TrajectoryRun):
         acceleration: Optional[float] = None,
         stop_for_walkers: bool = True,
         lane_offset_m: Optional[float] = None,
+        end_deceleration: Optional[float] = None,
     ) -> None:
         # A name as text ("POSITION") is not DRIVER and matched no mode (#3296).
         mode = enum_setting("mode", RoutingMode, mode)
@@ -583,6 +594,19 @@ class RoutingAction(TrajectoryRun):
                 "followed in follow or position mode; driver mode sets its "
                 "driver's target speed only"
             )
+        if (
+            mode is RoutingMode.DRIVER
+            and trajectory is not None
+            and any(shifts_lanes(vertex.position) for vertex in trajectory.vertices)
+        ):
+            # Its driver changes lanes its own way: the shift's path is for
+            # a run that follows or places the entity on it.
+            raise ValueError(
+                f"{label}: a lane shift (lateral_speed, lateral_acceleration) "
+                "is drawn for an entity that follows or is placed along the "
+                "trajectory; in driver mode its driver changes lanes its own "
+                "way: choose follow or position mode, or drop the lateral bounds"
+            )
         kept_offset: Optional[float] = None
         if lane_offset_m is not None:
             # A boolean, a string or a NaN would be kept as no offset meant.
@@ -623,6 +647,7 @@ class RoutingAction(TrajectoryRun):
             initial_speed=initial_speed,
             acceleration=acceleration,
             stop_for_walkers=stop_for_walkers,
+            end_deceleration=end_deceleration,
         )
         self._goal = goal
         self._stop_at_goal = bool_setting("stop_at_goal", stop_at_goal)
@@ -1743,6 +1768,8 @@ class RoutingAction(TrajectoryRun):
             marks.append(PaceMark(index, near, self._due(vertex), vertex.gate))
         velocity = actor.get_velocity()
         self._path = path
+        # The path its driver drives: its route (coordinate.assigned_route).
+        _assign(self, actor, path)
         self._pacer = RoutePacer(
             str(self._entity_name),
             self._mode.value,

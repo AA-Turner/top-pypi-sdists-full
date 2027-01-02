@@ -106,9 +106,9 @@ function handle(
 
   // Skip, as link opens in new window - we now know we have captured a click
   // on a link, but the link either has a `target` property defined, or the
-  // user pressed the `meta` or `ctrl` key to open it in a new window. Thus,
-  // we need to filter this event as well.
-  if (el.target || ev.metaKey || ev.ctrlKey)
+  // user pressed a modifier key, e.g., to open it in a new tab or window, or
+  // to download it. Thus, we need to filter this event as well.
+  if (el.target || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey)
     return EMPTY
 
   // Next, we must check if the URL is relevant for us, i.e., if it's an
@@ -448,9 +448,11 @@ export function setupInstantNavigation(
     // Handle instant navigation events that are triggered by the user clicking
     // on an anchor link with a hash fragment different from the current one, as
     // well as from popstate events, which are emitted when the user navigates
-    // back and forth between pages.
+    // back and forth between pages. Other pages are skipped, as the location is
+    // emitted before their document is loaded, and the current one is visible.
     document$.pipe(
       switchMap(() => location$),
+      filter(url => url.pathname === pathname),
       distinctUntilKeyChanged("hash"),
     ),
 
@@ -525,10 +527,11 @@ export function setupInstantNavigation(
   // that produced them, since the next URL is set before it has loaded.
   viewport$.pipe(
     distinctUntilKeyChanged("offset"),
-    withLatestFrom(document$.pipe(
-      map(getLocation),
-      startWith(getLocation())
-    )),
+    // Wait for initial scroll restoration before recording viewport offsets.
+    withLatestFrom(merge(
+      fromEvent(document, "DOMContentLoaded", { once: true }),
+      document$
+    ).pipe(map(getLocation))),
     // Discard outgoing offsets before a navigation can return to their path
     // while the history write is queued.
     filter(([, url]) => url.pathname === getLocation().pathname),

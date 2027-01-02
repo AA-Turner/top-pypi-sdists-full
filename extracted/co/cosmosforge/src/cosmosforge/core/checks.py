@@ -14,14 +14,12 @@ from cosmosforge.core.agent_usage import rubric_trials
 from cosmosforge.core.environment.harbor_task import stage_harbor_task
 from cosmosforge.core.environment.review_progress import can_retry, retry_limit, save_attempt, write_progress
 from cosmosforge.core.environment.download_proxy import download_proxy
-from cosmosforge.core.internal_analysis import ANALYSES
+from cosmosforge.core.internal_analysis import ANALYSES, EVIDENCE_CHECKS, MODEL_CHECKS
 from cosmosforge.core.oracle_nop import run_oracle_nop
 from cosmosforge.core.report import CheckResult
 from cosmosforge.core.structure import check_structure, multi_stage_error
 from cosmosforge.core.text.overlap import _ngrams
 
-EVIDENCE_CHECKS = tuple(ANALYSES)
-MODEL_CHECKS = ("rubrics", *EVIDENCE_CHECKS)
 CHECK_NAMES = ("ngrams", "format", "oracle-nop", *MODEL_CHECKS)
 DEFAULT_CHECKS = ("oracle-nop",)
 

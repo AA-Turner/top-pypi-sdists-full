@@ -1,11 +1,12 @@
-Metadata-Version: 2.3
+Metadata-Version: 2.5
 Name: dodopayments
-Version: 1.134.0
+Version: 1.137.0
 Summary: The official Python library for the Dodo Payments API
 Project-URL: Homepage, https://github.com/dodopayments/dodopayments-python
 Project-URL: Repository, https://github.com/dodopayments/dodopayments-python
 Author-email: Dodo Payments <support@dodopayments.com>
-License: Apache-2.0
+License-Expression: Apache-2.0
+License-File: LICENSE
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Operating System :: MacOS
@@ -13,24 +14,23 @@ Classifier: Operating System :: Microsoft :: Windows
 Classifier: Operating System :: OS Independent
 Classifier: Operating System :: POSIX
 Classifier: Operating System :: POSIX :: Linux
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Typing :: Typed
-Requires-Python: >=3.9
+Requires-Python: >=3.11
 Requires-Dist: anyio<5,>=3.5.0
 Requires-Dist: distro<2,>=1.7.0
 Requires-Dist: httpx<1,>=0.23.0
-Requires-Dist: pydantic<3,>=1.9.0
+Requires-Dist: pydantic!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.*,!=2.5.*,<3,>=1.9.0
 Requires-Dist: sniffio
 Requires-Dist: typing-extensions<5,>=4.14
 Provides-Extra: aiohttp
-Requires-Dist: aiohttp; extra == 'aiohttp'
-Requires-Dist: httpx-aiohttp>=0.1.9; extra == 'aiohttp'
+Requires-Dist: aiohttp>=3.14.4; extra == 'aiohttp'
+Requires-Dist: httpx-aiohttp>=0.3.0; extra == 'aiohttp'
 Provides-Extra: webhooks
 Requires-Dist: standardwebhooks<2,>=1.0.1; extra == 'webhooks'
 Description-Content-Type: text/markdown
@@ -40,7 +40,7 @@ Description-Content-Type: text/markdown
 <!-- prettier-ignore -->
 [![PyPI version](https://img.shields.io/pypi/v/dodopayments.svg?label=pypi%20(stable))](https://pypi.org/project/dodopayments/)
 
-The [Dodo Payments](https://dodopayments.com) Python library provides convenient access to the Dodo Payments REST API from any Python 3.8+
+The [Dodo Payments](https://dodopayments.com) Python library provides convenient access to the Dodo Payments REST API from any Python 3.11+
 application. The library includes type definitions for all request params and response fields,
 and offers both synchronous and asynchronous clients powered by [httpx](https://github.com/encode/httpx).
 
@@ -277,7 +277,6 @@ checkout_session_response = client.checkout_sessions.create(
     ],
     billing_address={"country": "AF"},
 )
-print(checkout_session_response.billing_address)
 ```
 
 ## Handling errors
@@ -286,6 +285,7 @@ When the library is unable to connect to the API (for example, due to network co
 
 When the API returns a non-success status code (that is, 4xx or 5xx
 response), a subclass of `dodopayments.APIStatusError` is raised, containing `status_code` and `response` properties.
+Its `code` property is the code of the API error, for example `"NOT_FOUND"`. It is `None` if the response has no code.
 
 All errors inherit from `dodopayments.APIError`.
 
@@ -312,6 +312,7 @@ except dodopayments.RateLimitError as e:
 except dodopayments.APIStatusError as e:
     print("Another non-200-range status code was received")
     print(e.status_code)
+    print(e.code)  # the code of the API error, for example "NOT_FOUND"
     print(e.response)
 ```
 
@@ -362,6 +363,7 @@ By default requests time out after 1 minute. You can configure this with a `time
 which accepts a float or an [`httpx.Timeout`](https://www.python-httpx.org/advanced/timeouts/#fine-tuning-the-configuration) object:
 
 ```python
+import httpx
 from dodopayments import DodoPayments
 
 # Configure the default for all requests:
@@ -410,10 +412,10 @@ In an API response, a field may be explicitly `null`, or missing entirely; in ei
 
 ```py
 if response.my_field is None:
-  if 'my_field' not in response.model_fields_set:
-    print('Got json like {}, without a "my_field" key present at all.')
-  else:
-    print('Got json like {"my_field": null}.')
+    if "my_field" not in response.model_fields_set:
+        print('Got json like {}, without a "my_field" key present at all.')
+    else:
+        print('Got json like {"my_field": null}.')
 ```
 
 ### Accessing raw response data (e.g. headers)
@@ -425,12 +427,14 @@ from dodopayments import DodoPayments
 
 client = DodoPayments()
 response = client.checkout_sessions.with_raw_response.create(
-    product_cart=[{
-        "product_id": "pdt_example",
-        "quantity": 1,
-    }],
+    product_cart=[
+        {
+            "product_id": "pdt_example",
+            "quantity": 1,
+        }
+    ],
 )
-print(response.headers.get('X-My-Header'))
+print(response.headers.get("X-My-Header"))
 
 checkout_session = response.parse()  # get the object that `checkout_sessions.create()` would have returned
 print(checkout_session.session_id)
@@ -533,8 +537,8 @@ By default the library closes underlying HTTP connections whenever the client is
 from dodopayments import DodoPayments
 
 with DodoPayments() as client:
-  # make requests here
-  ...
+    # make requests here
+    ...
 
 # HTTP client is now closed
 ```
@@ -559,12 +563,13 @@ You can determine the version that is being used at runtime with:
 
 ```py
 import dodopayments
+
 print(dodopayments.__version__)
 ```
 
 ## Requirements
 
-Python 3.9 or higher.
+Python 3.11 or higher.
 
 ## Contributing
 

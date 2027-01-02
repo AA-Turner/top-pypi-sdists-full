@@ -16,6 +16,7 @@ from nab_provider.testing import (
     make_wheel,
 )
 from nab_provider.yanked.files import append_yanked_file
+from nab_test_support.lockfiles import pins
 
 
 class Registry:
@@ -98,10 +99,7 @@ class Registry:
         )
 
     def versions(self) -> dict[str, str]:
-        return {
-            package["name"]: package["version"]
-            for package in toml_io.load_path(self.output)["packages"]
-        }
+        return pins(toml_io.load_path(self.output))
 
     def add_release(self) -> None:
         self.declarations["a"]["2"] = ("b==2",)

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: basstler-build
-Version: 7.33.3
+Version: 7.38.4
 Summary: The hatch hook every basstler distribution is built with, pinning its basstler requirements to its own release.
 Project-URL: Source, https://github.com/KAOS-public/basstler
 Project-URL: Bug Tracker, https://github.com/KAOS-public/basstler/issues

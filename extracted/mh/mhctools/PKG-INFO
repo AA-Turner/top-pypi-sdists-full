@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mhctools
-Version: 4.56.1
+Version: 4.57.1
 Summary: Python interface to MHC binding, presentation, immunogenicity, and antigen processing predictors
 Author-email: Alex Rubinsteyn <alex@openvax.org>, Julia Kodysh <julia@openvax.org>, Tim O'Donnell <tim@openvax.org>
 License-Expression: Apache-2.0 AND LGPL-2.1-only AND CC-BY-4.0 AND CC0-1.0 AND CDLA-Permissive-2.0

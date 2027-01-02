@@ -4,8 +4,8 @@ The sdist ships the CLI package, this suite and its fixtures. Tests that
 need the repository documentation, development tools or sibling packages'
 source trees go on the sdist's exclude list.
 
-The check reads paths built from ``__file__`` by ``.parent``, ``.parents[n]``
-and ``/`` joins. A module that reaches a file some other way is not covered.
+The check recognizes imports of repository tools and paths built from
+``__file__`` by ``.parent``, ``.parents[n]`` and ``/`` joins.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ _TESTS = Path(__file__).resolve().parent
 _ROOT = _TESTS.parent
 _MANIFEST = tomli.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 _SDIST = _MANIFEST["tool"]["hatch"]["build"]["targets"]["sdist"]
-_EXCLUDED_MODULES = frozenset(_SDIST["exclude"])
+_EXCLUDED = tuple(PurePosixPath(entry) for entry in _SDIST["exclude"])
 
 # Stands in for a path component that is not a string literal.
 _UNKNOWN = "*"
@@ -53,14 +53,14 @@ def _relative(path: Path) -> str:
 
 
 class _ModulePaths:
-    """Reads the paths one module builds from its own ``__file__``."""
+    """Find repository imports and paths relative to a test module."""
 
     def __init__(self, module: Path) -> None:
         self._module = module
         self._anchors: dict[str, Path] = {}
 
     def read(self) -> set[str]:
-        """The module's ``__file__``-anchored paths, repo-root relative.
+        """Return the files and directories the test module uses.
 
         Only the outermost path of each join is returned, and a component that
         is not a string literal becomes ``_UNKNOWN``.
@@ -75,11 +75,29 @@ class _ModulePaths:
         ]
         nested = {id(node.left) for node in joins}
 
-        return {
+        paths = {
             _relative(path)
             for node in joins
             if id(node) not in nested and (path := self._resolve(node)) is not None
         }
+
+        # Imports can reach checkout tools without constructing a path.
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                names = [node.module]
+            elif isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            else:
+                continue
+
+            for name in names:
+                root = name.partition(".")[0]
+                if root == "tasks":
+                    paths.add("tasks")
+                elif root == "noxfile":
+                    paths.add("noxfile.py")
+
+        return paths
 
     def _bind_anchors(self, tree: ast.Module) -> None:
         """Record the module-level names bound to a path."""
@@ -117,8 +135,10 @@ class _ModulePaths:
             if base is None:
                 return None
             part = node.right
-            literal = isinstance(part, ast.Constant) and isinstance(part.value, str)
-            return base / (part.value if literal else _UNKNOWN)
+            if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                return base / part.value
+
+            return base / _UNKNOWN
 
         return None
 
@@ -149,8 +169,12 @@ def _is_shipped(relative: str) -> bool:
     if relative in _ALWAYS_SHIPPED:
         return True
 
-    parts = PurePosixPath(relative).parts
-    if relative in _EXCLUDED_MODULES or _UNKNOWN in parts or ".." in parts:
+    path = PurePosixPath(relative)
+    if any(path.is_relative_to(entry) for entry in _EXCLUDED):
+        return False
+
+    parts = path.parts
+    if _UNKNOWN in parts or ".." in parts:
         return False
 
     for entry in _SDIST["only-include"]:
@@ -178,7 +202,7 @@ def test_modules_reaching_outside_are_exactly_the_excluded_ones() -> None:
             )
         )
     }
-    excluded = _EXCLUDED_MODULES.intersection(_relative(module) for module in modules)
+    excluded = {path for path in map(_relative, modules) if not _is_shipped(path)}
 
     assert set(reaching) == excluded, (
         f"reads files the sdist does not carry: {reaching}; "

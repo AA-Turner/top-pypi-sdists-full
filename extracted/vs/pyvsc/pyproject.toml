@@ -19,6 +19,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
 ]
 # SOLVERS (pyvsc 1.x). dv-solve is always installed: it publishes a wheel for
 # Linux x86_64 and aarch64, macOS x86_64 and arm64, and Windows AMD64 (one

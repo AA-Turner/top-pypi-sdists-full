@@ -66,7 +66,7 @@ class DerivedError(MixedError):
     entity: t.ClassVar[str] = "The Entity"
 
     surname: str
-    location: t.Tuple[float, float] = (50.3, 3.608)
+    location: tuple[float, float] = (50.3, 3.608)
     updated_at: dtm.datetime = root.factory(default_factory=dtm.datetime.now)
     full_name: str = root.factory(
         default_factory=lambda self: f"{self.name} {self.surname}",

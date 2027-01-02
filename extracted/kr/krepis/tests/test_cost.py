@@ -25,7 +25,6 @@ from krepis.cost import (
     load_pricing,
     load_tool_fees,
     metadata_from_anthropic_message,
-    metadata_from_claude_code_result,
     metadata_from_openai_completion,
     record_anthropic_call,
     record_llm_call,
@@ -1201,6 +1200,38 @@ def test_openai_metadata_reads_deepseek_native_cache_fields():
     assert md.prompt_cache_miss_tokens == 100
 
 
+def test_a_cached_count_sent_twice_is_read_once():
+    md = metadata_from_openai_completion(_Completion(_Usage(
+        prompt_tokens=100_000, prompt_tokens_details=_Details(92_000),
+        prompt_cache_hit_tokens=92_000,
+    )))
+    assert md.cache_read_tokens == md.cached_in_input_tokens == 92_000
+
+
+@pytest.mark.parametrize(("nested", "hit", "expected"), [
+    (70, 80, 70),
+    ("70", "80", 70),
+    (0, 80, 80),
+    (None, None, 0),
+    (120, None, 100),
+    (None, 120, 100),
+])
+def test_openai_cache_prefers_positive_details_and_never_exceeds_prompt(nested, hit, expected):
+    md = metadata_from_openai_completion(_Completion(_Usage(
+        prompt_tokens=100, prompt_tokens_details=_Details(nested),
+        prompt_cache_hit_tokens=hit,
+    )))
+    assert md.cache_read_tokens == md.cached_in_input_tokens == expected
+
+
+@pytest.mark.parametrize("hit", [-1, "invalid-count", "", [], False, 1.5])
+def test_malformed_cache_hit_is_rejected_without_echoing_the_value(hit):
+    with pytest.raises(ValueError, match="^(Invalid|Negative) OpenAI prompt token count$"):
+        metadata_from_openai_completion(_Completion(_Usage(
+            prompt_tokens=100, prompt_cache_hit_tokens=hit,
+        )))
+
+
 def test_openai_metadata_reads_standard_cached_tokens():
     md = metadata_from_openai_completion(
         _Completion(_Usage(prompt_tokens=1000, completion_tokens=50,
@@ -1330,86 +1361,3 @@ def test_record_llm_call_persists_the_reasoning_share():
     assert rec["reasoning_tokens"] == 108
     assert rec["output_tokens"] == 111
     assert rec["reasoning_tokens"] <= rec["output_tokens"]
-
-
-# ── claude -p result normalization (harness transport) ───────────────────
-
-
-def _cc(result, **kw):
-    kw.setdefault("model_name", "deepseek-v4-flash")
-    kw.setdefault("provider", "deepseek")
-    return metadata_from_claude_code_result(result, **kw)
-
-
-def test_claude_code_result_reads_the_cache_fields():
-    """The whole point: these arrive on every `claude -p` run and were being
-    discarded, while the same dict's total_cost_usd was read."""
-    md = _cc({
-        "num_turns": 7,
-        "total_cost_usd": 1.23,
-        "usage": {
-            "input_tokens": 500,
-            "output_tokens": 200,
-            "cache_creation_input_tokens": 1000,
-            "cache_read_input_tokens": 48000,
-        },
-    })
-    assert md.cache_read_tokens == 48000
-    assert md.cache_create_tokens == 1000
-    assert md.input_tokens == 500
-
-
-def test_model_and_provider_are_required_not_defaulted():
-    """`claude -p` is a harness, not a provider. Defaulting either would bake
-    a Selection-plane fact into a Transport-plane adapter and mislabel every
-    non-Anthropic run in the cost stream."""
-    with pytest.raises(TypeError):
-        metadata_from_claude_code_result({}, provider="deepseek")
-    with pytest.raises(TypeError):
-        metadata_from_claude_code_result({}, model_name="deepseek-v4-flash")
-
-
-def test_the_served_model_is_recorded_not_the_harness():
-    md = _cc({"usage": {}}, model_name="glm-5.2", provider="openrouter")
-    assert md.model_name == "glm-5.2"
-    assert md.provider == "openrouter"
-
-
-def test_reported_cost_is_distrusted_by_default():
-    """The CLI prices from Anthropic's table. Routed to DeepSeek that figure
-    prices another provider's tokens at Anthropic rates; on a Max plan it is
-    notional rather than money. Either way, summing it fabricates spend."""
-    md = _cc({"total_cost_usd": 4.20, "usage": {}})
-    assert md.provider_reported_cost_usd is None
-
-
-def test_reported_cost_kept_only_on_explicit_opt_in():
-    md = _cc({"total_cost_usd": 4.20, "usage": {}},
-             model_name="claude-opus-5", provider="anthropic",
-             trust_reported_cost=True)
-    assert md.provider_reported_cost_usd == 4.20
-
-
-def test_model_usage_is_summed_when_present():
-    """A headless run that delegates to a subagent bills across models; the
-    top-level usage can then describe only the primary."""
-    md = _cc({
-        "usage": {"input_tokens": 1, "cache_read_input_tokens": 1},
-        "modelUsage": {
-            "deepseek-v4-pro": {"input_tokens": 100, "output_tokens": 50,
-                                "cache_read_input_tokens": 900,
-                                "cache_creation_input_tokens": 10},
-            "deepseek-v4-flash": {"input_tokens": 20, "output_tokens": 5,
-                                  "cache_read_input_tokens": 100,
-                                  "cache_creation_input_tokens": 0},
-        },
-    })
-    assert md.cache_read_tokens == 1000
-    assert md.input_tokens == 120
-    assert md.output_tokens == 55
-    assert md.cache_create_tokens == 10
-
-
-def test_missing_usage_is_zeros_not_a_crash():
-    md = _cc({"num_turns": 1})
-    assert md.input_tokens == 0 and md.cache_read_tokens == 0

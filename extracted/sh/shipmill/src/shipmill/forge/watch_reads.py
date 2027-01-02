@@ -10,6 +10,7 @@ import subprocess
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -36,11 +37,11 @@ from shipmill.domain.gate.watch_waits import Subject, moment_of
 from shipmill.domain.grammar import JOBS_UNREADABLE, NO_INTEGRATION_ACCESS, SUBJECT_ALIAS, VERSION_TAG, WORK_BRANCH
 from shipmill.domain.items import label_registry
 from shipmill.domain.items.item_rules import DECIDED_LABEL, Comment, comment_tuples
-from shipmill.domain.items.item_text import GHOST, Ref, trusted
-from shipmill.domain.items.item_text import login as login_of
+from shipmill.domain.items.item_text import GHOST, Ref
 from shipmill.forge import whole_reads
+from shipmill.forge.change_check import INCIDENT_FACTS
 from shipmill.forge.gh_call import GH_FIELDS
-from shipmill.forge.item_facts import PULL_DEPENDS, complete_thread, pull_depends, upgrade_node
+from shipmill.forge.item_facts import PULL_DEPENDS, complete_thread, pull_depends, written_node
 from shipmill.forge.triage_queries import states_query
 from shipmill.forge.triage_reads import VETO_WINDOW, gh_thread_read, read_states
 
@@ -98,7 +99,7 @@ def fetch_tag_runs(read: Read, repo: str, tag: str) -> list[Run]:
 
 
 def fetch_issues(read: Read, repo: str, *filters: str, state: str = "open") -> list[Issue]:
-    """The issues a filter picks: a label, or a title search, so no repo has too many"""
+    """The issues a filter picks, such as a label, so no repo has too many"""
     fields = "number,title,body,createdAt,closedAt,stateReason,author,labels,closedByPullRequestsReferences"
     cmd = ["gh", "issue", "list", "-R", repo, "--state", state, *filters, "-L", str(ISSUE_LIMIT), "--json", fields]
     found = json.loads(read(cmd))
@@ -118,6 +119,38 @@ def fetch_issues(read: Read, repo: str, *filters: str, state: str = "open") -> l
         )
         for i in found
     ]
+
+
+def fetch_incidents(read: Read, repo: str, label: str) -> list[Issue]:
+    """The open issues with the incident label, as fetch_issues lists them, each with its node as the change
+    check's query reads it (INCIDENT_FACTS: its author's type and association, its body and its whole thread), from
+    one GraphQL query per COMMENTS_CHUNK of them, so the triage rules read who holds it (#4033); none without one"""
+    found = fetch_issues(read, repo, "--label", label)
+    wanted = sorted({i.number for i in found})
+    owner, _, name = repo.partition("/")
+    fields = f"... on Issue {{ number title createdAt {INCIDENT_FACTS} labels(first: 100) {{ nodes {{ name }} }} }}"
+    nodes: dict[int, dict[str, Any]] = {}
+    for start in range(0, len(wanted), COMMENTS_CHUNK):
+        chunk = wanted[start : start + COMMENTS_CHUNK]
+        items = graphql(read, repo, " ".join(f"n{n}: issueOrPullRequest(number: {n}) {{ {fields} }}" for n in chunk))
+        for n in chunk:
+            item = items.get(f"n{n}")
+            if not isinstance(item, dict):
+                raise WatchRefused(f"{repo}#{n} is no issue GitHub's GraphQL reads")
+            complete_thread(item, (owner, name), gh_thread_read(read))  # #2960: its older comments
+            nodes[n] = item
+    return [replace(i, node={**listed_node(i), **nodes[i.number]}) for i in found]
+
+
+def listed_node(issue: Issue) -> dict[str, Any]:
+    """What the list gave of an issue, as its node spells it, under what its node's read gives"""
+    return {
+        "number": issue.number,
+        "title": issue.title,
+        "body": issue.body,
+        "createdAt": issue.created.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "labels": {"nodes": [{"name": label} for label in issue.labels]},
+    }
 
 
 def default_branch(read: Read, repo: str) -> str:
@@ -780,8 +813,8 @@ def proposed_titles(read: Read, repo: str, bot_login: str | None) -> frozenset[s
 
 def upgrade_untrusted(read: Read, repo: str, numbers: Sequence[int], bot_login: str | None) -> frozenset[int]:
     """#2494: the upgrade issues among numbers whose opener --trusted-only doesn't trust, by the triage
-    read's own rule (an OWNER, MEMBER, or COLLABORATOR, the --bot-login, or the release workflow's
-    upgrade issue, D-30), from one GraphQL read of their openers, so the sweep makes no triage read to
+    read's own rule (issue_origin.origin: a trusted person, the --bot-login, or the release workflow's
+    upgrade issue), from one GraphQL read of their openers, so the sweep makes no triage read to
     learn it. No query without a number"""
     wanted = sorted(set(numbers))
     if not wanted:
@@ -793,8 +826,7 @@ def upgrade_untrusted(read: Read, repo: str, numbers: Sequence[int], bot_login: 
         issue = issues[f"n{n}"]
         if issue is None:
             raise WatchRefused(f"{repo}#{n} is no issue")
-        opener, association = login_of(issue.get("author")), str(issue.get("authorAssociation") or "NONE")
-        if not trusted(opener, association, bot_login) and not upgrade_node(issue):
+        if not written_node(issue, bot_login).any_session:
             found.add(n)
     return frozenset(found)
 

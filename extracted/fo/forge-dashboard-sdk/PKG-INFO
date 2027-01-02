@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: forge-dashboard-sdk
-Version: 37.0.0
+Version: 37.0.6
 Summary: Python client for forge-dashboard's REST API
 Project-URL: Homepage, https://github.com/alrayyes/forge-dashboard-sdk-python
 Project-URL: Issues, https://github.com/alrayyes/forge-dashboard-sdk-python/issues
@@ -14,7 +14,7 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
 Requires-Python: >=3.12
 Requires-Dist: attrs==26.1.0
-Requires-Dist: httpx2==2.18.1
+Requires-Dist: httpx2==2.18.4
 Description-Content-Type: text/markdown
 
 # forge-dashboard-sdk-python

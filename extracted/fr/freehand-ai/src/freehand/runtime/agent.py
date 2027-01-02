@@ -68,7 +68,7 @@ StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamIn
 iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
 image_mime = _providers.image_mime
 
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 H = Path(os.environ.get("FREEHAND_SESSION", "/freehand"))
 RUNTIME_DIR = Path(__file__).resolve().parent
 RETRY_DELAY_S = 0.2
@@ -108,6 +108,7 @@ PRICING: dict[str, dict[str, Any]] = {
     "gpt-5.6-luna": {**_per_million(0.20, 0.02, 0.25, 1.20), "long": _per_million(0.40, 0.04, 0.50, 1.80)},
     # Anthropic list prices (read 2026-10-06): input, cache read, 5-minute cache write, output.
     "claude-fable-5-2": _per_million(8, 0.20, 10, 40),
+    "claude-mythos-5-2": _per_million(8, 0.20, 10, 40),     # the same model and rates as Fable 5.2
     "claude-fable-5-1": _per_million(10, 0.25, 12.50, 50),
     "claude-fable-5": _per_million(10, 1, 12.50, 50),
     "claude-opus-5-5": _per_million(4, 0.20, 5, 20),
@@ -157,28 +158,44 @@ PRICING: dict[str, dict[str, Any]] = {
 }
 
 
+def catalog_pricing(model: str, models: dict[str, Any]) -> dict[str, Any] | None:
+    """Prefer the service's exact price, then the longest matching name in the synced catalog."""
+    def candidates() -> Iterator[str]:
+        yield model
+        name = _model_slug(model)
+        # A new model may not be in PRICING yet. Probe suffixes instead of scanning the catalog for each model.
+        while name:
+            yield name
+            yield name.lower()
+            name = name.partition("-")[2]
+        yield base_model(model)  # Keep recognizing family names even without a separating hyphen.
+
+    for key in candidates():
+        entry = models.get(key)
+        if isinstance(entry, dict) and isinstance(entry.get("pricing"), dict):
+            return entry["pricing"]
+    return None
+
+
 def cached_pricing(model: str) -> dict[str, Any] | None:
     """Per-token pricing from models.json (populated by `freehand models --sync`), when not in PRICING."""
     try:
         data = json.loads(_osutil.read_text((_auth.home() / "models.json")))
         models = data.get("models") if isinstance(data, dict) else None
-        if not isinstance(models, dict):
-            return None
-        bm = base_model(model)
-        for key in (model, bm, bm.lower()):
-            entry = models.get(key)
-            if isinstance(entry, dict) and isinstance(entry.get("pricing"), dict):
-                return entry["pricing"]
+        return catalog_pricing(model, models) if isinstance(models, dict) else None
     except (OSError, ValueError):
-        pass
-    return None
+        return None
+
+
+def _model_slug(model: Any) -> str:
+    name = str(model or "").split("@", 1)[0]
+    return name.rsplit("/", 1)[-1].split(":", 1)[0]
 
 
 def base_model(model: Any) -> str:
     """The model's own name without a gateway or provider prefix, for the built-in tables: gw-gpt-6-astra ->
     gpt-6-astra, deepseek/deepseek-reasoner -> deepseek-reasoner, my-gateway-claude-opus-5-5 -> claude-opus-5-5."""
-    name = str(model or "").split("@", 1)[0]
-    slug = name.rsplit("/", 1)[-1].split(":", 1)[0]
+    slug = _model_slug(model)
     low = slug.lower()
     if low in PRICING:
         return low
@@ -1366,6 +1383,10 @@ class Agent:
                 # nothing was sent to refuse: the provider's own key stays with the provider's own address
                 return (f"{host} asked for an API key and none was sent (HTTP 401): {detail} Name the variable that "
                         'holds the key for this address with --api-key-env (or "api_key_env" in config.json).')
+            if not chatgpt and not _providers.api_key(env):
+                return (f"{host} asked for an API key and none was available (HTTP 401): {detail} "
+                        f"${env} is not set in Freehand's environment. Set it where Freehand starts, or save a key "
+                        f"with {self.login_hint}.")
             fix = (f"Run {self.login_hint} to sign in again." if chatgpt else
                    f"Check the key in ${env}, or save a new one with {self.login_hint}.")
             return f"{host} did not accept the {'ChatGPT sign-in' if chatgpt else 'API key'} (HTTP 401): {detail} {fix}"
@@ -1417,10 +1438,11 @@ class Agent:
             self.meta["auth"] = kind
             try:
                 return self._send_request(token, kind)
-            except json.JSONDecodeError as exc:
+            except (json.JSONDecodeError, _providers.UnreadableReply) as exc:
                 self._check_cancel()
                 unreadable += 1
-                last = ModelError(200, f"the API returned a response that could not be parsed ({exc})")
+                last = ModelError(200, str(exc) if isinstance(exc, _providers.UnreadableReply)
+                                  else f"the API returned a response that could not be parsed ({exc})")
                 if unreadable > 1:
                     raise last from None
                 reason, status = "the response could not be read", 200
@@ -1509,12 +1531,13 @@ class Agent:
         return pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
 
     def account(self, resp: dict[str, Any], *, keepalive: bool = False) -> None:
-        u = resp.get("usage") or {}
-        inp = int(u.get("input_tokens") or 0)
-        cached = int(((u.get("input_tokens_details") or {}).get("cached_tokens")) or 0)
-        written = int(((u.get("input_tokens_details") or {}).get("cache_write_tokens")) or 0)
-        out = int(u.get("output_tokens") or 0)
-        reasoning = int(((u.get("output_tokens_details") or {}).get("reasoning_tokens")) or 0)
+        u, count = _providers.as_dict(resp.get("usage")), _providers.count
+        details = _providers.as_dict(u.get("input_tokens_details"))
+        inp = count(u.get("input_tokens"))
+        cached = count(details.get("cached_tokens"))
+        written = count(details.get("cache_write_tokens"))
+        out = count(u.get("output_tokens"))
+        reasoning = count(_providers.as_dict(u.get("output_tokens_details")).get("reasoning_tokens"))
         priced = str(self.cfg.get("model"))
         byok = "byok_cost_usd" in u
         reported_cost = u.get("byok_cost_usd" if byok else "cost_usd")
@@ -1578,6 +1601,7 @@ class Agent:
         self.observe(kind, **fields)
 
     def compact_context(self, *, force: bool = False) -> bool:
+        self._summary_failed = False
         opts = _compaction.settings(self.cfg)
         before = _compaction.context_tokens(self)
         # Off, compaction is still a last resort at the window's edge: a turn that overflows is lost anyway, and a
@@ -1633,12 +1657,17 @@ class Agent:
                 self.account(resp)
                 self.meta["last_context_tokens"], self.context_est = last_context, context_est
                 _, calls, reply = self.provider.digest(resp, False)
-                if (resp.get("status") != "completed" or calls or not reply.strip()
-                        or resp.get("refusal") or resp.get("stop_reason") == "refusal"
+                if (resp.get("refusal") or resp.get("stop_reason") == "refusal"
                         or any(p.get("type") == "refusal" for item in resp.get("output") or []
                                if isinstance(item, dict) for p in item.get("content") or []
                                if isinstance(p, dict))):
-                    raise ValueError("the summary was empty, incomplete, refused, or contained tool calls")
+                    raise ValueError("the model declined to summarize the conversation")
+                if calls:
+                    raise ValueError("the model requested a tool while summarizing; no tool was run")
+                if resp.get("status") != "completed":
+                    raise ValueError("the model stopped before finishing the summary")
+                if not reply.strip():
+                    raise ValueError("the model returned an empty summary")
                 parts.append(("## Current Task (Early Messages)\n" if split else "") + reply.strip())
             summary = "\n\n".join(parts)
         except Cancelled:
@@ -1646,6 +1675,7 @@ class Agent:
         except (ModelError, _auth.NeedLogin, ValueError, OSError) as exc:
             # Keep the error out of model context; the person's original history remains authoritative.
             error = self.failure_text(exc) if isinstance(exc, ModelError) else str(exc)
+            self._summary_failed = True
             self.compaction_event("compaction_failed", error=error)
             return False
         finally:
@@ -1666,6 +1696,7 @@ class Agent:
             if deadline and deadline not in kept:
                 replacement.insert(1, deadline)
         if not summary or _compaction.estimate(replacement) >= _compaction.estimate(original):
+            self._summary_failed = True
             self.compaction_event("compaction_failed", error="the summary would not reduce the context")
             return False
         # A concurrent transcript edit must win over the summary of the old version.
@@ -1980,7 +2011,9 @@ class Agent:
                 self.save_meta()
 
     def can_resume(self, turn: int) -> bool:
-        return bool(self.items) and self.meta.get("status") == "error" and self.meta["turn"] == turn
+        status = self.meta.get("status")
+        return bool(self.items) and self.meta["turn"] == turn and (
+            status == "error" or (status == "context_full" and self.meta.get("retry_compaction") is True))
 
     def submit(self, text: str | Resume, images: list[dict[str, Any]] | None = None, clear_cancel: bool = True,
                on_cancel: Callable[[], None] | None = None, *, interactive: bool = True) -> tuple[str, str]:
@@ -2006,6 +2039,8 @@ class Agent:
                 else:
                     self._append_user(text, images)
                     self.journal("user", text=text, images=len(images or []))
+                retry_summary = isinstance(text, Resume) and self.meta.get("status") == "context_full"
+                self.meta.pop("retry_compaction", None)
                 self.meta["status"] = "running"
                 self.save_transcript()
                 if self.edited_pending:
@@ -2013,7 +2048,10 @@ class Agent:
                 started = True
                 checkpoint = self.headless_checkpoint if not interactive and isinstance(text, str) else None
                 with checkpoint(text, before) if checkpoint else contextlib.nullcontext():
-                    status, summary = self.run_turn(interactive=interactive)
+                    if retry_summary:
+                        status, summary = self.run_turn(interactive=interactive, retry_summary=True)
+                    else:
+                        status, summary = self.run_turn(interactive=interactive)
                 if status == "done":  # A headless follow-up still replies within a resumable session.
                     status = "replied"
             except (Cancelled, KeyboardInterrupt):
@@ -2028,7 +2066,11 @@ class Agent:
                 status, summary = "error", f"The turn failed unexpectedly ({type(exc).__name__})."
             self.meta["status"] = "idle" if status in ("replied", "done") else status
             self.meta["finish_summary"] = None if status in ("replied", "done") else summary
-            if status == "error":
+            if status == "context_full":
+                if self._summary_failed:
+                    self.meta["retry_compaction"] = True
+                self.journal("turn_end", status=status, summary=summary, retry_compaction=self._summary_failed)
+            elif status == "error":
                 self.journal("turn_end", status=status, summary=summary)
             self.save_meta()
             return status, summary
@@ -2051,7 +2093,7 @@ class Agent:
         return "context_full", (f"the context no longer fits the model's window{window} tokens "
                                 f"(last request: {tokens:,} tokens before this turn)")
 
-    def run_turn(self, interactive: bool = False) -> tuple[str, str]:
+    def run_turn(self, interactive: bool = False, *, retry_summary: bool = False) -> tuple[str, str]:
         """Call the model and run its tools until the turn ends; returns (status, summary). A turn ends when the model
         replies without a tool call (summary = the reply; status "done" headless, "replied" interactive) or a stop
         condition is reached."""
@@ -2063,6 +2105,7 @@ class Agent:
         persistent = self.cfg.get("reasoning_effort") == "persistent"
         deadline = latest_deadline(self.items) if persistent and not interactive else None
         # Keep session-wide turn numbers while giving each run its own loop budget.
+        self._summary_failed = False
         start_turn = self.meta["turn"]
         empty_replies = 0
         progress = _progress.Reminder() if self.cfg.get("progress_updates") is True else None
@@ -2099,7 +2142,13 @@ class Agent:
             if rollback is None:
                 # The last accepted file can predate queued input or an unverified edit. Compaction replaces the list.
                 before = self.items, self.edited_pending
-                if self.compact_context():
+                if retry_summary:
+                    # A manual retry must not resend a known oversized request if the summary fails again.
+                    retry_summary = False
+                    if not self.compact_context(force=True):
+                        return self._context_full()
+                    rollback = before
+                elif self.compact_context():
                     rollback = before
             if reason := self._budget_stop():
                 return "stopped_max_cost", reason

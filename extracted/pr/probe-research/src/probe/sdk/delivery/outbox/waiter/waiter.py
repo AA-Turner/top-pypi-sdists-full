@@ -52,7 +52,8 @@ class DeliveryWaiter:
     that queue's worker with the client's credential (a token passed in code rides it, R5).
     ``on_poll`` runs after each progress line and once when the wait ends, so the client says what
     the drain met meanwhile (a slowed team, O5). ``queues``: the worker queues counted, every one
-    of the outbox by default. ``cap_deadline``: asked at each poll, it brings the deadline forward
+    of the outbox by default. ``first_poll``: the first pause between two looks; it doubles up to
+    `POLL_SECONDS`. ``cap_deadline``: asked at each poll, it brings the deadline forward
     once the process is ending (a SIGTERM that lands during the wait)."""
 
     def __init__(
@@ -72,9 +73,11 @@ class DeliveryWaiter:
         stall_limit: float = STALL_LIMIT_SECONDS,
         min_epoch: int | None = None,
         queues: list | None = None,
+        first_poll: float = POLL_SECONDS,
     ) -> None:
         self.journal = journal
         self.run_ref = run_ref
+        self.first_poll = first_poll
         self.kick_own = kick_own
         self.deadline = deadline
         self.cap_deadline = cap_deadline
@@ -133,6 +136,7 @@ class DeliveryWaiter:
         counted_at: float | None = None
         last_full: RunView | None = None
         last_seen = (None, None)
+        poll = self.first_poll
         while True:
             now = self.clock()
             view = self._view = read_records(self.queues, self.run_ref)
@@ -145,7 +149,7 @@ class DeliveryWaiter:
             # The records count every write (an older attempt's too): the folders are counted when
             # they say nothing is left, when they may be behind, and when nothing moved for a while.
             doubt = in_line == 0 or self._is_stale(view) or now - moved_at >= _STILL_SECONDS
-            every = _COUNT_DONE_EVERY_SECONDS if in_line == 0 else _COUNT_EVERY_SECONDS
+            every = _COUNT_EVERY_SECONDS if in_line else 0.0 if poll < POLL_SECONDS else _COUNT_DONE_EVERY_SECONDS
             if doubt and (counted_at is None or now - counted_at >= every):
                 counted_at = now
                 full = self._count()
@@ -177,7 +181,8 @@ class DeliveryWaiter:
             if now - marked_at >= _MARK_EVERY_SECONDS:
                 marked_at = now
                 touch_mark(root, self.run_ref)
-            self.sleep(POLL_SECONDS)
+            self.sleep(poll)
+            poll = min(poll * 2, POLL_SECONDS)
 
     def _say_stuck(self) -> None:
         """One line, once: the service said a drain of the run's queues started but has not begun sending (G1b)."""

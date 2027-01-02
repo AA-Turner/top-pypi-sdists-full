@@ -2,7 +2,7 @@
 
 import re
 
-TANIMSIZ_KOMUT = "Bu komutu tanımıyorum. Komutları görmek için / yazın."
+TANIMSIZ_KOMUT = "Bu komutu tanımıyorum. Komutları görmek için / yaz."
 
 # Komut adı ASCII yazılır, üye Türkçe klavyeyle yazar: `yetiskin` adı `/yetişkin` ve `/YETİŞKİN` yazımını da tutar
 HARFLER = {"c" : "[cç]", "g" : "[gğ]", "i" : "[iıİ]", "o" : "[oö]", "s" : "[sş]", "u" : "[uü]"}

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: scitex-writer
-Version: 2.66.0
+Version: 2.67.0
 Summary: LaTeX manuscript compilation system for scientific documents with MCP server
 Project-URL: Homepage, https://github.com/scitex-ai/scitex-writer
 Project-URL: Documentation, https://scitex-writer.readthedocs.io
@@ -25,7 +25,7 @@ Requires-Python: >=3.10
 Requires-Dist: bibtexparser>=1.4
 Requires-Dist: click>=8.0
 Requires-Dist: django>=4.2
-Requires-Dist: fastmcp>=2.0.0
+Requires-Dist: fastmcp>=3.4
 Requires-Dist: jsonschema>=4.18
 Requires-Dist: pandas>=2.0
 Requires-Dist: pillow>=9.0
@@ -38,17 +38,22 @@ Requires-Dist: scitex-logging>=0.2.1
 Requires-Dist: scitex-os>=0.1.10
 Requires-Dist: scitex-sdk>=0.5.40
 Provides-Extra: all
+Requires-Dist: autobahn>=22.4.2; extra == 'all'
 Requires-Dist: build>=1.0; extra == 'all'
+Requires-Dist: channels>=4.3; extra == 'all'
 Requires-Dist: coverage[toml]>=7.13.0; extra == 'all'
+Requires-Dist: daphne>=4.2; extra == 'all'
 Requires-Dist: myst-parser>=2.0; extra == 'all'
 Requires-Dist: openapi-spec-validator>=0.7; extra == 'all'
 Requires-Dist: openpyxl; extra == 'all'
 Requires-Dist: pre-commit>=3.5.0; extra == 'all'
+Requires-Dist: pycrdt>=0.14.13; extra == 'all'
 Requires-Dist: pytest-cov>=7.0.0; extra == 'all'
 Requires-Dist: pytest-testmon>=2.2.0; extra == 'all'
 Requires-Dist: pytest-xdist>=3.0.0; extra == 'all'
 Requires-Dist: pytest>=7.0.0; extra == 'all'
 Requires-Dist: pywebview>=4.0.0; extra == 'all'
+Requires-Dist: scitex-cards>=0.57.1; extra == 'all'
 Requires-Dist: scitex-clew>=0.59.0; extra == 'all'
 Requires-Dist: scitex-dev>=0.67.0; extra == 'all'
 Requires-Dist: scitex-rich-pdf>=0.1.5; extra == 'all'
@@ -59,6 +64,7 @@ Requires-Dist: sphinx-rtd-theme>=2.0; extra == 'all'
 Requires-Dist: sphinx>=7.0; extra == 'all'
 Provides-Extra: dev
 Requires-Dist: build>=1.0; extra == 'dev'
+Requires-Dist: channels>=4.3; extra == 'dev'
 Requires-Dist: coverage[toml]>=7.13.0; extra == 'dev'
 Requires-Dist: openapi-spec-validator>=0.7; extra == 'dev'
 Requires-Dist: openpyxl; extra == 'dev'
@@ -67,6 +73,7 @@ Requires-Dist: pytest-cov>=7.0.0; extra == 'dev'
 Requires-Dist: pytest-testmon>=2.2.0; extra == 'dev'
 Requires-Dist: pytest-xdist>=3.0.0; extra == 'dev'
 Requires-Dist: pytest>=7.0.0; extra == 'dev'
+Requires-Dist: scitex-cards>=0.57.1; extra == 'dev'
 Requires-Dist: scitex-clew>=0.59.0; extra == 'dev'
 Requires-Dist: scitex-dev>=0.67.0; extra == 'dev'
 Requires-Dist: scitex-rich-pdf>=0.1.5; extra == 'dev'
@@ -155,6 +162,33 @@ sw.export.manuscript("./my-paper/.scitex/writer")  # arXiv-ready tarball
   </a>
 </p>
 <p align="center"><sub><b>Figure 3.</b> <a href="https://scitex.ai/demos/watch/scitex-writer/">Demo video</a>: an AI agent compiling a manuscript with scitex-writer.</sub></p>
+
+### Open a Writer manuscript offline with Live Paper
+
+Compile Writer’s sample manuscript, then open the PDF in a browser from a single HTML file.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/scitex-ai/scitex-writer/develop/docs/live-paper-390-pypi-0.5.80.png" alt="Live Paper displaying a one-page Writer sample at a screen width of 390 pixels" width="390"/>
+</p>
+<p align="center"><sub><b>Figure 4.</b> A sample manuscript in Live Paper 0.5.80 at 390 px.</sub></p>
+
+Follow the [Writer setup instructions](https://scitex-writer.readthedocs.io/en/latest/installation.html) for TeX, yq and Git.
+Start in an empty directory with your Python environment active.
+
+```bash
+pip install scitex-writer==2.66.0 scitex-live-paper==0.5.80
+scitex-writer create-project ./my-paper
+scitex-writer compile-manuscript -p ./my-paper
+mkdir ./bundle
+cp -f ./my-paper/.scitex/writer/01_manuscript/manuscript.pdf ./bundle/manuscript.pdf
+printf '[]\n' > ./bundle/claims.json
+scitex-live-paper render ./bundle --out ./site --single-file-viewer ./paper.html
+cmp ./bundle/manuscript.pdf ./site/manuscript.pdf
+```
+
+Double-click `paper.html` to view the sample offline.
+If `cmp` exits with status 0, the exported PDF matches the input byte for byte.
+The empty `claims.json` list means this example checks no claims in the manuscript.
 
 ## Installation
 
@@ -350,7 +384,7 @@ flowchart LR
 >
 >AGPL-3.0 — because we believe research infrastructure deserves the same freedoms as the software it runs on.
 
-<sub>The Writer icon in the "Compiled with SciTeX Writer" footer is Font Awesome Free "file-pen" by Fonticons, Inc., CC BY 4.0 (licence: `src/scitex_writer/_assets/FONT_AWESOME_FREE_LICENSE.txt`).</sub>
+<sub>The Writer icon in the "Compiled with SciTeX Writer" footer is Font Awesome Free "file-pen" by Fonticons, Inc., CC BY 4.0. The icons of the phone layout (`phone-icons.ts`) are the SVG files of Font Awesome Free 6.7.2, solid, by Fonticons, Inc., CC BY 4.0 (licence for both: `src/scitex_writer/_assets/FONT_AWESOME_FREE_LICENSE.txt`).</sub>
 
 ---
 

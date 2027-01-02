@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: agent-action-capsule
-Version: 0.30.0
+Version: 0.31.0
 Summary: Reference verifier for the Agent Action Capsule SCITT profile (draft-mih-scitt-agent-action-capsule), with the typed Capsule carriers and their sealing boundary Capsule.seal(), and the anchor client.
 Author: Action State Group
 License-Expression: BSD-3-Clause AND Apache-2.0

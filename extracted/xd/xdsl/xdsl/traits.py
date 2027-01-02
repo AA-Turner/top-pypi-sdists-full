@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from xdsl.dialects.builtin import StringAttr, SymbolRefAttr
     from xdsl.ir import Attribute, Operation, Region, SSAValue
     from xdsl.pattern_rewriter import RewritePattern
+    from xdsl.utils.symbol_table import Visibility
 
 
 @dataclass(frozen=True)
@@ -330,8 +331,7 @@ class SymbolTable(OpTrait):
     """
 
     def verify(self, op: Operation):
-        # import builtin here to avoid circular import
-        from xdsl.dialects.builtin import StringAttr
+        from xdsl.utils.symbol_table import get_name_if_symbol
 
         if len(op.regions) != 1:
             raise VerifyException(
@@ -344,9 +344,7 @@ class SymbolTable(OpTrait):
         block = op.regions[0].blocks[0]
         met_names: set[StringAttr] = set()
         for o in block.ops:
-            if (sym_name := o.get_attr_or_prop("sym_name")) is None:
-                continue
-            if not isinstance(sym_name, StringAttr):
+            if (sym_name := get_name_if_symbol(o)) is None:
                 continue
             if sym_name in met_names:
                 raise VerifyException(f'Redefinition of symbol "{sym_name.data}"')
@@ -459,12 +457,48 @@ class SymbolOpInterface(OpTrait):
             )
         return sym_name
 
+    def get_visibility(self, op: Operation) -> Visibility:
+        """Return the visibility of this symbol, defaulting to public."""
+        from xdsl.dialects.builtin import StringAttr
+        from xdsl.utils.symbol_table import Visibility
+
+        visibility = op.get_attr_or_prop("sym_visibility")
+        if visibility is None:
+            return Visibility.PUBLIC
+        if not isinstance(visibility, StringAttr):
+            raise ValueError("Expected 'sym_visibility' to be a StringAttr")
+        return Visibility(visibility.data)
+
     def is_optional_symbol(self, op: Operation) -> bool:
         """
         Returns true if this operation optionally defines a symbol based on the
         presence of the symbol name.
         """
         return False
+
+    def is_public(self, op: Operation) -> bool:
+        """Return whether the symbol has public visibility."""
+        from xdsl.utils.symbol_table import Visibility
+
+        return self.get_visibility(op) is Visibility.PUBLIC
+
+    def is_private(self, op: Operation) -> bool:
+        """Return whether the symbol has private visibility."""
+        from xdsl.utils.symbol_table import Visibility
+
+        return self.get_visibility(op) is Visibility.PRIVATE
+
+    def is_nested(self, op: Operation) -> bool:
+        """Return whether the symbol has nested visibility."""
+        from xdsl.utils.symbol_table import Visibility
+
+        return self.get_visibility(op) is Visibility.NESTED
+
+    def can_discard_on_use_empty(self, op: Operation) -> bool:
+        """Return whether this symbol can be discarded if it has no remaining symbol uses."""
+        from xdsl.utils.symbol_table import Visibility
+
+        return self.get_visibility(op) is not Visibility.PUBLIC
 
     def verify(self, op: Operation) -> None:
         # This helper has the same behaviour, so we reuse it as a verifier.That is, it

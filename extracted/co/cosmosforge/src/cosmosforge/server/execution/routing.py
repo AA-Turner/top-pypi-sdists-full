@@ -2,13 +2,14 @@
 
 from pathlib import Path
 
+from cosmosforge.core.internal_analysis import MODEL_CHECKS
 from cosmosforge.core.environment.harbor_task import load_task_config
 from cosmosforge.server import store
 
 
 def review_images_only(checks):
     """These checks inspect the submission inside a service-owned environment."""
-    return bool(checks) and set(checks) <= {"format", "ngrams", "rubrics", "tbs-analyze", "trace-audit"}
+    return bool(checks) and set(checks) <= {"format", "ngrams", *MODEL_CHECKS}
 
 
 def _resource_reasons(role, environment, limits, fields=("cpus", "memory_mb", "storage_mb", "gpus")):
@@ -77,7 +78,7 @@ def backend_plan(owner, task_ids, k8s, *, model=None, review=False, rollout_harn
         if shared_review:
             # Only the rubric wrapper inherits resources from the submitted task.
             reasons = []
-            if bool({"rubrics", "tbs-analyze", "trace-audit"}.intersection(checks)):
+            if set(checks).intersection(MODEL_CHECKS):
                 task = load_task_config(store.find_task_payload(owner, task_id))
                 reasons.extend(_resource_reasons("agent", task.environment, limits,
                                                  ("cpus", "memory_mb", "storage_mb")))

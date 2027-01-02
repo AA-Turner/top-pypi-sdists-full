@@ -4,14 +4,15 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
+from .grid_row_filter_in_by import GridRowFilterInBy
 from .grid_row_filter_in_op import GridRowFilterInOp
 from .grid_row_filter_in_value import GridRowFilterInValue
 
 
 class GridRowFilterIn(UniversalBaseModel):
-    by: str = pydantic.Field()
+    by: GridRowFilterInBy = pydantic.Field()
     """
-    A criterion's or column's id, or `title` for the row itself.
+    A criterion's or column's id, or what the row says of itself: `title`, `row.url` (its address, compared without `https://` and `www.`), `row.description` or, for a person, `row.company` and `row.job_title`, where they work now as far as the search service knows.
     """
 
     op: GridRowFilterInOp = pydantic.Field()

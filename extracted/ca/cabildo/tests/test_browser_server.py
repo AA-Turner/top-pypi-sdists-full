@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Awaitable
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
@@ -307,7 +308,11 @@ class FakeChromium:
 
 
 class FakeBrowser:
-    async def new_context(self, **_kw: Any) -> Any:
+    contexts: ClassVar[list[dict[str, Any]]] = []
+
+    async def new_context(self, **kw: Any) -> Any:
+        self.contexts.append(kw)
+
         class Context:
             pages: ClassVar[list[Any]] = []
 
@@ -581,3 +586,49 @@ def test_a_copy_gets_time_for_its_size_under_the_deadline(tmp_path: Path) -> Non
     work = server.give_files(Slow(NOT_ALLOWED), [file])  # type: ignore[arg-type]
     assert asyncio.run(server.within(session, "browser_file_upload", work))
     assert left[0] > 60 + 40 * server._COPY_SECONDS_PER_MB
+
+
+def test_the_context_lets_a_page_read_and_write_the_clipboard(monkeypatch) -> None:
+    """BROWSER-10: nobody answers a permission prompt in the window an agent drives."""
+    FakeBrowser.contexts.clear()
+
+    class Starter:
+        async def start(self) -> FakePlaywright:
+            return FakePlaywright([])
+
+    monkeypatch.setattr(server, "async_playwright", Starter)
+
+    run(Session().context())
+
+    assert FakeBrowser.contexts[-1]["permissions"] == ["clipboard-read", "clipboard-write"]
+
+
+@pytest.mark.skipif(
+    os.environ.get("CABILDO_CHROME_E2E") != "1", reason="opens a browser window: set the variable"
+)
+def test_a_page_of_the_browser_reads_the_clipboard() -> None:
+    """A real, visible Chrome: the page reads what it wrote. Without the permission the read
+    waits for a prompt that nobody answers.
+    """
+
+    async def go() -> str:
+        session = Session()
+        try:
+            context = await session.context()
+            page = await context.new_page()
+            await page.route(
+                "http://localhost/**",
+                lambda route: route.fulfill(content_type="text/html", body="<p>clipboard</p>"),
+            )
+            await page.goto("http://localhost/")
+            return await asyncio.wait_for(
+                page.evaluate(
+                    "async () => { await navigator.clipboard.writeText('from-the-page');"
+                    " return await navigator.clipboard.readText(); }"
+                ),
+                15,
+            )
+        finally:
+            await session.close()
+
+    assert run(go()) == "from-the-page"

@@ -1,6 +1,7 @@
 """Provides handling for ZoneGroupState information.
 
 ZoneGroupState XML payloads are received from both:
+
 * zoneGroupTopology.GetZoneGroupState()['ZoneGroupState']
 * zoneGroupTopology subscription event callbacks
 
@@ -70,7 +71,7 @@ from weakref import WeakSet
 
 from lxml import etree as LXML
 
-from . import config
+from . import config, events
 from .events_base import SubscriptionBase
 from .exceptions import NotSupportedException, SoCoException, SoCoUPnPException
 from .groups import ZoneGroup
@@ -103,6 +104,23 @@ ZGS_XSLT = """
 ZGS_TRANSFORM = LXML.XSLT(LXML.fromstring(ZGS_XSLT))  # pylint:disable=I1101
 
 _LOG = logging.getLogger(__name__)
+
+
+# Channels assigned to a Sub in a home theater room and in any other room
+SUB_CHANNELS = ("SW", "SW,SW")
+
+
+def parse_channel_map(channel_map):
+    """Parse a channel map string into a dict of channels by player uid.
+
+    The order of the players is preserved. `None` gives an empty dict.
+    """
+    channels = {}
+    for entry in (channel_map or "").split(";"):
+        uid, _, channel = entry.partition(":")
+        if uid and channel:
+            channels[uid] = channel
+    return channels
 
 
 class ZoneGroupState:
@@ -266,17 +284,14 @@ class ZoneGroupState:
                 raise soco_exception from soco_upnp_exception
 
     def update_zgs_by_event(self, speaker):
-        """
-        Fall back to updating the ZGS using a ZGT event.
-        Use of the 'events_twisted' module is not currently supported.
-        """
+        """Fall back to updating the ZGS using a ZGT event."""
         if config.EVENTS_MODULE.__name__ == "soco.events":
             _LOG.debug("Updating ZGS using standard 'events' module")
             self.update_zgs_by_event_default(speaker)
 
         elif config.EVENTS_MODULE.__name__ == "soco.events_asyncio":
             _LOG.debug("Updating ZGS using 'events_asyncio' module")
-            # Explicit asyncio event loop control required for Python 3.6
+            # Run on a dedicated event loop, closed and detached afterwards
             loop = asyncio.new_event_loop()
             try:
                 asyncio.set_event_loop(loop)
@@ -286,15 +301,12 @@ class ZoneGroupState:
             finally:
                 asyncio.set_event_loop(None)
                 loop.close()
-            # From Python 3.7, we can just use the single statement:
-            # asyncio.run(ZoneGroupState.update_zgs_events_asyncio(speaker))
 
         elif config.EVENTS_MODULE.__name__ == "soco.events_twisted":
-            # Future: Insert code here to handle the 'events_twisted' case
-            raise SoCoException(
-                "ZGT event fallback not yet implemented when using the "
-                "'events_twisted' module"
-            )
+            # A synchronous poll can run on the reactor thread. Waiting for
+            # a Deferred there would prevent the reactor delivering the event.
+            sub = events.Subscription(speaker.zoneGroupTopology).subscribe()
+            self._wait_for_zgs_event(sub)
 
         else:
             # In case any additional events frameworks come along ...
@@ -309,7 +321,11 @@ class ZoneGroupState:
         received, the notify handler updates the ZGS via the service's
         '_update_cache_on_event' hook before it reaches the event queue.
         """
-        sub = speaker.zoneGroupTopology.subscribe()
+        self._wait_for_zgs_event(speaker.zoneGroupTopology.subscribe())
+
+    @staticmethod
+    def _wait_for_zgs_event(sub):
+        """Release the temporary subscription even if the first event times out."""
         try:
             sub.events.get(timeout=1.0)
         finally:
@@ -408,12 +424,10 @@ class ZoneGroupState:
         #   RINCON_001XXX1400:LF,LF;RINCON_002XXX1400:RF,RF
         # Example HTSatChanMapSet (home theater) contents:
         #   RINCON_001XXX1400:LF,RF;RINCON_002XXX1400:LR;RINCON_003XXX1400:RR
-        for channel_map in list(
-            filter(None, [zone._channel_map, zone._ht_sat_chan_map])
-        ):
-            for channel in channel_map.split(";"):
-                if channel.startswith(zone._uid):
-                    zone._channel = channel.split(":")[-1]
+        # The channel is cleared if the player is no longer in either map.
+        channels = parse_channel_map(zone._channel_map)
+        channels.update(parse_channel_map(zone._ht_sat_chan_map))
+        zone._channel = channels.get(zone._uid)
 
         # Add the zone to the set of all members, and to the set
         # of visible members if appropriate

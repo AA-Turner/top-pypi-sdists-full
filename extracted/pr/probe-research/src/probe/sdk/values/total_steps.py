@@ -1,6 +1,9 @@
-"""A run's total steps (the step it is set to end at) as the whole number the server takes, checked before any request."""
+"""A run's total steps (the step of its last logged point) as the whole number the server takes, checked before any
+request."""
 
 from __future__ import annotations
+
+from numbers import Real
 
 from .. import errors
 
@@ -8,25 +11,20 @@ from .. import errors
 MAX_TOTAL_STEPS = 2**53 - 1
 
 
-def to_total_steps(value: int, *, label: str = "total_steps") -> int:
-    """``value`` as a step count from 1 to `MAX_TOTAL_STEPS`; anything else is refused here, so a typo creates
-    nothing. A bool or a float is refused, not rounded. ``label`` names the argument."""
-    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_TOTAL_STEPS:
-        raise errors.ValidationError(
-            f"{label} {value!r} is not a step count. Pass the whole number of steps the run is set to end at (1 or more)."
+def to_total_steps(value: float) -> int:
+    """``value`` as a step from 1 to `MAX_TOTAL_STEPS`; a whole float (`1500.0`) is one. Anything else is a
+    `BadArgument`, so `probe.init()` drops it with a warning and the run still records."""
+    total = read_total_steps(value)
+    if total is None:
+        raise errors.BadArgument(
+            f"{value!r} is not a step. Pass the run's last step: a whole number, 1 or more", argument="total_steps"
         )
-    return value
+    return total
 
 
 def read_total_steps(value: object) -> int | None:
-    """A trainer's own step count as `to_total_steps` takes it, or None when it is unknown (None, 0, -1, inf, a
-    float that is not whole): what an integration sends only when it has one."""
-    if isinstance(value, bool):
+    """``value`` as a step, or None when it is none (None, 0, -1, inf, a bool, a number that is not whole): an
+    integration sends its trainer's count only when it has one. NumPy's numbers are numbers here."""
+    if isinstance(value, bool) or not isinstance(value, Real):
         return None
-    if isinstance(value, float):
-        if not value.is_integer():
-            return None
-        value = int(value)
-    if isinstance(value, int) and 1 <= value <= MAX_TOTAL_STEPS:
-        return value
-    return None
+    return int(value) if 1 <= value <= MAX_TOTAL_STEPS and value == int(value) else None

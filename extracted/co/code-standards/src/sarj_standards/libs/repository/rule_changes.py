@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 import hashlib
 import json
 from operator import itemgetter
@@ -20,7 +21,7 @@ from sarj_standards.libs.release.process import (
     run_process,
 )
 from sarj_standards.libs.repository.immutable_git import ImmutableGit, git_argv
-from sarj_standards.libs.repository.rule_dependencies import ModuleFingerprint, RuleDependencies
+from sarj_standards.libs.repository.rule_dependencies import DependencyCache, ModuleFingerprint, RuleDependencies
 from sarj_standards.libs.rules import DefaultLevel, RuleEngine, oxlint_ids
 
 
@@ -52,6 +53,7 @@ _RELEASE_TARGET_BY_ENGINE: Final = MappingProxyType(
 _POLICY_FIELDS: Final = frozenset({"defaultLevel", "optionsSchema"})
 _INVENTORY_ENTRY_FIELDS: Final = frozenset({"code", "family", "id", "source", "test"})
 _GIT_SHA_LENGTH: Final = 40
+_GITHUB_ANNOTATION_LIMIT: Final = 10
 
 _ERROR_FIRST_APPROVALS: Final = frozenset(
     {
@@ -113,6 +115,14 @@ class _CatalogLevel(_RuleFields):
     default_level: _RuleField = Field(alias="defaultLevel")
 
 
+class _CatalogBehavior(_RuleFields):
+    file_patterns: JsonValue = Field(default=None, alias="filePatterns")
+    languages: JsonValue = Field(default=None, alias="languages")
+    message_ids: JsonValue = Field(default=None, alias="messageIds")
+    status: JsonValue = Field(default=None, alias="status")
+    options_schema: JsonValue = Field(default=None, alias="optionsSchema")
+
+
 class RuleDescriptorV1(TypedDict):
     key: str
     engine: str
@@ -163,10 +173,32 @@ class RuleChangeSetV1(TypedDict):
     changes: list[RuleChangeV1]
 
 
+type ErrorLevelImpactReason = Literal[
+    "promoted-to-error",
+    "error-options-changed",
+    "error-implementation-changed",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class ErrorLevelRuleImpact:
+    key: str
+    code: str | None
+    source: str
+    reasons: tuple[ErrorLevelImpactReason, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RuleComparison:
+    change_set: RuleChangeSetV1
+    error_level_impacts: tuple[ErrorLevelRuleImpact, ...]
+
+
 class _RevisionRules(TypedDict):
     descriptors: dict[str, RuleDescriptorV1]
     catalog: dict[str, dict[str, JsonValue]]
     implementation_blobs: dict[str, tuple[ModuleFingerprint, ModuleFingerprint]]
+    direct_source_blobs: dict[str, ModuleFingerprint]
 
 
 def compare(
@@ -178,20 +210,40 @@ def compare(
     binary_runner: ProcessBinaryRunner = run_binary_process,
     parser_runner: ProcessInputRunner = run_input_process,
 ) -> RuleChangeSetV1:
+    return inspect(
+        root,
+        before=before,
+        after=after,
+        runner=runner,
+        binary_runner=binary_runner,
+        parser_runner=parser_runner,
+    ).change_set
+
+
+def inspect(
+    root: Path,
+    *,
+    before: str,
+    after: str,
+    runner: ProcessRunner = run_process,
+    binary_runner: ProcessBinaryRunner = run_binary_process,
+    parser_runner: ProcessInputRunner = run_input_process,
+) -> RuleComparison:
     resolved = root.resolve()
     before_sha = _resolve_revision(resolved, before, runner=runner)
     after_sha = _resolve_revision(resolved, after, runner=runner)
-    objects: dict[str, bytes] = {}
-    old = _load_revision(
-        ImmutableGit(resolved, before_sha, runner=binary_runner, objects=objects), parser_runner=parser_runner
-    )
-    new = _load_revision(
-        ImmutableGit(resolved, after_sha, runner=binary_runner, objects=objects), parser_runner=parser_runner
+    pair = _load_revision_pair(
+        resolved,
+        before_sha=before_sha,
+        after_sha=after_sha,
+        binary_runner=binary_runner,
+        parser_runner=parser_runner,
     )
     changes: list[RuleChangeV1] = []
-    for key in sorted(old["descriptors"].keys() | new["descriptors"].keys()):
-        old_descriptor = old["descriptors"].get(key)
-        new_descriptor = new["descriptors"].get(key)
+    error_level_impacts: list[ErrorLevelRuleImpact] = []
+    for key in sorted(pair.old["descriptors"].keys() | pair.new["descriptors"].keys()):
+        old_descriptor = pair.old["descriptors"].get(key)
+        new_descriptor = pair.new["descriptors"].get(key)
         if old_descriptor is None:
             if new_descriptor is None:
                 msg = "a rule comparison key must have a before or after descriptor"
@@ -217,8 +269,8 @@ def compare(
                 }
             )
             continue
-        old_catalog = old["catalog"][key]
-        new_catalog = new["catalog"][key]
+        old_catalog = pair.old["catalog"][key]
+        new_catalog = pair.new["catalog"][key]
         if any(old_catalog.get(field) != new_catalog.get(field) for field in _POLICY_FIELDS):
             changes.append(
                 {
@@ -231,7 +283,7 @@ def compare(
             )
         if (
             _implementation_projection(old_catalog) != _implementation_projection(new_catalog)
-            or old["implementation_blobs"][key] != new["implementation_blobs"][key]
+            or pair.old["implementation_blobs"][key] != pair.new["implementation_blobs"][key]
         ):
             changes.append(
                 {
@@ -242,6 +294,16 @@ def compare(
                     "after": new_descriptor,
                 }
             )
+        impact = _error_level_impact(
+            key=key,
+            old_descriptor=old_descriptor,
+            new_descriptor=new_descriptor,
+            old_catalog=old_catalog,
+            new_catalog=new_catalog,
+            source_changed=pair.old["direct_source_blobs"][key] != pair.new["direct_source_blobs"][key],
+        )
+        if impact is not None:
+            error_level_impacts.append(impact)
     changes.sort(key=itemgetter("key", "kind"))
     changed_selectors = sorted({change["key"] for change in changes})
     identity: dict[str, object] = {
@@ -254,14 +316,97 @@ def compare(
     digest = hashlib.sha256(
         json.dumps(identity, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
     ).hexdigest()
-    return {
-        "schemaVersion": SCHEMA_VERSION,
-        "beforeSha": before_sha,
-        "afterSha": after_sha,
-        "changedSelectors": changed_selectors,
-        "changeSetDigest": digest,
-        "changes": changes,
-    }
+    return RuleComparison(
+        change_set={
+            "schemaVersion": SCHEMA_VERSION,
+            "beforeSha": before_sha,
+            "afterSha": after_sha,
+            "changedSelectors": changed_selectors,
+            "changeSetDigest": digest,
+            "changes": changes,
+        },
+        error_level_impacts=tuple(error_level_impacts),
+    )
+
+
+def _error_level_impact(
+    *,
+    key: str,
+    old_descriptor: RuleDescriptorV1,
+    new_descriptor: RuleDescriptorV1,
+    old_catalog: Mapping[str, JsonValue],
+    new_catalog: Mapping[str, JsonValue],
+    source_changed: bool,
+) -> ErrorLevelRuleImpact | None:
+    if new_descriptor["defaultLevel"] is not DefaultLevel.ERROR:
+        return None
+    old_behavior = _CatalogBehavior.model_validate(old_catalog)
+    new_behavior = _CatalogBehavior.model_validate(new_catalog)
+    reasons: list[ErrorLevelImpactReason] = []
+    if old_descriptor["defaultLevel"] is not DefaultLevel.ERROR:
+        reasons.append("promoted-to-error")
+    if old_behavior.options_schema != new_behavior.options_schema:
+        reasons.append("error-options-changed")
+    old_surface = (old_behavior.file_patterns, old_behavior.languages, old_behavior.message_ids, old_behavior.status)
+    new_surface = (new_behavior.file_patterns, new_behavior.languages, new_behavior.message_ids, new_behavior.status)
+    if source_changed or old_surface != new_surface:
+        reasons.append("error-implementation-changed")
+    if not reasons:
+        return None
+    return ErrorLevelRuleImpact(
+        key=key,
+        code=new_descriptor["code"],
+        source=new_descriptor["source"],
+        reasons=tuple(reasons),
+    )
+
+
+def render_error_level_advisories(
+    impacts: Sequence[ErrorLevelRuleImpact],
+    *,
+    github_actions: bool = False,
+) -> str:
+    if not impacts:
+        return ""
+    header = (
+        "warning: existing error-level rule(s) changed; consumer rollouts preserve baselines, "
+        "so widening can block upgrades"
+    )
+    lines = [header]
+    for impact in impacts:
+        label = f"{impact.key} ({impact.code})" if impact.code is not None else impact.key
+        reason_text = ", ".join(impact.reasons)
+        lines.append(
+            f"warning: {label} [{reason_text}] ({impact.source}) - calibrate against consumers, "
+            "pair consumer fixes before rollout, or add _FORMER_MESSAGES if message text changed"
+        )
+    if github_actions:
+        lines.extend(_github_error_level_warning(impact) for impact in impacts[:_GITHUB_ANNOTATION_LIMIT])
+        omitted = len(impacts) - _GITHUB_ANNOTATION_LIMIT
+        if omitted > 0:
+            lines.append(f"warning: {omitted} additional error-level rule annotation(s) omitted by GitHub limits")
+    return "\n".join(lines)
+
+
+def _github_error_level_warning(impact: ErrorLevelRuleImpact) -> str:
+    label = f"{impact.key} ({impact.code})" if impact.code is not None else impact.key
+    reason_text = ", ".join(impact.reasons)
+    message = (
+        f"{label} [{reason_text}]: consumer rollouts preserve baselines; calibrate against consumers, "
+        "pair fixes before rollout, or record _FORMER_MESSAGES if message text changed."
+    )
+    return (
+        f"::warning file={_escape_github_property(impact.source)},"
+        f"title={_escape_github_property('Error-level rule changed')}::{_escape_github_message(message)}"
+    )
+
+
+def _escape_github_property(value: str) -> str:
+    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A").replace(":", "%3A").replace(",", "%2C")
+
+
+def _escape_github_message(value: str) -> str:
+    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 def added_rules_at_other_levels(comparison: RuleChangeSetV1, *, required: RuleLevel) -> list[str]:
@@ -296,10 +441,40 @@ def _resolve_revision(root: Path, revision: str, *, runner: ProcessRunner) -> st
     return sha
 
 
+@dataclass(frozen=True, slots=True)
+class _RevisionPair:
+    old: _RevisionRules
+    new: _RevisionRules
+
+
+def _load_revision_pair(
+    root: Path,
+    *,
+    before_sha: str,
+    after_sha: str,
+    binary_runner: ProcessBinaryRunner,
+    parser_runner: ProcessInputRunner,
+) -> _RevisionPair:
+    objects: dict[str, bytes] = {}
+    cache = DependencyCache()
+    old = _load_revision(
+        ImmutableGit(root, before_sha, runner=binary_runner, objects=objects),
+        parser_runner=parser_runner,
+        cache=cache,
+    )
+    new = _load_revision(
+        ImmutableGit(root, after_sha, runner=binary_runner, objects=objects),
+        parser_runner=parser_runner,
+        cache=cache,
+    )
+    return _RevisionPair(old=old, new=new)
+
+
 def _load_revision(  # ruff: ignore[too-many-locals] -- validates and joins two generated wire artifacts.
     snapshot: ImmutableGit,
     *,
     parser_runner: ProcessInputRunner,
+    cache: DependencyCache,
 ) -> _RevisionRules:
     inventory = _immutable_json(snapshot, _INVENTORY_PATH)
     catalog = _immutable_json(snapshot, _CATALOG_PATH)
@@ -332,9 +507,11 @@ def _load_revision(  # ruff: ignore[too-many-locals] -- validates and joins two 
         frozenset(entry.source for entry in inventory_by_key.values()),
         parser_runner=parser_runner,
         owned_roots=frozenset(path for entry in inventory_by_key.values() for path in (entry.source, entry.test)),
+        cache=cache,
     )
     descriptors: dict[str, RuleDescriptorV1] = {}
     implementation_blobs: dict[str, tuple[ModuleFingerprint, ModuleFingerprint]] = {}
+    direct_source_blobs: dict[str, ModuleFingerprint] = {}
     for key in sorted(inventory_by_key):
         inventory_entry = inventory_by_key[key]
         catalog_entry = catalog_by_key[key]
@@ -363,10 +540,12 @@ def _load_revision(  # ruff: ignore[too-many-locals] -- validates and joins two 
             dependencies.fingerprint(descriptors[key]["source"]),
             dependencies.fingerprint(descriptors[key]["test"]),
         )
+        direct_source_blobs[key] = dependencies.direct_source_fingerprint(descriptors[key]["source"])
     return {
         "descriptors": descriptors,
         "catalog": catalog_by_key,
         "implementation_blobs": implementation_blobs,
+        "direct_source_blobs": direct_source_blobs,
     }
 
 

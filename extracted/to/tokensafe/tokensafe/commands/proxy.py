@@ -77,6 +77,8 @@ def handle_proxy(command: str, args: List[str], cli: Any) -> None:
         print(f"  Daemon:    {'✔ ' + d['message'] if d['ok'] else '✖ ' + d['message']}")
         print(f"  Health:    {'✔ proxy answering on 127.0.0.1:8765' if report['health'] else '✖ not reachable'}")
         print(f"  Wiring:    {'✔ ' + w['message'] if w['ok'] else '✖ ' + w['message']}")
+        if report.get("claude_desktop_note"):
+            print(f"             ⚠ {report['claude_desktop_note']}")
         if z:
             print(f"  ZCode:     {'✔ ' + z['message'] if z['ok'] else '✖ ' + z['message']}")
         zp = report.get("wiring_zcode_plans")
@@ -129,6 +131,8 @@ def handle_proxy(command: str, args: List[str], cli: Any) -> None:
         if st.get("opted_out"):
             print("  Opt-out:   ✔ proxy stays off across installs/updates (`tokensafe proxy on` clears it)")
         print(f"  Claude Code wired: {'✔ ' + str(st['claude_code_env_value']) if st['claude_code_wired'] else '○ not wired'}")
+        if st.get("claude_desktop_note"):
+            print(f"                     ⚠ {st['claude_desktop_note']}")
         zcode = st.get("zcode_providers") or []
         print(f"  ZCode wired:       {'✔ ' + ', '.join(zcode) if zcode else '○ not wired'}")
         plans = st.get("zcode_account_plans") or []
@@ -475,6 +479,11 @@ def handle_gateway(command: str, args: List[str], cli: Any) -> None:
         serve_gateway_stdio,
         wrap_client_config,
     )
+    if action in ("serve", "list", "discover"):
+        try:
+            load_gateway_config(config_path)
+        except ValueError as exc:
+            raise SystemExit(f"TokenSafe: {exc}") from exc
     if action == "serve":
         serve_gateway_stdio(config_path=config_path)
     elif action == "list":
@@ -1115,6 +1124,8 @@ def handle_license(command: str, args: List[str], cli: Any) -> None:
             print(f"  Expires:    {dt}")
         else:
             print(f"  Expires:    Never (Lifetime)")
+    for notice in LicenseManager.license_notices():
+        print(f"  \033[33m⚠ {notice}\033[0m")
     profile, _sextant_tier = oumv_policy.current()
     if profile == oumv_policy.PROFILE_READ_ONLY:
         print("  Sextant:    read-only (observe everywhere; change/verify on Solo+)")

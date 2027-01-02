@@ -10,6 +10,7 @@ from rich.table import Table
 from cosmosforge.client.commands.catalog import validate_options
 from cosmosforge.client.config import load_config
 from cosmosforge.client.formatting.timestamps import TIMEZONE_LABEL, format_timestamp
+from cosmosforge.core.internal_analysis import MODEL_CHECKS
 
 
 def _metadata(run: dict) -> dict:
@@ -75,7 +76,7 @@ def _row(run_id: str, run: dict) -> tuple[str, ...]:
         outcome = "View details"
     elif state == "cancelled":
         outcome = "CANCELLED"
-    elif run_type == "Review" and ({"rubrics", "tbs-analyze", "trace-audit"}.intersection(checks) or _is_folder_review(meta)):
+    elif run_type == "Review" and (any(c in MODEL_CHECKS for c in checks) or _is_folder_review(meta)):
         outcome = "View details"
     else:
         outcome = "PASS" if passed is True else "FAIL" if passed is False else "-"

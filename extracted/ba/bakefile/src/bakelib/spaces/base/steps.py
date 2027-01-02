@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     import zerv
 
 CiHook = Literal["before_tools", "install", "after_install", "after_test"]
-CiWorkflow = Literal["test", "lint", "build"]
+CiWorkflow = Literal["test", "lint", "build", "report"]
 DeployWorkflow = Literal["ci", "cd"]
 DeployWhen = Literal["pre-release-label", "release-candidate"]
 TokenAccess = Literal["read", "write"]
@@ -34,6 +34,12 @@ OWN_REPO = (
     "(!github.event.pull_request "
     "|| github.event.pull_request.head.repo.full_name == github.repository)"
 )
+CHECK_TRUST_JOB = "check-trust"
+TRUSTED = f"needs.{CHECK_TRUST_JOB}.outputs.trusted == 'true'"
+# the one test leg whose files the scans read, for a report step that runs once per test run
+ON_TARGET_LEG = "needs.test.outputs.target == 'true'"
+# outside the checkout, so a file a test run picked overwrites none of the project's
+COVERAGE_DOWNLOADS = "${{ runner.temp }}/coverage"
 
 
 @dataclass(frozen=True)
@@ -73,9 +79,12 @@ class RegistryJob:
     auth: str = ""
     token: str | None = None
     env: Mapping[str, str] = field(default_factory=dict)
-    reusable: bool = False
     records_events: bool = True
     timeout_minutes: int = 15
+    publish_step: str | None = None
+    upload_setup: str = ""
+    # pre-deploy makes the files to upload, the same on every build leg, so one leg makes them
+    built_by_pre_deploy: bool = False
 
 
 @dataclass(frozen=True)

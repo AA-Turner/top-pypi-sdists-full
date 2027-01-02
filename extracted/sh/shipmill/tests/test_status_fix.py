@@ -81,7 +81,6 @@ EVERY_REASON = [
     facts(gate=gate(job=job(last_exit="2"))),
     facts(gate=gate(job=job(last_run=NOW - dt.timedelta(hours=1)))),
     facts(gate=gate(job=job(last="shipmill: the gate needs a clean checkout", failed=True))),
-    facts(gate=gate(job=job(last="UNCHANGED: same findings as session s1; retried after 2026-10-08T09:00"))),
     facts(gate=gate(job=job(last="WAITING: session s1 waits on you: claude attach s1"))),
     facts(gate=gate(job=None)),
     facts(gate=gate(app=None, app_error="the App isn't installed")),
@@ -107,7 +106,7 @@ def test_s011_12_every_stuck_or_waiting_reason_has_a_fix_the_summary_shows(found
         assert f"{FIX}{problem.fix}" in text
     for step in done.waits_on_you.items:
         assert step.step.strip(), step
-        assert f"      {step.step}" in text
+        assert any(line.startswith(f"      {step.step}") for line in text)
 
 
 def test_s011_12_a_reason_without_a_fix_cant_be_built() -> None:
@@ -170,10 +169,6 @@ def test_s011_13_a_pull_request_carries_the_landing_fix_only_when_no_gate_lands(
         (gate(job=job(last_run=NOW - dt.timedelta(hours=1))), f"launchctl kickstart gui/501/{label(REPO)}"),
         (gate(job=job(last_exit="2")), "tail -n 50 /u/gate.log"),
         (gate(job=job(last="shipmill: the gate needs a clean checkout", failed=True)), "tail -n 50 /u/gate.log"),
-        (
-            gate(job=job(last="UNCHANGED: same findings as session s1; retried after 2026-10-08T09:00")),
-            "the same findings came back after session s1: read it (claude --resume s1), or wait for the retry",
-        ),
         (gate(job=job(last="WAITING: session s1 waits on you: claude attach s1")), "claude attach s1"),
         (gate(job=None), f"shipmill launchd {REPO}"),
         (gate(app=None, app_error="the App isn't installed"), f"shipmill app-install {REPO}"),
@@ -308,6 +303,15 @@ def test_a_gate_whose_sessions_end_dead_is_stuck_with_the_fix(tail: str, fix: st
     assert found.verdict is StatusVerdict.STUCK
     ((what, shown),) = [(p.what, p.fix) for p in found.machinery.problems]
     assert shown == fix and what.startswith(f"the gate: {last.partition('; ')[0]}")
+
+
+def test_s011_14_an_unchanged_tick_is_no_gate_problem_and_has_no_fix() -> None:
+    """Amended by #4028: a wait for a retry is a wait, so no `claude --resume <id>` fix"""
+    last = "UNCHANGED: same findings as session s1; retried after 2026-10-08T09:00"
+    found = facts(gate=gate(job=job(last=last)))
+    said = report(found)
+    assert (said.verdict, problems(said), fixes(said)) == (StatusVerdict.IDLE, [], [])
+    assert not any("claude --resume" in line for line in lines(found))
 
 
 def test_s011_14_a_job_without_a_log_points_at_launchd() -> None:
@@ -452,7 +456,7 @@ def test_s011_17_the_pull_request_read_asks_for_the_merge_state() -> None:
 
     assert read_pulls(REPO, run) == [Pull(8, False, MergeState.BEHIND, "main")]
     assert (
-        "number,title,isDraft,mergeStateStatus,baseRefName,labels,headRefName,isCrossRepository" in seen[0]
+        "number,title,body,isDraft,mergeStateStatus,baseRefName,labels,headRefName,isCrossRepository" in seen[0]
     )  # spec 130
 
 
@@ -476,9 +480,9 @@ def test_s011_18_in_progress_names_its_pull_requests_and_parked_says_why() -> No
         (31, On.UPSTREAM, "other/lib#7"),
         (30, On.ITEM, f"{REPO}#5"),
         (29, On.ITEM, f"{REPO}#5"),
-        (28, On.NOTHING, None),
-        (27, On.NOTHING, None),
-        (26, On.NOTHING, None),
+        (28, On.PERSON_TAKES_UP, None),
+        (27, On.TIME, "the next stable release"),
+        (26, On.PERSON_TAKES_UP, None),
     ]
 
 

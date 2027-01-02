@@ -22,24 +22,28 @@ from __future__ import annotations
 import errno
 import io
 import json
-import os
-import subprocess
 import sys
 import types
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import ClassVar
 
 import pytest
 
 from nab._cli import spec
 from nab._cli.diagnose import diagnose, suggest
 from nab._cli.dispatch import dispatch
-from nab._cli.parse import Parsed, UsageError, build, parse
+from nab._cli.parse import Argument, Default, Parsed, Spec, UsageError, build, parse
 from nab._cli.render import page, terminal_width, wrap
+from nab._compat import override
 from nab.cli import run
+from nab.output import Printer, Verbosity, printer
 from nab_test_support import get_int_max_str_digits
 
-from ._subprocess import unmeasured_subprocess_env
+from ._subprocess import (
+    run_python,
+    run_with_disconnected_pipe,
+    unmeasured_subprocess_env,
+)
 
 requires_int_limit = pytest.mark.skipif(
     get_int_max_str_digits() == 0, reason="requires an enabled integer conversion limit"
@@ -56,10 +60,10 @@ def _option(
     short: str = "",
     vtype: str = "",
     choices: tuple[str, ...] = (),
-    const: object = True,
-    default: object = False,
+    const: bool | None = True,
+    default: Default = False,
     required: bool = False,
-) -> tuple[Any, ...]:
+) -> Spec:
     return (long, short, kind, dest, vtype, choices, const, default, required, 0)
 
 
@@ -69,9 +73,9 @@ def _operand(
     kind: str = "positional",
     vtype: str = "str",
     choices: tuple[str, ...] = (),
-    default: object = "",
+    default: Default = "",
     required: bool = False,
-) -> tuple[Any, ...]:
+) -> Spec:
     return ("", "", kind, dest, vtype, choices, None, default, required, 0)
 
 
@@ -210,14 +214,16 @@ def _refused(argv: list[str]) -> UsageError:
     return caught.value
 
 
-def _value(parsed: Parsed, dest: str) -> object:
+def _value(parsed: Parsed, dest: str) -> Argument:
     """One value, whichever table declared it."""
     if dest in parsed.values:
         return parsed.values[dest]
     return parsed.options[dest]
 
 
-def _ids(cases: tuple[tuple[Any, ...], ...]) -> list[str]:
+def _ids(
+    cases: tuple[tuple[str, list[str], str | dict[str, Argument]], ...],
+) -> list[str]:
     """Build each case id from its rule and ordinal."""
     seen: dict[str, int] = {}
     ids = []
@@ -228,7 +234,7 @@ def _ids(cases: tuple[tuple[Any, ...], ...]) -> list[str]:
     return ids
 
 
-_PARSES: tuple[tuple[str, list[str], dict[str, object]], ...] = (
+_PARSES: tuple[tuple[str, list[str], dict[str, Argument]], ...] = (
     ("dash-then-more-is-an-option", ["-v", "lock"], {"verbose": 1}),
     ("dash-then-more-is-an-option", ["lock", "-"], {"paths": ("-",)}),
     ("dash-then-more-is-an-option", ["lock", ""], {"paths": ("",)}),
@@ -404,7 +410,7 @@ _PARSES: tuple[tuple[str, list[str], dict[str, object]], ...] = (
 
 @pytest.mark.parametrize(("rule", "argv", "expected"), _PARSES, ids=_ids(_PARSES))
 def test_a_line_parses_to_the_values_the_rule_names(
-    rule: str, argv: list[str], expected: dict[str, object]
+    rule: str, argv: list[str], expected: dict[str, Argument]
 ) -> None:
     parsed = _parse(argv)
 
@@ -979,6 +985,21 @@ class TestTheShippedTable:
         assert attached.values["path"] == "pyproject.toml"
         assert attached.values == _shipped(["lock", "--groups", "dev", "docs"]).values
 
+    @pytest.mark.parametrize("last", [(), ("new", "docs")])
+    def test_last_groups_option_replaces_the_previous_list(
+        self, last: tuple[str, ...]
+    ) -> None:
+        parsed = _shipped(["lock", "--groups=old", "extra", "--groups", *last])
+
+        assert parsed.values["groups"] == last
+        assert parsed.supplied == {"groups"}
+
+    def test_only_the_last_value_is_converted(self) -> None:
+        parsed = _parse(["lock", "--max-concurrency=bad", "--max-concurrency", "4"])
+
+        assert parsed.values["max_concurrency"] == 4
+        assert "max_concurrency" in parsed.supplied
+
     def test_an_attached_star_value_alone_is_one_word(self) -> None:
         assert _shipped(["lock", "--groups=dev"]).values["groups"] == ("dev",)
 
@@ -1346,10 +1367,45 @@ class TestDispatch:
         "fixture": ("tests._dispatch_fixture", "report_arguments", "Report arguments.")
     }
 
-    def _parsed(self, values: dict[str, object]) -> Parsed:
+    def _parsed(self, values: dict[str, Argument]) -> Parsed:
         """Use the root options from an ordinary parse of a real command."""
         options = _shipped(["cache", "dir"]).options
         return Parsed("fixture", values, options, "nab fixture")
+
+    @pytest.mark.parametrize(
+        ("flags", "verbosity", "color", "progress"),
+        [
+            (["-vvq", "--color=always", "--no-color"], Verbosity.VERBOSE, True, False),
+            (["-vq", "--no-color"], Verbosity.NORMAL, False, True),
+            (["-vq", "--no-progress"], Verbosity.NORMAL, True, False),
+        ],
+    )
+    def test_parsed_flags_configure_the_command_printer(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        flags: list[str],
+        verbosity: Verbosity,
+        *,
+        color: bool,
+        progress: bool,
+    ) -> None:
+        monkeypatch.delenv("NAB_NO_PROGRESS", raising=False)
+        monkeypatch.delenv("NO_COLOR", raising=False)
+        monkeypatch.setenv("FORCE_COLOR", "1")
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+        options = _shipped([*flags, "cache", "dir"]).options
+        parsed = Parsed("fixture", {}, options, "nab fixture")
+        observed: list[Printer] = []
+
+        result = dispatch(
+            parsed, self._TABLE, {}, resume=lambda: observed.append(printer())
+        )
+
+        assert result == (0, "")
+        (active,) = observed
+        assert active.verbosity is verbosity
+        assert active.color_enabled is color
+        assert active.progress_allowed is progress
 
     @pytest.mark.parametrize(
         ("path_dests", "expected"),
@@ -1394,13 +1450,16 @@ class TestDispatch:
 
     def test_resume_runs_between_import_and_invocation(self) -> None:
         root = Path(__file__).resolve().parents[1]
-        subprocess.run(
-            [sys.executable, "-m", "tests.dispatch_order_check"],
+
+        result = run_python(
+            "-m",
+            "tests.dispatch_order_check",
             cwd=root,
             env=unmeasured_subprocess_env(),
-            check=True,
             timeout=30,
         )
+
+        assert result.returncode == 0, result.stderr
 
     def test_invalid_verbosity_skips_resume_and_invocation(
         self, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
@@ -1511,6 +1570,7 @@ def test_a_message_dispatch_returns_leaves_through_the_one_stderr_write(
 class _RefusingStream(io.StringIO):
     """Simulate a full disk by refusing every write."""
 
+    @override
     def write(self, text: str, /) -> int:
         raise OSError(errno.ENOSPC, "No space left on device")
 
@@ -1542,16 +1602,9 @@ def test_a_refused_write_replaces_the_status_it_would_have_returned(
 def test_console_reports_the_outcome_with_disconnected_pipes(
     line: list[str], block_stdout: bool, block_stderr: bool, status: int
 ) -> None:
-    read_fd, write_fd = os.pipe()
-    os.close(read_fd)
-    with os.fdopen(write_fd, "wb") as disconnected:
-        finished = subprocess.run(  # noqa: S603 - invoke the CLI with the current interpreter
-            [sys.executable, "-m", "nab", *line],
-            stdout=disconnected if block_stdout else subprocess.PIPE,
-            stderr=disconnected if block_stderr else subprocess.PIPE,
-            check=False,
-            timeout=30,
-        )
+    finished = run_with_disconnected_pipe(
+        "-m", "nab", *line, block_stdout=block_stdout, block_stderr=block_stderr
+    )
 
     assert finished.returncode == status
     if status == 0:

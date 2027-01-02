@@ -1,11 +1,11 @@
 Metadata-Version: 2.5
 Name: marin-rolloutengine
-Version: 0.2.590.dev53147639098
+Version: 0.2.594.dev53300372845
 Summary: Task execution and exact-token rollout records
 Requires-Python: <3.14,>=3.12
 Requires-Dist: jinja2>=3.1
-Requires-Dist: marin-shellbox==0.2.590.dev53147639098
-Requires-Dist: marin-taskcompendium==0.2.590.dev53147639098
+Requires-Dist: marin-shellbox==0.2.594.dev53300372845
+Requires-Dist: marin-taskcompendium==0.2.594.dev53300372845
 Requires-Dist: openai>=1.59.9
 Requires-Dist: pydantic>=2
 Requires-Dist: pyyaml>=6

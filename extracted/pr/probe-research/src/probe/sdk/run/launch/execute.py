@@ -3,6 +3,7 @@ send what the child read and wrote."""
 
 from __future__ import annotations
 import os
+from pathlib import Path
 import shutil
 import socket
 import subprocess
@@ -115,13 +116,15 @@ class ExecuteMixin:
         # D1: the event says whether this launcher ran the job or only SUBMITTED it (finalize=False), so the
         # server never reads a submit command's exit code as the run's. Every write carries it: a re-push
         # replaces attributes.
-        role = {"role": TimelineEventRole.JOB if finalize else TimelineEventRole.SUBMITTER}
+        # `writer_id`: of several launchers on one run, the one that saw this command end.
+        role = TimelineEventRole.JOB if finalize else TimelineEventRole.SUBMITTER
+        sender = {"role": role, "writer_id": self.session_id}
         timeline_event_id = self.timeline_event(
             TimelineEventType.PROCESS,
             name=os.path.basename(argv[0]),
             status="running",
             started_at=started_at,
-            attributes={"argv": scrubbed_argv, "cwd": cwd or os.getcwd(), **role},
+            attributes={"argv": scrubbed_argv, "cwd": cwd or os.getcwd(), **sender},
         )
         # 0205. The EPOCH travels with the id. A run id names a row, not an
         # execution attempt: a stale process that still has the id would
@@ -182,7 +185,8 @@ class ExecuteMixin:
             del process_env[name]
         # A run token for another run (an outer `probe exec`'s, left in the shell) or anything that is not one
         # never reaches this job: ssh would forward it beside this run's id (D19).
-        from ...settings.settings import RUN_TOKEN_ENV, run_token_run_id
+        from ...client import LOCAL_RUN_PREFIX
+        from ...settings.settings import LAUNCH_ID_ENV, RUN_TOKEN_ENV, run_token_run_id
 
         if run_token_run_id(process_env.get(RUN_TOKEN_ENV)) != self.id:
             process_env.pop(RUN_TOKEN_ENV, None)
@@ -192,6 +196,10 @@ class ExecuteMixin:
             process_env["PROBE_RUN_EPOCH"] = str(self.write_epoch)
         else:
             process_env.pop("PROBE_RUN_EPOCH", None)
+        # Who started it, so the server knows whose job this process is. Not while the run waits in an outbox: there the
+        # variable tells a Ray worker where its token comes from (`start_token_wait`), and the run is this launcher's own.
+        if (self._lease or {}).get("role") == "launcher" and not self.id.startswith(LOCAL_RUN_PREFIX):
+            process_env[LAUNCH_ID_ENV] = self._lease["session_id"]
         process_env.pop(UNJOINED_RUN_ENV, None)
         if self._has_recorded_commit and not self._has_unread_changes:  # known only for a command this launcher waited to start
             process_env[LAUNCH_CODE_ENV] = build_attempt(self)
@@ -203,7 +211,7 @@ class ExecuteMixin:
         # once the child exits. Only for a child it RUNS: a submitted job
         # (finalize=False) reads on another machine, where its own
         # `probe.init()` records. Never a gate.
-        reads_child = False
+        child_reads_dir = None
         # `.probeignore` (plan (n)) for the directory the child runs in: its
         # reads are filtered with these after it exits (`_finalize_child_reads`),
         # or by a recovery if this launcher never collects them.
@@ -212,15 +220,16 @@ class ExecuteMixin:
             try:
                 from ...capture import lineage as _inputs
 
-                reads_child = _inputs.prepare_child(
+                if _inputs.prepare_child(
                     self.id,
                     process_env,
                     client=self._client,
                     ignore=self._child_ignore,
                     capture_outputs=capture_outputs,
-                )
+                ):
+                    child_reads_dir = Path(process_env[_inputs.CHILD_DIR_ENV])
             except Exception:  # noqa: BLE001
-                reads_child = False
+                child_reads_dir = None
         # Tell the child what this host already captures, so its own
         # probe.init() does not capture it twice (R12).
         # Only a window that really sweeps may claim the folder: a log-only one
@@ -290,8 +299,8 @@ class ExecuteMixin:
             _remove_folder(note_folder)
             if code_snapshot is not None and not isinstance(exc, KeyboardInterrupt):
                 code_snapshot.wait()
-            if reads_child:
-                self._finalize_child_reads(interrupted=True)
+            if child_reads_dir is not None:
+                self._finalize_child_reads(child_reads_dir, interrupted=True)
             if capture is not None:
                 # Ctrl-C, or a launch failure: what the child wrote so far is
                 # still this run's. Queued, then left to the detached drainer.
@@ -301,7 +310,7 @@ class ExecuteMixin:
                     capture.end_window()
                 except Exception:  # noqa: BLE001
                     pass
-            failed_attributes = {"argv": scrubbed_argv, "cwd": cwd or os.getcwd(), **role}
+            failed_attributes = {"argv": scrubbed_argv, "cwd": cwd or os.getcwd(), **sender}
             if _program.is_refused_start(exc):
                 failed_attributes["error"] = str(exc)  # X3: why the program never started
             self.timeline_event(
@@ -343,7 +352,7 @@ class ExecuteMixin:
             "argv": scrubbed_argv,
             "cwd": cwd or os.getcwd(),
             "exit_code": result.returncode,
-            **role,
+            **sender,
         }
         if stopped:
             attributes["reason"] = _preempt.STOPPED_REASON
@@ -373,8 +382,8 @@ class ExecuteMixin:
         # and recording the submitter's exit code as the run's is exactly the
         # lie the hand-off path exists to avoid. The job's own probe.init()
         # owns the verdict there.
-        if reads_child:
-            self._finalize_child_reads()
+        if child_reads_dir is not None:
+            self._finalize_child_reads(child_reads_dir)
         try:
             enqueued = False
             holder = capture or existing
@@ -414,7 +423,7 @@ class ExecuteMixin:
             self._settle_captured(can_wait=timeout is None)
         return result
 
-    def _finalize_child_reads(self, *, interrupted: bool = False) -> None:
+    def _finalize_child_reads(self, directory: Path, *, interrupted: bool = False) -> None:
         """Send what the executed child read. Never raises. Interrupted, the
         launcher does not stop to hash: the child's spools stay, and the next
         run on this host sends them. A Ctrl-C during that hashing only skips
@@ -426,7 +435,7 @@ class ExecuteMixin:
             if interrupted:
                 _inputs.abandon(self.id)
             else:
-                _inputs.finalize(self._client, self.id, ignore=self._child_ignore)
+                _inputs.finalize(self._client, self.id, ignore=self._child_ignore, directory=directory)
         except (Exception, KeyboardInterrupt):  # noqa: BLE001
             pass
 

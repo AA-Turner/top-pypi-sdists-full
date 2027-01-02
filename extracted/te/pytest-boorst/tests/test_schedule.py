@@ -322,9 +322,9 @@ def test_unverified_version_and_serial_runs_fall_back(
 def test_verified_xdist_3x_range_and_patch_versions_activate(monkeypatch):
     assert _schedule._xdist_pairs("2.5.0") == set()
     assert _schedule._xdist_pairs("4.0.0") == set()
-    for known in ("3.0.2", "3.2.1", "3.5.0", "3.6.1", "3.7.0", "3.8.0"):
+    for known in ("3.0.2", "3.2.1", "3.5.0", "3.6.1", "3.7.0", "3.8.0", "3.9.0"):
         assert len(_schedule._xdist_pairs(known)) == 1
-    assert len(_schedule._xdist_pairs("3.99.0")) >= 6
+    assert len(_schedule._xdist_pairs("3.99.0")) >= 7
 
     manager = pytest.PytestPluginManager()
     options = {

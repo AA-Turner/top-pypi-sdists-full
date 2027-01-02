@@ -248,6 +248,23 @@ WAVE2_TEMPLATES: tuple[RoundTemplate, ...] = (
         "classification",
         "strata.maths.classification",
         (
+            # Two answers each: a small sort has few, and is still a round that can be published.
+            Step(
+                label="one number",
+                scaffolding="supported",
+                params={
+                    "count": 1,
+                    "min_value": 1,
+                    "max_value": 2,
+                    "predicates": ["even"],
+                    "require_both_nonempty": False,
+                },
+            ),
+            Step(
+                label="one for each box",
+                scaffolding="supported",
+                params={"count": 2, "min_value": 1, "max_value": 5, "predicates": ["even"]},
+            ),
             Step(
                 label="parity",
                 scaffolding="supported",
@@ -588,6 +605,64 @@ def test_number_order_edge_cases_and_validation() -> None:
     assert any("leak" in msg for msg in gen.verify_round(leaked, built.key))
 
 
+def test_numbers_sort_by_prime_and_by_factor() -> None:
+    primes = [v for v in range(0, 20) if eval_predicate(v, {"op": "prime"})]
+    assert primes == [2, 3, 5, 7, 11, 13, 17, 19]
+    assert [v for v in range(0, 14) if eval_predicate(v, {"op": "factor_of", "value": 12})] == [1, 2, 3, 4, 6, 12]
+    with pytest.raises(ValueError, match="positive"):
+        eval_predicate(3, {"op": "factor_of", "value": 0})
+    with pytest.raises(ValidationError, match="nothing to ask"):  # no number to find the factors of is that small
+        ClassificationParams(count=4, min_value=1, max_value=5, predicates=("factor_of",), require_both_nonempty=False)
+    gen = ClassificationGenerator()
+    for op, labels in (("prime", ("prime", "not prime")), ("factor_of", ("factors of 6", "not factors of 6"))):
+        params = ClassificationParams(count=4, min_value=1, max_value=7, predicates=(op,))
+        for seed in range(30):
+            built = gen.generate(
+                _ctx(), params, gen.DataModel(), Wording(), Step(label="s", scaffolding="supported"), _rng(seed)
+            )
+            assert (built.stimulus["matching_label"], built.stimulus["complement_label"]) == labels
+            assert gen.check(built.key, {k: built.key[k] for k in ("matching", "complement")}).correct
+            assert min(len(built.key["matching"]), len(built.key["complement"])) >= 2  # one number is no sorting
+
+
+def test_a_first_sort_is_one_number_then_two() -> None:
+    gen = ClassificationGenerator()
+    step = Step(label="s", scaffolding="supported")
+    with pytest.raises(ValidationError, match="One number fills one box"):
+        ClassificationParams(count=1, min_value=1, max_value=9, predicates=("odd",))
+    for count, both, sizes in ((1, False, {(0, 1)}), (2, True, {(1, 1)}), (3, True, {(1, 2)})):
+        params = ClassificationParams(
+            count=count, min_value=1, max_value=9, predicates=("odd", "even"), require_both_nonempty=both
+        )
+        for seed in range(30):
+            built = gen.generate(_ctx(), params, gen.DataModel(), Wording(), step, _rng(seed))
+            groups = {k: built.key[k] for k in ("matching", "complement")}
+            assert tuple(sorted(map(len, groups.values()))) in sizes
+            assert gen.verify_round(built, built.key) == []
+            samples = gen.sample_responses(built, built.key)
+            assert samples.valid
+            assert samples.traps
+            assert all(gen.check(built.key, r).correct for r in samples.valid)
+            assert not any(gen.check(built.key, t.response).correct for t in samples.traps)
+
+
+def test_a_small_sort_says_how_many_answers_it_has() -> None:
+    gen = ClassificationGenerator()
+    step = Step(label="s", scaffolding="supported")
+    for both, count, high in ((True, 2, 5), (True, 2, 3), (True, 3, 5), (False, 1, 2), (False, 1, 3), (True, 4, 9)):
+        params = ClassificationParams(
+            count=count, min_value=1, max_value=high, predicates=("even",), require_both_nonempty=both
+        )
+        seen = {
+            gen.generate(_ctx(), params, gen.DataModel(), Wording(), step, _rng(seed)).answer for seed in range(200)
+        }
+        said = gen.expected_cardinality(params, gen.DataModel(), step)
+        assert said == (len(seen) if len(seen) < 3 else None), (both, count, high)
+    one = ClassificationParams(count=1, min_value=1, max_value=9, predicates=("odd",), require_both_nonempty=False)
+    built = gen.generate(_ctx(), one, gen.DataModel(), Wording(), step, _rng(1))
+    assert built.prompt == "Put the number in odd or even."
+
+
 def test_classification_edge_cases_and_validation() -> None:
     with pytest.raises(ValidationError):
         ClassificationParams(predicates=())
@@ -609,12 +684,20 @@ def test_classification_edge_cases_and_validation() -> None:
         assert cb.key["matching"]
         assert cb.key["complement"]
         assert cb.key["predicate"]["value"] != 10
+    one = ClassificationParams(count=4, min_value=1, max_value=5, predicates=("lt",))
+    assert {  # a box takes one only where the range has no second number for it
+        min(len(b.key["matching"]), len(b.key["complement"]))
+        for b in (
+            cgen.generate(_ctx(), one, cgen.DataModel(), Wording(), Step(label="s", scaffolding="supported"), _rng(s))
+            for s in range(50)
+        )
+    } <= {1, 2}
     with pytest.raises(ValueError, match="positive"):
         eval_predicate(6, {"op": "multiple_of", "value": 0})
     with pytest.raises(ValueError, match="Unknown predicate"):
-        eval_predicate(6, {"op": "prime"})
+        eval_predicate(6, {"op": "perfect"})
     with pytest.raises(ValueError, match="Unknown predicate"):
-        describe_predicate({"op": "prime"})
+        describe_predicate({"op": "perfect"})
     assert eval_predicate(24, {"op": "contains_digit", "value": 2}) is True
     assert eval_predicate(24, {"op": "le", "value": 24}) is True
     assert eval_predicate(24, {"op": "ge", "value": 24}) is True

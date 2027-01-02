@@ -600,9 +600,7 @@ class CheckpointService:
         
         async with self._get_op_lock():
             try:
-                checkpoint_id = await self._run_git(
-                    "rev-parse", "--verify", f"{checkpoint_id}^{{commit}}"
-                )
+                checkpoint_id = await self._commit_id(checkpoint_id)
                 if await self._is_initial(checkpoint_id):
                     return CheckpointResult.fail(
                         "Nothing to go back to: the initial checkpoint recorded "
@@ -646,11 +644,20 @@ class CheckpointService:
             rejected = await uncaptured_conflict()
             if rejected is not None:
                 return rejected
-            undo_id = await self._pin_head(checkpoint_id)
+            try:
+                undo_id = await self._pin_head(checkpoint_id)
+            except (OSError, RuntimeError) as e:
+                error_msg = f"Could not keep pre-restore state: {e}"
+                self._emit(CheckpointEvent.ERROR, {"error": error_msg})
+                return CheckpointResult.fail(error_msg)
             result = await self._restore_unlocked(checkpoint_id)
             if result.success:
                 result.undo_id = undo_id
             return result
+
+    async def _commit_id(self, name: str) -> str:
+        """Full commit id for ``name``; raises when it names no commit."""
+        return await self._run_git("rev-parse", "--verify", f"{name}^{{commit}}")
 
     async def _is_initial(self, checkpoint_id: str) -> bool:
         """Whether this is the empty root commit made by ``_init_shadow_git``."""
@@ -663,16 +670,13 @@ class CheckpointService:
         """Keep HEAD with a ref, so gc never prunes it once a reset moves off it.
 
         Returns the pinned id, or None when there is no state to come back to.
+        Raises on git failure so restore() stops instead of discarding HEAD.
         """
-        try:
-            head = await self._run_git("rev-parse", "HEAD")
-            if head == target_id or await self._is_initial(head):
-                return None
-            await self._run_git("update-ref", f"refs/pre-restore/{head}", head)
-            return head
-        except Exception as e:
-            logger.debug(f"Could not pin pre-restore checkpoint: {e}")
+        head = await self._run_git("rev-parse", "HEAD")
+        if head == target_id or await self._is_initial(head):
             return None
+        await self._run_git("update-ref", f"refs/pre-restore/{head}", head)
+        return head
 
     async def _uncaptured_restore_conflicts(self, checkpoint_id: str) -> List[str]:
         """Oversized or ignored live files `reset --hard checkpoint_id` would destroy.
@@ -940,17 +944,22 @@ class CheckpointService:
                     from_id = await self._run_git("rev-parse", "HEAD~1")
                 except RuntimeError:
                     from_id = await self._run_git("rev-parse", "HEAD")
+            else:
+                from_id = await self._commit_id(from_id)
             
+            if to_id:
+                to_id = await self._commit_id(to_id)
+
             # Line counts come from --numstat; whether a file was added or
             # deleted comes from --name-status (a file that only gained lines
             # is still "modified"). Renames are split into delete + add so both
             # commands report the same paths.
             async def run_diffs(*range_args: str):
                 counts = await self._run_git(
-                    "diff", "--numstat", "--no-renames", "-z", *range_args
+                    "diff", "--numstat", "--no-renames", "-z", *range_args, "--"
                 )
                 statuses = await self._run_git(
-                    "diff", "--name-status", "--no-renames", "-z", *range_args
+                    "diff", "--name-status", "--no-renames", "-z", *range_args, "--"
                 )
                 return counts, statuses
 
@@ -1038,7 +1047,7 @@ class CheckpointService:
         try:
             # Get commit log
             log_output = await self._run_git(
-                "log", f"-{limit}", "--format=%H|%aI|%s"
+                "log", f"-{int(limit)}", "--format=%H|%aI|%s"
             )
             
             checkpoints = []

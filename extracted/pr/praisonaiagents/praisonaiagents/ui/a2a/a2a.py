@@ -305,16 +305,13 @@ class A2A:
         """Run the agent or team on ``context_id``'s own history. Returns the reply and that history."""
         from praisonaiagents.ui.a2a.conversion import chat_in_turn
 
+        def wanted():
+            return self.task_store._is_working(task_id)
+
         entity = self._conversations.get(context_id)
         if self.agent:
-            return chat_in_turn(entity, user_input)
-        return entity.start(user_input, wanted=lambda: not self._is_cancelled(task_id)), None
-
-    def _is_cancelled(self, task_id: str) -> bool:
-        from praisonaiagents.ui.a2a.types import TaskState
-
-        task = self.task_store.get_task(task_id)
-        return task is not None and task.status.state == TaskState.CANCELLED
+            return chat_in_turn(entity, user_input, wanted=wanted)
+        return entity.start(user_input, wanted=wanted), None
 
     async def _handle_message_send(self, request_id, params: dict, v1: bool = False):
         """Handle message/send — create task, run agent, return result."""
@@ -342,14 +339,34 @@ class A2A:
         if refusal is not None:
             return refusal
         
+        user_input = extract_user_input([message])
+        if not user_input.strip():
+            return _jsonrpc_error(request_id, -32602, "Invalid params: the message is empty")
+
+        # Validate configuration before creating a task
+        config = params.get("configuration")
+        if config is None:
+            config = {}
+        elif not isinstance(config, dict):
+            return _jsonrpc_error(request_id, -32602, "Invalid params: 'configuration' must be an object")
+
+        for field_name in ("return_immediately", "returnImmediately", "blocking"):
+            val = config.get(field_name)
+            if val is not None and not isinstance(val, bool):
+                return _jsonrpc_error(
+                    request_id, -32602, f"Invalid params: '{field_name}' must be true or false"
+                )
+
+        return_immediately = config.get("return_immediately")
+        if return_immediately is None:
+            return_immediately = config.get("returnImmediately", False)
+        blocking = config.get("blocking")
+        non_blocking = return_immediately is True or blocking is False
+
         # Create task in store
         task = self.task_store.create_task(message)
         
-        # Check for return_immediately configuration
-        config = params.get("configuration") or {}
-        return_immediately = config.get("return_immediately", config.get("returnImmediately", False))
-        
-        if return_immediately:
+        if non_blocking:
             # Return task immediately in SUBMITTED state and process in background
             async def _background_process(task_id, user_input_text):
                 try:
@@ -367,7 +384,6 @@ class A2A:
                     logger.error(f"Background agent error: {e}")
                     self.task_store.update_status(task_id, TaskState.FAILED)
             
-            user_input = extract_user_input([message])
             bg = asyncio.create_task(_background_process(task.id, user_input))
             self._running[task.id] = bg
             bg.add_done_callback(lambda _t, tid=task.id: self._running.pop(tid, None))
@@ -385,9 +401,6 @@ class A2A:
         self.task_store._pinned.add(task.id)
         
         try:
-            # Extract user input text
-            user_input = extract_user_input([message])
-            
             # Run agent or agents (offload sync call to thread pool)
             response, history = await asyncio.to_thread(self._answer, task.context_id, user_input, task.id)
             
@@ -436,11 +449,12 @@ class A2A:
         if refusal is not None:
             return refusal
         
+        user_input = extract_user_input([message])
+        if not user_input.strip():
+            return _jsonrpc_error(request_id, -32602, "Invalid params: the message is empty")
+
         # Create task in store
         task = self.task_store.create_task(message)
-        
-        # Extract user input
-        user_input = extract_user_input([message])
         
         # The agent or team, with the history of this conversation only
         stream_entity = await asyncio.to_thread(self._conversations.get, task.context_id)
@@ -641,6 +655,9 @@ def _parse_message(msg_data: dict):
         Message, TextPart, FilePart, DataPart, Role,
     )
     
+    if msg_data.get("role", "user") not in ("user", "ROLE_USER"):
+        raise ValueError("the message must come from the user")
+
     parts = []
     for part_data in msg_data.get("parts", []):
         if "text" in part_data:

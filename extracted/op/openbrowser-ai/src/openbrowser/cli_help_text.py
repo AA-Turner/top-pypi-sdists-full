@@ -95,6 +95,21 @@ Commands:
 
 ROOT_HELP_OPTIONAL = ROOT_HELP.replace(ROOT_USAGE, ROOT_USAGE_OPTIONAL, 1)
 
+# Root command names in registration order, matching ``openbrowser.cli.main.commands``.
+# Click resolves the first positional token against these names, hidden commands
+# included, and passes the keys to ``difflib`` for Click 8.4+ suggestions.
+ROOT_COMMANDS = (
+    "attach",
+    "warm",
+    "install",
+    "web-search",
+    "search",
+    "scrape",
+    "map",
+    "crawl",
+    "init",
+)
+
 MCP_HELP = f"""\
 Usage: {PROGRAM_NAME} --mcp
 
@@ -459,7 +474,7 @@ def mcp_help_text(args: list[str], program: str | None = None) -> str | None:
 
 
 def _static_help_shape(args: list[str]) -> tuple[bool, str | None] | None:
-    if len(args) == 1 and args[0] == HELP_FLAG:
+    if not args or (len(args) == 1 and args[0] == HELP_FLAG):
         return True, None
     if len(args) == 2 and args[1] == HELP_FLAG:
         text = SUBCOMMAND_HELP.get(args[0])
@@ -526,3 +541,109 @@ def installed_static_help_text(
         if text is None:
             return None
     return _with_program(text, program)
+
+
+def unknown_command_text(
+    args: list[str],
+    program: str | None = None,
+    click_version: tuple[int, int] | None = None,
+) -> str | None:
+    """Return Click's stderr text for an unknown root command, or None.
+
+    Click's root group runs with ``allow_interspersed_args=False``, so option
+    parsing stops at the first positional token and the group resolves it as a
+    command before it looks at any later token. A plain non-command token with
+    an alphanumeric first character therefore always fails with ``UsageError``
+    exit code 2, whatever follows it. This reproduces Click's text without
+    importing Click: the usage line (8.1-8.4 ``COMMAND [ARGS]...``, 8.5
+    ``[COMMAND] [ARGS]...``), the ``Try '... --help' for help.`` hint, and the
+    ``No such command 'name'.`` message with Click 8.4+ suggestions.
+    """
+    if not args:
+        return None
+    name = args[0]
+    if name == "mcp" or name in ROOT_COMMANDS:
+        return None
+    if name and not name[0].isalnum():
+        # Option-like tokens go through Click's parser, which may report a
+        # different error such as ``No such option`` or print help.
+        return None
+    if click_version is None:
+        click_version = _click_major_minor()
+    if click_version not in SUPPORTED_CLICK_MINORS:
+        return None
+    if program is None:
+        program = program_name()
+        if program is None:
+            return None
+    usage = (ROOT_USAGE_OPTIONAL if click_version >= (8, 5) else ROOT_USAGE).replace(PROGRAM_NAME, program, 1)
+    message = f"No such command {name!r}."
+    if click_version >= (8, 4) and name:
+        from difflib import get_close_matches
+
+        matches = get_close_matches(name, ROOT_COMMANDS)
+        if matches:
+            possibilities = ", ".join(repr(match) for match in sorted(matches))
+            if len(matches) == 1:
+                message = f"{message} Did you mean {possibilities}?"
+            else:
+                message = f"{message} (Did you mean one of: {possibilities}?)"
+    return f"{usage}\nTry '{program} --help' for help.\n\nError: {message}\n"
+
+
+_ROOT_SHORT_FLAGS = frozenset("f")
+_ROOT_SHORT_VALUE_OPTIONS = frozenset("op")
+
+
+def _unknown_short_option(args: list[str]) -> str | None:
+    """Return the first unknown root short option in the first argv token.
+
+    Mirrors Click's short-option cluster parsing for the first token: ``-f``
+    is a known root flag, ``-o`` and ``-p`` take a value (the rest of the
+    token or the next token), and any other character raises ``NoSuchOption``
+    for that ``-<char>`` before Click reads later tokens. Tokens that match a
+    known root option are left to Click so value errors and prompt handling
+    stay unchanged.
+    """
+    if not args:
+        return None
+    token = args[0]
+    if len(token) < 2 or token[0] != "-" or token[1] == "-":
+        return None
+    for char in token[1:]:
+        if char in _ROOT_SHORT_FLAGS:
+            continue
+        if char in _ROOT_SHORT_VALUE_OPTIONS:
+            return None
+        return f"-{char}"
+    return None
+
+
+def unknown_option_text(
+    args: list[str],
+    program: str | None = None,
+    click_version: tuple[int, int] | None = None,
+) -> str | None:
+    """Return Click's stderr text for an unknown root short option, or None.
+
+    Click's ``OptionParser._match_short_opt`` raises ``NoSuchOption`` for the
+    first character of a short-option cluster that is not on the root group
+    (``-o``, ``-f``, ``-p``) and never attaches suggestions to short options.
+    The text tracks the installed Click minor: 8.1-8.3 ``No such option: -x``,
+    8.4+ ``No such option '-x'.``, and 8.5 flips the root usage to
+    ``[COMMAND] [ARGS]...``.
+    """
+    name = _unknown_short_option(args)
+    if name is None:
+        return None
+    if click_version is None:
+        click_version = _click_major_minor()
+    if click_version not in SUPPORTED_CLICK_MINORS:
+        return None
+    if program is None:
+        program = program_name()
+        if program is None:
+            return None
+    usage = (ROOT_USAGE_OPTIONAL if click_version >= (8, 5) else ROOT_USAGE).replace(PROGRAM_NAME, program, 1)
+    message = f"No such option {name!r}." if click_version >= (8, 4) else f"No such option: {name}"
+    return f"{usage}\nTry '{program} --help' for help.\n\nError: {message}\n"

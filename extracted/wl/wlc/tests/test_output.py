@@ -10,9 +10,9 @@ import csv
 import html
 import json
 from argparse import Namespace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from http import HTTPStatus, client
-from io import StringIO
+from io import BytesIO, StringIO, TextIOWrapper
 from itertools import product
 from typing import TYPE_CHECKING
 from unittest.mock import patch
@@ -40,11 +40,7 @@ class JSONOutputTest(CLITestBase):
         cmd = Version(args=Namespace(), config=WeblateConfig(), stdout=output)
         cmd.print_json(
             AttributeDict(
-                {
-                    "nested": AttributeDict(
-                        {"date": datetime(2026, 1, 1, tzinfo=timezone.utc)}
-                    )
-                }
+                {"nested": AttributeDict({"date": datetime(2026, 1, 1, tzinfo=UTC)})}
             )
         )
         self.assertEqual(
@@ -104,9 +100,7 @@ class StreamingOutputTest(OutputTestBase):
             AttributeDict(
                 {
                     "name": '=Hello <&>\n"world"',
-                    "nested": AttributeDict(
-                        {"date": datetime(2026, 1, 1, tzinfo=timezone.utc)}
-                    ),
+                    "nested": AttributeDict({"date": datetime(2026, 1, 1, tzinfo=UTC)}),
                 }
             ),
             AttributeDict({"name": "Unicode: čeština", "nested": None}),
@@ -431,6 +425,20 @@ class TestTextOutput(OutputTestBase):
 
 class TestCSVOutput(OutputTestBase):
     """Test CSV output formatting."""
+
+    def test_csv_stdout_newlines(self) -> None:
+        """Redirected Windows stdout must not add an empty CSV row."""
+        buffer = BytesIO()
+        with (
+            TextIOWrapper(buffer, encoding="utf-8", newline="\r\n") as output,
+            patch("sys.stdout", output),
+            patch("sys.argv", ["wl", "--no-config", "--format", "csv", "version"]),
+        ):
+            self.assertEqual(main(), 0)
+            output.flush()
+            self.assertEqual(
+                buffer.getvalue(), f"version,{wlc.__version__}\r\n".encode()
+            )
 
     def test_version_csv(self) -> None:
         """Test version printing."""

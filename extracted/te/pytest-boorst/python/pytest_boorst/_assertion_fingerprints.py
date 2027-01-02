@@ -1,6 +1,30 @@
-"""Recognized source and metadata for pytest 9.1.1/9.2.0 and CPython 3.14."""
+"""Recognized source and metadata for pytest 9.1.1/9.2.0 and CPython 3.14/3.15."""
 
-AST_SHA256 = "5ea9a796353544bea0d706153516f04ef3d92be305d15a73238403837d77e34c"
+PYTHON_VERSIONS = {
+    (3, 14): {
+        "ast_sha256": (
+            "5ea9a796353544bea0d706153516f04ef3d92be305d15a73238403837d77e34c"
+        ),
+        "parse_kwdefaults": {
+            "type_comments": False,
+            "feature_version": None,
+            "optimize": -1,
+        },
+    },
+    (3, 15): {
+        "ast_sha256": (
+            "573d22fefb010c4f2b0d848d74f2599a414f3c767d34164876532c4ba0375b1f"
+        ),
+        "parse_kwdefaults": {
+            "type_comments": False,
+            "feature_version": None,
+            "optimize": -1,
+            "module": None,
+        },
+    },
+}
+
+AST_SHA256 = PYTHON_VERSIONS[(3, 14)]["ast_sha256"]
 
 SOURCE_HASH_SHA256 = "fdac40f4cae43a8fad8be847328111fe976774f9760d91723763ed54a72356e4"
 

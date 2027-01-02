@@ -11,6 +11,7 @@ from rich.text import Text
 from cosmosforge.client.formatting.live_progress import describe, log_excerpt
 from cosmosforge.client.ladder import add_ladder_checks
 from cosmosforge.core.images.policy.dependencies import reported_dependency_error
+from cosmosforge.core.internal_analysis import EVIDENCE_CHECKS, MODEL_CHECKS
 
 
 def _error_summary(message: str, details: bool) -> str:
@@ -98,7 +99,7 @@ def print_run_results(run_id: str, data: dict, *, details: bool = False) -> None
         counts = Counter(a["verdict"] for a in analyses)
         console.print("TBS · " + " | ".join(f"{v} {k}" for k, v in counts.items()), markup=False)
     if any(task.get("kind") != "rollout" and
-           any(c.get("name") not in {"tbs-analyze", "trace-audit"} for c in task.get("checks", [])) for task in reports):
+           any(c.get("name") not in EVIDENCE_CHECKS for c in task.get("checks", [])) for task in reports):
         ladders = [next((check["ladder_check"].get("passed")
                         for check in task.get("checks", []) if check.get("ladder_check")), None)
                    for task in reports]
@@ -207,7 +208,8 @@ def print_report(report: str | dict | list, console: Console | None = None,
         number = (task_numbers or {}).get(ident)
         return f"{number} {ident}" if number else ident or fallback
 
-    for index, task in enumerate(data.get("tasks", [data])):
+    tasks = data.get("tasks", [data])
+    for index, task in enumerate(tasks):
         if index:
             console.print("---", markup=False)
         if task.get("backend"):
@@ -295,7 +297,7 @@ def print_report(report: str | dict | list, console: Console | None = None,
                     for event in analysis["events"]:
                         console.print(f"Trial {event['trial']} step {event['step']} · {event['kind']} · "
                                       f"{event['evidence']}", markup=False)
-            if check.get("name") in {"rubrics", "tbs-analyze", "trace-audit"}:
+            if check.get("name") in MODEL_CHECKS:
                 for attempt in check.get("attempts") or [check]:
                     for trial in attempt.get("trials", []):
                         console.print(f"  {check['name']} attempt #{attempt.get('attempt', 1)} "

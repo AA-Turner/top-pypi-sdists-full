@@ -7,17 +7,25 @@ pub(super) fn count(n: usize) -> F192 {
     F192::from(g_pow(n))
 }
 
-/// A 16-byte native value as one cell, little-endian: a word whose top limb is zero.
-pub(super) fn pack_16_bytes(bytes: &[u8]) -> F192 {
-    let lane = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
-    F192::new(lane(0), lane(8), 0)
+/// The word that holds `bytes`, at most 24, as `KECCAK` reads it: little-endian, eight bytes a limb, zero past them.
+pub(super) fn bytes_word(bytes: &[u8]) -> F192 {
+    let mut limbs = [0; 24];
+    limbs[..bytes.len()].copy_from_slice(bytes);
+    let limb = |k: usize| u64::from_le_bytes(limbs[8 * k..8 * k + 8].try_into().unwrap());
+    F192::new(limb(0), limb(1), limb(2))
 }
 
-/// Up to eight bytes, little-endian, as a cell's low limb.
-pub(super) fn low_limb(bytes: &[u8]) -> F192 {
-    let mut limb = [0; 8];
-    limb[..bytes.len()].copy_from_slice(bytes);
-    F192::new(u64::from_le_bytes(limb), 0, 0)
+/// A Merkle leaf as the guest's cells, two words each: two K lanes at level 0, the last cell one lane if their count is
+/// odd, and two thirds of an E lane deeper.
+pub(super) fn leaf_cells(leaf: &[verifier::K]) -> Vec<F192> {
+    leaf.chunks(2)
+        .map(|cell| F192::new(cell[0].0, cell.get(1).map_or(0, |word| word.0), 0))
+        .collect()
+}
+
+/// A SHAKE256-320 digest as the guest holds it, as input layout 1 reads its five words: `(d0, 0) (d1, d2) (d3, d4)`.
+pub(super) fn node_cells([d0, d1, d2, d3, d4]: [u64; 5]) -> [F192; 3] {
+    [F192::new(d0, 0, 0), F192::new(d1, d2, 0), F192::new(d3, d4, 0)]
 }
 
 /// A LeanDA symbol as the guest reads it: a word whose top limb is zero.

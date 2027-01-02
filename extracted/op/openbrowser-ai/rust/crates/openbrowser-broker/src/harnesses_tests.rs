@@ -31,7 +31,7 @@ impl Home {
     }
 
     fn registry(&self) -> HarnessRegistry {
-        HarnessRegistry::new(None, self.0.path().to_path_buf(), true)
+        HarnessRegistry::new(self.0.path().to_path_buf(), true)
     }
 }
 
@@ -103,16 +103,9 @@ fn agents_and_models_are_found_without_showing_keys() {
         }"#,
     );
     home.write(".cursor/cli-config.json", r#"{"model": "gpt-5.3-codex"}"#);
-    let (agents, providers) = home.registry().capabilities_parts();
+    let agents = home.registry().capabilities();
     let ids: Vec<&str> = agents.iter().map(|agent| agent.id.as_str()).collect();
-    let wanted = [
-        "codex",
-        "claude-code",
-        "opencode",
-        "cursor",
-        "openbrowser-code",
-        "local-terminal",
-    ];
+    let wanted = ["codex", "claude-code", "opencode", "cursor"];
     assert_eq!(ids, wanted);
     for (index, wanted) in [
         vec!["gpt-6.1-sol", "gpt-5.6-sol"],
@@ -138,12 +131,8 @@ fn agents_and_models_are_found_without_showing_keys() {
         }
         let verified = agents[index].id == "codex";
         assert_eq!(agents[index].experimental, !verified);
-        let auth = &serde_json::to_value(&providers[&agents[index].id]).unwrap()["auth"];
-        assert_eq!(auth["native"]["supported"], true, "{auth}");
-        assert_eq!(auth["oauth"]["supported"], false, "{auth}");
-        assert_eq!(auth["api_key"]["supported"], false, "{auth}");
     }
-    let shown = json!([agents, providers]).to_string();
+    let shown = json!(agents).to_string();
     assert!(!shown.contains("should-not-leak"));
 }
 
@@ -162,9 +151,10 @@ fn a_choice_that_an_agent_does_not_offer_is_refused() {
             "permission mode",
         ),
         (
-            ["local-terminal", "none", "fixed", "supervised"],
-            "agent runs",
+            ["openbrowser-code", "none", "fixed", "supervised"],
+            "unknown",
         ),
+        (["local-terminal", "none", "fixed", "supervised"], "unknown"),
     ] {
         let [agent, model, effort, permission] = choice;
         let built = registry.build_run_argv_with_profile(
@@ -408,7 +398,7 @@ fn a_profile_brings_its_provider_key_and_models() {
     home.write(".codex/team.config.toml", &profile);
     let mut registry = home.registry();
     registry.set_env_keys(["LITELLM_API_KEY".to_string()].into());
-    let (agents, _) = registry.capabilities_parts();
+    let agents = registry.capabilities();
     let team = agents[0]
         .profiles
         .iter()
@@ -523,7 +513,7 @@ fn opencode_reads_the_providers_table_of_version_two() {
 #[test]
 fn a_broker_without_local_discovery_still_finds_an_agent_in_its_own_home() {
     let home = Home::new();
-    let registry = HarnessRegistry::new(None, home.0.path().to_path_buf(), false);
+    let registry = HarnessRegistry::new(home.0.path().to_path_buf(), false);
     let (harnesses, binaries) = registry.discover();
     assert!(
         harnesses.iter().any(|item| item.id == "codex"),
@@ -551,7 +541,7 @@ fn a_broker_without_local_discovery_looks_only_in_its_own_home() {
     });
     fs::write(&program, "exit 0").unwrap();
     platform::make_executable(&program);
-    let mut registry = HarnessRegistry::new(None, home.0.path().to_path_buf(), false);
+    let mut registry = HarnessRegistry::new(home.0.path().to_path_buf(), false);
     registry.set_shell_path(Some(shell.path().to_string_lossy().into_owned()));
     assert_eq!(
         registry.find_executable("codex", "only-outside"),

@@ -13,6 +13,7 @@ later replace.
 import typing
 from enum import EnumMeta
 
+from ..annotations import own_annotations, remove_annotations
 from ..fields import get_field_meta
 from ..types import width_of
 from .descriptors import _CPDescriptor, _CrossDescriptor
@@ -81,14 +82,15 @@ def prepare_covergroup(cls):
         hints = typing.get_type_hints(cls, include_extras=True)
     except Exception:
         hints = {}
-    own = cls.__dict__.get("__annotations__", {})
-    for name in list(own):
+    strip = []
+    for name in own_annotations(cls):
         attr = cls.__dict__.get(name)
         if isinstance(attr, _CPDescriptor):
             _resolve_cp_type(attr, hints.get(name))
-            del own[name]
+            strip.append(name)
         elif isinstance(attr, _CrossDescriptor):
-            del own[name]
+            strip.append(name)
+    remove_annotations(cls, strip)
 
 
 def build_cg_type_model(cls):

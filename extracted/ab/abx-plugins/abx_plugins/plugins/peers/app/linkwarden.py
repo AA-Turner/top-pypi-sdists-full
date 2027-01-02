@@ -1,44 +1,31 @@
-"""Read-only Linkwarden bookmark search, scoped to an account or collection."""
+"""Linkwarden bookmarks, scoped to an account or collection."""
 
 import re
 from urllib.parse import urlencode, urlsplit
 from uuid import NAMESPACE_URL, uuid5
 
-from .archivebox import credential_url, origin
+from .archivebox import origin
 from .archives import count_label, public_result
-from .transport import fetch, private_host
+from .bookmarks import request, tag_names
 
 
-def collection(url):
+def collection(url, selected=""):
     parts = urlsplit(url.strip())
     base = origin(parts._replace(path="").geturl())
     if parts.path in ("", "/"):
-        return base, None, False
+        if selected and not re.fullmatch(r"[1-9][0-9]{0,9}", selected):
+            raise ValueError("Choose a Linkwarden collection.")
+        return base, int(selected) if selected else None, False
     match = re.fullmatch(r"/(public/)?collections/([1-9][0-9]{0,9})/?", parts.path)
     if not match:
         raise ValueError("Enter a Linkwarden server or collection URL.")
     return base, int(match[2]), bool(match[1])
 
 
-def request(base, path, token, data):
-    local = data.get("local", False)
-    if token:
-        # Linkwarden accepts a bearer token for the entire account. Only a
-        # local-mode instance can exchange it on plain HTTP over loopback.
-        credential_url(base, {"local": local})
-    host = urlsplit(base).hostname
-    return fetch(
-        base + "/api/v1/" + path,
-        token=token,
-        public=not (private_host(host) or (local and host == "localhost")),
-        loopback=local,
-    )
-
-
-def add(args, data):
+def connection(args, data):
     from .models import Peer
 
-    base, number, public = collection(args["url"])
+    base, number, public = collection(args["url"], args.get("collection", ""))
     token = args.get("token", "").strip()
     if public and token:
         raise ValueError("Leave the access token blank for a public collection.")
@@ -47,6 +34,17 @@ def add(args, data):
     url = base
     name = urlsplit(base).hostname
     assert name  # collection() validates the origin before returning it.
+    if args.get("action") == "collections":
+        if public:
+            raise ValueError("Enter a server URL and access token.")
+        items = request(base, "collections", token, data)["response"]
+        return {
+            "collections": {str(item["id"]): item["name"] for item in items},
+            "counts": {
+                str(item["id"]): (item.get("_count") or {}).get("links")
+                for item in items
+            },
+        }
     if number:
         path = ("public/" if public else "") + f"collections/{number}"
         info = request(base, path, token, data).get("response")
@@ -65,19 +63,15 @@ def add(args, data):
             list,
         ):
             raise ValueError("Enter a Linkwarden server URL.")
-    _, created = Peer.objects.get_or_create(
+    return Peer(
         pk=uuid5(NAMESPACE_URL, url),
-        defaults=dict(
-            adapter="linkwarden",
-            name=name,
-            addresses=[url],
-            api_key=token,
-            status="connected",
-            version="",
-        ),
+        adapter="linkwarden",
+        name=name,
+        addresses=[url],
+        api_key=token,
+        status="connected",
+        version="",
     )
-    if not created:
-        raise ValueError("This Linkwarden peer is already listed.")
 
 
 def search(peer, query, *, data, user, stop_event, **options):
@@ -144,3 +138,88 @@ def search(peer, query, *, data, user, stop_event, **options):
         if not public:
             result["permissions"] = "private"
         yield result
+
+
+def publish(peer, record, previous, data):
+    base, number, public = collection(peer.addresses[0])
+    if public or not peer.api_key:
+        raise ValueError("Choose a writable collection.")
+    body = {
+        "url": record["url"],
+        "name": record["title"] or record["url"],
+        "tags": [{"name": tag} for tag in record["tags"]],
+    }
+    if number:
+        body["collection"] = {"id": number}
+    path = "links"
+    if previous:
+        # PUT replaces the link. Preserve remote notes, pins and styling,
+        # and never adopt an unrelated bookmark just because its URL matches.
+        path += f"/{int(previous['id'])}"
+        link = request(base, path, peer.api_key, data)["response"]
+        if (
+            link["id"] != previous["id"]
+            or link["collection"]["id"] != previous["collection"]
+        ):
+            raise ValueError("Bookmark moved.")
+        # Avoid overwriting an edit made between the paginated read and
+        # this write. The next inbound pass merges the change first.
+        if peer.sync_tags and tag_names(link) != set(previous["tags"]):
+            raise ValueError("Bookmark tags changed.")
+        # Keep independent remote tags when replacing our previous selection.
+        for tag in link["tags"]:
+            if (
+                tag["name"] not in previous.get("tags", ())
+                and tag["name"] not in record["tags"]
+            ):
+                body["tags"].append({"name": tag["name"]})
+        body.update(
+            id=link["id"],
+            collection=link["collection"],
+            description=link.get("description"),
+        )
+    link = request(
+        base,
+        path,
+        peer.api_key,
+        data,
+        body=body,
+        method="PUT" if previous else "POST",
+        response_timeout=30,
+    )["response"]
+    if not isinstance(link, dict) or (number and link["collectionId"] != number):
+        raise ValueError("Bookmark unavailable.")
+    return {
+        "id": int(link["id"]),
+        "collection": int(link["collectionId"]),
+        "tags": record["tags"],
+    }
+
+
+def bookmarks(peer, data, cursor=None):
+    base, number, public = collection(peer.addresses[0])
+    if public or not peer.api_key:
+        raise ValueError("Choose an authenticated Linkwarden connection.")
+    # Empty search with DateNewestFirst orders by descending bookmark ID.
+    # Linkwarden's cursor is an ID, not an offset into a moving result set.
+    params = {"sort": 0}
+    if number:
+        params["collectionId"] = number
+    if cursor:
+        params["cursor"] = cursor
+    page = request(base, "search?" + urlencode(params), peer.api_key, data)["data"]
+    links, following = page["links"], page.get("nextCursor")
+    last = cursor
+    for item in links:
+        key = item["id"]
+        if (
+            type(key) is not int
+            or key <= 0
+            or (last and key >= last)
+            or (number and item.get("collectionId") != number)
+        ):
+            raise ValueError("Invalid Linkwarden bookmark page.")
+        last = key
+    if following is not None and (not links or following != last):
+        raise ValueError("Invalid Linkwarden cursor.")
+    return links, following

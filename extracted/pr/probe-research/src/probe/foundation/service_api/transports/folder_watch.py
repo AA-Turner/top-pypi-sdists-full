@@ -16,6 +16,7 @@ import sys
 _IN_CLOSE_WRITE = 0x008
 _IN_MOVED_TO = 0x080
 _IN_CREATE = 0x100
+_IN_DELETE = 0x200
 _IN_DELETE_SELF = 0x400
 #: The folder itself was renamed (a swap: the holder looks again).
 _IN_MOVE_SELF = 0x800
@@ -31,17 +32,20 @@ _O_EVTONLY = 0x8000
 class FolderWatch:
     """A blocking watch on one folder: `wait(timeout)`, or `get_descriptor()` for an event loop's reader.
     `dir_fd`: the folder a descriptor holds open, whatever its path names now (the service's drop
-    folder, ROOT 1); else `folder`, never through a link."""
+    folder, ROOT 1); else `folder`, never through a link. `should_see_deletes`: wake on a deletion in it too
+    (on macOS every watch does)."""
 
-    def __init__(self, folder: str | os.PathLike | None = None, *, dir_fd: int | None = None) -> None:
+    def __init__(self, folder: str | os.PathLike | None = None, *, dir_fd: int | None = None,
+                 should_see_deletes: bool = False) -> None:
         self._fd: int | None = None
         self._kqueue = None
         self._folder_fd: int | None = None
         if sys.platform.startswith("linux"):
+            extra = _IN_ONLYDIR | (_IN_DELETE if should_see_deletes else 0)
             if dir_fd is not None:
-                self._fd = _make_inotify(f"/proc/self/fd/{dir_fd}".encode(), _IN_ONLYDIR)
+                self._fd = _make_inotify(f"/proc/self/fd/{dir_fd}".encode(), extra)
             else:
-                self._fd = _make_inotify(os.fsencode(os.fspath(folder)), _IN_ONLYDIR | _IN_DONT_FOLLOW)
+                self._fd = _make_inotify(os.fsencode(os.fspath(folder)), extra | _IN_DONT_FOLLOW)
         elif hasattr(select, "kqueue"):
             self._folder_fd = os.dup(dir_fd) if dir_fd is not None else os.open(
                 os.fsencode(os.fspath(folder)), os.O_RDONLY | _O_EVTONLY | getattr(os, "O_NOFOLLOW", 0))

@@ -3,6 +3,7 @@ import gzip
 import hashlib
 import logging
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -12,7 +13,7 @@ from urllib.error import HTTPError
 from packaging import version
 
 from . import __version__
-from .utils import get_isin_db_path
+from .utils import INTERNAL_ISIN_DB_PATH, _seed_db, get_isin_db_path
 
 META_URL = "https://casparser.atomcoder.com/isin.db.meta"
 DB_URL = "https://casparser.atomcoder.com/isin.db"
@@ -27,8 +28,8 @@ DB_GZ_URL = "https://casparser.atomcoder.com/isin.db.gz"
 _DOWNLOAD_CHUNK = 1024 * 1024
 
 
-def get_metadata():
-    conn = sqlite3.connect(get_isin_db_path())
+def get_metadata(db_path=None):
+    conn = sqlite3.connect(db_path or get_isin_db_path())
     cursor = conn.cursor()
     try:
         with conn:
@@ -163,7 +164,23 @@ def _fetch_db(dest_dir, expected_sha256: str | None):
         return _download_to_temp(DB_URL, dest_dir, expected_sha256=expected_sha256)
 
 
+def _refresh_from_bundle():
+    """Replace a ``CASPARSER_ISIN_DB`` copy that is behind the bundled DB.
+
+    A package upgrade can ship a newer DB than the copy seeded by an earlier
+    version. If its format is newer too, the copy would never match the remote
+    one again and could not be updated."""
+    dest = get_isin_db_path()
+    if dest == INTERNAL_ISIN_DB_PATH:
+        return
+    local_meta, bundled_meta = get_metadata(dest), get_metadata(INTERNAL_ISIN_DB_PATH)
+    if any(bundled_meta[key] > local_meta[key] for key in ("version", "dbformat")):
+        if _seed_db(dest):
+            logging.info("Replaced local db with the bundled one :: %s", bundled_meta["version"])
+
+
 def update_isin_db():
+    _refresh_from_bundle()
     remote_meta, local_meta = get_isin_db_details()
     if remote_meta is None:
         return
@@ -187,7 +204,9 @@ def update_isin_db():
             return
         # Atomic swap: os.replace is atomic when source and destination are on
         # the same filesystem (guaranteed because the temp file was created in
-        # dest_dir).
+        # dest_dir). mkstemp made it readable by its owner only, so keep the
+        # permissions of the file it replaces.
+        shutil.copymode(dest, tmp_path)
         os.replace(tmp_path, dest)
         logging.info("Updated casparser-isin database.")
     else:

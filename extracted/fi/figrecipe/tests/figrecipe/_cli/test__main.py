@@ -335,21 +335,39 @@ class TestReproduceCommand:
         assert "Saved" in result.output
 
     def test_reproduce_formats_command(self, runner, sample_recipe, tmp_path):
-        """Test reproduce with different formats."""
+        """Export several formats using the same saved data links."""
         # Arrange
+        png = tmp_path / "output.png"
+        png_result = runner.invoke(
+            main, ["reproduce", str(sample_recipe), "-o", str(png)]
+        )
+        data_links = sorted((tmp_path / "output_data").glob("*.csv"))
+        original_links = [path.lstat().st_ino for path in data_links]
         # Act
-        # Assert
-        for fmt in ["png", "pdf", "svg"]:
-            output_path = tmp_path / f"output.{fmt}"
-            result = runner.invoke(
+        outputs = [tmp_path / f"output.{fmt}" for fmt in ("pdf", "svg")]
+        results = [
+            runner.invoke(
                 main,
-                ["reproduce", str(sample_recipe), "-o", str(output_path), "-f", fmt],
+                [
+                    "reproduce",
+                    str(sample_recipe),
+                    "-o",
+                    str(path),
+                    "-f",
+                    path.suffix[1:],
+                ],
             )
-            if not (result.exit_code == 0):
-                raise AssertionError
-            if not (output_path.exists()):
-                raise AssertionError
-        assert True  # TQ001-placeholder: body exercises code under test
+            for path in outputs
+        ]
+        # Assert
+        assert (
+            [result.exit_code for result in [png_result, *results]],
+            [path.is_file() for path in [png, *outputs]],
+            bool(original_links),
+            [path.lstat().st_ino for path in data_links],
+        ) == ([0, 0, 0], [True, True, True], True, original_links), [
+            result.output for result in [png_result, *results]
+        ]
 
     def test_reproduce_help_part_1(self, runner):
         """Test reproduce --help."""
@@ -1160,7 +1178,7 @@ class TestCLIIntegration:
     """Integration tests for CLI."""
 
     def test_module_invocation_returncode_zero(self):
-        """`python -m figrecipe --help` should exit 0."""
+        """`python -m figrecipe --help` should exit 0 and print CLI help."""
         # Arrange
         import subprocess
         import sys
@@ -1170,22 +1188,19 @@ class TestCLIIntegration:
             [sys.executable, "-m", "figrecipe", "--help"],
             capture_output=True,
             text=True,
+            timeout=30,
         )
         # Assert
-        assert result.returncode == 0, result.stderr
-
-    def test_module_invocation_stdout_mentions_figrecipe(self):
-        """`python -m figrecipe --help` stdout should mention the package name."""
-        # Arrange
-        import subprocess
-        import sys
-
-        # Act
-        result = subprocess.run(
-            [sys.executable, "-m", "figrecipe", "--help"],
-            capture_output=True,
-            text=True,
+        assert (result.returncode, "figrecipe" in result.stdout) == (0, True), (
+            result.stderr
         )
+
+    def test_module_invocation_stdout_mentions_figrecipe(self, runner):
+        """The Click command writes the package name to stdout."""
+        # Arrange
+        args = ["--help"]
+        # Act
+        result = runner.invoke(main, args)
         # Assert
         assert "figrecipe" in result.stdout
 

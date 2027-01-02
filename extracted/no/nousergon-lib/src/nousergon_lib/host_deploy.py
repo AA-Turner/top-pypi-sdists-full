@@ -25,6 +25,17 @@ runs earlier, as root, to finish the virtualenv (for example to generate code in
 30 minutes (`DeployUnit`), so no product describes them; `enable` still lists the timer. A running deployer from
 before this key refuses such a release, so the release that brings this version goes live first.
 
+`release` names one version and its lock's checksum, or the `versions` the host may take by itself, as a shell
+pattern (`Release`). The host then takes the newest release that matches (`newest_release`), never an older one than
+the one that runs. It writes that version and checksum into the release's own copy of this file, never into the
+fetched one, and proves it as any other. To hold a version or go back to one, name it in place of the pattern. As
+with the keys above, every deployer that runs must know `versions` before a file uses it.
+
+`check_unit` writes the template unit `<name>@.service` for a product that runs many `run_check` monitors (`CheckUnit`),
+and `timers` writes one timer for each entry of its `at` and enables it, so `enable` does not list those (`Timers`).
+systemd judges a calendar expression when the host loads the timer, as with one written by hand. Here too the
+release that brings this version goes live first: an older deployer would install the next one without those timers.
+
 `qualify_changes` says how many commands at the end of `qualify` change something outside this host,
 such as a database migration.
 
@@ -50,6 +61,8 @@ Sections of the file other than `deploy` belong to the product and are not read.
 `--config SETTINGS check-repository` checks a configuration repository whole, before a merge:
 `RepositorySettings` is its settings file, at the root. It builds each product as its host will, in a
 temporary directory and from the tracked files: lock, digest, install, render, `check`, deploy alarm.
+Where the release names `versions`, that is the newest one of the period, asked with `GITHUB_TOKEN`. With `--since`
+the version that the file named there counts as the running one, as it does on the host: a newer one stays.
 A product that is not staged has an alarm: its own `deploy-alarm.json`, or else the settings' `deploy_alarm`,
 one file with `{product}` in it. What creates the alarms must choose the same way.
 A product is a folder with a `config.yaml`, so that name is kept for products. What its deploy
@@ -73,7 +86,7 @@ the installer's folder or a listed product's `config.yaml` changes, even when th
 that is not about one product is still checked whole. A run without it, on a schedule, covers the rest.
 With `log_agent`, products that render units or use `deploy_unit` are always built so every service can be checked.
 Two products that bring the same unit fail the check, because the host has one folder for all. Of a product that
-`--since` leaves out, only the names in its `units/` folder are known.
+`--since` leaves out, only the units in its `units/` folder and those that this module writes are known.
 """
 
 from __future__ import annotations
@@ -87,6 +100,7 @@ import argparse
 import fnmatch
 import io
 import json
+import os
 import posixpath
 import re
 import shlex
@@ -99,6 +113,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, suppress
 from dataclasses import replace
+from datetime import datetime, timezone
 from functools import cache, partial
 from pathlib import Path
 from threading import Lock
@@ -118,11 +133,13 @@ from pydantic import (
 )
 from typing_extensions import Self
 
-from nousergon_lib import component_registry, host_files, host_release
+from nousergon_lib import component_registry, host_files, host_release, newest_release
 from nousergon_lib.artifact_freshness import registry_problems
 from nousergon_lib.github_app import CredentialConfig, GitHubAppTokenError, build_app_jwt
+from nousergon_lib.github_http import api_json
 from nousergon_lib.host_release import (
     GITHUB_RELEASE_URL_TEMPLATE,
+    Choice,
     CommandFailed,
     Deployer,
     HealthObservation,
@@ -137,6 +154,8 @@ from nousergon_lib.host_release import (
     reason,
     run_command,
 )
+from nousergon_lib.required_env import required_env
+from nousergon_lib.run_check import UNIT_SUCCESS_EXITS
 from nousergon_lib.yaml_strict import safe_load_unique
 
 Argv = tuple[str, ...]
@@ -171,9 +190,25 @@ class _Section(BaseModel):
 
 
 class Release(_Section):
-    version: str
-    lock_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+    """One version, or `versions`: then `choose` adds the version, so a release's own copy of the file holds both. The
+    line in the file is one JSON object, because the host writes the version into it."""
+
+    version: str = ""
+    lock_sha256: Annotated[str, StringConstraints(pattern=r"^([0-9a-f]{64})?$")] = ""
+    #: The versions that the host may take by itself, as a shell pattern such as `0.0.1.post*`.
+    versions: Annotated[str, StringConstraints(pattern=r"^[0-9.a-z*?]+$")] | None = None
+    #: With `versions`: the host looks at what was published before the last full period of so many hours (UTC), so it
+    #: installs one release in each period and not every one. It sees that release within the hour.
+    every_hours: int = Field(default=6, ge=1, le=24)
     staged: bool = False
+
+    @model_validator(mode="after")
+    def _one_way(self) -> Self:
+        if bool(self.version) != bool(self.lock_sha256):
+            raise ValueError("version and lock_sha256 are set together")
+        if not self.version and self.versions is None:
+            raise ValueError("names a version with its lock_sha256, or versions")
+        return self
 
 
 class Source(_Section):
@@ -194,7 +229,8 @@ class Credentials(_Section):
     """The GitHub App that reads a private source repository (`github_app.CredentialConfig`)."""
 
     ssm_prefix: str
-    region: str
+    #: Written into unit files as it stands.
+    region: Annotated[str, StringConstraints(pattern=r"^[a-z0-9-]+$")]
 
 
 class Metric(_Section):
@@ -260,6 +296,8 @@ def _in_home_folder(path: Path) -> bool:
     return any(plain.is_relative_to(folder) for folder in ("/home", "/root", "/run/user"))
 
 
+#: A product or a unit, as it stands in unit names and paths.
+Name = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")]
 Bytes = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]*[KMG]$")]
 
 
@@ -271,24 +309,72 @@ class DeployUnit(_Section):
     memory_high: Bytes = "384M"
     memory_max: Bytes = "512M"
 
-    def write(self, block: Deploy, directory: Path) -> None:
+    def texts(self, block: Deploy) -> list[tuple[str, str]]:
+        """The name and the text of each unit to write."""
         name, current = f"{block.product}-deploy", block.root / "current"
-        texts = {
-            "service": DEPLOY_SERVICE.format(
+        return [
+            (f"{name}.service", DEPLOY_SERVICE.format(
                 product=block.product, python=current / "venv/bin/python", root=block.root,
                 config=current / "config" / block.source.config.name,
-                memory_high=self.memory_high, memory_max=self.memory_max,
+                memory_high=self.memory_high, memory_max=self.memory_max, memory_peak=MEMORY_PEAK,
                 protect_home="no" if _in_home_folder(block.home) or _in_home_folder(block.root) else "yes",
-            ),
-            "timer": DEPLOY_TIMER.format(product=block.product, minutes=self.every_minutes),
-        }
-        for suffix, text in texts.items():
-            file = directory / f"{name}.{suffix}"
-            if file.exists():
-                raise Refused(f"deploy.deploy_unit writes the deploy {suffix}, which the product also brings")
-            _ = file.write_text(text, encoding="utf-8")
+            )),
+            (f"{name}.timer", DEPLOY_TIMER.format(product=block.product, minutes=self.every_minutes)),
+        ]
 
 
+class CheckUnit(_Section):
+    """The template unit that runs a product's monitors. An instance is a check id: `<id>.conf` in the product's
+    folder sets MODULE and ARGS. A start during a run joins it."""
+
+    name: Name
+    #: For each instance. A monitor that needs much more, or keeps state between runs, has a unit of its own.
+    memory_high: Bytes = "256M"
+    memory_max: Bytes = "320M"
+    timeout_minutes: int = Field(default=45, ge=1)
+    #: Supplementary groups, such as `systemd-journal` for a monitor that reads the runs of other units.
+    groups: tuple[Name, ...] = ()
+    #: Starts `<notify>-ok@<id>.service` after a run that worked and `<notify>-fail@<id>.service` after one that did not.
+    notify: Name | None = None
+
+    def texts(self, block: Deploy) -> list[tuple[str, str]]:
+        notify = f"OnSuccess={self.notify}-ok@%i.service\nOnFailure={self.notify}-fail@%i.service\n" if self.notify else ""
+        groups = f"SupplementaryGroups={' '.join(self.groups)}\n" if self.groups else ""
+        region = f"Environment=AWS_DEFAULT_REGION={block.credentials.region}\n" if block.credentials else ""
+        return [
+            (f"{self.name}@.service", CHECK_SERVICE.format(
+                notify=notify, groups=groups, region=region, product=block.product, current=block.root / "current",
+                success=" ".join(map(str, UNIT_SUCCESS_EXITS)), memory_high=self.memory_high, memory_max=self.memory_max,
+                memory_peak=MEMORY_PEAK, minutes=self.timeout_minutes,
+            ))
+        ]
+
+
+class Timer(_Section):
+    name: Name
+    #: An `OnCalendar=` expression.
+    when: Annotated[str, StringConstraints(pattern=r"^[^\s]([^\r\n]*[^\s])?$")]
+
+
+class Timers(_Section):
+    """One timer for each scheduled check. Each is enabled with the release."""
+
+    #: What a timer starts, with its name in place of `{name}`, such as `check@{name}.service`.
+    unit: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.@-]*\{name\}[A-Za-z0-9_.@-]*\.service$")]
+    #: A list, so that a refusal says which entry is wrong by its position.
+    at: Annotated[tuple[Timer, ...], Field(min_length=1)]
+
+    def texts(self, block: Deploy) -> list[tuple[str, str]]:  # noqa: ARG002 - as the other sections that write units
+        return [
+            (f"{timer.name}.timer", CHECK_TIMER.format(
+                name=timer.name, when=timer.when, unit=self.unit.replace("{name}", timer.name)))
+            for timer in self.at
+        ]
+
+
+#: Logs the most memory the run used, page cache included.
+MEMORY_PEAK = """\
+ExecStopPost=-/bin/sh -c 'echo "memory_peak_bytes=$$(cat "/sys/fs/cgroup$$(cut -d: -f3 /proc/self/cgroup)/memory.peak")"'"""
 #: Exit 75: another deploy holds the lock. TMPDIR: /tmp is memory on many hosts and would count as the unit's.
 DEPLOY_SERVICE = """\
 [Unit]
@@ -299,7 +385,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 ExecStart={python} -I -m nousergon_lib.host_deploy --config {config} deploy
-ExecStopPost=-/bin/sh -c 'echo "memory_peak_bytes=$$(cat "/sys/fs/cgroup$$(cut -d: -f3 /proc/self/cgroup)/memory.peak")"'
+{memory_peak}
 SuccessExitStatus=75
 TimeoutStartSec=2h
 CacheDirectory=%N
@@ -323,10 +409,46 @@ OnUnitInactiveSec={minutes}min
 [Install]
 WantedBy=timers.target
 """
+#: `$DAYS` adds nothing until a person writes it to the file in /run, to catch up after an outage.
+CHECK_SERVICE = """\
+[Unit]
+Description=Run the %i check
+Wants=network-online.target
+After=network-online.target
+{notify}
+[Service]
+Type=oneshot
+SuccessExitStatus={success}
+DynamicUser=yes
+{groups}{region}EnvironmentFile=/etc/{product}/env
+EnvironmentFile={current}/config/%i.conf
+EnvironmentFile=-/run/{product}/%i.env
+WorkingDirectory={current}/config
+ExecStart={current}/venv/bin/python -I -m nousergon_lib.${{MODULE}} --publish $ARGS $DAYS
+Nice=19
+IOSchedulingClass=idle
+MemoryHigh={memory_high}
+MemoryMax={memory_max}
+Environment=TMPDIR=/var/tmp
+{memory_peak}
+TimeoutStartSec={minutes}min
+"""
+CHECK_TIMER = """\
+[Unit]
+Description=Schedule the {name} check
+
+[Timer]
+OnCalendar={when}
+Persistent=yes
+Unit={unit}
+
+[Install]
+WantedBy=timers.target
+"""
 
 
 class Deploy(LockSource):
-    product: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")]
+    product: Name
     user: str
     group: str
     home: PlainPath
@@ -345,6 +467,8 @@ class Deploy(LockSource):
     qualify: tuple[Argv, ...] = ()
     #: This module writes the units that deploy the product; without it the product brings them.
     deploy_unit: DeployUnit | None = None
+    check_unit: CheckUnit | None = None
+    timers: Timers | None = None
     #: How many commands at the end of `qualify` change something outside this host. A rehearsal
     #: leaves them out. A count, not a second list: a running deployer too old to know this key
     #: still runs them all.
@@ -364,9 +488,29 @@ class Deploy(LockSource):
             raise ValueError("reload requires health.report: it names the release a worker took")
         if self.qualify_changes > len(self.qualify):
             raise ValueError("qualify_changes counts more commands than qualify has")
+        if self.release.versions is not None and not (self.package and self.lock_asset and self.credentials):
+            raise ValueError("release.versions needs package, lock_asset and credentials")
         if (self.preflight is None) != (self.preflight_timeout_seconds is None):
             raise ValueError("preflight and preflight_timeout_seconds are set together")
+        for number, unit in enumerate(self.enable):
+            if self.timers and unit in {f"{timer.name}.timer" for timer in self.timers.at}:
+                raise ValueError(f"enable[{number}] is a timer that timers writes and enables: remove it from enable")
+        seen: set[str] = set()
+        for key, texts in self.written().items():
+            for number, (name, _) in enumerate(texts):
+                if name in seen:
+                    raise ValueError(f"{key} writes unit {number} a second time: each name can stand once")
+                seen.add(name)
         return self
+
+    def written(self) -> dict[str, list[tuple[str, str]]]:
+        """The units this module writes: under each key of the section that asks for some, their names and texts."""
+        sections = {"deploy_unit": self.deploy_unit, "check_unit": self.check_unit, "timers": self.timers}
+        return {key: section.texts(self) for key, section in sections.items() if section}
+
+    def units(self) -> Units:
+        """What the release declares to systemd."""
+        return Units(self.workers, (*self.enable, *(f"{timer.name}.timer" for timer in (self.timers.at if self.timers else ()))))
 
 
 class ProductCheck(_Section):
@@ -551,6 +695,37 @@ def _filled(argv: Sequence[str], values: Mapping[str, Path]) -> list[str]:
     return list(argv)
 
 
+def choose(config: Path, current: Path | None, token: Callable[[], str]) -> Choice | None:
+    """Where the file leaves the version to the host: the one to install. `current` is the same file of the release that
+    runs, or of the commit before. It writes nothing."""
+    block = load(config, other_release=True)
+    release = block.release
+    if release.versions is None:
+        return None
+    if release.version:
+        raise Refused("deploy.release names a version and versions: remove one")
+    running = load(current, other_release=True).release.version or None if current else None
+    credential = token()
+
+    def get(path: str) -> object:
+        return api_json("GET", path, credential)[0]
+
+    period = release.every_hours * 3600
+    before = datetime.fromtimestamp(time.time() // period * period, timezone.utc)
+    try:
+        found = newest_release.find(get, block.release_url_template, block.package, block.lock_asset,
+                                    pattern=release.versions, before=before, running=running)
+        return Choice(found.version, newest_release.moved_release_line(config.read_text(encoding="utf-8"), *found))
+    except newest_release.Failed as failure:
+        raise Refused(f"deploy.release: {failure.reason}") from None
+
+
+def _read_token(root: Path, repository: str, run: Run) -> str:
+    """The token with which the credential helper reads the configuration repository. GitHub lets it read public ones."""
+    helper = str(Path(sys.executable).with_name("git-credential-github-app"))
+    return run([helper, "--config", str(root / "github-app.yaml"), "--mode", "deploy", "token", repository.split("/")[1]])
+
+
 def spec(block: Deploy, *, candidate: bool = False) -> ReleaseSpec:
     """The section as a `ReleaseSpec`. Facts a release owns (its pin, install facts, commands and
     units) are read from that release's copy of the file, never from the running one. A `candidate`
@@ -568,7 +743,7 @@ def spec(block: Deploy, *, candidate: bool = False) -> ReleaseSpec:
         return ReleasePin(
             version=stated.release.version,
             lock_sha256=stated.release.lock_sha256,
-            units=Units(stated.workers, stated.enable),
+            units=stated.units(),
             python=stated.python,
             user=stated.user,
             group=stated.group,
@@ -600,8 +775,7 @@ def spec(block: Deploy, *, candidate: bool = False) -> ReleaseSpec:
         if stated.render is not None:
             refuse_two_sources(release / "config", stated)
             _ = run(_filled(filled(stated.render, release), {"units": directory}))
-            if stated.deploy_unit:
-                stated.deploy_unit.write(stated, directory)
+            write_units(stated, directory)
         else:
             static_units(release / "config", stated, directory)
 
@@ -671,6 +845,8 @@ def spec(block: Deploy, *, candidate: bool = False) -> ReleaseSpec:
         metric_namespace=block.metric.namespace,
         metric_region=block.metric.region,
         credential_helper=credential_helper if block.credentials else None,
+        choose=lambda config, current, run: choose(
+            config, current and current / "config" / name, lambda: _read_token(block.root, block.source.repository, run)),
     )
 
 
@@ -690,20 +866,29 @@ def refuse_two_sources(folder: Path, block: Deploy) -> None:
     if static and rendered:
         raise Refused(
             "units/ and render cannot be combined. Please remove one. "
-            "deploy_unit is optional and can accompany either."
+            "deploy_unit, check_unit and timers are optional and can accompany either."
         )
-    if not (static or rendered or block.deploy_unit):
-        raise Refused("a deploy section must provide units/, render, or deploy_unit")
+    if not (static or rendered or block.written()):
+        raise Refused("a deploy section must provide units/, render, deploy_unit, check_unit, or timers")
+
+
+def write_units(block: Deploy, directory: Path) -> None:
+    """Add the units that the section asks this module for to those the product brings."""
+    for key, texts in block.written().items():
+        for number, (name, text) in enumerate(texts):
+            file = directory / name
+            if file.exists():
+                raise Refused(f"deploy.{key} writes unit {number}, which the product also brings")
+            _ = file.write_text(text, encoding="utf-8")
 
 
 def static_units(folder: Path, block: Deploy, directory: Path) -> None:
-    """Write the units of a product without a `render` command to `directory`: its `units/` and `deploy_unit`."""
+    """Write the units of a product without a `render` command to `directory`: its `units/` and `written`."""
     refuse_two_sources(folder, block)
     if (folder / "units").is_dir():
         _ = shutil.copytree(folder / "units", directory)
-    if block.deploy_unit:
-        directory.mkdir(exist_ok=True)
-        block.deploy_unit.write(block, directory)
+    directory.mkdir(exist_ok=True)
+    write_units(block, directory)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -775,16 +960,14 @@ def _let_the_next_runs_be_short(block: Deploy, started: float) -> None:
         live, values = load(config, other_release=True), {"release": release, "config": config}
         runs = not live.release.staged
         repository = live.source.repository
-        helper = str(Path(sys.executable).with_name("git-credential-github-app"))
-        token = run_command([helper, "--config", str(block.root / "github-app.yaml"), "--mode", "deploy", "token",
-                             repository.split("/")[1]])
+        token = _read_token(block.root, repository, run_command)
         deploy_idle.remember(block.root, {
             "component": component,
             "started": started,
             "folder": deploy_idle.folder_of(repository, live.source.branch, live.source.config.parent),
             "token": token,
             "files": files,
-            "units": [*live.workers, *live.enable] if runs else [],
+            "units": list(live.units().enabled) if runs else [],
             "health": [_filled(argv, values) for argv in live.health.commands] if runs else [],
             "report": _filled(live.health.report, values) if runs and live.health.report else None,
             "config": str(config),
@@ -883,7 +1066,7 @@ def check(config: Path, block: Deploy) -> None:
         return refuse_two_sources(config.parent, block)
     with tempfile.TemporaryDirectory() as directory:
         static_units(config.parent, block, units := Path(directory) / "units")
-        Units(block.workers, block.enable).check(units, staged=block.release.staged)
+        block.units().check(units, staged=block.release.staged)
 
 
 def app_signing_works() -> None:
@@ -914,7 +1097,7 @@ def _component_coverage(deploys: Mapping[Path, Deploy], origins: set[str]) -> li
         block = deploys[folder]
         if block.release.staged:
             continue
-        for unit in sorted(set(block.enable) | set(block.workers)):
+        for unit in sorted(set(block.units().enabled)):
             wanted = {f"systemd:{unit}"}
             if unit.endswith(".timer"):
                 wanted.add(f"systemd:{unit[: -len('.timer')]}.service")
@@ -926,12 +1109,10 @@ def _component_coverage(deploys: Mapping[Path, Deploy], origins: set[str]) -> li
 
 
 def _unbuilt_units(folder: Path) -> list[str]:
-    """The unit names that a product brings as far as its files say: its `units/` and `deploy_unit`."""
+    """The unit names that a product brings as far as its files say: its `units/` and `written`."""
     names = {path.name for path in (folder / "units").glob("*")}
     with suppress(OSError, UnicodeError, Refused):
-        block = load(folder / "config.yaml", other_release=True)
-        if block.deploy_unit:
-            names |= {f"{block.product}-deploy.{suffix}" for suffix in ("service", "timer")}
+        names |= {name for texts in load(folder / "config.yaml", other_release=True).written().values() for name, _ in texts}
     return sorted(names)
 
 
@@ -1019,6 +1200,7 @@ def _same_value_problems(repository: Path, tracked: set[str], rules: Sequence[Sa
 
 
 def check_repository(settings_file: Path, *, since: str | None = None) -> int:
+    token = _take_workflow_token()
     settings = _validated(RepositorySettings, _document(settings_file))
     repository = settings_file.resolve().parent
     tracked = [name for name in run_command(["git", "-C", str(repository), "ls-files", "-z"]).split("\0") if name]
@@ -1144,21 +1326,29 @@ def check_repository(settings_file: Path, *, since: str | None = None) -> int:
 
         def product(folder: Path) -> tuple[list[str], Path] | None | Exception:
             try:
+                before = None
+                if since is not None:
+                    with suppress(CommandFailed):  # a new product
+                        text = run_command(["git", "-C", str(repository), "show", f"{since}:{folder.as_posix()}/config.yaml"])
+                        before = root / "before" / folder / "config.yaml"
+                        before.parent.mkdir(parents=True)
+                        _ = before.write_text(text, encoding="utf-8")
                 return _check_product(
                     root,
                     folder / "config.yaml",
                     fetch,
                     installing,
+                    token,
                     retired=settings.retired_repositories,
                     allowed=_covering_key(str(folder), settings.retired_uses) is not None,
                     found=product_uses,
                     shared_alarm=settings.deploy_alarm,
+                    before=before,
                 )
             except Exception as failure:  # the other products are still checked
                 return failure
 
-        brings = {folder: [path.name for path in (tree / folder / "units").glob("*")] for folder in skipped}
-        logged = {folder: _unbuilt_units(tree / folder) for folder in skipped}
+        brings = {folder: _unbuilt_units(tree / folder) for folder in skipped}
         failed: set[Path] = set()
         with ThreadPoolExecutor() as pool:  # nearly all the time is each product's own pip and commands
             for folder, result in zip(folders, pool.map(product, folders)):
@@ -1166,13 +1356,10 @@ def check_repository(settings_file: Path, *, since: str | None = None) -> int:
                     failed.add(folder)
                     problems.append(f"{folder}: {reason(result)}")
                     continue
-                if result is None:
-                    units = []
-                    logged[folder] = _unbuilt_units(tree / folder)
-                else:
+                units: list[str] | None = None
+                if result is not None:
                     units, interpreters[folder] = result
-                    logged[folder] = units
-                brings[folder] = units
+                brings[folder] = _unbuilt_units(tree / folder) if units is None else units
                 print(json.dumps({"product": str(folder), "ok": True, "units": units or "waiting for a release"}))
         for listed, (installer, products) in selected.items():
             if installer in failed:
@@ -1197,8 +1384,8 @@ def check_repository(settings_file: Path, *, since: str | None = None) -> int:
             with suppress(OSError, UnicodeError, Refused):
                 deploys[folder] = load(tree / folder / "config.yaml", other_release=True)
         if settings.log_agent is not None and agent_config is not None:
-            complete = len(logged) == len(skipped) + len(folders)
-            problems += _log_coverage(settings.log_agent, agent_config, logged, complete=complete)
+            complete = len(brings) == len(skipped) + len(folders)
+            problems += _log_coverage(settings.log_agent, agent_config, brings, complete=complete)
         owners: dict[str, Path] = {}
         for folder, brought in sorted(brings.items()):
             for unit in brought:
@@ -1261,16 +1448,35 @@ def _installer_check(python: Path, config: Path, run: Run) -> str | None:
     return None
 
 
+def _take_workflow_token() -> Callable[[], str]:
+    """`GITHUB_TOKEN`, out of the environment from here on: each command of a product would otherwise inherit it."""
+    try:
+        token, missing = required_env("GITHUB_TOKEN"), ""
+    except RuntimeError as failure:
+        token, missing = "", str(failure)
+    else:
+        del os.environ["GITHUB_TOKEN"]
+
+    def read() -> str:
+        if not token:  # only a product with `versions` needs it
+            raise Refused(f"deploy.release.versions asks GitHub for the newest release: {missing}")
+        return token
+
+    return read
+
+
 def _check_product(
     root: Path,
     file: Path,
     fetch: Callable[[str], bytes],
     installing: dict[str, Lock],
+    token: Callable[[], str],
     *,
     retired: Sequence[str] = (),
     allowed: bool = False,
     found: set[str] | None = None,
     shared_alarm: Path | None = None,
+    before: Path | None = None,
 ) -> tuple[list[str], Path] | None:
     """The rendered unit names and release Python for `<root>/source/<file>`. None when the product is staged
     and waits for its first release. Raises when anything is wrong."""
@@ -1280,6 +1486,12 @@ def _check_product(
     block = load(config, other_release=True)
     if block.source.config != file:
         raise Refused("deploy.source.config names another file than this one")
+    named = config
+    if choice := choose(config, before, token):
+        named = root / "named" / file
+        named.parent.mkdir(parents=True)
+        _ = named.write_text(choice.text, encoding="utf-8")
+        block = load(named, other_release=True)
     release, wanted = block.release, spec(block)
     if (release.version == "0.0.0") != extra.first_release:
         raise Refused("deploy.release is 0.0.0 exactly while check.yaml says `first_release: true`")
@@ -1301,21 +1513,18 @@ def _check_product(
 
     run = partial(run_command, show_failure=True)
     deployer = _UvDeployer(replace(wanted, root=root, load_pin=load_pin), run=run, fetch_url=fetch)
-    pin = load_pin(config)
+    pin = load_pin(named)
     _ = deployer.lock(pin)  # `build` skips it when another product installed the same lock
     with installing.setdefault(pin.lock_sha256, Lock()):  # products that share a lock share its environment
         _ = deployer.venv(pin)
     built = root / "releases" / "+".join(file.parent.parts)
     built.parent.mkdir(exist_ok=True)
-    deployer.build(built)
+    deployer.build(built, choice)
 
     python = str(built / "venv/bin/python")
     package = block.package
     if not package:
         raise Refused("deploy.package is missing: it names what deploy.release.version is the version of")
-    installed = run([python, "-I", "-c", "import importlib.metadata as m, sys; print(m.version(sys.argv[1]))", package])
-    if installed != release.version:
-        raise Refused("the lock installs another version of deploy.package than deploy.release.version")
     values = {"release": built, "config": built / "config" / file.name, "repository": source}
     checks = {f"check.yaml: commands[{number}]": _filled(argv, values) for number, argv in enumerate(extra.commands)}
     host_deploy = [python, "-I", "-m", "nousergon_lib.host_deploy", "--config", str(values["config"])]

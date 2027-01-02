@@ -234,11 +234,11 @@ class RepairOutcome(StrEnum):
 class ImportJobStall(StrEnum):
     """Why an approved import stopped moving.
 
-    WAITING_FOR_CONNECTION is the worker saying so itself, from inside its
-    retry loop. WORKER_VANISHED is an OBSERVATION made later by whichever
-    process next reads the job: a RUNNING record whose pid is gone. Nothing
-    emits the second one at the moment it happens -- the process that would
-    have is the one that died.
+    WAITING_FOR_CONNECTION is the worker saying so itself, while it waits
+    (between its tries, or inside one step). WORKER_VANISHED is an
+    OBSERVATION made later by whichever process next reads the job: a RUNNING
+    record whose pid is gone. Nothing emits the second one at the moment it
+    happens -- the process that would have is the one that died.
     """
 
     WAITING_FOR_CONNECTION = "waiting_for_connection"

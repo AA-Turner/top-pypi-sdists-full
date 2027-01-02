@@ -6,6 +6,7 @@ from functools import partial
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shlex
 import tomllib
@@ -163,7 +164,7 @@ class Plan:
     migration_paths: set[Path] = field(default_factory=set)
 
 
-DEFAULT_CI_RUNNER: Final = "ubuntu-latest"
+DEFAULT_CI_RUNNER: Final = "ubuntu-24.04"
 _BLACKSMITH_X64_UBUNTU_RUNNER: Final = re.compile(r"blacksmith-\d+vcpu-ubuntu-(?P<release>\d{4})")
 _BLACKSMITH_UBUNTU_RUNNER: Final = re.compile(r"blacksmith-\d+vcpu-ubuntu-\d{4}(?:-arm)?")
 _ACTIONS_CHECKOUT: Final = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
@@ -1054,12 +1055,19 @@ def _workflow_supports_mobile(path: Path, *, swift: bool, kotlin: bool) -> bool:
         __file__
     ).parents[2]
     jobs = manifest.table_field(manifest.as_table(parsed), "jobs")
+    workflow_working_directory = _defaults_working_directory(manifest.as_table(parsed))
     standards_jobs = tuple(
-        manifest.as_table(raw_job)
+        job
         for raw_job in jobs.values()
+        if is_object_mapping(raw_job)
+        for job in (manifest.as_table(raw_job),)
         if any(
-            _run_value_executes_standards_check(command, source_checkout=source_checkout)
-            for command in _workflow_run_commands(raw_job)
+            _run_value_executes_standards_check(
+                entry.command,
+                source_checkout=source_checkout,
+                working_directory=entry.working_directory,
+            )
+            for entry in _job_run_commands(job, default_working_directory=workflow_working_directory)
         )
     )
     if not standards_jobs:
@@ -2511,7 +2519,9 @@ def github_ci_workflow(root: Path, *, ecosystems: Ecosystems | None = None) -> s
             root,
             ecosystems,
             install_root,
-            configured_runner=not ecosystems.swift and runs_on != DEFAULT_CI_RUNNER,
+            configured_runner=not ecosystems.swift
+            and adopted is not None
+            and adopted.ci_runner not in {None, "ubuntu-latest"},
         )
     if ecosystems.python:
         python_install = python_ci_install_argv(root, python_dest)
@@ -2540,13 +2550,18 @@ def github_ci_workflow(root: Path, *, ecosystems: Ecosystems | None = None) -> s
     lines.extend(_RESULT_CACHE_RESTORE)
     lines.extend(
         (
+            "      - name: Find the target commit of the pull request merge",
+            "        id: merge",
+            "        if: github.event_name == 'pull_request'",
+            "        shell: bash",
+            '        run: git show --no-patch --format=base=%H HEAD^1 >>"$GITHUB_OUTPUT"',
             "      - name: Run standards",
             "        shell: bash",
             "        env:",
             "          SARJ_STANDARDS_BASE: >-",
             "            ${{ !(github.event_name == 'push' && github.event.created &&",
             "            github.event.before == '0000000000000000000000000000000000000000') &&",
-            "            (github.event.pull_request.base.sha || github.event.merge_group.base_sha ||",
+            "            (steps.merge.outputs.base || github.event.merge_group.base_sha ||",
             "            github.event.before) || '' }}",
             *_RESULT_CACHE_ENVIRONMENT,
             f"        run: {runner} check --trust-repository-code --format github",
@@ -2630,9 +2645,20 @@ def _append_security_ci(lines: list[str], ecosystems: Ecosystems) -> None:
             lines.extend((f"      - name: Prepare pinned {name}", f"        run: {shlex.join(argv)}"))
 
 
+_JS_CACHE_LOCKFILES: Final[Mapping[PackageManager, str | None]] = MappingProxyType(
+    {
+        PackageManager.NPM: "package-lock.json",
+        PackageManager.YARN: "yarn.lock",
+        PackageManager.PNPM: "pnpm-lock.yaml",
+        PackageManager.BUN: None,
+    }
+)
+
+
 def _append_javascript_ci(
     lines: list[str], root: Path, ecosystems: Ecosystems, install_root: Path | None, *, configured_runner: bool
 ) -> None:
+    lockfile_rel = _ci_javascript_lockfile(root, ecosystems.client, install_root)
     if ecosystems.client is PackageManager.BUN:
         lines.append("      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0")
     if ecosystems.client is not PackageManager.BUN or configured_runner:
@@ -2645,6 +2671,10 @@ def _append_javascript_ci(
         )
         if configured_runner:
             lines.append("          check-latest: true")
+        if ecosystems.client is PackageManager.NPM and lockfile_rel is not None:
+            lines.append("          cache: npm")
+            if install_root is not None and install_root != root:
+                lines.append(f"          cache-dependency-path: {json.dumps(lockfile_rel)}")
     if (
         ecosystems.client is PackageManager.NPM
         and install_root is not None
@@ -2659,10 +2689,62 @@ def _append_javascript_ci(
     javascript_command = _ci_javascript_install(ecosystems.client, ecosystems.yarn)
     if ecosystems.client in {PackageManager.PNPM, PackageManager.YARN}:
         lines.extend(("      - name: Activate Corepack", "        run: corepack enable"))
+        if lockfile_rel is not None:
+            _append_corepack_cache(lines, root, ecosystems, install_root, lockfile_rel)
     lines.extend(("      - name: Install JavaScript dependencies", f"        run: {javascript_command}"))
     if install_root is not None and install_root != root:
         relative_install_root = install_root.relative_to(root).as_posix()
         lines.append(f"        working-directory: {json.dumps(relative_install_root)}")
+
+
+def _ci_javascript_lockfile(root: Path, client: PackageManager, install_root: Path | None) -> str | None:
+    if install_root is None or (lockfile := _JS_CACHE_LOCKFILES[client]) is None:
+        return None
+    return (install_root / lockfile).relative_to(root).as_posix()
+
+
+def _append_corepack_cache(
+    lines: list[str],
+    root: Path,
+    ecosystems: Ecosystems,
+    install_root: Path | None,
+    lockfile_rel: str,
+) -> None:
+    match ecosystems.client:
+        case PackageManager.YARN:
+            probe_cmd = "yarn config get cacheFolder" if ecosystems.yarn is YarnVariant.BERRY else "yarn cache dir"
+            label = "Yarn cache"
+        case PackageManager.PNPM:
+            probe_cmd = "pnpm store path --silent"
+            label = "pnpm store"
+        case PackageManager.NPM | PackageManager.BUN:
+            return
+    lines.extend(
+        (
+            f"      - name: Locate {label}",
+            "        id: js-cache",
+            "        shell: bash",
+            "        run: |",
+            f'          cache_path="$({probe_cmd})"',
+            "          cache_path=\"${cache_path##*$'\\n'}\"",
+            "          printf 'path=%s\\n' \"${cache_path%$'\\r'}\" >>\"$GITHUB_OUTPUT\"",
+        )
+    )
+    if install_root is not None and install_root != root:
+        lines.append(f"        working-directory: {json.dumps(install_root.relative_to(root).as_posix())}")
+    escaped_lockfile = lockfile_rel.replace("'", "''")
+    prefix = f"standards-{ecosystems.client.value}-${{{{ runner.os }}}}-${{{{ runner.arch }}}}-"
+    key = f"{prefix}${{{{ hashFiles('{escaped_lockfile}') }}}}"
+    lines.extend(
+        (
+            f"      - name: Cache {label}",
+            "        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0",
+            "        with:",
+            "          path: ${{ steps.js-cache.outputs.path }}",
+            f"          key: {json.dumps(key)}",
+            f"          restore-keys: {prefix}",
+        )
+    )
 
 
 def _setup_uv_version(root: Path, python_root: Path | None) -> str:
@@ -2710,6 +2792,38 @@ _YAML_FOLDED_OR_MULTILINE_RUN: Final = re.compile(
     r"""(?m)(?:^|[\s{,])['"]?run['"]?\s*:\s*(?:>[+-]?\d*(?:\s*(?:#.*)?)?$|['"]|(?:#.*)?$)"""
 )
 _YAML_ANCHOR: Final = re.compile(r"(?:^|[\s:,\[{])&[A-Za-z0-9_-]")
+_CHECK_BOOLEAN_OPTIONS: Final = frozenset(
+    {
+        "--skip-eslint",
+        "--skip-python-type-check",
+        "--skip-typescript",
+        "--trust-repository-code",
+    }
+)
+_CHECK_VALUED_OPTIONS: Final = frozenset(
+    {
+        "--format",
+        "--jobs",
+        "--max-annotations-per-level",
+        "--output",
+    }
+)
+_CHECK_DISQUALIFYING_OPTIONS: Final = frozenset({"--fix", "--rule", "--staged", "--tools-only"})
+_FALSE_CONDITION: Final = re.compile(r"(?:false|\$\{\{\s*false\s*\}\})", re.IGNORECASE)
+_OPTIONAL_ROOT_SCOPE: Final = re.compile(
+    r"\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*):(?:\+\$(?P=name)|\+\$\{(?P=name)\}|-\./?)\}"
+)
+
+
+class _WorkflowCommand(NamedTuple):
+    command: str
+    working_directory: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _SourceCheckInvocation:
+    root_option: str | None
+    arguments: tuple[str, ...]
 
 
 def _workflow_runs_standards_check(path: Path, *, source_checkout: bool) -> bool:
@@ -2724,8 +2838,12 @@ def _workflow_runs_standards_check(path: Path, *, source_checkout: bool) -> bool
     except yaml.YAMLError:
         return False
     return any(
-        _run_value_executes_standards_check(command, source_checkout=source_checkout)
-        for command in _workflow_run_commands(parsed)
+        _run_value_executes_standards_check(
+            entry.command,
+            source_checkout=source_checkout,
+            working_directory=entry.working_directory,
+        )
+        for entry in _workflow_run_commands(parsed)
     )
 
 
@@ -2753,7 +2871,12 @@ def _line_may_continue_standards_check(lines: Sequence[str], index: int, line: s
     return (len(next_line) - len(next_line.lstrip(" "))) > (len(line) - len(line.lstrip(" ")))
 
 
-def _run_value_executes_standards_check(command: str, *, source_checkout: bool) -> bool:
+def _run_value_executes_standards_check(
+    command: str,
+    *,
+    source_checkout: bool,
+    working_directory: str | None,
+) -> bool:
     if "code-standards" not in command and "sarj-standards" not in command:
         return False
     for line in command.replace("\\\n", " ").splitlines():
@@ -2766,26 +2889,42 @@ def _run_value_executes_standards_check(command: str, *, source_checkout: bool) 
             tokens = tuple(lexer)
         except ValueError:
             continue
-        if _tokens_execute_standards_check(tokens, source_checkout=source_checkout):
+        if _tokens_execute_standards_check(
+            tokens,
+            source_checkout=source_checkout,
+            working_directory=working_directory,
+        ):
             return True
     return False
 
 
-def _tokens_execute_standards_check(tokens: tuple[str, ...], *, source_checkout: bool) -> bool:
-    if not tokens or "--staged" in tokens or any(token in {";", "&&", "||", "|", "&"} for token in tokens):
+def _tokens_execute_standards_check(
+    tokens: tuple[str, ...],
+    *,
+    source_checkout: bool,
+    working_directory: str | None,
+) -> bool:
+    if not tokens or any(token in {";", "&&", "||", "|", "&"} for token in tokens):
         return False
     prefix = launcher.repository_argv()
     if tokens[: len(prefix)] == prefix:
-        arguments = tokens[len(prefix) :]
-        return bool(arguments) and arguments[0] == "check"
-    if not source_checkout:
+        return _resolves_to_repository_root(working_directory, None) and _check_arguments_cover_repository(
+            tokens[len(prefix) :]
+        )
+    if not source_checkout or (extracted := _source_checkout_check_invocation(tokens)) is None:
         return False
+    return _resolves_to_repository_root(working_directory, extracted.root_option) and _check_arguments_cover_repository(
+        extracted.arguments
+    )
+
+
+def _source_checkout_check_invocation(tokens: tuple[str, ...]) -> _SourceCheckInvocation | None:
     try:
         executable_index = next(
             index for index, token in enumerate(tokens) if Path(token).name in {"code-standards", "sarj-standards"}
         )
     except StopIteration:
-        return False
+        return None
     command_prefix = tokens[:executable_index]
     if command_prefix and not (
         Path(command_prefix[0]).name == "uv"
@@ -2796,11 +2935,64 @@ def _tokens_execute_standards_check(tokens: tuple[str, ...], *, source_checkout:
             valued=frozenset({"--directory", "--project", "--python", "--with"}),
         )
     ):
-        return False
+        return None
     arguments = tokens[executable_index + 1 :]
+    root_option: str | None = None
     while arguments and (arguments[0] == "--root" or arguments[0].startswith("--root=")):
-        arguments = arguments[2:] if arguments[0] == "--root" else arguments[1:]
-    return bool(arguments) and arguments[0] == "check"
+        if arguments[0] == "--root":
+            if not arguments[1:]:
+                return None
+            root_option = arguments[1]
+            arguments = arguments[2:]
+        else:
+            root_option = arguments[0].partition("=")[2]
+            arguments = arguments[1:]
+    return _SourceCheckInvocation(root_option=root_option, arguments=arguments)
+
+
+def _resolves_to_repository_root(working_directory: str | None, root_option: str | None) -> bool:
+    base = "." if working_directory is None else working_directory
+    if not base or posixpath.isabs(base):
+        return False
+    if root_option is None:
+        return posixpath.normpath(base) == "."
+    if not root_option or posixpath.isabs(root_option):
+        return False
+    return posixpath.normpath(posixpath.join(base, root_option)) == "."
+
+
+def _check_arguments_cover_repository(arguments: tuple[str, ...]) -> bool:
+    if not arguments or arguments[0] != "check" or (paths := _parse_check_positional_paths(arguments[1:])) is None:
+        return False
+    if not paths:
+        return True
+    return len(paths) == 1 and (paths[0] in {".", "./"} or _OPTIONAL_ROOT_SCOPE.fullmatch(paths[0]) is not None)
+
+
+def _parse_check_positional_paths(arguments: tuple[str, ...]) -> tuple[str, ...] | None:
+    paths: list[str] = []
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        if argument == "--":
+            paths.extend(arguments[index + 1 :])
+            break
+        option, has_value, _ = argument.partition("=")
+        if option in _CHECK_DISQUALIFYING_OPTIONS:
+            return None
+        if argument in _CHECK_BOOLEAN_OPTIONS or (has_value and option in _CHECK_VALUED_OPTIONS):
+            index += 1
+            continue
+        if argument in _CHECK_VALUED_OPTIONS:
+            if index + 1 >= len(arguments):
+                return None
+            index += 2
+            continue
+        if argument.startswith("-"):
+            return None
+        paths.append(argument)
+        index += 1
+    return tuple(paths)
 
 
 def _launcher_options_are_valid(
@@ -2956,19 +3148,62 @@ def _migrate_legacy_workflow_gate(path: Path) -> str | None:
     return migrated if count else None
 
 
-def _workflow_run_commands(value: object) -> tuple[str, ...]:
-    if is_object_mapping(value):
-        commands: list[str] = []
-        for key, item in manifest.as_table(value).items():
-            if key == "run" and isinstance(item, str):
-                commands.append(item)
-            else:
-                commands.extend(_workflow_run_commands(item))
-        return tuple(commands)
-    if is_object_list(value):
-        items = _object_list(value)
-        return tuple(command for item in items for command in _workflow_run_commands(item))
-    return ()
+def _defaults_working_directory(container: Mapping[str, object]) -> str | None:
+    return manifest.text_field(
+        manifest.table_field(manifest.table_field(container, "defaults"), "run"),
+        "working-directory",
+    )
+
+
+def _job_run_commands(
+    job: Mapping[str, object],
+    *,
+    default_working_directory: str | None,
+) -> tuple[_WorkflowCommand, ...]:
+    if _is_nonblocking_continue_on_error(job.get("continue-on-error")) or _is_disabled_condition(job.get("if")):
+        return ()
+    job_wd = _defaults_working_directory(job)
+    job_working_directory = job_wd if job_wd is not None else default_working_directory
+    commands: list[_WorkflowCommand] = []
+    for raw_step in _object_list(job.get("steps")):
+        if not is_object_mapping(raw_step):
+            continue
+        step = manifest.as_table(raw_step)
+        if _is_nonblocking_continue_on_error(step.get("continue-on-error")) or _is_disabled_condition(step.get("if")):
+            continue
+        run = step.get("run")
+        if isinstance(run, str):
+            step_wd = manifest.text_field(step, "working-directory")
+            commands.append(_WorkflowCommand(run, step_wd if step_wd is not None else job_working_directory))
+    return tuple(commands)
+
+
+def _is_nonblocking_continue_on_error(value: object) -> bool:
+    if value is None or value is False:
+        return False
+    return not (isinstance(value, str) and _FALSE_CONDITION.fullmatch(value.strip()) is not None)
+
+
+def _is_disabled_condition(value: object) -> bool:
+    if value is False:
+        return True
+    return isinstance(value, str) and _FALSE_CONDITION.fullmatch(value.strip()) is not None
+
+
+def _workflow_run_commands(value: object) -> tuple[_WorkflowCommand, ...]:
+    if not is_object_mapping(value):
+        return ()
+    workflow = manifest.as_table(value)
+    jobs = workflow.get("jobs")
+    if not is_object_mapping(jobs):
+        return ()
+    workflow_wd = _defaults_working_directory(workflow)
+    return tuple(
+        command
+        for raw_job in manifest.as_table(jobs).values()
+        if is_object_mapping(raw_job)
+        for command in _job_run_commands(manifest.as_table(raw_job), default_working_directory=workflow_wd)
+    )
 
 
 def _object_list(value: object) -> list[object]:

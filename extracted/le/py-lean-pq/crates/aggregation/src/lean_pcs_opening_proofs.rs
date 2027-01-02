@@ -1,7 +1,7 @@
 //! The guest's shapes and witness for a raw leanPCS statement (`verify_lean_pcs_statement` in the Lean guest,
 //! `formal/Proofs/lean_vm/LeanVM/Guest/Program/`) and each of its opening proofs (`lean_pcs_open`).
 
-use super::cells::count;
+use super::cells::{count, leaf_cells, node_cells};
 use super::child::{QUERY_WINDOW_BITS, whir_levels};
 use super::error::AggregateError;
 use super::hints::SubHints;
@@ -107,11 +107,6 @@ pub(super) fn stream_cap(shapes: &[Vec<LeanPcsLevel>]) -> usize {
     shapes.iter().map(|levels| stream_len(levels)).max().expect("a size")
 }
 
-/// A node of a tree as the guest holds it, in the odd layout: `(0, d0) (d1, d2) (d3, d4)`.
-fn node_cells([d0, d1, d2, d3, d4]: [u64; 5]) -> [F192; 3] {
-    [F192::new(0, d0, 0), F192::new(d1, d2, 0), F192::new(d3, d4, 0)]
-}
-
 /// A path's sibling as `shake_levels` pops it: its cells `(d0, d1) (d2, d3) (d4, 0)`, the last before the second.
 fn sibling_cells([d0, d1, d2, d3, d4]: [u64; 5]) -> [F192; 3] {
     [F192::new(d0, d1, 0), F192::new(d4, 0, 0), F192::new(d2, d3, 0)]
@@ -150,10 +145,7 @@ fn tree_hints(level: &LeanPcsLevel, paths: &[ShakePath], hints: &mut SubHints) {
         };
         before = Some(path.leaf_index);
         queries.push(("merkle_slots", vec![count(query), count(tie)]));
-        let leaf: Vec<u64> = path.leaf.iter().map(|word| word.0).collect();
-        // A row is its leaf's cells, two words each: two K lanes at level 0, two thirds of an E lane later.
-        let cells = leaf.as_chunks().0.iter().map(|&[w0, w1]| F192::new(w0, w1, 0));
-        queries.push(("lean_pcs_rows", cells.collect()));
+        queries.push(("lean_pcs_rows", leaf_cells(&path.leaf)));
         if tie >= TIE_LEVEL {
             queries.push(("lean_pcs_owners", vec![count(owners[hashed])]));
         }
@@ -161,7 +153,7 @@ fn tree_hints(level: &LeanPcsLevel, paths: &[ShakePath], hints: &mut SubHints) {
             queries.push(("lean_pcs_siblings", sibling_cells(sibling.words()).to_vec()));
         }
         owners[..hashed].fill(at);
-        let bytes: Vec<u8> = leaf.iter().flat_map(|word| word.to_le_bytes()).collect();
+        let bytes: Vec<u8> = path.leaf.iter().flat_map(|word| word.to_bytes()).collect();
         let mut node = shake256_320(&bytes);
         let mut index = (1usize << level.depth) + path.leaf_index as usize;
         for (height, sibling) in path.siblings.iter().enumerate() {
@@ -212,13 +204,11 @@ pub(super) fn opening_proof_hints(claim: &LeanPcsClaim, proof: &[u8]) -> Result<
     Ok(hints)
 }
 
-/// The guest's `lean_pcs_claim` hints: the root's five lanes (`lean_pcs_root`), then `ood`, the point's coordinates and
-/// the value, one entry each (`lean_pcs_elem`).
+/// The guest's `lean_pcs_claim` hints: the root's five lanes (`lean_pcs_root`), then the point's coordinates and the
+/// value, one entry each (`lean_pcs_elem`).
 fn claim_hints(claim: &LeanPcsClaim) -> SubHints {
     let root = claim.commitment.root.words().map(|lane| F192::new(lane, 0, 0));
-    let elements = std::iter::once(&claim.commitment.ood)
-        .chain(&claim.point)
-        .chain([&claim.value]);
+    let elements = claim.point.iter().chain([&claim.value]);
     std::iter::once(("lean_pcs_root", root.to_vec()))
         .chain(elements.map(|&x| ("lean_pcs_elem", vec![from_scalar(x)])))
         .collect()

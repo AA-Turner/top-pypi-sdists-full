@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: pkscreener
-Version: 0.46.20261231.993
+Version: 0.46.20270102.1005
 Summary: A Python-based stock screener for NSE, India with alerts to Telegram Channel (pkscreener)
 Home-page: https://github.com/pkjmesra/pkscreener
-Download-URL: https://github.com/pkjmesra/pkscreener/archive/v0.46.20261231.993.zip
+Download-URL: https://github.com/pkjmesra/pkscreener/archive/v0.46.20270102.1005.zip
 Author: pkjmesra
 Author-email: pkjmesra@gmail.com
 License: OSI Approved (MIT)
@@ -43,9 +43,9 @@ Requires-Dist: psutil>=5.9.0
 Requires-Dist: certifi>=2024.2.2
 Requires-Dist: pikepdf>=8.0.0
 Requires-Dist: yfinance>=0.2.40
-Requires-Dist: PKDevTools>=0.13.20261231.376
-Requires-Dist: PKNSETools>=0.1.20261231.155
-Requires-Dist: PKBrokers>=0.1.20261230.76
+Requires-Dist: PKDevTools>=0.13.20270102.384
+Requires-Dist: PKNSETools>=0.1.20270101.160
+Requires-Dist: PKBrokers>=0.1.20270102.83
 Requires-Dist: pyppeteer>=2.0.0
 Requires-Dist: pytz>=2024.2
 Requires-Dist: python-telegram-bot<20.0,>=13.4
@@ -200,10 +200,11 @@ Basic scans (`X_0`, `X_N`, `X_1_`) are always free. Single-scan plans hold exact
 - **Atomic:** charge + subscribe + plan record are one DB transaction: no charge without a subscription, no overdraft, no double charge.
 - **Monitor:** while the market is open one headless `-m` monitor runs per subscribed scan (a watchdog restarts it every minute and stops it after the close). The first alert lists all matches, later ones only newly appearing stocks. All_Scans runs the scans in `allScansCatalog` (`pkscreener.ini`; empty = every predefined piped scan on index 12).
 - **Open notice:** each subscriber gets one message at the open listing their alerts for the day.
-- **Auto-renew:** at the first open after a plan ends the same price is deducted from your alerts balance and the plan extends; if the balance is short it stops and you are told. Turn it off from the Subscriptions view.
+- **Auto-renew:** at the first open after a plan ends the same price is deducted from your alerts balance and the plan extends; if the balance is short it stops and you are told. Turn it off from the Subscriptions view. Tapping **Yes! Subscribe** under an alert asks whether to buy it just for today or renew it automatically on each market day. Nothing is charged on weekends or NSE holidays (read from `.github/dependencies/nse-holidays.json`), each day is charged once, and a renewal that hits a temporary error is retried. The bot renews at the market open and tells you; the hourly subscription workflow does the same as a backup if the bot is down.
 - **Refunds (once per charge):** stop a plan before any alert was sent → charge returned. After the close, one-day charges are returned if you got no alert at all that day. Longer All_Scans plans are not reversed at the close; stopping never refunds unused days. You are messaged with the reason and your balance.
 - **Intraday Monitor** button: owner anytime; others during NSE hours with an active alert plan.
 - **Test mode:** with `subscriptionsOwnerOnly = y` (default, `pkscreener.ini`) the plan UI is shown to `OWNER_USER` only; set `n` to open it to everyone.
+- **UPI payment (`/pay`):** the bot sends the permanent PKScreener@APL QR code (`pkscreener/resources/UPI_PKScreener_APL_QR.png`, generated from the matrix in `classes/tui/upiqr.py`). After paying, the user taps *I've paid* and sends a payment screenshot or the 12-digit UTR. A screenshot is read with Tesseract (installed by `w3-workflow-bot.yml`); without it the bot asks for the typed UTR. The UTR must match a payment email (`PKGmailReader.matchUTR`), then the bot appends a claim to the `paymentclaims` table. The bot never credits. The writer (PKBrokers `payment_ledger`) credits each UTR once, the earliest claim wins, and sends the result: a confirmation to the payer, *already used* to any other account (the owner and the first account are alerted), or *already credited* for a repeat by the same account. The screenshot is deleted after reading. A UTR confirms that a payment happened, not who made it: the ledger stops reuse, not a payer who pays for someone else.
 
 </details>
 
@@ -247,7 +248,7 @@ When PKScreener is started interactively in a terminal of at least 100x26, it op
 
 Headers stay put while you scroll: Live Results keeps its column header, PKScreener Progress keeps the banner / NSE-BSE status / version lines above the progress messages, and Final Results keeps the "You chose…" summary and the result table's header rows pinned (in a very small window only the table header is pinned). When results arrive, the Command, PKScreener Progress and Live Results windows collapse to exactly the banner (art, UPI id, NSE/BSE status, version line) plus their borders - never shorter than the QR code beside it, which is 17 rows - so the results get the rest of the screen; the next scan expands them again. The overall scan summary (found / scanned, duration) then stays visible in the header line. The same full-width Final Results window is used by every menu that has an outcome to show: the scans X, P, F, C, G and B, and the information menus H (help / about), Y (configuration), U (software update check), plus the configuration now in effect after T / E. The data download D and the debug-log switch L no longer start a second PKScreener (whose output no window could show): D runs in this process with its progress in PKScreener Progress, and L turns logging on for the session and shows it in the Debug Logs window. The market monitor `-m` now starts the multi-window UI as well (unless `--classic`, `--telegram`, `--bot`, a cron interval or a runner/CI environment says otherwise): the Live Results window is not shown, because live and final results merge into the Final window, titled Market Monitor, which holds the dashboard. While a scan runs, the stocks found so far fill that scan's widget live (at most twice a second, with the dashboard's own headers: Stock, LTP, Ch%, 52WkH, RSI/i, Vol), and the finished scan repaints it; progress stays in PKScreener Progress. Only scans that have at least one result get a widget: a scan that finishes empty is simply not shown (and a live widget it had is removed). The monitor runs unattended: once its first scan has started, a question a scan would ask (RSI limits, volume ratio, a sub-menu) is answered with its default instead of waiting for a keypress (a question that keeps coming back ends that scan instead of spinning); terms, login and OTP prompts before that still wait for you. In a chain of piped scans (`A:>|B:>|C`) only the last scan's stocks stream live into the widget, because the earlier ones are only candidates for the next step. Widgets already on the dashboard are kept - a new result inserts or updates only its own widget, and each new frame is put into the window in one step directly by the monitor (not through the scan's output stream, so clears or redraws made by a starting scan cannot wipe it, and the window is restored if it is ever found empty). The widget rendered last is the one in focus: it gets a thick bright border and the window scrolls (both ways) to bring it into view. A symbol that appears in a widget for the first time blinks (for `monitorNewArrivalBlinkSeconds`) and rings the terminal bell (once per batch of new symbols). Widgets that have no results yet are not drawn at all, rows that stay empty are left out, and empty cells are blank (no `-`). Rest the mouse pointer on a scan code (e.g. `P_1_1_12`, `X_12_9_2.5`) in the Final window to see what it means in a tooltip, or simply click it (consoles that do not report plain pointer moves - this may include the classic Windows console - still show the tooltip on a click; `python -m pkscreener.classes.tui.wincheck` reports whether hover reaches your console); any key, the wheel or a click elsewhere hides it. The tooltip spells out the settings in words (`X_12_9_2.5`: volume at least 2.5x the 20-day average; `X_12_7_4`: VCP; `X:12:7:3:0.008:4`: moving averages within 0.8% of each other, Super-Confluence; every step of a piped `P_1_n_idx` scan is explained). The same pointer also explains short codes and headers that are not industry standard, in result tables and monitor widgets alike: `BO: x R: y` (breakout level / resistance), a volume ratio such as `2.5x`, `Ch%`, `52WkH`, `RSI/i`, `Vol`, `Strong Up` / `Weak Down`, `NR4`, `TTM-SQZ-Buy`, `T:▲`, `MA-Signal` values, deal markers and so on (the table is `tui/glossary.py`; each entry is checked against what the scanner actually computes, e.g. the volume ratio is today's volume divided by the average daily volume of the previous 7 sessions, and the report legend `ImageUtility.getLegendHelpText` says the same; keep them in step with `ScreeningStatistics` when a rule changes). Plain values such as stock names and prices have no tooltip. Each scan is a widget; widgets are laid out in rows of at most `maxDashboardWidgetsPerRow` (config) - and always so that no line is wider than the window: if the window is too narrow, fewer widgets go in a row and the rest wrap to the next row (re-fitted whenever the window is resized and refreshed, and widened again when there is room), so the console font never has to change. The same fitting applies to the classic console, using the terminal width. The market monitor (M) runs in this process exactly like `-m` does (no child process any more): progress in the Progress window, live and final results in the Market Monitor window, the controls offer "Stop scan" (or Ctrl+C), and stopping returns you to the menu with the windows still on screen. Beside the QR code the banner window shows the UPI id and, when you are logged in and the data is known, your user id, your subscription plan and your alerts balance in rupees (Indian digit grouping, e.g. `₹ 12,34,567.50`). The user id and plan come from the login; the balance is read from the alerts database in the background (cached for 5 minutes, never blocking the UI) and is simply left out when that database is not configured or reachable. On a narrow window the text block is dropped before the QR code. The app version and the same login facts are always shown on one line in the header at the top, in place of the old "multi-window console" text (`PKScreener  v<version> · User 123 · Plan Premium · Alerts ₹ 1,234.50`) - nothing but the version is shown for a guest. The Progress window's title is just "Progress". A piped scan looks like a regular scan - `-o 'X:12:9:2.5:>|X:0:31:>|...'`, `-o P:1:1:12`, or a P menu choice, with or without `--systemlaunched`. The chain runs in the same process (no child PKScreener is launched any more, so nothing is hidden from the UI): each step shows its own progress and live results, and the Final Results window is filled only after the last step has run. During the login only "Stop login" is offered, since there is nothing to pause. When a scan ends, the overall progress and metrics (found / scanned, duration, stocks per second) are added below the banner. For a piped scan, "scanned" is the stock universe the first scan started from, the duration covers the whole chain and "found" is the last scan's count. The PKScreener Progress window is sized to fit each newly rendered banner until you resize it yourself; from then on your size wins (see *Window sizes are remembered* below). A UPI payment QR code for `PKScreener@APL` (`upi://pay?pa=PKScreener@APL&pn=PKScreener&cu=INR`, no amount: Amazon Pay, PayTM and similar apps need the payee name and currency as well as the id) is always shown at the right of that window (33 columns x 17 rows including its 2-module white border). It is drawn in fixed black and white that the readability/theme layer never touches (recolouring its half blocks used to corrupt it, so phones could not read it); `scripts/make_upi_qr.py` regenerates the embedded matrix and `test/QrCode_test.py` decodes it with an independent decoder. When the banner is shorter than the code the window is made slightly taller to hold it; only a terminal under about 32 rows, or a window you narrowed yourself, hides it, so results keep priority. The banner refreshes itself every 60 seconds (`PKSCREENER_BANNER_REFRESH=<seconds>` changes that): the market status line is re-read in place, and every 5th refresh a new random banner art is picked, which refits the window like any new banner. The `UPI: PKScreener@APL` text in the banner always remains.
 
-Every window scrolls vertically **and** horizontally: click it (or `Tab`/`Shift+Tab`/`F1`-`F4`) and use `↑↓←→`, the **mouse wheel** (`Shift`+wheel scrolls sideways), `PgUp/PgDn/Home/End`, or the Mac-friendly `j`/`k`/`h`/`l`, `g`/`G`, `Ctrl+U`/`Ctrl+D` (and `Fn`+arrows). Press `F5` (or `?` outside text prompts) for the full list of navigation keys. `Esc` returns to the Command window. Resize windows by dragging their borders with the mouse, or with `Shift`/`Alt`+arrow keys (or `<` `>` `+` `-`) on the focused window. Hold `Shift` while dragging to select text with the terminal's own selection.
+Every window scrolls vertically **and** horizontally: click it (or `Tab`/`Shift+Tab`/`F1`-`F4`) and use `↑↓←→`, the **mouse wheel** (`Shift`+wheel scrolls sideways), `PgUp/PgDn/Home/End`, or the Mac-friendly `j`/`k`/`h`/`l`, `g`/`G`, `Ctrl+U`/`Ctrl+D` (and `Fn`+arrows). Press `F5` (or `?` outside text prompts) for the full list of navigation keys. `Esc` returns to the Command window. First-run tips: a click on a tip moves to the next one and closes it after the last; `Esc` or a click on a tip that waits for an answer closes it at any time; while a scan runs, `N` (or a click) moves the timed tips on. `F5`, then `T` turns the tips off. Resize windows by dragging their borders with the mouse, or with `Shift`/`Alt`+arrow keys (or `<` `>` `+` `-`) on the focused window. Hold `Shift` while dragging to select text with the terminal's own selection.
 
 The UI starts before the first prompt (login / terms), so *every* question is answered in the Command window: menus built by the app, Yes/No questions, lists of `key > label` choices and "press any key" pauses are arrow-navigable. Results are kept while menus cycle, redraws are throttled and the live table that scans repaint is never shown half-erased. After a run with `-e` the windows stay on screen ("Finished") until you press `Enter`/`Q`.
 
@@ -420,6 +421,38 @@ byte-for-byte baseline (`stock_data_<date>.pkl.premorningsim`) is taken. The rea
 whether it succeeds, finds nothing or fails; if a run is killed, the next run restores it before doing anything else.
 If you ever see a `.premorningsim` file next to the daily pkl, it means a run was interrupted and will be repaired automatically.
 
+### Analysing any past day (classic console, TUI and `--analysisdate`)
+
+Intraday analysis is not limited to the latest session. It can replay **any earlier trading day for which the encrypted
+`intraday_stock_data_<DDMMYYYY>.pkl.enc` still exists on the `actions-data-download` branch** (one file per day is kept;
+the workflows never delete an earlier day's intraday file).
+
+- Interactively (classic console *and* the multi-panel TUI, menu `C` -> Intraday Analysis) you pick the day with the arrow
+  keys, in IST: **Left/Right** = previous/next trading day, **Up/Down** = one week later/earlier, **Enter** confirms, any other key
+  analyses the latest session. Weekends are skipped and the day cannot be in the future.
+- From the command line: `--analysisdate YYYY-MM-DD` (typed entry exists only here and as the fallback when there is no terminal).
+- The day's daily candle and morning window are rebuilt from that day's data only; an analysis never silently falls back
+  to another day's file. If the day's file is missing or cannot be decrypted, the run says so and stops.
+- Decrypting a past day needs that day's key. Paid users' OTP PDF carries a **key ring of the last 90 calendar days**
+  (not only today's key), and the date picker offers at most 90 days back, so every selectable day has a key. Only days
+  that have a `datakeys` row can be in the ring. The owner/maintainers read keys straight from the key store.
+  A PDF issued before the 90-day ring holds fewer days (or only its own day): request `/otp` again to refresh it.
+  If a chosen day is not in your plan file the run says exactly that (and why) instead of a generic error, and a
+  missing day is never decrypted with another day's key.
+- The historical load never depends on `data_manifest.json` (that file only describes the latest day).
+
+### Alert log and alert-time analysis
+
+Every alert is recorded in the `alertlog` table: category (scan id), when it was **generated**, when it was **sent** to
+Telegram, the recipient and the symbols. Rows older than **3 months are deleted automatically** by the daily reset
+(`DBManager.purgeOldAlertLog`). Per subscriber, `alertssummary` records one row for each alert actually sent.
+
+When the analysis runs for a day that has alert records, each scan is simulated **at the time its alert was actually sent
+(IST)** instead of the fixed `morninganalysiscandlenumber` (about 09:43) from `pkscreener.ini`; scans without a record keep
+the configured time. Per stock the result shows `Outcome` (`WORKED` = end-of-day price above the alert price, `PARTIAL` =
+the day high was above it but the close was not, `NOT WORKED`), `HighWorked` and `EoDWorked` (Y/N). The BASKET row shows
+how many stocks worked (`n/m worked`), and the final cross-scan summary adds `Worked@High`, `Worked@EoD` and `Outcome` per scan id.
+
 ### Final cross-scan summary
 
 When every predefined scan has been analysed, the run ends with "Overall Summary of (correctness of) Strategy Prediction
@@ -442,6 +475,13 @@ raise coverage without asserting behaviour are not accepted.
 Test guidelines: keep only tests that assert a feature's behaviour; mock every network/database dependency; a test that
 takes more than 2-3 seconds is discarded or rewritten with mocks, so the whole suite runs in a couple of minutes.
 Tests that need the native TA-Lib library are skipped (not failed) on machines where it is not installed.
+
+Scan-output regression tests (offline, synthetic data, no network or database):
+
+- `test/MenuScanOutputs_test.py` runs every X sub-menu scan (options 11-49) through `performValidityCheckForExecuteOptions` and checks the pass/no-match result against a snapshot.
+- `test/PipedStageOutputs_test.py` runs 11 daily stages used by the predefined piped scanners (P:1 / P:5) through the real `StockScreener.screenStocks` path and checks that the designed series still matches.
+
+These do not yet cover the P:1/P:5 chains as a whole: 23 stages have no synthetic series that matches, stages 29 and 40 need extra inputs, and intraday and index-list stages are not covered.
 
 ## How to use on your own local Windows/Linux/Macbook laptop?
 
@@ -685,11 +725,11 @@ If you are a 3rd year or final year engineering graduate or pursuing masters in 
 [MADE-IN-INDIA-badge]: https://img.shields.io/badge/MADE%20WITH%20%E2%9D%A4%20IN-INDIA-orange
 [MADE-IN-INDIA]: https://en.wikipedia.org/wiki/India
 [Windows-badge]: https://img.shields.io/badge/Windows-0078D6?logo=windows&logoColor=white
-[Windows]: https://github.com/pkjmesra/PKScreener/releases/download/0.46.20261231.992/pkscreenercli.exe
+[Windows]: https://github.com/pkjmesra/PKScreener/releases/download/0.46.20270102.1004/pkscreenercli.exe
 [Linux-badge_x64]: https://img.shields.io/badge/Linux(x64)-FCC624?logo=linux&logoColor=black
-[Linux_x64]: https://github.com/pkjmesra/PKScreener/releases/download/0.46.20261231.992/pkscreenercli_x64.bin
+[Linux_x64]: https://github.com/pkjmesra/PKScreener/releases/download/0.46.20270102.1004/pkscreenercli_x64.bin
 [Linux-badge_arm64]: https://img.shields.io/badge/Linux(arm64)-FCC624?logo=linux&logoColor=black
-[Linux_arm64]: https://github.com/pkjmesra/PKScreener/releases/download/0.46.20261231.992/pkscreenercli_arm64.bin
+[Linux_arm64]: https://github.com/pkjmesra/PKScreener/releases/download/0.46.20270102.1004/pkscreenercli_arm64.bin
 [macOS-badge]: https://img.shields.io/badge/macOS-pip%20install-D3D3D3?logo=apple&logoColor=000000
 [GitHub release (latest by date)-badge]: https://img.shields.io/github/v/release/pkjmesra/PKScreener
 [GitHub release (latest by date)]: https://github.com/pkjmesra/PKScreener/releases/latest
@@ -777,3 +817,96 @@ Users do not have to remember commands. Any message that is not a `/command` is 
 ## Free scans of the day (Telegram bot)
 
 While subscriptions are enabled, every free-plan user gets two scans free each calendar day - weekends and market holidays included: one regular scan from the `X:12` or `X:14` series and one predefined piped scan from the `P:1` series (`P_1_<n>_12`). The pick is a seeded random choice from the date (`classes/FreeScanOfTheDay.py`), so it is the same for everyone and on every restart for the whole day, needs no stored state, and never equals the previous day's pick. `ScanEntitlements.canRequestScan` allows the day's free scans (with any parameters; for the piped one, any index) and nothing else about plans changes. Free-plan users are told about them on `/start`, in their subscription info and in the `/otp` reply; paying users are not, and nothing is shown when subscriptions are off (everything is free then). `X:1` is not in the pool: its scans are already free as basic scans.
+
+## Database failover (Turso -> encrypted SQLite backup)
+
+Workflows that talk to the database pass `PK_BACKUP_KEY` (GitHub secret) next to `TDU`/`TAT`. The bot and
+the alert-scanner job workflows also set `PK_DB_PROVIDER=auto`: Turso is used while reachable, otherwise the
+database restored from the encrypted backup on `actions-data-download` serves reads. The backup itself is
+produced daily by PKBrokers (`w5-workflow-db-backup.yml`); see the PKBrokers and PKDevTools READMEs.
+
+
+## Owner: live plan prices in the bot
+
+The owner sees **Plan Prices** in the bot's housekeeping buttons: each plan (`DAILY`, `PIPED`, `ALL_1D`, `ALL_1W`, `ALL_1M`,
+`ALL_6M`, `ALL_1Y`) with its live price and validity. Tap a plan, then send `price`, `price days`, `- days` (days only) or
+`RESET`; **Reset all** restores the defaults. `/setplan` still works. The values live in the `planconfig` table and every
+place that shows or charges a price reads them: `/otp` and `/start` plan lists, subscribe buttons and confirmations, the
+auto-renew text, charging, the validity of new purchases, and matching a payment amount to a plan. Changes apply at once
+in the bot process that made them and within about 5 seconds in other processes. A plan's stored model id stays its
+original number (31, 40, 130...), so existing subscribers are not affected by a price change.
+
+## Owner: Admin Panel (phase 1, read-only)
+
+Under the owner's housekeeping buttons, **🛡️ Admin Panel** opens three views: **📊 Dashboard** (registered users, paying users by
+plan model, total alert balance, scan jobs and alert subscribers, alerts logged today), **📈 Intraday scan report (30d)** (per scan:
+runs, average EoD %, WORKED share, ranked best first) and **🧾 Admin audit log** (newest first). Every view is recorded in the
+`admin_audit` table. The owner check is the Telegram username (`OWNER_USER`); every housekeeping callback is rejected server-side
+for other users.
+
+The intraday report reads the `intraday_scan_summary` table. The intraday analysis run writes one row per scan per day (a re-run of
+the same day replaces that day's row). The report is only as good as its sample: it is before brokerage, slippage and taxes, and a
+few runs per scan are not evidence of profitability.
+
+Phase 1 has no write actions. Forced OTP rotation, data deletion, forced logouts, user/plan/alert administration and version
+forcing are planned for later phases, each with a two-step confirmation and an audit row.
+
+**Phase 2 (users, entitlements, alerts):** **👤 User lookup** takes a numeric Telegram UserID and shows the plan model, OTP
+validity, alert balance and standing scan subscriptions. It never shows email, mobile, the TOTP secret or the last OTP.
+From there the owner can:
+
+- **Grant a complimentary plan** (₹0): enter `ALL_1M 30` (plans `ALL_1D`, `ALL_1W`, `ALL_1M`, `ALL_6M`, `ALL_1Y`; 1-365 days).
+- **Cancel a scan subscription**: enter a scan id such as `X_12_9_2.5`. The charge is reversed only if that user received no alert
+  since it was taken (the existing `cancelScanSubscription` rule).
+
+Both are writes and use a **two-step confirmation**: a confirm card with a token that is single-use, expires after 10 minutes, and
+only works for the owner who asked. Every write is recorded in `admin_audit`. The existing housekeeping writes (disable and enable
+subscription, balance top-up, add alert scans, plan-price edits and reset) are audited too.
+
+Still not in the panel: forced OTP rotation, data deletion, forced logouts, version forcing (phase 3), and pktickbot administration
+(item 6; its location in this checkout is not yet confirmed).
+
+### GitHub SQLite is the primary database
+* The provider is taken from the repo variable `PK_DB_PROVIDER`, else the secret of the same name, else **`sqlite`**
+  (`pkscreener.ini` `dbprovider` is only the local-development default). With `sqlite`, users, subscriptions, alert
+  summaries, plan config and data keys live in the encrypted `pkscreener_data.db.enc` on the `actions-data-download`
+  branch (key: `PK_BACKUP_KEY`); Turso is not contacted, including the direct data-key lookup in `AssetsManager`.
+* `w3-workflow-bot.yml` (PKScreener bot): one run at a time (`concurrency`, `cancel-in-progress: false`). After the bot
+  exits, **whatever the exit reason**, a `Publish database to GitHub` step applies every queued write and commits the
+  database; the self-trigger for the next run starts only if that step succeeded. The bot is a prebuilt binary, so
+  it is given `PK_DB_PROVIDER` and `PK_BACKUP_KEY` in its real environment, and the publish step installs
+  PKDevTools from the repository's `main` branch (falling back to PyPI) and refuses to pass without
+  `DBManager.publishAtExit`.
+* The plan PDF's key ring covers up to 90 days, and intraday analysis can go back at most 90 days (see above).
+
+### OTP PDFs follow the daily data keys
+
+The plan PDF (`<userid>.pdf` on `SubData`, password = OTP) carries the base key, the paid key and (paid plans) the key ring of
+the last 90 days. A new day key makes older PDFs stale, so `OTPKeyRefresh.refresh_stale_pdfs` rebuilds every still-valid PDF
+**with the same OTP** (OTP windows are never touched; PDFs that cannot be opened with the recorded OTP, or runs without keys,
+are skipped). It runs
+
+- right after a key changes: PKBrokers dispatches `18. Sub Data` with `subtype=refreshkeys`
+  (`python3 .github/workflows/subworkflows.py --branchname SubData --refreshkeys`), and
+- on every hourly Sub Data `update` run, which also covers users whose PDF was simply *kept* (they used to wait up to a week).
+
+Rebuilt PDFs always keep the key ring, otherwise historical intraday analysis would stop working.
+`OTPKeyRefresh.py` and `subworkflows.py` must be present on the `SubData` branch like `OTPMetadata.py` is; when the module is
+missing the hourly update still runs and only skips the refresh.
+
+### Publishing rules for workflows
+
+- Market data is published only as `*.pkl.enc` / `*.db.zip.enc`. Every workflow that can stage `.pkl`/`.db` files
+  (`w9`, `w15`, `w18`, `w-data-publisher`, `w-local-candle-sync`) runs a **PLAINTEXT GUARD** before `git commit` that
+  unstages any plaintext `.pkl`, `.db` or `.db.zip`.
+- Nothing deletes past intraday files or dated candle snapshots. `test/WorkflowDataPublishing_test.py` enforces both rules.
+
+### Data branches follow `main` automatically
+
+`w21-workflow-sync-data-branches.yml` runs on every push to `main` (and on demand) and merges `main` into `SubData` and `actions-data-download`, one after the other, using `scripts/sync_main_into_data_branch.sh`.
+
+- **Conflicts:** `main` wins for every source file, whatever the kind of conflict (same-line edit, modify/delete, added on both sides).
+- **Protected paths:** `results/` and `actions-data-download/` keep the branch's own files. The merge never changes, deletes or renames a file the branch already has there, even if `main` edits or deletes it. Files `main` adds there are kept. The script checks this before and after committing, and fails the run if it would be violated.
+- **Safety:** no force-push. If another workflow pushes to the branch mid-sync, the merge is redone on the new tip (up to 4 times).
+- **Needs:** the `CI_PAT` secret with `contents` and `workflow` scope. `GITHUB_TOKEN` cannot push changes under `.github/workflows`.
+- **Tests:** `test/SyncDataBranches_test.py` runs the script against throwaway local git repos.

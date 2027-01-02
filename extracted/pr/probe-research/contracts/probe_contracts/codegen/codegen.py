@@ -37,6 +37,7 @@ from .neutral import (
     render_api_paths_python,
     render_api_paths_typescript,
     render_email_link_typescript,
+    render_machine_words_go,
     render_metric_names_typescript,
     render_record_labels_python,
     render_records_schema,
@@ -83,6 +84,7 @@ SOURCE_FOLDERS: dict[str, Callable[[], tuple]] = {
 
 TARGETS = (
     Target("agent/src/probe/generated/records.py", render_python),
+    Target("agent/src/probe/generated/member_order.py", make_file_render("agent_surface/browse_order.py")),
     # The records for any language, and their word lists, field labels, units, metric names and addresses (neutral/).
     Target("contracts/probe_contracts/records/records.schema.json", render_records_schema),
     *(Target(path, render) for path, render in list_typescript_words_files(CONTRACTS)),
@@ -130,6 +132,8 @@ TARGETS = (
     # Every reading Probe takes from a machine (compute/hardware_readings/): the importer, the CLI and the pages.
     Target("agent/src/probe/generated/hardware_readings.py", render_hardware_readings_python),
     Target("packages/core/src/generated/hardware-readings.ts", render_hardware_readings_typescript),
+    # The words probe-node sends about its own updates, and the optional report parts (neutral/go_words.py).
+    Target("agent/tools/probe-node/internal/wire/words.go", render_machine_words_go),
     # The sample store's contract for the SDK (rl-data PR5): the same files, no TypeScript until the dashboard PR.
     *(Target(f"{SAMPLES_DESTINATION}/{name}", make_sample_copy_render(name)) for name in list_sample_files()),
     Target(f"{SAMPLES_DESTINATION}/record.py", render_record_copy),
@@ -150,8 +154,12 @@ TARGETS = (
     Target("agent/src/probe/generated/code_state.py", make_file_render("code_state.py")),
     # How the Probe service asks for its chats' messages, and how long a silent chat counts as listening.
     Target("agent/src/probe/generated/check_in.py", make_file_render("check_in.py")),
+    # What a reporter from before 0.1.35 called a machine's fields: `probe compute connect` reads its saved credential.
+    Target("agent/src/probe/generated/former_names.py", make_file_render("compute/former_names.py")),
     # Which held output files are still held: `probe run check` and the server count them by one rule.
     Target("agent/src/probe/generated/held_outputs.py", make_file_render("held_outputs.py")),
+    # When a run lacks its total steps: `probe run check` and the reproduce read say it by one rule.
+    Target("agent/src/probe/generated/run_totals.py", make_file_render("run_totals.py")),
 )
 
 
@@ -183,7 +191,7 @@ class Codegen:
             for here, names, _ in os.walk(self.root / top):
                 names[:] = [name for name in names if name not in SKIPPED_FOLDERS and not name.startswith(".venv")]
                 folders |= {Path(here) / name for name in names if name == GENERATED_FOLDER}
-        found = {path for folder in folders for path in folder.rglob("*") if path.suffix in (".py", ".ts", ".json")}
+        found = {path for folder in folders for path in folder.rglob("*") if path.suffix in (".py", ".ts", ".json", ".go")}
         return {path.relative_to(self.root).as_posix() for path in found if self._is_marked(path)}
 
     @staticmethod

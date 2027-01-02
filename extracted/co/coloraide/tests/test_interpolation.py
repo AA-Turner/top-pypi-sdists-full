@@ -4,6 +4,8 @@ import math
 from itertools import pairwise
 from coloraide.everything import ColorAll as Color
 from coloraide import NaN, stop, hint, ease_in
+from coloraide.distance import DeltaE
+from coloraide.interpolate import spectral
 from . import util
 import pytest
 
@@ -157,6 +159,30 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
         self.assertColorEqual(i(60), Color('oklab(0.96798 -0.07137 0.19857)'))
         self.assertColorEqual(i(79), Color('oklab(0.83476 0.0259 0.17031)'))
         self.assertColorEqual(i(95), Color('oklab(0.62796 0.22486 0.12585)'))
+
+    def test_nan_point(self):
+        """A NaN point cannot be located, with or without a domain."""
+
+        for domain in (None, [0, 10]):
+            gradient = Color.interpolate(['red', 'blue'], domain=domain)
+            with self.assertRaises(ValueError):
+                gradient(math.nan)
+
+    def test_domain_at_hard_stop(self):
+        """A domain boundary at 3 / 10 must land exactly on the stop."""
+
+        colors = ['red', stop('red', 0.3), stop('blue', 0.3), 'blue']
+        gradient = Color.interpolate(colors, space='srgb', domain=list(range(11)))
+        self.assertColorEqual(gradient(3), Color('blue'))
+        self.assertColorEqual(gradient(3 - 1e-9), Color('red'))
+
+    def test_steps_domain_at_hard_stop(self):
+        """Normalizing the domain must not shift a boundary below 8 / 10."""
+
+        colors = ['red', stop('red', 0.8), stop('blue', 0.8), 'blue']
+        steps = Color.steps(colors, space='srgb', steps=11, domain=list(range(10, -1, -1)))
+        self.assertColorEqual(steps[7], Color('red'))
+        self.assertColorEqual(steps[8], Color('blue'))
 
     def test_domain_reversed(self):
         """Test that domains work."""
@@ -1052,6 +1078,89 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
         self.assertColorEqual(colors[-2], Color('red'))
         self.assertColorEqual(colors[-1], Color('blue'))
 
+    def test_steps_at_interior_hard_stop(self):
+        """Sample the stop at 3 / 5, not just beyond it at 3 * (1 / 5)."""
+
+        gradient = Color.interpolate(['red', stop('red', 0.6), stop('blue', 0.6), 'blue'], space='srgb')
+        colors = gradient.steps(6)
+        self.assertColorEqual(colors[2], Color('red'))
+        self.assertColorEqual(colors[3], gradient(0.6))
+        self.assertColorEqual(colors[3], Color('blue'))
+
+    def test_hard_stop_tolerance(self):
+        """A position within rounding error of a hard stop is on the stop, anything further is before it."""
+
+        red, blue = Color('red'), Color('blue')
+        for position in (0, 0.3, 1):
+            colors = ['red', stop('red', position), stop('blue', position), 'blue']
+            gradient = Color.interpolate(colors, space='srgb', extrapolate=True)
+            for offset, expected in ((-1e-9, red), (-1e-15, blue), (0, blue), (1e-15, blue), (1e-9, blue)):
+                with self.subTest(position=position, offset=offset):
+                    self.assertColorEqual(gradient(position + offset), expected)
+
+    def test_hard_stop_at_ends(self):
+        """A hard stop with no colors beyond it still has two sides."""
+
+        red, blue = Color('red'), Color('blue')
+        start = [stop('red', 0.3), stop('blue', 0.3), 'blue']
+        end = ['red', stop('red', 0.3), stop('blue', 0.3)]
+        for colors in (start, end):
+            with self.subTest(colors=colors):
+                self.assertColorEqual(Color.interpolate(colors, space='srgb')(0.3), blue)
+                self.assertColorEqual(Color.interpolate(colors, space='srgb', domain=[1, 0])(0.7), red)
+
+    def test_hard_stop_reversed_domain(self):
+        """A boundary belongs to the side with the larger input, even if the domain descends."""
+
+        i = Color.discrete(['blue', 'green', 'red'], space='srgb', domain=[30, 0])
+        for point, expected in (
+            (20 + 1e-9, 'blue'),
+            (20, 'blue'),
+            (20 - 1e-9, 'green'),
+            (10, 'green'),
+            (10 - 1e-9, 'red')
+        ):
+            with self.subTest(point=point):
+                self.assertColorEqual(i(point), Color(expected))
+
+    def test_hard_stop_through_domain_and_padding(self):
+        """Rounding while applying a domain or padding should not cross a hard stop."""
+
+        for position, kwargs, point, expected in (
+            (0.07, {'domain': [0, 10]}, 0.7, 'blue'),
+            (0.535, {'domain': [0, 1, 3]}, 1.14, 'blue'),
+            (0.332, {'padding': 0.1}, 0.29, 'blue'),
+            (0.03, {'domain': [10, 0]}, 9.7, 'red')
+        ):
+            with self.subTest(kwargs=kwargs):
+                colors = ['red', stop('red', position), stop('blue', position), 'blue']
+                gradient = Color.interpolate(colors, space='srgb', **kwargs)
+                self.assertColorEqual(gradient(point), Color(expected))
+
+    def test_hard_stop_refined_and_discrete(self):
+        """Refined steps and discrete bands should not cross a hard stop due to rounding."""
+
+        blue = Color('blue')
+        position = 5 / 12
+        colors = ['red', stop('red', position), stop('blue', position), 'blue']
+        refined = Color.steps(colors, space='srgb', steps=7, max_delta_e=1e-9, max_steps=13)
+        self.assertColorEqual(refined[5], blue)
+
+        discrete = Color.discrete(['red', 'red', 'red', 'blue'], space='srgb', steps=4, domain=[0, 0.4])
+        self.assertColorEqual(discrete(0.3), blue)
+
+    def test_steps_at_implicit_stops(self):
+        """Sample evenly spaced stops exactly when hints create hard transitions."""
+
+        colors = [Color('srgb', [i / 12, 0, 0]) for i in range(13)]
+        for h in (0, 1):
+            with self.subTest(hint=h):
+                args = [colors[0]]
+                for color in colors[1:]:
+                    args.extend([hint(h), color])
+                for result, expected in zip(Color.steps(args, space='srgb', steps=13), colors):
+                    self.assertColorEqual(result, expected)
+
     def test_steps(self):
         """Test steps."""
 
@@ -1324,6 +1433,18 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
         colors = Color.steps(['lightblue', 'blue'], space="srgb", steps=1, max_delta_e=10)
         self.assertTrue(len(colors) > 2)
 
+    def test_negative_max_delta_e(self):
+        """Test that a negative max delta E is ignored."""
+
+        colors = Color.steps(['black', 'white'], space="srgb", steps=1, max_delta_e=-1)
+        self.assertEqual(len(colors), 1)
+        midpoint = Color('srgb', [0.5, 0.5, 0.5])
+        self.assertColorEqual(colors[0], midpoint)
+
+        scale = Color.discrete(['black', 'white'], space="srgb", steps=1, max_delta_e=-1)
+        self.assertColorEqual(scale(0.25), midpoint)
+        self.assertColorEqual(scale(0.75), midpoint)
+
     def test_steps_max_delta_e_steps(self):
         """Test steps with a max delta e."""
 
@@ -1339,6 +1460,67 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
         self.assertGreater(len(colors), 2)
         for left, right in pairwise(colors):
             self.assertLessEqual(left.delta_e(right), 10)
+
+    def test_steps_max_delta_e_methods(self):
+        """Test that all delta E methods add the same steps as when comparing the actual colors."""
+
+        cases = [(method, {}) for method in Color.DE_MAP]
+        cases.extend([
+            ('76', {'space': 'lab'}),
+            ('94', {'space': 'lab', 'kl': 2}),
+            ('2000', {'space': 'lab'}),
+            ('cmc', {'space': 'lab', 'l': 1}),
+            ('hyab', {'space': 'oklab'}),
+            ('cam02', {'space': 'cam02-lcd'}),
+            ('cam16', {'space': 'cam16-scd'})
+        ])
+        for method, args in cases:
+            with self.subTest(method=method, args=args):
+                # HCT cannot be converted ahead of time without altering the distance of extreme colors
+                space = Color.DE_MAP[method].get_space(**args)
+                self.assertTrue(space is None if method == 'hct' else space in Color.CS_MAP)
+                i = Color.interpolate(['orange', 'blue'], space='oklch')
+                limit = i(0).delta_e(i(1), method=method, **args) / 8
+                count = 2
+                while True:
+                    expected = [i(r / (count - 1)) for r in range(count)]
+                    if max(a.delta_e(b, method=method, **args) for a, b in pairwise(expected)) <= limit:
+                        break
+                    count = count * 2 - 1
+                colors = i.steps(max_delta_e=limit, delta_e=method, delta_e_args=args)
+                self.assertGreater(count, 2)
+                self.assertEqual(colors, expected)
+
+    def test_steps_max_delta_e_custom(self):
+        """Test that methods which do not specify a space are given the actual colors."""
+
+        spaces = set()
+
+        class CustomDE(DeltaE):
+            NAME = 'custom'
+
+            def distance(self, color, sample, **kwargs):
+                spaces.update((color.space(), sample.space()))
+                return abs(color['red'] - sample['red'])
+
+        class Custom(Color):
+            pass
+
+        Custom.register(CustomDE())
+        self.assertEqual(len(Custom.steps(['black', 'white'], space='srgb', max_delta_e=0.25, delta_e='custom')), 5)
+        self.assertEqual(spaces, {'srgb'})
+
+    def test_steps_max_delta_e_bad(self):
+        """Test bad methods and bad spaces."""
+
+        with self.assertRaises(ValueError):
+            Color.steps(['red', 'blue'], max_delta_e=1, delta_e='bad')
+
+        with self.assertRaises(ValueError):
+            Color.steps(['red', 'blue'], max_delta_e=1, delta_e='2000', delta_e_args={'space': 'srgb'})
+
+        with self.assertRaises(KeyError):
+            Color.steps(['red', 'blue'], max_delta_e=1, delta_e='2000', delta_e_args={'space': 'bad'})
 
     def test_too_few_colors_linear(self):
         """Test too few colors during linear interpolation."""
@@ -1702,6 +1884,49 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
             Color("oklab(0.45201 -0.03246 -0.31153)")
         )
 
+    def test_continuous_undefined_uneven_middle(self):
+        """Fill a missing channel at its stop position."""
+
+        colors = ['black', stop('color(srgb none 0.5 0)', 0.25), 'red']
+        i = Color.interpolate(colors, space='srgb', method='continuous')
+        self.assertAlmostEqual(i(0.25)['red'], 0.25)
+        self.assertAlmostEqual(i(0.5)['red'], 0.5)
+
+    def test_continuous_undefined_uneven_run(self):
+        """Fill multiple missing channels between stops outside the unit interval."""
+
+        missing = 'color(srgb none 0 0)'
+        colors = [stop('red', -3), stop('black', -2), stop(missing, -1), stop(missing, 1), stop('red', 2)]
+        i = Color.interpolate(colors, space='srgb', method='continuous')
+        self.assertAlmostEqual(i(-1)['red'], 0.25)
+        self.assertAlmostEqual(i(1)['red'], 0.75)
+
+    def test_continuous_undefined_longer_hue_uneven_leading(self):
+        """Distribute a leading hue turn according to stop positions."""
+
+        missing = Color('hsl', [NaN, 0.8, 0.5])
+        colors = [missing, stop(missing, 0.25), Color('hsl', [30, 0.8, 0.5])]
+        i = Color.interpolate(colors, space='hsl', method='continuous', hue='longer')
+        self.assertAlmostEqual(i(0.25)['hue'], -240)
+
+    def test_continuous_undefined_longer_hue_uneven_trailing(self):
+        """Distribute a trailing hue turn according to stop positions."""
+
+        missing = Color('hsl', [NaN, 0.8, 0.5])
+        colors = [Color('hsl', [30, 0.8, 0.5]), stop(missing, 0.25), missing]
+        i = Color.interpolate(colors, space='hsl', method='continuous', hue='longer')
+        self.assertAlmostEqual(i(0.25)['hue'], 120)
+
+    def test_bspline_undefined_uneven_stop(self):
+        """A spline uses the stop-relative fill as its control value."""
+
+        actual, expected = (
+            Color.interpolate(['black', stop(middle, 0.25), 'red'], space='srgb', method='bspline')
+            for middle in ('color(srgb none 0.5 0)', 'color(srgb 0.25 0.5 0)')
+        )
+        for point in (0.125, 0.25, 0.5):
+            self.assertColorEqual(actual(point), expected(point))
+
     def test_too_few_colors_bspline(self):
         """Test too few colors during B-spline interpolation."""
 
@@ -1873,7 +2098,9 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
         )
         self.assertColorEqual(i(-20), Color('blue'))
         self.assertColorEqual(i(60), Color('yellow'))
-        self.assertColorEqual(i(87), Color('orange'))
+        self.assertColorEqual(i(86.999), Color('orange'))
+        # A point on a boundary belongs to the range which starts there
+        self.assertColorEqual(i(87), Color('red'))
         self.assertColorEqual(i(100), Color('red'))
 
     def test_discrete_steps(self):
@@ -2611,6 +2838,44 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
         a = Color.average(['#ff0000', '#00ff00', '#ffff00', '#0000ff'], [0.0] * 4, space='hsl')
         self.assertColorEqual(a, Color('hsl(none none none / none)'), none=True)
 
+    def test_average_none_no_weight(self):
+        """Test colors with no weight are ignored, even if they are the only ones that define a channel."""
+
+        for space, c1, c2 in (
+            ('oklab', 'oklab(0.7 0.15 0.08)', 'oklab(0.7 none 0.08)'),
+            ('oklab', 'oklab(0.7 0.15 0.08)', 'oklab(0.7 -0.12 0.08 / none)'),
+            ('oklch', 'oklch(0.7 0.13 240)', 'oklch(0.7 0.13 none)'),
+            ('oklch', 'oklch(0.7 0.13 240)', 'oklch(0.7 0.13 40 / none)')
+        ):
+            for premultiplied in (True, False):
+                with self.subTest(space=space, c2=c2, premultiplied=premultiplied):
+                    expected = Color.average([c2], space=space, premultiplied=premultiplied)
+                    self.assertColorEqual(
+                        Color.average([c1, c2], [0, 1], space=space, premultiplied=premultiplied),
+                        expected,
+                        none=True
+                    )
+                    self.assertColorEqual(
+                        Color.average([c2, c1], [1, 0], space=space, premultiplied=premultiplied),
+                        expected,
+                        none=True
+                    )
+
+    def test_average_none_transparent(self):
+        """Test fully transparent colors only contribute to alpha, even if only they define a channel."""
+
+        for premultiplied in (True, False):
+            with self.subTest(premultiplied=premultiplied):
+                self.assertColorEqual(
+                    Color.average(
+                        ['oklab(0.7 0.15 0.08 / 0)', 'oklab(0.7 none 0.08)'],
+                        space='oklab',
+                        premultiplied=premultiplied
+                    ),
+                    Color('oklab(0.7 none 0.08 / 0.5)'),
+                    none=True
+                )
+
     def test_average_carryforward(self):
         """Test carry forwarding."""
 
@@ -3109,6 +3374,75 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
             Color('srgb', [0.5, 0, 0], NaN)
         )
 
+    def test_weighted_mix_none_no_weight(self):
+        """Test undefined channels inherit from the colors that define them, even if those colors have no weight."""
+
+        cases = (
+            # Zero weight
+            ('oklab', 'oklab(0.7 0.15 0.08)', 'oklab(0.7 none 0.08)'),
+            ('oklch', 'oklch(0.7 0.13 240)', 'oklch(0.7 0.13 none)'),
+            ('oklab', 'oklab(0.7 0.15 0.08)', 'oklab(0.7 -0.12 0.08 / none)'),
+            # Fully transparent
+            ('oklab', 'oklab(0.7 0.15 0.08 / 0)', 'oklab(0.7 none 0.08)'),
+            ('oklch', 'oklch(0.7 0.13 240 / 0)', 'oklch(0.7 none none)')
+        )
+        for space, c1, c2 in cases:
+            for colors in ((c1, c2), (c2, c1)):
+                for p in (0, 0.25, 0.5, 1):
+                    for premultiplied in (True, False):
+                        for hue in ('shorter', 'longer'):
+                            kwargs = {'space': space, 'premultiplied': premultiplied, 'hue': hue}
+                            with self.subTest(colors=colors, p=p, **kwargs):
+                                self.assertColorEqual(
+                                    Color.weighted_mix(colors, [1 - p, p], **kwargs).normalize(),
+                                    Color(colors[0]).mix(colors[1], p, **kwargs).normalize(),
+                                    none=True
+                                )
+
+    def test_weighted_mix_none_no_weight_multiple_colors(self):
+        """Test inheriting from colors with no weight when mixing more than two colors."""
+
+        # Colors with no weight are not considered if a color with weight defines the channel
+        self.assertColorEqual(
+            Color.weighted_mix(['oklab(0.6 0.1 0)', 'oklab(0.6 none 0)', 'oklab(0.6 0.2 0)'], [0, 1, 1]),
+            Color('oklab(0.6 0.2 0)')
+        )
+        # If only colors with no weight define the channel, they contribute evenly
+        self.assertColorEqual(
+            Color.weighted_mix(['oklab(0.6 0.1 0)', 'oklab(0.6 none 0)', 'oklab(0.6 0.2 0)'], [0, 1, 0]),
+            Color('oklab(0.6 0.15 0)')
+        )
+        self.assertColorEqual(
+            Color.weighted_mix(
+                ['oklch(0.6 0.1 0)', 'oklch(0.6 0.1 60)', 'oklch(0.6 0.1 none)'],
+                [0, 0, 1],
+                space='oklch'
+            ),
+            Color('oklch(0.6 0.1 30)')
+        )
+
+        # Hues are mixed in pairs, so an undefined hue inherits from the color it is paired with, regardless of weight,
+        # and contributes that hue with its own weight.
+        for colors in (
+            ['oklch(0.6 0.1 0)', 'oklch(0.6 0.1 none)', 'oklch(0.6 0.1 240)'],
+            ['oklch(0.6 0.1 none)', 'oklch(0.6 0.1 0)', 'oklch(0.6 0.1 240)']
+        ):
+            weights = [0 if c == 'oklch(0.6 0.1 0)' else 1 for c in colors]
+            with self.subTest(colors=colors):
+                self.assertColorEqual(
+                    Color.weighted_mix(colors, weights, space='oklch'),
+                    Color('oklch(0.6 0.1 300)')
+                )
+
+        # If nothing has weight, the color is undefined
+        color = Color.weighted_mix(
+            ['oklch(0.6 0.1 0)', 'oklch(0.6 0.1 60)'],
+            [0, 0],
+            space='oklch',
+            out_space='oklch'
+        )
+        self.assertTrue(all(math.isnan(c) for c in color))
+
     def test_average_undefined_alpha(self):
         """Test average with colors that have an undefined alpha."""
 
@@ -3135,6 +3469,15 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
         self.assertColorEqual(
             Color.average(['hsl(120 50% 50% / 0)', 'hsl(none 50% 50%)'], space='hsl'),
             Color('hsl(none 0 50 / 0.5)'),
+            none=True
+        )
+
+    def test_average_hue_weight_underflow(self):
+        """Test hue is undefined if the only color that defines it has a weight so small that it underflows to zero."""
+
+        self.assertColorEqual(
+            Color.average(['hsl(120 50% 50% / 1e-200)', 'hsl(none 50% 50%)'], [1e-200, 1], space='hsl'),
+            Color('hsl(none 0 50)'),
             none=True
         )
 
@@ -3203,6 +3546,45 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
             self.assertColorEqual(result, expected)
             self.assertEqual(result.alpha(), 0.375)
 
+    def test_spectral_weighted_mix_undefined_no_weight(self):
+        """Test undefined values inherit from the colors that define them, even if those colors have no weight."""
+
+        cases = (
+            # Zero weight
+            ('color(xyz-d65 0.4 0.35 0.2)', 'color(xyz-d65 none 0.3 0.6)'),
+            ('color(xyz-d65 0.4 0.35 0.2)', 'color(xyz-d65 0.2 0.3 0.6 / none)'),
+            # Fully transparent
+            ('color(xyz-d65 0.4 0.35 0.2 / 0)', 'color(xyz-d65 none 0.3 0.6)')
+        )
+        for c1, c2 in cases:
+            for colors in ((c1, c2), (c2, c1)):
+                for p in (0, 0.25, 0.5, 1):
+                    for premultiplied in (True, False):
+                        for method in ('spectral', 'spectral-continuous'):
+                            kwargs = {'method': method, 'premultiplied': premultiplied}
+                            with self.subTest(colors=colors, p=p, **kwargs):
+                                self.assertColorEqual(
+                                    Color.weighted_mix(colors, [1 - p, p], **kwargs),
+                                    Color(colors[0]).mix(colors[1], p, **kwargs),
+                                    none=True
+                                )
+
+    def test_spectral_weighted_mix_undefined_no_weight_multiple_colors(self):
+        """Test undefined values inherit evenly if only multiple colors with no weight define them."""
+
+        self.assertColorEqual(
+            Color.weighted_mix(
+                [
+                    'color(xyz-d65 0.2 0.3 0.4 / 0.2)',
+                    'color(xyz-d65 0.4 0.3 0.2 / 0.6)',
+                    'color(xyz-d65 none 0.3 0.3 / none)'
+                ],
+                [0, 0, 1],
+                method='spectral'
+            ),
+            Color('color(xyz-d65 0.3 0.3 0.3 / 0.4)')
+        )
+
     def test_spectral_weighted_mix_no_alpha_defined(self):
         """Test spectral weighted mix when no colors define alpha."""
 
@@ -3215,6 +3597,40 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
             result.set('alpha', 1),
             Color.weighted_mix(['color(xyz-d65 0.2 0.3 0.4)', 'color(xyz-d65 0.6 0.3 0.1)'], method='spectral')
         )
+
+    def test_spectral_km_round_trip(self):
+        """Test that very small reflectance values survive the round trip through Kubelka-Munk."""
+
+        for r in (1.0, 0.5, 1e-3, 1e-8, 1e-12, spectral.EPSILON):
+            with self.subTest(r=r):
+                self.assertTrue(math.isclose(spectral.km_to_r(spectral.km_to_ks(r)), r, rel_tol=1e-12))
+
+    def test_spectral_mix_xyz(self):
+        """Test that mixing XYZ coordinates directly, as external tools do, matches interpolation."""
+
+        for c1, c2 in (('orange', 'blue'), ('color(rec2020 0 1 0)', 'black')):
+            a, b = Color(c1).convert('xyz-d65'), Color(c2).convert('xyz-d65')
+            for method in ('spectral', 'spectral-continuous'):
+                i = Color.interpolate([a, b], method=method)
+                for t in (0, 0.3, 0.5, 1):
+                    with self.subTest(c1=c1, c2=c2, method=method, t=t):
+                        self.assertColorEqual(
+                            Color('xyz-d65', spectral.spectral_mix(a[:-1], b[:-1], t)),
+                            i(t).convert('xyz-d65')
+                        )
+
+    def test_spectral_no_luminance_continuous(self):
+        """Test that mixing colors with no luminance does not jump due to a loss of precision."""
+
+        colors = ['color(xyz-d65 0.4 0 0.2 / 0.5)', 'color(xyz-d65 0.2 0 0.6 / 0)']
+        for p in (0.499, 0.5, 0.501):
+            with self.subTest(p=p):
+                result = Color(colors[0]).mix(colors[1], p, method='spectral')
+                self.assertColorEqual(
+                    result,
+                    Color('xyz-d65', [-0.13566, -0.27133, -0.04522], 0.5 * (1 - p))
+                )
+                self.assertColorEqual(result, Color.weighted_mix(colors, [1 - p, p], method='spectral'))
 
     def test_spectral_weighted_mix_black(self):
         """Test that spectral weighted mix does not ignore black or other colors with no luminance."""

@@ -199,6 +199,35 @@ def test_the_two_shapes_do_not_score_the_same_report():
         "the same answers, the same labels, a different field: 0.09 -> 0.17065"
 
 
+def test_compare_warns_when_strict_jev_changes_the_confidence_source(tmp_path, capsys):
+    from laya import evals_cli
+
+    full, strict = [_contract_report(shape).to_json() for shape in _contract_shapes()]
+    baseline = tmp_path / "baseline.json"
+    candidate = tmp_path / "candidate.json"
+
+    def compare(before, after):
+        baseline.write_text(json.dumps(before), encoding="utf-8")
+        candidate.write_text(json.dumps(after), encoding="utf-8")
+        code = evals_cli.main(["compare", str(candidate), "--baseline", str(baseline)])
+        return code, capsys.readouterr()
+
+    code, output = compare(full, strict)
+    assert code == 1 and "ece" in output.out
+    assert "choice confidence source changed from answer_confidence to confidence" in output.err
+    assert "score confidence source" in output.err
+    assert "confidence source" in compare(strict, full)[1].err
+
+    # The warning explains a delta. It never changes the verdict, even on a tie.
+    full["overall"] = {"selective_accuracy@80": 1.0}
+    code, output = compare(full, strict)
+    assert code == 0 and "confidence source" in output.err
+    assert "score confidence source" not in output.err
+    assert "confidence source" not in compare(full, full)[1].err
+    assert "confidence source" not in compare(dict(full, cases=[]), strict)[1].err
+    assert "confidence source" not in compare(dict(full, overall={"choice_accuracy": 1.0}), strict)[1].err
+
+
 def test_the_docs_name_the_fallback_and_refuse_to_call_the_shipped_number_calibrated():
     import ast
     import inspect
@@ -2489,6 +2518,45 @@ def test_cli_run_gates_a_noul_only_dataset_by_the_flag_that_means_it(monkeypatch
         "no failure may attribute the noul figure to it either"
 
 
+def test_cli_warns_when_only_one_label_counts_towards_a_passing_gate(monkeypatch, tmp_path, capsys):
+    from laya import evals_cli
+
+    _patch_router(monkeypatch, {"flag": {"flag": noul_answer(0.9)}})
+    markdown = tmp_path / "report.md"
+
+    def run(label):
+        rows = [{"state": "flag", "questions": QNOUL, "expected": {"flag": value}}
+                for value in [True] + [label] * 9]
+        return evals_cli.main(["run", _write_dataset(tmp_path, rows), "--min-accuracy", "0.9",
+                               "--markdown", str(markdown)])
+
+    assert run("false") == 0
+    captured = capsys.readouterr()
+    assert _overall(captured.out)["noul_accuracy"] == 1.0
+    warning = "noul_accuracy scored 1 of 10 labels"
+    assert warning in captured.err and warning not in captured.out
+    assert warning in markdown.read_text(encoding="utf-8")
+
+    assert run(False) == 1
+    captured = capsys.readouterr()
+    assert _overall(captured.out)["noul_accuracy"] == pytest.approx(0.1)
+    assert "noul_accuracy scored" not in captured.err
+    assert "noul_accuracy scored" not in markdown.read_text(encoding="utf-8")
+
+
+def test_markdown_counts_only_labels_for_the_matching_metric():
+    runner = StubRunner(RUN_ANSWERS)
+    dataset = Dataset([Example("intent", Q, {"intent": 2}),
+                       Example("near", QSCORE, {"quality": 4}),
+                       Example("far", QSCORE, {"quality": True}),
+                       Example("flag", QNOUL, {"flag": False})])
+    text = evaluate(runner, dataset).to_markdown()
+    assert "choice_accuracy scored 0 of 1" in text
+    assert "score_mae scored 1 of 2 labels" in text
+    assert "noul_accuracy scored" not in text, "a wrong answer still counts"
+    assert "scored" not in evaluate(runner, dataset, evaluators=[MeanConfidence()]).to_markdown()
+
+
 def test_default_evaluators_cover_the_three_types():
     names = {e.name for e in default_evaluators()}
     assert {"choice_accuracy", "noul_accuracy", "score_mae", "mean_confidence"} <= names
@@ -3321,6 +3389,40 @@ def test_questions_fingerprint_keeps_criteria_order():
         evals.questions_fingerprint(with_criteria({"b": "beta", "a": "alpha"}))
 
 
+def test_report_comparison_preserves_choice_key_types():
+    class PickFirst:
+        def predict(self, state, questions, model=None):
+            label = next(iter(questions["pick"]["criteria"]))
+            return {"answers": {"pick": choice_answer(label)}}
+
+    def report(criteria):
+        q = {"pick": {"type": "choice", "instructions": "Pick one", "criteria": criteria}}
+        return evaluate(PickFirst(), Dataset([Example("Billing", q, {"pick": "1"})]), [ChoiceAccuracy()])
+
+    # Both have the correct answer "1" as an option, but only the second runner output is a string.
+    numeric = report({1: "Billing", "1": "Help"})
+    text = report({"1": "Billing", 1: "Help"})
+    assert numeric.overall["choice_accuracy"] == 0.0
+    assert text.overall["choice_accuracy"] == 1.0
+    ok, reasons = text.comparable_to(numeric.to_json())
+    assert not ok and "questions_sha256" in reasons[0]
+    assert numeric.comparable_to(numeric.to_json())[0]
+
+    # Keep the digest recorded by older versions for a regular JSON question.
+    plain = report({"1": "Billing", "2": "Help"})
+    assert plain.config["questions_sha256"] == "27e79f6d16c7f5edcc2ee3d1833a4008f64b298ffa5313f0b345aa5a9e196066"
+
+
+@pytest.mark.parametrize("key", [1, 1.5, False])
+def test_questions_fingerprint_distinguishes_a_json_round_trip_of_choice_keys(key):
+    def fingerprint(criteria):
+        q = {"pick": {"type": "choice", "instructions": "Pick one", "criteria": criteria}}
+        return evals.questions_fingerprint(Dataset([Example("s", q, {"pick": "other"})]))
+
+    original = {key: "Billing", "other": "Help"}
+    assert fingerprint(original) != fingerprint(json.loads(json.dumps(original)))
+
+
 def test_questions_fingerprint_covers_option_order():
     """`option_order` moves what the model reads and re-maps the answer, so it is a fifth field.
 
@@ -3821,6 +3923,26 @@ def test_slice_gate_ece_requires_boolean_correct_evidence(tmp_path):
     assert _eval_policy.check_policy(EvalReport(**candidate), policy) == []
 
 
+def test_tag_slice_counts_each_answer_once_before_applying_the_gate(tmp_path):
+    from laya import _eval_policy
+
+    dataset = Dataset([
+        Example("s1", Q, {"intent": "a"}, tags=("critical", "billing", "critical")),
+        Example("s2", Q, {"intent": "b"}, tags=("critical",)),
+    ])
+    runner = StubRunner({state: {"intent": choice_answer("a")} for state in ("s1", "s2")})
+    report = evaluate(runner, dataset, evaluators=[ChoiceAccuracy()])
+
+    assert report.slices["tag"]["critical"]["choice_accuracy"] == 0.5
+    assert report.slices["tag"]["billing"]["choice_accuracy"] == 1.0
+    assert sum(row["count"] for row in report.reliability("tag")["critical"]) == 2
+    assert report.cases[0]["tags"] == ["critical", "billing", "critical"]
+    policy = _eval_policy.load_policy(_write_gate_policy(
+        tmp_path, {"slice": {"tag": "critical"}, "metric": "choice_accuracy",
+                   "min_count": 2, "min": 0.6}))
+    assert any("min=0.6000" in failure for failure in _eval_policy.check_policy(report, policy))
+
+
 def test_slice_gate_counts_each_tagged_answer_once_and_accepts_boundary(tmp_path):
     from laya import _eval_policy
 
@@ -4066,6 +4188,39 @@ def _criteria_rows(criteria_first, criteria_second):
 
 
 ANSWER_A = {"s1": {"pick": choice_answer("a")}, "s2": {"pick": choice_answer("a")}}
+
+
+def test_chunking_keeps_python_and_json_choice_keys_separate():
+    """A positional runner applies the first row's questions to every state it receives."""
+    class PickByPosition:
+        def predict(self, state, questions, model=None):
+            labels = list(questions["pick"]["criteria"])
+            return {"answers": {"pick": choice_answer(labels[0 if state == "s1" else 1])}}
+
+        def predict_batch(self, states, questions, model=None, batch_size=None):
+            return [self.predict(state, questions) for state in states]
+
+    local = {"a": "Alpha", 1: "One"}
+    restored = json.loads(json.dumps(local))
+    dataset = _criteria_rows(local, restored)
+    dataset.examples[1].expected["pick"] = "1"
+    report = evaluate(PickByPosition(), dataset, evaluators=[ChoiceAccuracy()], batch_size=2)
+    assert report.overall["choice_accuracy"] == 1.0
+    assert report.config["timing"]["rows_grouped"] == 0
+
+
+def test_chunking_batches_identical_mixed_choice_keys_on_the_request_form():
+    class Requests(StubRunner):
+        def predict_batch(self, requests, batch_size=None):
+            for request in requests:
+                assert list(request["questions"]["pick"]["criteria"]) == ["a", 1]
+            return [self.predict(r["state"], r["questions"]) for r in requests]
+
+    labels = {"a": "Alpha", 1: "One"}
+    report = evaluate(Requests(ANSWER_A), _criteria_rows(labels, dict(labels)),
+                      evaluators=[ChoiceAccuracy()], batch_size=2)
+    assert report.overall["choice_accuracy"] == 1.0
+    assert report.config["timing"]["rows_grouped"] == 2
 
 
 def test_chunking_keeps_criteria_key_order_on_the_positional_form():

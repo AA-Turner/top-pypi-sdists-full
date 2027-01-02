@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import enum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Final, Generic, TypeVar
 
 from ..._compat import override
 
@@ -14,13 +14,26 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from typing import NoReturn
 
+    from typing_extensions import TypeVar as TypeVarWithDefault
+
     from ...flagtypes import EnumValue
+
+    _BuiltinDefault_co = TypeVarWithDefault(
+        "_BuiltinDefault_co", covariant=True, default=object
+    )
+    _ParsedSetting_co = TypeVarWithDefault(
+        "_ParsedSetting_co", covariant=True, default=object
+    )
+else:
+    _BuiltinDefault_co = TypeVar("_BuiltinDefault_co", covariant=True)
+    _ParsedSetting_co = TypeVar("_ParsedSetting_co", covariant=True)
 
 
 __all__ = [
     "COMMANDS",
     "GLOBAL",
     "UNSET",
+    "Default",
     "Kind",
     "Opt",
     "Scope",
@@ -87,6 +100,7 @@ class Unset:
 
 
 UNSET = Unset()
+Default = str | int | bool | tuple[()] | None | Unset
 
 
 def _no_hook(*_arguments: object) -> NoReturn:
@@ -120,7 +134,7 @@ _ALLOWED_TOML_SOURCES = {
 }
 
 
-class Opt:
+class Opt(Generic[_ParsedSetting_co, _BuiltinDefault_co]):
     """One option: everything nab knows about it, in one place.
 
     The first argument is the configuration key on a layered row and the
@@ -168,8 +182,7 @@ class Opt:
     negatable: bool
     env: bool
     commands: tuple[str, ...]
-    default: Any
-    rdefault: Any
+    default: Default
     required: bool
     type_label: str
     sample: str
@@ -193,11 +206,11 @@ class Opt:
         negatable: bool = False,
         env: bool = False,
         commands: tuple[str, ...] = (),
-        default: Any = UNSET,
-        rdefault: Any = UNSET,
+        default: Default = UNSET,
+        rdefault: _BuiltinDefault_co | Unset = UNSET,
         required: bool = False,
-        parse: Callable[[object, str], Any] | None = None,
-        render: Callable[[Any], str] | None = None,
+        parse: Callable[[object, str], _ParsedSetting_co] | None = None,
+        render: Callable[[_ParsedSetting_co | _BuiltinDefault_co], str] | None = None,
         type_label: str = "",
         sample: str = "",
         short: str = "",
@@ -224,13 +237,17 @@ class Opt:
         self.env = env
         self.commands = commands
         self.default = default
-        self.rdefault = rdefault
+        self.rdefault: Final = rdefault
         self.required = required
 
-        # Annotated here, not in the field block: zuban reads a class-level
-        # ``Callable`` as a method and drops the first argument at every call.
-        self.parse: Callable[[object, str], Any] = _no_hook if parse is None else parse
-        self.render: Callable[[Any], str] = _no_hook if render is None else render
+        # A class-level Callable would bind the parser's first argument in zuban.
+        self.parse: Final[Callable[[object, str], _ParsedSetting_co]] = (
+            _no_hook if parse is None else parse
+        )
+
+        self.render: Final[Callable[[_ParsedSetting_co | _BuiltinDefault_co], str]] = (
+            _no_hook if render is None else render
+        )
 
         self.type_label = type_label
         self.sample = sample
@@ -335,6 +352,14 @@ class Opt:
             msg = f"{self.name} reads a value, so it needs a vtype"
             raise ValueError(msg)
 
+        if (
+            self.choices
+            and self.default not in (UNSET, None, ())
+            and self.default not in self.choices
+        ):
+            msg = f"{self.name} has default {self.default!r} outside {self.choices}"
+            raise ValueError(msg)
+
         if not self.name or any(bad in self.name for bad in ("=", " ", "_")):
             msg = f"{self.name!r} is not a usable long name"
             raise ValueError(msg)
@@ -366,9 +391,13 @@ class Opt:
             msg = f"{self.name} takes its project- prefix from its scope"
             raise ValueError(msg)
 
-        if self.kind is Kind.APPEND and not self.name.endswith("s"):
-            msg = f"{self.name} is repeatable, so its name has to be plural"
-            raise ValueError(msg)
+        if self.kind is Kind.APPEND:
+            if not self.name.endswith("s"):
+                msg = f"{self.name} is repeatable, so its name has to be plural"
+                raise ValueError(msg)
+            if self.name == "s":
+                msg = f"{self.name!r} would leave the singular flag name empty"
+                raise ValueError(msg)
 
         if self.under and self.name.startswith(f"{self.under}-"):
             msg = f"{self.name} takes its {self.under}- prefix from the key it is under"
@@ -391,7 +420,12 @@ class Opt:
             msg = f"{self.name} is under {self.under!r}, so it cannot be an operand"
             raise ValueError(msg)
 
-        if self.rdefault is not UNSET or self.parse is not _no_hook or self.env:
+        if (
+            self.rdefault is not UNSET
+            or self.parse is not _no_hook
+            or self.render is not _no_hook
+            or self.env
+        ):
             msg = f"{self.name} is under {self.under!r}, so it takes no key of its own"
             raise ValueError(msg)
 
@@ -435,12 +469,19 @@ def validate(
 
 
 def _command_names(entries: Sequence[tuple[str, str, str]]) -> tuple[str, ...]:
-    """Return the declared command names, refusing any that reads as an option."""
+    """Check command names before using them as dispatch keys."""
+    names: list[str] = []
     for name, _module, _function in entries:
-        if name.startswith("-"):
+        if not name or name.startswith("-"):
             msg = f"{name!r} is not a usable command name"
             raise ValueError(msg)
-    return tuple(name for name, _module, _function in entries)
+        if name in names:
+            msg = f"command {name!r} is declared twice"
+            raise ValueError(msg)
+
+        names.append(name)
+
+    return tuple(names)
 
 
 def _check_command_cover(rows: Sequence[Opt], names: Sequence[str]) -> None:
@@ -448,11 +489,17 @@ def _check_command_cover(rows: Sequence[Opt], names: Sequence[str]) -> None:
     named: set[str] = set()
     for row in rows:
         if row.is_global:
+            if row.commands != GLOBAL:
+                msg = f"{row.name} is global and cannot also name individual commands"
+                raise ValueError(msg)
+
             continue
+
         for command in row.commands:
             if command not in names:
                 msg = f"{row.name} names the undeclared command {command!r}"
                 raise ValueError(msg)
+
             named.add(command)
 
     missing = [name for name in names if name not in named]
@@ -471,7 +518,18 @@ def _check_root_operands(rows: Sequence[Opt]) -> None:
 
 def _check_parents(rows: Sequence[Opt]) -> None:
     """Check every sub-row names a keyed row of its own scope and with no flag."""
-    keyed = {row.name: row for row in rows if row.key is not None}
+    # The registry indexes settings by name across both scopes.
+    keyed: dict[str, Opt] = {}
+    for row in rows:
+        key = row.key
+        if key is None:
+            continue
+        if key in keyed:
+            msg = f"configuration key {key!r} is declared twice"
+            raise ValueError(msg)
+
+        keyed[key] = row
+
     for row in rows:
         if not row.under:
             continue
@@ -497,22 +555,27 @@ def _check_parents(rows: Sequence[Opt]) -> None:
 
 
 def _check_unique(table: Sequence[Opt], where: str) -> None:
-    """Check that no flag name is declared twice inside one table."""
-    seen_flags: set[str] = set()
-    seen_shorts: set[str] = set()
+    """Require one binding for each flag and command argument."""
+    flags: set[str] = set()
+    destinations: set[str] = set()
     for row in table:
-        flag = row.cli_flag
-        if flag is not None:
-            if flag in seen_flags:
+        short = "-" + row.short if row.short else None
+        for flag in (row.cli_flag, short):
+            if flag is None:
+                continue
+            if flag in flags:
                 msg = f"{where} declares {flag} twice"
                 raise ValueError(msg)
-            seen_flags.add(flag)
 
-        if row.short:
-            if row.short in seen_shorts:
-                msg = f"{where} declares -{row.short} twice"
-                raise ValueError(msg)
-            seen_shorts.add(row.short)
+            flags.add(flag)
+
+        # An operand and a flag can write the same keyword without sharing a flag.
+        dest = row.dest
+        if dest in destinations:
+            msg = f"{where} binds command argument {dest!r} twice"
+            raise ValueError(msg)
+
+        destinations.add(dest)
 
 
 def _check_root_collisions(
@@ -548,24 +611,24 @@ def _check_negations(table: Sequence[Opt], name: str) -> None:
 
 
 def _check_operand_order(table: Sequence[Opt], name: str) -> None:
-    """Check that the operand slots bind in one unambiguous order.
+    """Require every operand to be reachable in declaration order."""
+    optional = rest = ""
+    for row in table:
+        if not row.is_positional:
+            continue
 
-    An operand whose default is the empty tuple takes every remaining
-    word, so a second one would have nothing left to bind.
-    """
-    operands = [row for row in table if row.is_positional]
-
-    repeatable = [row for row in operands if row.default == ()]
-    if len(repeatable) > 1:
-        first, second = repeatable[0].name, repeatable[1].name
-        msg = f"nab {name} gives the rest of the line to {first} and then to {second}"
-        raise ValueError(msg)
-
-    optional = ""
-    for row in operands:
+        if rest:
+            msg = (
+                f"nab {name} cannot read {row.name} after {rest}"
+                " consumes all remaining arguments"
+            )
+            raise ValueError(msg)
         if row.required and optional:
             msg = f"nab {name} requires {row.name} after optional {optional}"
             raise ValueError(msg)
+
+        if row.default == ():
+            rest = row.name
         if not row.required:
             optional = row.name
 

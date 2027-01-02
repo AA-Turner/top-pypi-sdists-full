@@ -23,7 +23,7 @@ import logging
 import re
 from contextlib import suppress
 from functools import lru_cache
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeGuard
 
 from packaging.markers import Marker
 from packaging.requirements import Requirement
@@ -45,6 +45,7 @@ __all__ = [
     "DEPENDENCY_FIELDS",
     "WheelMetadata",
     "intern_version",
+    "is_project_table",
     "metadata_deps_are_static",
     "metadata_header_block",
     "metadata_without_description",
@@ -60,6 +61,11 @@ __all__ = [
 _DYNAMIC_FIELD_BLOCKERS = frozenset({"dependencies", "optional-dependencies"})
 
 
+def is_project_table(value: object) -> TypeGuard[dict[str, object]]:
+    """Recognize a project table from a source archive or a host's metadata."""
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
+
+
 def static_project_from_table(
     data: Mapping[str, object],
 ) -> Mapping[str, object] | None:
@@ -71,13 +77,15 @@ def static_project_from_table(
     not provide either).
     """
     project = data.get("project")
-    if not isinstance(project, dict):
+    if not is_project_table(project):
         return None
-    dynamic_raw = project.get("dynamic")
-    if isinstance(dynamic_raw, list):
-        dynamic_set = {d for d in dynamic_raw if isinstance(d, str)}
-        if _DYNAMIC_FIELD_BLOCKERS & dynamic_set:
-            return None
+
+    dynamic = project.get("dynamic")
+    if isinstance(dynamic, list) and any(
+        isinstance(field, str) and field in _DYNAMIC_FIELD_BLOCKERS for field in dynamic
+    ):
+        return None
+
     return project
 
 
@@ -284,11 +292,6 @@ def _first(fields: Mapping[str, list[str]], name: str) -> str | None:
     return values[0] if values else None
 
 
-def _is_field_name(raw: str) -> bool:
-    """Report whether ``raw`` uses only the characters a field name may hold."""
-    return raw.isascii() and raw.isprintable() and " " not in raw
-
-
 # A line ending closes a header only when the line under it is not a fold, so
 # splitting on these leaves every folded value whole inside one logical line.
 _LOGICAL_LINE = re.compile(r"\n(?![ \t])")
@@ -306,22 +309,11 @@ def _logical_line_boundary(text: str) -> re.Pattern[str]:
     return _LOGICAL_LINE
 
 
-def _logical_lines(text: str) -> list[str]:
-    r"""Split RFC 822 logical lines while retaining folded line endings."""
-    return _logical_line_boundary(text).split(text)
-
-
-def _description_start(text: str) -> int:
-    """Return the index where a ``Description:`` line starts in ``text``, or -1."""
-    if text.startswith("Description:"):
-        return 0
-    at = text.find("\nDescription:")
-    return -1 if at < 0 else at + 1
-
-
 def metadata_without_description(text: str) -> str:
     """Remove the first case-sensitive ``Description:`` field and its folds."""
-    start = _description_start(text)
+    start = text.find("Description:")
+    while start > 0 and text[start - 1] not in "\r\n":
+        start = text.find("Description:", start + 1)
     if start < 0:
         return text
 
@@ -345,19 +337,10 @@ def _read_header_fields(text: str) -> dict[str, list[str]]:
     interpreter.
     """
     fields: dict[str, list[str]] = {}
-    name = ""
-    value = ""
-    for line in _logical_lines(text):
-        first = line[:1]
-        # A fold can only open the first logical line, where no field is open.
-        if first in {" ", "\t"}:
-            continue
 
-        if name:
-            fields.setdefault(name, []).append(value)
-            name = ""
-
-        if first == "F" and line.startswith("From "):
+    for line in _logical_line_boundary(text).split(text):
+        # Continuations are already part of a field unless the file starts with one.
+        if line.startswith((" ", "\t", "From ")):
             continue
 
         colon = line.find(":")
@@ -365,19 +348,17 @@ def _read_header_fields(text: str) -> dict[str, list[str]]:
             break
 
         raw_name = line[:colon]
-        candidate = raw_name.lower()
-
-        # The set lookup can precede the validity test: U+212A is the only
-        # character _is_field_name rejects that lowercases into ASCII, and no
-        # _READ_FIELDS name holds the "k" it becomes.
-        if candidate in _READ_FIELDS:
-            name = candidate
-            value = line[colon + 1 :].lstrip(" \t\r\n").rstrip("\r\n")
-        elif not _is_field_name(raw_name):
+        # Lowercasing can turn a non-ASCII character into an ASCII letter.
+        if not raw_name.isascii():
             break
 
-    if name:
-        fields.setdefault(name, []).append(value)
+        name = raw_name.lower()
+        if name in _READ_FIELDS:
+            value = line[colon + 1 :].lstrip(" \t\r\n").rstrip("\r\n")
+            fields.setdefault(name, []).append(value)
+        elif not raw_name.isprintable() or " " in raw_name:
+            break
+
     return fields
 
 

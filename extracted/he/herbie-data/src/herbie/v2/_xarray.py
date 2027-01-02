@@ -21,6 +21,7 @@ import numpy as np
 import xarray as xr
 
 from herbie.v2._inventory import threshold
+from herbie.v2._tree import make_tree
 from herbie.v2._variables import abbreviation, name_of
 
 if TYPE_CHECKING:
@@ -45,74 +46,6 @@ _CFGRIB_READ_KEYS = [
     "earthMajorAxisInMetres",
     "earthMinorAxisInMetres",
 ]
-
-# Coordinates that are spatial, temporal, or structural — not the vertical
-# level type that causes cfgrib to split into separate datasets.
-_SPLIT_SKIP_COORDS = frozenset(
-    {
-        "latitude",
-        "longitude",
-        "x",
-        "y",
-        "time",
-        "step",
-        "valid_time",
-        "gribfile_projection",
-        "number",  # ensemble member
-        "realization",
-    }
-)
-
-
-def _node_name(ds: xr.Dataset) -> str:
-    """
-    Name a DataTree node after its level coordinates.
-
-    These are what kept cfgrib from merging this dataset with the others.
-
-    Rules
-    -----
-    * Skip coordinates in ``_SPLIT_SKIP_COORDS``.
-    * For array coordinates (multiple levels, e.g. pressure levels) use the
-      coordinate name alone: ``"isobaricInhPa"``.
-    * For scalar coordinates (single level, e.g. 2 m AGL) include the value:
-      ``"heightAboveGround_2"``.
-    * Multiple qualifying coordinates are joined with ``"__"``.
-    * Falls back to ``"unknown"`` when no qualifying coordinate is found.
-    """
-    parts = []
-    for name in sorted(ds.coords):
-        if name in _SPLIT_SKIP_COORDS:
-            continue
-        coord = ds.coords[name]
-        if coord.ndim == 0:
-            raw = coord.values.item()
-            val_str = (
-                str(int(raw))
-                if isinstance(raw, float) and raw.is_integer()
-                else str(raw)
-            )
-            parts.append(f"{name}_{val_str}")
-        else:
-            parts.append(name)
-    return "__".join(parts) if parts else "unknown"
-
-
-def _make_datatree(datasets: list[xr.Dataset]) -> xr.DataTree:
-    """
-    Put cfgrib datasets in a DataTree, with nodes named after their level.
-
-    Duplicate names (rare but possible) are disambiguated with a ``_N`` suffix.
-    """
-    mapping: dict[str, xr.Dataset] = {}
-    seen: dict[str, int] = {}
-    for ds in datasets:
-        name = _node_name(ds)
-        if name in mapping:
-            seen[name] = seen.get(name, 1) + 1
-            name = f"{name}_{seen[name]}"
-        mapping[name] = ds
-    return xr.DataTree.from_dict(mapping)
 
 
 def join_options(
@@ -212,8 +145,8 @@ def load_xarray(
     """
     Open a local GRIB file (or subset file) with an xarray backend.
 
-    ``cfgrib`` returns a Dataset for one hypercube or a DataTree for multiple
-    hypercubes. ``gribberish`` always opens the file as a DataTree.
+    ``cfgrib`` returns a Dataset if all variables fit in one, and otherwise a
+    DataTree with a branch for each kind of level. ``gribberish`` always opens the file as a DataTree.
 
     ``backend_kwargs`` are passed to ``cfgrib.open_datasets`` for the
     cfgrib engine and to ``xarray.open_datatree`` for gribberish.
@@ -259,10 +192,7 @@ def load_xarray(
             stacklevel=3,
         )
 
-    if len(datasets) == 1:
-        return datasets[0]
-
-    return _make_datatree(datasets)
+    return make_tree(datasets)
 
 
 # ---------------------------------------------------------------------------
@@ -301,6 +231,8 @@ def _better_cfgrib() -> Generator[set[str]]:
       points. Here they have the dimensions y and x, as other projections do.
     - The seconds of a radar scan are cut off, with an error message for each.
     - Finding the latitudes and longitudes of a radar mosaic takes several seconds.
+    - To read a region, whole fields of all levels and times are put in memory first,
+      and they stay there.
     - The US Navy writes the last longitude of a global grid as -0.5 instead of
       359.5, and ecCodes then places all values half a degree too far west.
 
@@ -326,6 +258,7 @@ def _better_cfgrib() -> Generator[set[str]]:
     def variable(index: Any, *args: Any, **kwargs: Any) -> Any:
         parts = build_variable(index, *args, **kwargs)
         hidden.update(_hidden_fields(index, parts[1].data.field_id_index))
+        parts[1].data = _FieldByField(parts[1].data)
         return parts
 
     with _cfgrib_lock:
@@ -396,6 +329,41 @@ class _Quick:
         if name == "longitude" and first > last:
             return self._message[key]
         return np.linspace(first, last, self._message[count])
+
+
+class _FieldByField:
+    """
+    An array of cfgrib that only keeps the part of each field that is wanted.
+
+    cfgrib makes room for the whole grid of all fields and returns a view of it, so a
+    small region of many fields would take as much memory as everything.
+    """
+
+    def __init__(self, array: Any) -> None:
+        self._array = array
+        self.shape: tuple[int, ...] = array.shape
+        self.dtype = array.dtype
+        self._grid = len(self.shape) - array.geo_ndim
+        """Position of the first dimension of the grid."""
+
+    def __getitem__(self, item: tuple[Any, ...]) -> np.ndarray:
+        sizes = self.shape[self._grid :]
+        whole = all(
+            isinstance(part, slice) and len(range(size)[part]) == size
+            for part, size in zip(item[self._grid :], sizes, strict=True)
+        )
+        if whole:
+            return self._array[item]
+        several = [n for n in range(self._grid) if isinstance(item[n], slice)]
+        if not several:
+            return self._array[item].copy()
+        # One after the other along a dimension such as the time or the level.
+        axis = several[0]
+        before, after = item[:axis], item[axis + 1 :]
+        wanted = range(self.shape[axis])[item[axis]]
+        parts = [self[(*before, number, *after)] for number in wanted]
+        # Numbers before it have no dimension in the result, so it is the first one.
+        return np.stack(parts) if parts else self._array[item].copy()
 
 
 def _numbers(message: Any) -> str:

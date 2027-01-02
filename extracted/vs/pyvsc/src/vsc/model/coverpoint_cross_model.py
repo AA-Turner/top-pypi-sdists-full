@@ -24,8 +24,10 @@ import random
 from itertools import product
 from typing import Set, Tuple, List
 
+from vsc.model.bin_hit_event import BinHitCallbacks, BinHitEvent
 from vsc.model.coverage_options_model import CoverageOptionsModel
 from vsc.model.coveritem_base import CoverItemBase
+from vsc.model.coverpoint_bin_type import CoverpointBinType
 from vsc.model.coverpoint_model import CoverpointModel
 from vsc.model.expr_model import ExprModel
 from vsc.model.rand_if import RandIF
@@ -33,11 +35,12 @@ from vsc.model.expr_bin_model import ExprBinModel
 from vsc.model.bin_expr_type import BinExprType
 
 
-class CoverpointCrossModel(CoverItemBase):
+class CoverpointCrossModel(CoverItemBase, BinHitCallbacks):
     
     def __init__(self, name, options, iff=None, ignore_bins=None,
                  illegal_bins=None):
         super().__init__()
+        BinHitCallbacks.__init__(self)
         self.parent = None
         self.name = name
         self.iff = iff
@@ -286,7 +289,7 @@ class CoverpointCrossModel(CoverItemBase):
         for key in product(*hits_per_coverpoint):
             bin_idx = self.tuple2idx_m[key]
             self.hit_l[bin_idx] += 1
-            if self.get_bin_illegal(bin_idx):
+            if self.illegal_bins is not None and self.get_bin_illegal(bin_idx):
                 # Illegal cross bin hit: tracked, excluded from coverage.
                 self.illegal_hits[bin_idx] = self.illegal_hits.get(bin_idx, 0) + 1
             if (bin_idx in self.unhit_s
@@ -295,6 +298,27 @@ class CoverpointCrossModel(CoverItemBase):
                 self.parent.coverage_ev(self, bin_idx)
                 self.unhit_s.remove(bin_idx)
                 self.coverage_calc_valid = False
+
+    def get_bin_hit_events(self, new_l)->List[BinHitEvent]:
+        """Describe the cross bins hit by the most recent sample. The parent
+        covergroup provides the (item, bin_idx) list of newly-covered bins.
+        The hits are worked out again here, rather than recorded by sample(),
+        so that sampling costs nothing extra when there are no callbacks."""
+        if not self.iff_val_cache:
+            return []
+        val = tuple(int(cp.target_val_cache) for cp in self.coverpoint_model_l)
+        ret = []
+        for key in product(*(cp._sampled_bins for cp in self.coverpoint_model_l)):
+            i = self.tuple2idx_m[key]
+            if self.get_bin_illegal(i):
+                bin_type = CoverpointBinType.Illegal
+            elif self.get_bin_valid(i):
+                bin_type = CoverpointBinType.Bins
+            else:
+                bin_type = CoverpointBinType.Ignore
+            ret.append(BinHitEvent(self, True, bin_type, i, val, self.hit_l[i],
+                                   (self, i) in new_l))
+        return ret
 
     def dump(self, ind=""):
         print(ind + "Cross: " + self.name)

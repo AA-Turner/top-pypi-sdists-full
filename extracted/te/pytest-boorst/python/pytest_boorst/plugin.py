@@ -207,7 +207,7 @@ def pytest_configure(config):
     if (
         not _id_hashes(pytest.__version__)
         or sys.implementation.name != "cpython"
-        or not (3, 10) <= sys.version_info[:2] <= (3, 14)
+        or not (3, 10) <= sys.version_info[:2] <= (3, 15)
         or sysconfig.get_config_var("Py_GIL_DISABLED")
     ):
         return
@@ -339,7 +339,7 @@ def pytest_sessionstart(session):
         or sys.platform == "win32"
         or os.environ.get("PYTEST_DEBUG")
         or sys.implementation.name != "cpython"
-        or not (3, 10) <= sys.version_info[:2] <= (3, 14)
+        or not (3, 10) <= sys.version_info[:2] <= (3, 15)
         or sysconfig.get_config_var("Py_GIL_DISABLED")
     ):
         return
@@ -358,7 +358,7 @@ def pytest_collection(session):
         or not hasattr(config, "workerinput")
         or sys.platform == "win32"
         or sys.implementation.name != "cpython"
-        or sys.version_info[:2] != (3, 14)
+        or sys.version_info[:2] not in {(3, 14), (3, 15)}
         or pytest.__version__ not in {"9.1.1", "9.2.0"}
         or sysconfig.get_config_var("Py_GIL_DISABLED")
     ):
@@ -378,7 +378,7 @@ def pytest_configure_node(node):
         or not sys.dont_write_bytecode
         or sys.platform == "win32"
         or sys.implementation.name != "cpython"
-        or sys.version_info[:2] != (3, 14)
+        or sys.version_info[:2] not in {(3, 14), (3, 15)}
         or pytest.__version__ not in {"9.1.1", "9.2.0"}
         or sysconfig.get_config_var("Py_GIL_DISABLED")
     ):

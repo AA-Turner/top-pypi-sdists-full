@@ -529,7 +529,9 @@ class Explainer(object):
         self.didnt_run = []
         nodes = run_nodes(self.scopes[0].body)
         # (whatever checks an argument comes after what gives it its default, so it's as if that was what it had been given)
-        defaults = [node.body[0] for node in nodes if is_default(node)]
+        defaults = [node.body[0] for node in nodes if is_default(node) or is_items_def(node)]
+        # (the names of what might have been replaced by what match_items gives for it; see look_assigned)
+        self.items_names = set(called.args[0].id for called in ast.walk(self.scopes[0]) if called_name(called) == "match_items")
         for node in nodes:
             if isinstance(node, ast.Assign) and not any(node is default for default in defaults) and isinstance(node.targets[0], ast.Name) and node.targets[0].id.startswith("_coconut"):
                 self.assignments.setdefault(node.targets[0].id, []).append(node)
@@ -732,6 +734,9 @@ class Explainer(object):
 
     def truth_of_compare(self, node):
         """Get the truth of a comparison."""
+        if called_name(getattr(node.left, "value", None)) == "match_items":
+            # ('(<variable> := _coconut.match_items(<variable>)) is not None', which always is; see is_sequence_check)
+            return True, True
         operands = [node.left] + node.comparators
         if isinstance(node.left, ast.Name) and node.left.id in self.checks:
             value = self.checks[node.left.id]
@@ -818,8 +823,12 @@ class Explainer(object):
                 look = self.look(code)
             except Exception:
                 pass
-        if is_set:
-            look = Look(self.frame_vars[name], fixed=True)
+        value = self.frame_vars[name] if is_set else None
+        if name in self.items_names and (type(value).__name__ == "map" or type(value) is tuple and not value):
+            # (what match_items gives for something else, which has to come from where the variable got it)
+            look = self.look(code)
+        elif is_set:
+            look = Look(value, fixed=True)
         elif look is None:
             return None
         value = look.value
@@ -1036,7 +1045,7 @@ class Explainer(object):
 
     def step_if(self, stmt, after):
         """Go through an if statement."""
-        if is_default(stmt):
+        if is_default(stmt) or is_items_def(stmt):
             return
         conjuncts = conjuncts_of(stmt.test)
         first_passes, _ = self.truth(conjuncts[0])
@@ -1085,13 +1094,15 @@ class Explainer(object):
                 self.add_failure(None)
 
     def first_place(self, conjuncts):
-        """Get the place of the first thing that the given checks look at."""
+        """Get the place of the first thing that the given checks look at, which is unknown_place if it's an item that can't be looked at."""
         for conjunct in conjuncts:
             for node in ast.walk(conjunct):
                 if isinstance(node, (ast.Name, ast.Subscript)):
                     try:
                         place = self.look(node).place
                     except Exception:
+                        if isinstance(node, ast.Subscript):
+                            return unknown_place
                         continue
                     if isinstance(place, Place):
                         return place
@@ -1247,7 +1258,11 @@ class Explainer(object):
             if is_match_var(right):
                 right_look = self.look(right)
                 if isinstance(left, ast.Name) and left.id.startswith(set_name_prefix):
-                    return Failure(right_look.place, "the same as " + code_of(left) + which_is(look.value, right_look.value), value=right_look.value)
+                    name = code_of(left)
+                    # (a parameter can have the name of something that was bound by what's before it, as in 'def f([n, *_], n)')
+                    if str(right_look.place) == name:
+                        name = "the " + name + " before it"
+                    return Failure(right_look.place, "the same as " + name + which_is(look.value, right_look.value), value=right_look.value)
                 needs = shown_value(right_look.value)
             else:
                 needs = code_of(right)
@@ -1573,6 +1588,11 @@ def is_default(stmt):
     return isinstance(test, ast.Compare) and isinstance(test.ops[0], ast.Is) and is_sentinel(test.comparators[0]) and names_in(test.left) == names_in(stmt.body[0].targets[0])
 
 
+def is_items_def(stmt):
+    """Whether the given statement replaces something that a sequence pattern matches with what match_items gives for it."""
+    return isinstance(stmt, ast.If) and isinstance(stmt.body[0], ast.Assign) and called_name(stmt.body[0].value) == "match_items"
+
+
 def is_match_var(node):
     """Whether the given expression is a variable that matching uses, or a part of one."""
     while isinstance(node, ast.Subscript):
@@ -1624,6 +1644,18 @@ class ShortcutRemover(ast.NodeTransformer):
                 and isinstance(first.values[1], ast.Compare) and isinstance(first.values[1].ops[0], ast.Is) and is_match_var(first.values[1].left)
             ):
                 return check
+        return node
+
+    def visit_Subscript(self, node):
+        """Turn '(not TYPE_CHECKING and (<class>,) or <what MyPy sees>)[0]' (see Matcher.add_data_isinstance_check) into just the class."""
+        self.generic_visit(node)
+        if isinstance(node.value, ast.BoolOp) and isinstance(node.value.op, ast.Or):
+            runtime = node.value.values[0]
+            if (
+                isinstance(runtime, ast.BoolOp) and isinstance(runtime.op, ast.And) and is_not_type_checking(runtime.values[0])
+                and isinstance(runtime.values[1], ast.Tuple) and len(runtime.values[1].elts) == 1
+            ):
+                return runtime.values[1].elts[0]
         return node
 
     def visit_If(self, node):

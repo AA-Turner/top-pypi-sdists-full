@@ -49,25 +49,6 @@ void update_solution_with_grouped_bins(
 }
 
 /**
- * Return 'true' iff some item types of the instance have optional copies
- * ('copies_min' < 'copies'): an allowed over-production, for the
- * 'VariableSizedBinPackingCuttingCost' objective.
- */
-bool has_optional_item_copies(const Instance& instance)
-{
-    if (is_knapsack(instance.objective()))
-        return false;
-    for (ItemTypeId item_type_id = 0;
-            item_type_id < instance.number_of_item_types();
-            ++item_type_id) {
-        const ItemType& item_type = instance.item_type(item_type_id);
-        if (item_type.copies_min < item_type.copies)
-            return true;
-    }
-    return false;
-}
-
-/**
  * Return true iff the instance has constraints other than the lengths: item
  * weights, nesting lengths, maximum stackabilities, eligibilities or bin
  * resources.
@@ -163,6 +144,7 @@ void optimize_dual_feasible_functions(
     DualFeasibleFunctionsParameters dff_parameters;
     dff_parameters.verbosity_level = 0;
     dff_parameters.timer = parameters.timer;
+    dff_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
     dff_parameters.new_solution_callback
         = [&algorithm_formatter](
                 const onedimensional::Output& dff_output)
@@ -428,13 +410,15 @@ void optimize_multiple_choice_knapsack(
  * 'column_generation_patterns').
  */
 ColumnGenerationPricingFunction<Instance, InstanceBuilder, Solution, onedimensional::Output> column_generation_patterns_pricing_function(
-        const OptimizeParameters& parameters)
+        const OptimizeParameters& parameters,
+        AlgorithmFormatter& algorithm_formatter)
 {
-    return [&parameters](const Instance& kp_instance, PricingType)
+    return [&parameters, &algorithm_formatter](const Instance& kp_instance, PricingType)
         {
             OptimizeParameters kp_parameters;
             kp_parameters.verbosity_level = 0;
             kp_parameters.timer = parameters.timer;
+            kp_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
             kp_parameters.optimization_mode
                 = (parameters.optimization_mode == OptimizationMode::NotAnytimeSequential)?
                 OptimizationMode::NotAnytimeSequential:
@@ -463,7 +447,7 @@ void optimize_column_generation_patterns(
         AlgorithmFormatter& algorithm_formatter)
 {
     ColumnGenerationPricingFunction<Instance, InstanceBuilder, Solution, onedimensional::Output> pricing_function
-        = column_generation_patterns_pricing_function(parameters);
+        = column_generation_patterns_pricing_function(parameters, algorithm_formatter);
 
     ColumnGenerationPatternsParameters<Instance, Solution, onedimensional::Output> cgp_parameters;
     cgp_parameters.verbosity_level = 0;
@@ -502,11 +486,12 @@ void optimize_column_generation(
     }
 
     ColumnGenerationPricingFunction<Instance, InstanceBuilder, Solution, onedimensional::Output> pricing_function
-        = [&instance, &parameters](const Instance& kp_instance, PricingType)
+        = [&instance, &parameters, &algorithm_formatter](const Instance& kp_instance, PricingType)
         {
             OptimizeParameters kp_parameters;
             kp_parameters.verbosity_level = 0;
             kp_parameters.timer = parameters.timer;
+            kp_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
             kp_parameters.optimization_mode
                 = (parameters.optimization_mode == OptimizationMode::NotAnytimeSequential)?
                 OptimizationMode::NotAnytimeSequential:
@@ -686,31 +671,6 @@ void optimize_multiplicity_enumeration(
 }
 
 /**
- * Prove the instance infeasible if an item type doesn't fit in any bin type:
- * with every objective but 'Knapsack', every item must be packed.
- *
- * Only uses 'Instance::fits_some_bin', which is a cheap necessary condition.
- */
-void optimize_item_types_fit(
-        const Instance& instance,
-        AlgorithmFormatter& algorithm_formatter)
-{
-    if (is_knapsack(instance.objective()))
-        return;
-    for (ItemTypeId item_type_id = 0;
-            item_type_id < instance.number_of_item_types();
-            ++item_type_id) {
-        // An item type with no mandatory copy can be left out.
-        if (instance.item_type(item_type_id).copies_min == 0)
-            continue;
-        if (!instance.fits_some_bin(item_type_id)) {
-            algorithm_formatter.update_is_proven_infeasible("item fit");
-            return;
-        }
-    }
-}
-
-/**
  * Build the instance without item-item minimum spacing equivalent to an
  * instance with item-item minimum spacing.
  *
@@ -782,6 +742,11 @@ packingsolver::onedimensional::Output packingsolver::onedimensional::optimize(
 {
     Output output(instance);
     AlgorithmFormatter algorithm_formatter(instance, parameters, output);
+    MemoryMonitor memory_monitor(
+            parameters.memory_limit_megabytes,
+            parameters.timer,
+            output.maximum_memory_megabytes,
+            algorithm_formatter.end_boolean());
     algorithm_formatter.start();
     algorithm_formatter.print_header();
 
@@ -803,19 +768,15 @@ packingsolver::onedimensional::Output packingsolver::onedimensional::optimize(
             };
         OptimizeParameters parameters_without_spacing = parameters;
         parameters_without_spacing.verbosity_level = 0;
+        // Monitored by this call, which stops it through the end boolean.
+        parameters_without_spacing.memory_limit_megabytes = 0;
+        parameters_without_spacing.timer.add_end_boolean(&algorithm_formatter.end_boolean());
         parameters_without_spacing.new_solution_callback = report_output;
         Output output_without_spacing = optimize(
                 instance_without_spacing,
                 parameters_without_spacing);
         report_output(output_without_spacing);
         algorithm_formatter.add_algorithm_output("WithoutSpacing", output_without_spacing);
-        algorithm_formatter.update_maximum_memory(output_without_spacing.maximum_memory_megabytes);
-        algorithm_formatter.end();
-        return output;
-    }
-
-    optimize_item_types_fit(instance, algorithm_formatter);
-    if (output.is_proven_infeasible) {
         algorithm_formatter.end();
         return output;
     }
@@ -828,12 +789,32 @@ packingsolver::onedimensional::Output packingsolver::onedimensional::optimize(
         return output;
     }
 
+    // Over-production allowed ('copies_min' < 'copies', see
+    // 'Reduction::has_optional_item_copies'): the other algorithms (bounds,
+    // heuristics) assume that every copy is packed, so only the reduction,
+    // which then only removes the item types fitting in no bin type, the
+    // column generation, whose demand rows have both bounds, the
+    // multiplicity enumeration and the sequential value correction are run.
+    bool optional_item_copies = Reduction::has_optional_item_copies(instance);
+
+    // Single bin with hard resources involving a single item type (e.g. the
+    // subproblems of the column generation with the no-good cuts of its
+    // limited discrepancy search): the reduction replaces them by bounds on
+    // the numbers of copies (see
+    // 'Reduction::reduce_single_item_type_resources'), so it is run first,
+    // and the algorithms below are run on the reduced instance, where they
+    // may apply without the resources.
+    bool reduce_first = parameters.reduction_parameters.reduce
+        && parameters.reduction_parameters.reduce_single_item_type_resources
+        && !optional_item_copies
+        && Reduction::single_item_type_resources_reduction_applies(instance);
+
     // Knapsack problem with a single bin whose resources each involve a single
     // item type (e.g. the subproblems of the column generation with pattern
     // costs with cuts on the demand rows): the multiple-choice knapsack
     // algorithm solves it and proves its optimality alone, if its dynamic
     // programming isn't too large.
-    {
+    if (!reduce_first) {
         Counter mck_size = multiple_choice_knapsack_size(instance);
         if (mck_size >= 0
                 && mck_size <= parameters.multiple_choice_knapsack_maximum_size) {
@@ -854,7 +835,8 @@ packingsolver::onedimensional::Output packingsolver::onedimensional::optimize(
     // dynamic programming algorithm usually solves it and proves its
     // optimality alone, the reduction and the bounds would only add their
     // cost. They only run if it doesn't.
-    if (instance.number_of_bins() == 1
+    if (!reduce_first
+            && instance.number_of_bins() == 1
             && instance.objective() == Objective::Knapsack
             && !has_extra_constraints(instance)
             && has_only_positive_profits(instance)) {
@@ -868,13 +850,6 @@ packingsolver::onedimensional::Output packingsolver::onedimensional::optimize(
         }
     }
 
-    // Over-production allowed ('copies_min' < 'copies', see
-    // 'has_optional_item_copies'): the other algorithms (reduction, bounds,
-    // heuristics) assume that every copy is packed, so only the column
-    // generation, whose demand rows have both bounds, the multiplicity
-    // enumeration and the sequential value correction are run.
-    bool optional_item_copies = has_optional_item_copies(instance);
-
     // Instance reduction (see 'Reduction'): applied once, upfront, wrapping
     // the whole dispatch logic below uniformly for every algorithm -
     // mirrors 'rectangle::optimize()''s own wiring. Gated directly on
@@ -885,9 +860,10 @@ packingsolver::onedimensional::Output packingsolver::onedimensional::optimize(
     // representation. 'reduced_parameters.reduction_parameters.reduce' is
     // set to 'false' below to avoid re-running the reduction recursively on
     // the already-reduced instance.
-    if (parameters.reduction_parameters.reduce && !optional_item_copies) {
+    if (parameters.reduction_parameters.reduce) {
         ReductionParameters reduction_parameters = parameters.reduction_parameters;
         reduction_parameters.timer = parameters.timer;
+        reduction_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
         Reduction reduction(instance, reduction_parameters);
 
         if (reduction.proven_infeasible()) {
@@ -938,6 +914,9 @@ packingsolver::onedimensional::Output packingsolver::onedimensional::optimize(
         OptimizeParameters reduced_parameters = parameters;
         reduced_parameters.verbosity_level = 0;
         reduced_parameters.reduction_parameters.reduce = false;
+        // Monitored by this call, which stops it through the end boolean.
+        reduced_parameters.memory_limit_megabytes = 0;
+        reduced_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
         // Forward every solution/bound the recursive solve finds to the
         // original 'algorithm_formatter' as soon as it is found, rather
         // than only once at the very end - lets an anytime run on the
@@ -953,7 +932,6 @@ packingsolver::onedimensional::Output packingsolver::onedimensional::optimize(
         // improve on what is already recorded.
         report_reduced_output(reduced_output);
         algorithm_formatter.add_algorithm_output("Reduction", reduced_output);
-        algorithm_formatter.update_maximum_memory(reduced_output.maximum_memory_megabytes);
 
         algorithm_formatter.end();
         return output;
@@ -1011,7 +989,6 @@ packingsolver::onedimensional::Output packingsolver::onedimensional::optimize(
                 {
                     Output equivalent_output = packingsolver::onedimensional::optimize(equivalent_instance, equivalent_parameters);
                     algorithm_formatter.add_algorithm_output("EquivalentObjective", equivalent_output);
-                    algorithm_formatter.update_maximum_memory(equivalent_output.maximum_memory_megabytes);
                     return equivalent_output;
                 })) {
         algorithm_formatter.end();

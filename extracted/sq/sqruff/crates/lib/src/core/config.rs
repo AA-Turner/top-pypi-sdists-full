@@ -5,11 +5,13 @@ use configparser::ini::Ini;
 use hashbrown::HashMap;
 use sqruff_lib_core::dialects::Dialect;
 use sqruff_lib_core::dialects::init::{DialectKind, dialect_readout};
+use sqruff_lib_core::dialects::syntax::SyntaxKind;
 use sqruff_lib_core::errors::SQLFluffUserError;
 use sqruff_lib_core::parser::{IndentationConfig, Parser};
 pub use sqruff_lib_core::value::Value;
 use sqruff_lib_dialects::kind_to_dialect;
 
+use crate::rules::capitalisation::cp01::{BASIC_CASES, EXTENDED_CASES};
 use crate::templaters::TemplaterKind;
 use crate::utils::reflow::config::ReflowConfig;
 
@@ -459,6 +461,7 @@ impl FluffConfig {
         let value = raw_value.parse::<Value>().map_err(|_| {
             SQLFluffUserError::new(format!("Invalid inline configuration value: {raw_value}"))
         })?;
+        validate_config_option(&parts, &value, "inline configuration")?;
         let mut raw = self.raw.clone();
         let mut elems = vec![(parts, value)];
         normalize_implicit_indents_elems(&mut elems, "inline configuration")?;
@@ -807,17 +810,17 @@ impl ConfigLoader {
             parse_ini_config_elems(&content, config_path)?
         };
 
-        normalize_implicit_indents_elems(&mut elems, &config_reference(config_path))?;
-        normalize_max_line_length_elems(
-            &mut elems,
-            &config_reference(config_path),
-            is_toml_config(config_path),
-        );
-        normalize_semicolon_newline_elems(&mut elems, &config_reference(config_path));
-        normalize_max_parse_depth_elems(&mut elems, &config_reference(config_path))?;
-        normalize_max_parse_nodes_elems(&mut elems, &config_reference(config_path))?;
+        let reference = config_reference(config_path);
+        for (path, value) in &elems {
+            validate_config_option(path, value, &reference)?;
+        }
+        normalize_implicit_indents_elems(&mut elems, &reference)?;
+        normalize_max_line_length_elems(&mut elems, &reference, is_toml_config(config_path));
+        normalize_semicolon_newline_elems(&mut elems, &reference);
+        normalize_max_parse_depth_elems(&mut elems, &reference)?;
+        normalize_max_parse_nodes_elems(&mut elems, &reference)?;
         for key in ["render_variant_limit", "runaway_limit"] {
-            validate_int_config_elems(&elems, key, 1, &config_reference(config_path))?;
+            validate_int_config_elems(&elems, key, 1, &reference)?;
         }
         Ok(elems)
     }
@@ -1264,6 +1267,69 @@ fn config_value_repr(value: &Value) -> String {
     }
 }
 
+fn validate_config_option(
+    path: &[String],
+    value: &Value,
+    reference: &str,
+) -> Result<(), SQLFluffUserError> {
+    let [section, group, rest @ ..] = path else {
+        return Ok(());
+    };
+    if section == "layout" && group == "type" {
+        if let Some(name) = rest.first()
+            && name.parse::<SyntaxKind>().is_err()
+        {
+            return Err(SQLFluffUserError::new(format!(
+                "Config file {reference:?} specifies an unknown layout type in `layout:type:{name}`."
+            )));
+        }
+        if rest.len() < 2 && value.as_map().is_none() {
+            return Err(SQLFluffUserError::new(format!(
+                "Config file {reference:?} requires a section for `{}`.",
+                path.join(":")
+            )));
+        }
+        return Ok(());
+    }
+
+    let [key] = rest else {
+        return Ok(());
+    };
+    if section != "rules"
+        || !matches!(
+            key.as_str(),
+            "capitalisation_policy" | "extended_capitalisation_policy"
+        )
+    {
+        return Ok(());
+    }
+    let (expected, cases) = match group.as_str() {
+        "capitalisation.keywords" | "capitalisation.literals" => {
+            ("capitalisation_policy", BASIC_CASES)
+        }
+        "capitalisation.identifiers" | "capitalisation.functions" | "capitalisation.types" => {
+            ("extended_capitalisation_policy", EXTENDED_CASES)
+        }
+        _ => return Ok(()),
+    };
+    if key != expected {
+        return Err(SQLFluffUserError::new(format!(
+            "Config file {reference:?} sets `{key}` to {} for `{group}`. Use `{expected}` for this rule.",
+            config_value_repr(value)
+        )));
+    }
+    if !value.as_string().is_some_and(|policy| {
+        matches!(policy, "consistent" | "passthrough") || cases.contains(&policy)
+    }) {
+        return Err(SQLFluffUserError::new(format!(
+            "Config file {reference:?} set an invalid value for `{key}` in `{group}`: {}. Valid options are: consistent, {}, passthrough.",
+            config_value_repr(value),
+            cases.join(", ")
+        )));
+    }
+    Ok(())
+}
+
 fn validate_int_config_value(
     value: &Value,
     key: &str,
@@ -1396,6 +1462,7 @@ fn parse_toml_config_elems(
 
     for config_root in ["sqlfluff", "sqruff"] {
         if let Some(table) = root.get(config_root).and_then(toml::Value::as_table) {
+            validate_toml_rules_table(table, config_path, config_root)?;
             collect_toml_config_elems(table, Vec::new(), config_path, &mut buff);
         }
     }
@@ -1403,12 +1470,29 @@ fn parse_toml_config_elems(
     if let Some(tool) = root.get("tool").and_then(toml::Value::as_table) {
         for config_root in ["sqlfluff", "sqruff"] {
             if let Some(table) = tool.get(config_root).and_then(toml::Value::as_table) {
+                validate_toml_rules_table(table, config_path, &format!("tool.{config_root}"))?;
                 collect_toml_config_elems(table, Vec::new(), config_path, &mut buff);
             }
         }
     }
 
     Ok(buff)
+}
+
+fn validate_toml_rules_table(
+    table: &toml::Table,
+    config_path: Option<&Path>,
+    section: &str,
+) -> Result<(), SQLFluffUserError> {
+    if let Some(value) = table.get("rules").filter(|value| !value.is_table()) {
+        return Err(SQLFluffUserError::new(format!(
+            "Config file {} set an invalid `rules` value: {value}. In TOML, per-rule config must be \
+             set with a table per rule, e.g. `[{section}.rules.<rule_name>]`, rather than as a plain \
+             value under `[{section}]`.",
+            config_reference(config_path),
+        )));
+    }
+    Ok(())
 }
 
 fn collect_toml_config_elems(
@@ -3084,6 +3168,39 @@ max_line_length = 44
     }
 
     #[test]
+    fn test_toml_non_table_rules_returns_user_error() {
+        let path = Path::new("project/pyproject.toml");
+        for section in ["sqlfluff", "sqruff", "tool.sqlfluff", "tool.sqruff"] {
+            for value in [r#""all""#, "42", "true", "[]"] {
+                let source = format!("[{section}]\ndialect = \"ansi\"\nrules = {value}\n");
+                let error = ConfigLoader::try_from_source(&source, Some(path)).unwrap_err();
+                let message = error.to_string();
+                assert!(message.contains("project/pyproject.toml"));
+                assert!(message.contains("invalid `rules` value"));
+                assert!(message.contains(value), "{message}");
+                assert!(message.contains(&format!("[{section}.rules.<rule_name>]")));
+            }
+        }
+    }
+
+    #[test]
+    fn test_toml_core_rule_selection_and_per_rule_tables_remain_valid() {
+        for section in ["sqlfluff", "sqruff", "tool.sqlfluff", "tool.sqruff"] {
+            let source = format!(
+                "[{section}.core]\ndialect = \"ansi\"\nrules = \"CP01\"\n\
+                 [{section}.rules.capitalisation.keywords]\ncapitalisation_policy = \"upper\"\n"
+            );
+            let config =
+                ConfigLoader::try_from_source(&source, Some(Path::new("pyproject.toml"))).unwrap();
+            assert_eq!(config["core"]["rules"].as_string(), Some("CP01"));
+            assert_eq!(
+                config["rules"]["capitalisation.keywords"]["capitalisation_policy"].as_string(),
+                Some("upper")
+            );
+        }
+    }
+
+    #[test]
     fn test_try_from_source_invalid_toml_returns_error() {
         let err = FluffConfig::try_from_source(
             "[sqlfluff]\ndialect = \"ansi\"\nrules = [1,,2]\n",
@@ -3111,6 +3228,56 @@ max_line_length = 44
         assert!(message.contains("line 1, column 1"));
         assert!(message.contains("UTF-8 BOM"));
         assert!(message.contains("UTF-8 without BOM"));
+    }
+
+    #[test]
+    fn layout_types_must_be_known_syntax_kinds() {
+        for name in ["datatype", "bogus_segment"] {
+            let source = format!("[sqruff:layout:type:{name}]\nspacing_before = any\n");
+            let err = FluffConfig::try_from_source(&source, None).unwrap_err();
+            assert!(err.value.contains(&format!("layout:type:{name}")));
+        }
+        let mut config = FluffConfig::try_from_source(
+            "[sqruff:layout:type:data_type]\nspacing_before = any\n",
+            None,
+        )
+        .unwrap();
+        let err = config
+            .process_inline_config("-- sqruff:layout:type:datatype:spacing_before:any")
+            .unwrap_err();
+        assert!(err.value.contains("datatype"));
+        config
+            .process_inline_config("-- sqruff:layout:type:data_type_identifier:spacing_before:any")
+            .unwrap();
+    }
+
+    #[test]
+    fn capitalisation_policies_are_checked_for_each_rule() {
+        for (rule, key, value) in [
+            ("types", "extended_capitalisation_policy", "bogus"),
+            ("types", "extended_capitalisation_policy", "capitalised"),
+            ("functions", "extended_capitalisation_policy", "123"),
+            ("identifiers", "extended_capitalisation_policy", "true"),
+            ("keywords", "capitalisation_policy", "snake"),
+            ("literals", "capitalisation_policy", "bogus"),
+        ] {
+            let source = format!("[sqruff:rules:capitalisation.{rule}]\n{key} = {value}\n");
+            let err = FluffConfig::try_from_source(&source, None).unwrap_err();
+            assert!(err.value.contains(key), "{}", err.value);
+            assert!(err.value.to_lowercase().contains(value), "{}", err.value);
+        }
+
+        let path = Path::new("sqruff.toml");
+        let source = "[sqruff.rules.capitalisation.types]\ncapitalisation_policy = 'upper'";
+        let err = FluffConfig::try_from_source(source, Some(path)).unwrap_err();
+        assert!(err.value.contains("`capitalisation_policy`"));
+        assert!(err.value.contains("`extended_capitalisation_policy`"));
+        assert!(err.value.contains("sqruff.toml"));
+        FluffConfig::try_from_source(
+            &source.replace("capitalisation_policy", "extended_capitalisation_policy"),
+            Some(path),
+        )
+        .unwrap();
     }
 
     #[test]

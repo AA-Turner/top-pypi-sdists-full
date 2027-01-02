@@ -176,6 +176,18 @@ class CoverageSaveVisitor(ModelVisitor):
                 cp.get_illegal_bin_hits(bi),
                 bn_name,
                 UCIS_ILLEGALBIN)
+
+        if cp.has_default_bin():
+            # PyUCIS does not write UCIS_DEFAULTBIN to XML. Save the default bin
+            # as an ignore bin, which also doesn't count toward coverage.
+            bn_name = cp.default_bin_m.name
+            cp_scope.createBin(
+                bn_name,
+                None,
+                at_least, # at_least
+                cp.default_bin_hits,
+                bn_name,
+                UCIS_IGNOREBIN)
             
         
     def visit_coverpoint_bin_collection(self, bn:CoverpointBinCollectionModel):
@@ -251,6 +263,8 @@ class CoverageSaveVisitor(ModelVisitor):
         type_options.weight, those of an instance by options.weight
         (IEEE 1800 19.7.1); matches CovergroupModel.get_coverage and
         get_inst_coverage"""
+        if item.get_n_bins() == 0:
+            return 0 # Nothing to cover
         if item.parent is not None and item.parent.type_cg is None:
             return item.type_options.weight
         return item.options.weight

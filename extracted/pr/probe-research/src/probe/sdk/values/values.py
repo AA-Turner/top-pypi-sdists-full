@@ -245,15 +245,25 @@ def to_config(value: Any) -> dict[str, Any]:
 
     Top level must be a ``Mapping`` (a Hydra ``DictConfig`` included), an
     ``argparse.Namespace``, a dataclass instance or a pydantic model; anything
-    else raises ``ValidationError`` before any request."""
+    else raises ``BadArgument`` before any request, so `probe.init()` drops it
+    with a warning and the run still records."""
     if omegaconf_read.is_omegaconf(value) and hasattr(value, "keys"):
         plain = to_plain(value)
         return plain if isinstance(plain, dict) else {}
     mapping = _as_mapping(value)
     if mapping is None:
-        raise errors.ValidationError(
+        raise errors.BadArgument(
             f"config must be a mapping (a dict, a DictConfig, an argparse.Namespace, "
-            f"a dataclass or a pydantic model), got {type(value).__name__}"
+            f"a dataclass or a pydantic model), got {type(value).__name__}",
+            argument="config",
         )
     plain = to_plain(mapping)
     return plain if isinstance(plain, dict) else {}
+
+
+def to_metadata(value: Any) -> dict[str, Any]:
+    """A run's ``metadata=`` as a dict; what `dict()` cannot read raises ``BadArgument`` before any request."""
+    try:
+        return dict(value)
+    except (TypeError, ValueError):
+        raise errors.BadArgument(f"metadata must be a dict, got {type(value).__name__}", argument="metadata") from None

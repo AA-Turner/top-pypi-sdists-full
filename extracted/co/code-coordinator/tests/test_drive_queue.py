@@ -71,6 +71,7 @@ from coord.drive_queue import (
     effective_max_fix_rounds,
     entries_from_rows,
     entry_key,
+    existing_pr_add_resume_note,
     existing_pr_relaunch_remedy,
     find_cycle,
     is_empty_branch_death_reason,
@@ -9933,6 +9934,139 @@ def test_fix_round_ceiling_blocked_for_issue_reads_live_row_through_the_predicat
         assert fix_round_ceiling_blocked_for_issue(REPO, 3756) is False
 
 
+def test_conflict_fix_leg_is_noop_only_when_head_unchanged_and_mergeable():
+    """#4563: the whole definition of a no-op conflict-fix leg — the
+    branch's head never moved AND GitHub already reported it cleanly
+    mergeable, so the leg had nothing to fix in the first place.
+
+    *head_unmoved* is taken as a plain bool — the same verdict
+    ``coord.reconcile._head_unmoved_verdict`` already computes — rather
+    than a pair of SHAs, so there is only ever one function answering "did
+    this leg's branch move?" (#4563 review)."""
+    from coord.drive_queue import conflict_fix_leg_was_noop
+
+    assert conflict_fix_leg_was_noop(head_unmoved=True, mergeable=True)
+    # Head moved — real progress, never a no-op, whatever `mergeable` reads.
+    assert not conflict_fix_leg_was_noop(head_unmoved=False, mergeable=True)
+    # Head unchanged, but a real (or unknown) conflict — not proven to be a
+    # no-op; could be a genuine, unresolved failure.
+    assert not conflict_fix_leg_was_noop(head_unmoved=True, mergeable=False)
+    assert not conflict_fix_leg_was_noop(head_unmoved=True, mergeable=None)
+
+
+def test_update_conflict_fix_noop_streak_accumulates_and_resets():
+    """#4563 acceptance: a conflict-fix that moves the head is still
+    progress and resets the no-op count — never just one more tick of the
+    same streak."""
+    from coord.drive_queue import update_conflict_fix_noop_streak
+
+    streak = 0
+    streak = update_conflict_fix_noop_streak(streak, leg_was_noop=True)
+    assert streak == 1
+    streak = update_conflict_fix_noop_streak(streak, leg_was_noop=True)
+    assert streak == 2
+    # A leg that actually moved the head (or fixed a real conflict) resets
+    # the streak back to zero — it is progress, not a third no-op.
+    streak = update_conflict_fix_noop_streak(streak, leg_was_noop=False)
+    assert streak == 0
+
+
+def test_next_action_stays_on_conflict_fix_below_the_noop_ceiling():
+    """A single no-op is not yet distinguishable from a live race — the
+    drive keeps trying conflict-fix until the streak actually reaches the
+    ceiling."""
+    from coord.drive_queue import (
+        CONFLICT_FIX_ACTION_CONFLICT_FIX,
+        next_action_for_conflict_fix_noop_streak,
+    )
+
+    assert (
+        next_action_for_conflict_fix_noop_streak(0, ci_red=False)
+        == CONFLICT_FIX_ACTION_CONFLICT_FIX
+    )
+    assert (
+        next_action_for_conflict_fix_noop_streak(1, ci_red=True)
+        == CONFLICT_FIX_ACTION_CONFLICT_FIX
+    )
+
+
+def test_next_action_after_two_noops_with_red_ci_is_ci_fix():
+    """#4563 acceptance: two no-op conflict-fix completions on an unchanged
+    head, PR mergeable, CI red: the next action is `ci-fix` — the real,
+    fixable problem quadraui#4103 actually had."""
+    from coord.drive_queue import (
+        CONFLICT_FIX_ACTION_CI_FIX,
+        conflict_fix_leg_was_noop,
+        next_action_for_conflict_fix_noop_streak,
+        update_conflict_fix_noop_streak,
+    )
+
+    streak = 0
+    for _ in range(2):
+        was_noop = conflict_fix_leg_was_noop(head_unmoved=True, mergeable=True)
+        assert was_noop
+        streak = update_conflict_fix_noop_streak(streak, leg_was_noop=was_noop)
+
+    assert (
+        next_action_for_conflict_fix_noop_streak(streak, ci_red=True)
+        == CONFLICT_FIX_ACTION_CI_FIX
+    )
+
+
+def test_next_action_after_two_noops_with_green_ci_escalates_once():
+    """#4563: no conflict, no red CI, and the same leg type has already
+    proven twice it does nothing — escalate once, then go quiet for this
+    same streak rather than re-paging on every later tick."""
+    from coord.drive_queue import (
+        CONFLICT_FIX_ACTION_ESCALATE,
+        CONFLICT_FIX_ACTION_NONE,
+        next_action_for_conflict_fix_noop_streak,
+    )
+
+    assert (
+        next_action_for_conflict_fix_noop_streak(2, ci_red=False)
+        == CONFLICT_FIX_ACTION_ESCALATE
+    )
+    assert (
+        next_action_for_conflict_fix_noop_streak(
+            2, ci_red=False, already_escalated=True
+        )
+        == CONFLICT_FIX_ACTION_NONE
+    )
+
+
+def test_conflict_fix_noop_escalation_reason_names_the_legs_and_is_recognised():
+    """#4563 acceptance ("escalates once, naming the legs"): the
+    escalation text names the actual no-op legs, and the marker it carries
+    round-trips through `is_conflict_fix_noop_escalated_reason`."""
+    from coord.drive_queue import (
+        conflict_fix_noop_escalation_reason,
+        is_conflict_fix_noop_escalated_reason,
+    )
+
+    reason = conflict_fix_noop_escalation_reason(["88ca6f31", "74fa6749"])
+    assert "88ca6f31" in reason
+    assert "74fa6749" in reason
+    assert "2 consecutive" in reason
+    assert is_conflict_fix_noop_escalated_reason(reason)
+    assert not is_conflict_fix_noop_escalated_reason("merge attempted 3 times")
+    assert not is_conflict_fix_noop_escalated_reason(None)
+
+
+def test_conflict_fix_noop_escalation_reason_says_unknown_for_no_identifiers():
+    """#4563 review (nit): an empty `leg_identifiers` has no observed
+    count to report — say "unknown" rather than fabricating one from the
+    ceiling constant."""
+    from coord.drive_queue import (
+        conflict_fix_noop_escalation_reason,
+        is_conflict_fix_noop_escalated_reason,
+    )
+
+    reason = conflict_fix_noop_escalation_reason([])
+    assert "unknown consecutive" in reason
+    assert not is_conflict_fix_noop_escalated_reason("")
+
+
 def test_is_checks_stale_race_giveup_reason_requires_both_markers():
     """#3859: the quadraui#1961 shape — a drive that burned its whole
     merge-attempt budget, whose LAST diagnostic named CI staleness — is
@@ -12324,6 +12458,87 @@ def test_existing_pr_relaunch_remedy_still_refuses_fix_forward_when_red_with_mis
     assert remedy["command_or_action"] == merge_plan_inspect_command("quadraui")
 
 
+# ── #4554: `existing_pr_add_resume_note` — `add` itself never refuses on an
+# existing PR's account; it echoes this note instead of the refusal dict
+# `existing_pr_relaunch_remedy` still produces for its one remaining caller
+# (the escalation-message writer, pinned separately above). Same four
+# shapes, deliberately never raising anything — every assertion here is on
+# the STRING content, proving the row stays queued no matter which shape
+# fires.
+
+
+def test_existing_pr_add_resume_note_is_empty_without_a_match():
+    assert existing_pr_add_resume_note(REPO, 2283, None) == ""
+
+
+def test_existing_pr_add_resume_note_describes_a_fix_forward_when_red():
+    """quadraui#4102: a red PR used to refuse the `add` outright ("fix it
+    forward yourself"). The note now says the NEXT dispatch will do exactly
+    that — never a new Work leg, never a refusal."""
+    match = ExistingPrMatch(
+        number=4125, branch="issue-4102-fix",
+        url="https://github.com/example/quadraui/pull/4125",
+        all_green=False,
+    )
+    note = existing_pr_add_resume_note("quadraui", 4102, match)
+    assert "4125" in note
+    assert "fix forward" in note
+    assert "coord merge --only" not in note
+    assert "never a new Work leg" in note
+
+
+def test_existing_pr_add_resume_note_describes_the_missing_gates_shape():
+    """#3539's own resume note, unchanged in substance now that it is
+    produced by this function instead of being inlined at the call site."""
+    match = ExistingPrMatch(
+        number=1253, branch="issue-1109-fix",
+        url="https://github.com/example/quadraui/pull/1253",
+        all_green=True,
+        missing_gates=("review", "test"),
+    )
+    note = existing_pr_add_resume_note("quadraui", 1109, match)
+    assert "1253" in note
+    assert "review and test" in note
+    assert "gates are not yet recorded" in note
+    assert "coord gates quadraui 1109" in note
+
+
+def test_existing_pr_add_resume_note_describes_a_straight_merge_when_fully_green():
+    """quadraui#4139: a fully green, fully gated PR used to refuse the `add`
+    ("merge it instead"). The note now says the NEXT dispatch merges it
+    directly — never a refusal leaving the issue unowned."""
+    match = ExistingPrMatch(
+        number=4143, branch="issue-4139-fix",
+        url="https://github.com/example/quadraui/pull/4143",
+        all_green=True,
+        missing_gates=(),
+    )
+    note = existing_pr_add_resume_note("quadraui", 4139, match)
+    assert "4143" in note
+    assert "coord merge --only" in note
+    assert "every gate is already clear" in note
+
+
+# ── #4554 review: `existing_pr_add_resume_note`'s "safe to resume" claim
+# depends on the board actually carrying a WORK_LIKE row for (repo, issue)
+# — the caller (`coord.commands.drive_queue.drive_queue_add`) confirms that
+# BEFORE trusting the note, and raises this refusal instead when it can't.
+
+
+def test_existing_pr_add_refusal_without_board_work_names_the_pr_and_issue():
+    from coord.drive_queue import existing_pr_add_refusal_without_board_work
+
+    match = ExistingPrMatch(
+        number=2353, branch="test-author-ms-65-slice-2283",
+        url="https://github.com/example/claude-coordinator/pull/2353",
+        all_green=True,
+    )
+    refusal = existing_pr_add_refusal_without_board_work(REPO, 2283, match)
+    assert "claude-coordinator#2283" in refusal
+    assert "2353" in refusal
+    assert "no work/fix leg on record" in refusal
+
+
 # ── #4513: `closed_or_merged_add_refusal` — refuse `add` for an issue that
 # is already closed, or whose own branch's PR already merged. Sits beside
 # the #2377 open-PR guard above, but answers a different question: that one
@@ -13400,3 +13615,120 @@ class TestResolvePrereqsStacking:
             stack_candidates={dep_key: _stack_facts(1650, already_stacked=True)},
         )
         assert plan.launch is None
+
+
+# ── #4554 review: decide()-level proof for `add`'s two resume shapes ───────
+#
+# `existing_pr_add_resume_note` predicts what the NEXT dispatch does once
+# `add` queues a row over a matched PR — "fix it forward" for red CI,
+# `coord merge --only` for an all-green, gate-clear PR. Every test above
+# that exercises those predictions only asserts on the CLI's own echoed
+# text (`tests/test_cli_drive_queue.py`) or the note string in isolation
+# — never on `coord.drive.decide` given the board state a re-added row
+# would actually see. These run the real `coord.drive_state.project` ->
+# `coord.drive.decide` pipeline over a payload carrying the prior
+# work/test/review rows, confirming the fact the resume note's whole
+# safety claim rests on: `decide()` resumes on the SAME `work_aid` —
+# never a fresh Work leg — and drives straight toward a fix or a merge.
+
+
+def _drive_decide_config():
+    from coord.config import Config
+    from coord.models import Machine, Repo
+
+    return Config(
+        repos=[
+            Repo(
+                name=REPO,
+                github="john/claude-coordinator",
+                default_branch="main",
+                test_command="pytest -q",
+            )
+        ],
+        machines=[Machine(name="precision", host="precision", repos=[REPO])],
+    )
+
+
+def test_decide_on_a_red_pr_payload_resumes_toward_a_fix_never_a_fresh_work_leg():
+    """The red-CI shape `existing_pr_add_resume_note` describes: the board
+    already carries a `done` work row whose Test stage came back `failed`
+    (the red check(s) the matched PR carried when `add` resumed onto it).
+    `decide()`'s first action on that exact state must move this row
+    toward a fix — never dispatch a brand-new Work leg over the existing
+    branch, which is exactly the #2377/#4554 clobber the board-work-row
+    check in `coord.commands.drive_queue.drive_queue_add` guards against."""
+    from coord.drive import DriveCounters, DriveOptions, decide
+    from coord.drive_state import project
+    from tests.test_drive import FakeVerifier
+
+    payload = {
+        "assignments": [
+            {
+                "repo_name": REPO,
+                "issue_number": 2283,
+                "type": "work",
+                "status": "done",
+                "assignment_id": "w1",
+                "branch": "test-author-ms-65-slice-2283",
+                "test_state": "failed",
+                "test_reason": "3 failed",
+                "dispatched_at": 100.0,
+            },
+        ],
+    }
+    state = project(payload, REPO, 2283, _drive_decide_config())
+    # The resume note's whole "safe to resume" claim rests on this.
+    assert state.work_aid == "w1"
+
+    action = decide(
+        state, DriveOptions(machine="precision"), DriveCounters(),
+        FakeVerifier(), machine="precision",
+    )
+
+    assert not action.is_exit
+    assert action.command and action.command[0] in ("diagnose", "fix")
+
+
+def test_decide_on_a_green_gate_clear_pr_payload_merges_first():
+    """The fully-green shape: Test passed AND Review approved. The resume
+    note claims `add` "queues the row straight onto the Merge stage" and
+    "the next dispatch runs `coord merge --only` itself" — true only if
+    `decide()`'s FIRST action on this exact payload really is a merge
+    dispatch, not a wait or a fresh Work leg."""
+    from coord.drive import DriveCounters, DriveOptions, decide
+    from coord.drive_state import project
+    from tests.test_drive import FakeVerifier
+
+    payload = {
+        "assignments": [
+            {
+                "repo_name": REPO,
+                "issue_number": 1753,
+                "type": "work",
+                "status": "done",
+                "assignment_id": "w1",
+                "branch": "issue-1753-some-fix",
+                "test_state": "passed",
+                "dispatched_at": 100.0,
+            },
+            {
+                "repo_name": REPO,
+                "issue_number": 1753,
+                "type": "review",
+                "status": "done",
+                "assignment_id": "r1",
+                "review_of_assignment_id": "w1",
+                "review_verdict": "approve",
+                "dispatched_at": 150.0,
+            },
+        ],
+    }
+    state = project(payload, REPO, 1753, _drive_decide_config())
+    assert state.work_aid == "w1"
+
+    action = decide(
+        state, DriveOptions(machine="precision"), DriveCounters(),
+        FakeVerifier(), machine="precision",
+    )
+
+    assert action.command == ("merge", "--only", "w1", "--method", "rebase")

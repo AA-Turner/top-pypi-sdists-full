@@ -105,6 +105,7 @@ class HAFSA(HerbieModel):
     MODEL_NAME = "HAFSA"
     MODEL_DESCRIPTION = "Hurricane Analysis and Forecast System — A"
     MODEL_ORIGIN = "NOAA"
+    MODEL_TYPES = ("Regional",)
     MODEL_WEBSITES = {
         "NCEP products": "https://www.nco.ncep.noaa.gov/pmb/products/hafs/",
         "AWS Open Data": "https://registry.opendata.aws/noaa-nws-hafs/",
@@ -202,6 +203,11 @@ class HAFSA(HerbieModel):
         storm = storm.lower()
         if match := re.fullmatch(r"(al|ep|cp|wp)(\d\d)\d{4}", storm):
             return match[2] + {"al": "l"}.get(match[1], match[1][0])
+        if not re.fullmatch(r"\d\d[a-z]", storm):
+            raise ValueError(
+                f"{storm!r} is not a storm. Give its number and basin (storm='14e'), "
+                "its ATCF ID (storm='ep142026'), or its name if it is active now."
+            )
         return storm
 
     def _reasons(self) -> list[str]:
@@ -249,6 +255,7 @@ class HAFSB(HAFSA):
     MODEL_NAME = "HAFSB"
     MODEL_DESCRIPTION = "Hurricane Analysis and Forecast System — B"
     MODEL_ORIGIN = "NOAA"
+    MODEL_TYPES = ("Regional",)
     _FLAVOR = "b"
 
     PARAMS = {
@@ -336,6 +343,7 @@ class HWRF(HerbieModel):
     MODEL_NAME = "HWRF"
     MODEL_DESCRIPTION = "Hurricane Weather Research and Forecasting system"
     MODEL_ORIGIN = "NOAA"
+    MODEL_TYPES = ("Regional",)
     MODEL_WEBSITES = {
         "NCEP products": "https://www.nco.ncep.noaa.gov/pmb/products/hur/",
         "NCEP model page": "https://www.emc.ncep.noaa.gov/emc/pages/numerical_forecast_systems/hwrf.php",

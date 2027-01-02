@@ -17,7 +17,7 @@ import pytest
 from livingproof_verifier.runner import CONFIG_FORMAT, VerificationExecutionError, run_verification
 from test_scenario import FIXTURES, _install_spy
 
-BUILTIN = "walk-hallway@0.2.0"
+BUILTIN = "walk-hallway@0.3.0"
 
 
 def _builtin_spec() -> bytes:
@@ -34,7 +34,8 @@ def workspace(tmp_path, monkeypatch):
     folder = tmp_path / "config"
     folder.mkdir()
     for name in ("hallway-open", "robot-profile", "configuration-profile"):
-        shutil.copy(FIXTURES / "scenario" / f"{name}.json", folder / f"{name}.json")
+        source = "hallway-open-0.9.0" if name == "hallway-open" else name
+        shutil.copy(FIXTURES / "scenario" / f"{source}.json", folder / f"{name}.json")
     (folder / "eval.json").write_text(
         json.dumps(
             {
@@ -53,8 +54,10 @@ def workspace(tmp_path, monkeypatch):
 def _private_scenario(root: Path, scenario_id: str, world_id: str = "hallway-open") -> Path:
     """A customer scenario directory laid out as <id>/parameters.json, copied as plain files."""
     spec = json.loads(_builtin_spec())
-    spec["scenario"]["id"] = scenario_id
+    spec["scenario"] = {"id": scenario_id, "revision": "0.2.0"}
     spec["world"]["id"] = world_id
+    if world_id != "hallway-open":
+        spec["world"]["content_version"] = "0.2.0"
     folder = root / scenario_id
     folder.mkdir(parents=True)
     (folder / "parameters.json").write_text(json.dumps(spec, indent=1), encoding="utf-8")
@@ -240,6 +243,60 @@ def test_relative_and_absolute_paths_defining_same_scenario_are_refused(workspac
         )
 
 
+def test_relative_world_override_object_replaces_builtin(workspace):
+    from livingproof_worlds import available_worlds, world_bytes
+
+    target = next(
+        (
+            entry if isinstance(entry, tuple) else (entry["id"], entry["version"])
+            for entry in available_worlds()
+        ),
+        None,
+    )
+    assert target is not None
+    worlds = workspace["dir"] / "world-overrides"
+    folder = worlds / target[0] / target[1]
+    folder.mkdir(parents=True)
+    doc = json.loads(world_bytes(*target).decode("utf-8"))
+    doc["$comment"] = "overridden"
+    override_bytes = json.dumps(doc).encode("utf-8")
+    (folder / "world.json").write_bytes(override_bytes)
+    with pytest.raises(VerificationExecutionError, match="repeats a built-in world"):
+        _run(
+            workspace,
+            None,
+            {"worlds": ["world-overrides"]},
+            world={"id": target[0], "version": target[1]},
+        )
+    outcome = _run(
+        workspace,
+        None,
+        {"worlds": [{"path": "world-overrides", "override": True}]},
+        name="world-override-trial",
+        world={"id": target[0], "version": target[1]},
+    )
+    run_dir = _run_dir(outcome)
+    recorded = (run_dir / "world" / "world.json").read_bytes()
+    assert recorded == override_bytes
+    assert recorded != world_bytes(*target)
+    run_doc = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert run_doc["world"]["id"] == target[0]
+    assert run_doc["world"]["version"] == target[1]
+    assert run_doc["world"]["sha256"] == hashlib.sha256(override_bytes).hexdigest()
+
+
+def test_relative_and_absolute_paths_defining_same_world_are_refused(workspace):
+    worlds = workspace["dir"] / "customer-worlds"
+    _private_world(worlds, "customer-hallway")
+    with pytest.raises(VerificationExecutionError, match="two extra catalog paths"):
+        _run(
+            workspace,
+            None,
+            {"worlds": ["customer-worlds", str(worlds)]},
+            world={"id": "customer-hallway", "version": "0.2.0"},
+        )
+
+
 @pytest.mark.parametrize("kind", ["scenarios", "worlds"])
 def test_relative_catalog_path_without_base_dir_is_refused(kind):
     from livingproof_verifier.catalog import CatalogError, load_catalog
@@ -261,18 +318,62 @@ def test_load_catalog_accepts_explicit_base_dir(tmp_path):
     assert ("customer-hallway", "0.2.0") in loaded.worlds
 
 
+def test_load_catalog_resolves_relative_base_dir_against_cwd(tmp_path, monkeypatch):
+    from livingproof_verifier.catalog import load_catalog
+
+    base = tmp_path / "rel-base"
+    _private_scenario(base / "scenarios", "accessible-doorway-ada", "customer-hallway")
+    _private_world(base / "worlds", "customer-hallway")
+    monkeypatch.chdir(tmp_path)
+    loaded = load_catalog(
+        {"scenarios": ["scenarios"], "worlds": ["worlds"]}, base_dir=Path("rel-base")
+    )
+    assert "accessible-doorway-ada@0.2.0" in loaded.scenarios
+    assert ("customer-hallway", "0.2.0") in loaded.worlds
+
+
 @pytest.mark.parametrize("kind", ["scenarios", "worlds"])
 def test_invalid_relative_catalog_paths_raise_catalog_error(tmp_path, kind):
     from livingproof_verifier.catalog import CatalogError, load_catalog
 
     with pytest.raises(CatalogError, match="non-empty path string"):
         load_catalog({kind: [""]}, base_dir=tmp_path)
+    with pytest.raises(CatalogError, match="non-empty path string"):
+        load_catalog({kind: ["   "]}, base_dir=tmp_path)
     with pytest.raises(CatalogError, match="invalid path"):
         load_catalog({kind: ["bad\x00path"]}, base_dir=tmp_path)
+    target = tmp_path / "missing-target"
     dangling = tmp_path / "dangling"
-    dangling.symlink_to(tmp_path / "missing-target")
-    with pytest.raises(CatalogError, match="path does not exist"):
+    dangling.symlink_to(target)
+    with pytest.raises(
+        CatalogError, match=r"path does not exist:.*dangling symlink.*missing-target"
+    ):
         load_catalog({kind: ["dangling"]}, base_dir=tmp_path)
+    loop_a = tmp_path / "loop-a"
+    loop_b = tmp_path / "loop-b"
+    loop_a.symlink_to(loop_b)
+    loop_b.symlink_to(loop_a)
+    with pytest.raises(CatalogError, match=r"invalid path.*:\s*Symlink loop"):
+        load_catalog({kind: ["loop-a"]}, base_dir=tmp_path)
+    with pytest.raises(CatalogError, match=r"invalid path.*:\s*Symlink loop"):
+        load_catalog({kind: ["loop-a/child"]}, base_dir=tmp_path)
+    with pytest.raises(CatalogError, match=r"invalid path.*:\s*Symlink loop"):
+        load_catalog({kind: [str(loop_a)]}, base_dir=tmp_path)
+    with pytest.raises(CatalogError, match=r"invalid path.*:\s*Symlink loop"):
+        load_catalog({kind: [str(loop_a / "child")]}, base_dir=tmp_path)
+    rel_a = tmp_path / "cyc-a"
+    rel_b = tmp_path / "cyc-b"
+    rel_a.symlink_to("cyc-b")
+    rel_b.symlink_to("cyc-a")
+    with pytest.raises(CatalogError, match=r"invalid path.*:\s*Symlink loop"):
+        load_catalog({kind: ["cyc-a"]}, base_dir=tmp_path)
+    self_link = tmp_path / "self-ref"
+    self_link.symlink_to("self-ref")
+    with pytest.raises(CatalogError, match=r"invalid path.*:\s*Symlink loop"):
+        load_catalog({kind: ["self-ref"]}, base_dir=tmp_path)
+    long_rel = "real/../" * 600 + "missing"
+    with pytest.raises(CatalogError, match=r"invalid path.*File name too long"):
+        load_catalog({kind: [long_rel]}, base_dir=tmp_path)
 
 
 @pytest.mark.parametrize("kind", ["scenarios", "worlds"])

@@ -2,20 +2,34 @@
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any, Optional, Union
 
-from ...coordinate.lane_distance import lane_offset, lane_separation
+from ...coordinate.assigned_route import AlongRoute, along_assigned_route
+from ...coordinate.lane_distance import lane_lateral, lane_offset, lane_separation
 from ...coordinate.poses import CarlaWorldPose
+from ...coordinate.transform import in_one_lane, to_lanelet2
 from ...entity_role import EntityRole
 from ...enum_settings import bool_setting, enum_setting
+from ...kinematics import Vector3
 from ..base import ScenarioResult, find_actor_by_role_name
 from ..entity_existence import find_present_actor_by_role_name
 from ..comparison import ComparisonRule, ScalarComparisonRule
-from .base import CompositionCondition, DistanceCoordinateSystem
-from .distance_measure import RelativeDistanceType, separation
+from .base import CompositionCondition, DistanceCoordinateSystem, actor_id
+from .distance_measure import (
+    RelativeDistanceType,
+    free_along_road,
+    half_extent_along,
+    separation,
+)
 
 if TYPE_CHECKING:
     import typesafe_carla.carla as carla
+
+#: How far along its lane (m), from the start of its lanelet, a vehicle is
+#: looked for in another's lane (*in_its_lane*): as far as a lane-frame
+#: measurement reaches (:mod:`~autoware_carla_scenario.coordinate.lane_distance`).
+_IN_ONE_LANE_M = 200.0
 
 
 class EntityDistanceCondition(CompositionCondition):
@@ -31,12 +45,17 @@ class EntityDistanceCondition(CompositionCondition):
     * *coordinate_system* picks the frame.  The entity frame measures the
       straight line between the two; the lane frame measures along the road
       they share, which on a curve is the longer and more useful number.
-    * *distance_type* picks the axis within the entity frame.  A car in the
-      next lane is 20 m away in a straight line and 2 m away longitudinally,
-      and a following-distance or cut-in scenario means the second.
+    * *distance_type* picks the axis.  A car in the next lane is 20 m away
+      in a straight line and 2 m away longitudinally, and a
+      following-distance or cut-in scenario means the second.  In the lane
+      frame, a lateral one is across the source's lane: how far the target
+      is beside the source there.
     * *edge_to_edge* measures between the bounding boxes rather than between
       the centres.  The difference is about a vehicle length, which at a 5 m
-      threshold is most of the threshold.
+      threshold is most of the threshold.  Along the road, each box's reach
+      along the way the source faces comes off, as
+      :class:`~autoware_carla_scenario.conditions.relative_clearance.RelativeClearanceCondition`'s
+      *free_space* takes it.
 
     This is the relational counterpart of
     :class:`~autoware_carla_scenario.conditions.composition.speed.SpeedCondition`:
@@ -52,18 +71,31 @@ class EntityDistanceCondition(CompositionCondition):
             entity frame.
         distance_type: Which component of the separation to measure.  Defaults
             to :attr:`RelativeDistanceType.EUCLIDEAN`, the previous behaviour.
-            A lane-frame distance is along the road by construction, so only
-            the euclidean and longitudinal values mean anything there.
+            In the lane frame euclidean and longitudinal both measure along
+            the road, and lateral across the source's lane: the target, in
+            it or in a lane beside it, projected onto the lanelets the source
+            drives on straight on ahead and straight back behind it, and the
+            difference of the two offsets from that lane's centreline
+            (:func:`~autoware_carla_scenario.coordinate.lane_distance.lane_lateral`)
+            -- OpenSCENARIO's lateral distance in the ``lane`` coordinate
+            system.
         edge_to_edge: Measure between the bounding boxes rather than the
-            centres, clamped at zero once they overlap.  Off by default,
-            OpenSCENARIO's ``freespace``, and not available in the lane frame.
+            centres, clamped at zero once they overlap.  Off by default;
+            OpenSCENARIO's ``freespace``.  In the lane frame the distance
+            along the road less each box's reach along the way the source
+            faces (a half length, or a half width for one square across),
+            keeping its sign when *signed*; across the lane, each box's
+            reach across it (a half width for one along it), clamped at zero
+            in the same way.
         tolerance: Tolerance for :attr:`ComparisonRule.EQUAL_TO`.
         signed: Measure which side of the source the target is on, rather
             than how far apart.  In the lane frame, ahead (positive) or behind
             (negative) the source along the road, the way it faces
             (:func:`~autoware_carla_scenario.coordinate.lane_distance.lane_offset`):
             ``value=-30`` with ``LESS_THAN_OR_EQUAL`` reads "at least 30 m
-            behind the source".  In the entity frame, with a longitudinal or
+            behind the source"; across it (a lateral *distance_type*), to the
+            left of the source's lane, the way it runs (positive), or to its
+            right.  In the entity frame, with a longitudinal or
             lateral *distance_type*, ahead (positive) or behind along the
             source's heading, or to its left (positive) or right; with
             *edge_to_edge*, the gap between the boxes, zero while they overlap
@@ -73,6 +105,19 @@ class EntityDistanceCondition(CompositionCondition):
             scenario's route, or to its left (positive) or right, boxes
             included in the same way.  Off by default; not for a euclidean
             distance, which has no side.
+        in_its_lane: Only in the lane frame: measure only while the target
+            is in the source's lane, ahead or behind -- on a lanelet the one
+            behind can reach without changing lanes
+            (:func:`~autoware_carla_scenario.coordinate.in_one_lane`) -- and
+            nothing (the condition does not hold) while it is in a lane
+            beside or on a road no lane joins.  What scenario_simulator_v2
+            measures along the lane: a vehicle in the next lane has no
+            distance along it, so "behind the ego" means behind it in its
+            lane.  Off by default: along the road, whichever lane each is in.
+            Across the lane (a lateral *distance_type*), a target is then
+            measured only in the source's lane itself, not in a lane beside
+            it, as scenario_simulator_v2 reads a lateral distance with its
+            default routing.
         coordinate_system: :attr:`~DistanceCoordinateSystem.ENTITY` (default)
             measures the straight line between the two.
             :attr:`~DistanceCoordinateSystem.LANE` measures along the roads
@@ -95,14 +140,8 @@ class EntityDistanceCondition(CompositionCondition):
               frame.  Longitudinal, lateral and along-the-road are all
               ground-plane, so asking for height as well is a contradiction
               rather than a refinement.
-            * a lateral *distance_type* in the lane frame.  A length along the
-              road is one-dimensional; there is no across-it to report.
             * a euclidean distance, or *vertical*, in the route frame, which
               has only its two ground-plane axes.
-            * *edge_to_edge* in the lane frame.  Bumper-to-bumper along a curve
-              needs the boxes projected onto the road, which this does not do,
-              and quietly measuring centre to centre instead would make a
-              close-quarters scenario pass for the wrong reason.
 
             Each is refused rather than resolved, because resolving it silently
             would leave the document saying something the run does not do.
@@ -115,6 +154,8 @@ class EntityDistanceCondition(CompositionCondition):
     _edge_to_edge: bool
     _coordinate_system: DistanceCoordinateSystem
     _signed: bool
+    _in_its_lane: bool
+    _joined: dict[tuple[int, int], bool]
     _near: dict[str, float]
     _comparison: ScalarComparisonRule
 
@@ -132,11 +173,13 @@ class EntityDistanceCondition(CompositionCondition):
         *,
         label: str,
         signed: bool = False,
+        in_its_lane: bool = False,
     ) -> None:
         # "false" would read as true (#3468).
         vertical = bool_setting("vertical", vertical)
         edge_to_edge = bool_setting("edge_to_edge", edge_to_edge)
         signed = bool_setting("signed", signed)
+        in_its_lane = bool_setting("in_its_lane", in_its_lane)
         # A name as text ("LANE") matched no member and measured the entity
         # frame (#3296).
         distance_type = enum_setting(
@@ -171,17 +214,10 @@ class EntityDistanceCondition(CompositionCondition):
                 "vertical applies to a euclidean distance; "
                 f"{distance_type.value} is a ground-plane component"
             )
-        if in_lane and distance_type is RelativeDistanceType.LATERAL:
+        if in_its_lane and not in_lane:
             raise ValueError(
-                "a lane-frame distance is measured along the road, so there is "
-                "no lateral component to report; measure the lateral offset in "
-                "the entity frame"
-            )
-        if in_lane and edge_to_edge:
-            raise ValueError(
-                "edge_to_edge is not available in the lane frame: bumper to "
-                "bumper along a curve needs the bounding boxes projected onto "
-                "the road"
+                "in_its_lane asks whether the target is in the source's lane, "
+                "along the road: measure in the lane frame"
             )
         super().__init__(entity_name=source, label=label)
         # Kept as its string, the one thing every use of it reads.
@@ -191,12 +227,36 @@ class EntityDistanceCondition(CompositionCondition):
         self._edge_to_edge = edge_to_edge
         self._coordinate_system = coordinate_system
         self._signed = signed
+        self._in_its_lane = in_its_lane
+        # Whether a lanelet joins another in one lane: the map does not change.
+        self._joined = {}
         # Where each was last found along the route: a route through the
         # same place twice is followed pass by pass.
         self._near = {}
         self._comparison = ScalarComparisonRule(
             field="distance", rule=rule, value=value, tolerance=tolerance
         )
+
+    def prepare(self, world: "carla.World") -> None:
+        """Build the map's routing graph now, before the run moves, rather
+        than on the first check that asks whether the two are in one lane
+        (*in_its_lane*), or across the source's lane (a lateral distance in
+        the lane frame, which walks it): on a city map that takes tens of
+        seconds."""
+        super().prepare(world)
+        across_lane = (
+            self._coordinate_system is DistanceCoordinateSystem.LANE
+            and self._distance_type is RelativeDistanceType.LATERAL
+        )
+        if not self._in_its_lane and not across_lane:
+            return
+        from ...coordinate.map_manager import MapManager  # noqa: PLC0415
+
+        try:
+            MapManager.get_instance().routing_graph
+        except RuntimeError:
+            # No map: the condition reads nothing, as it would then.
+            pass
 
     def reset(self) -> None:
         """Forget where the two were last found along the route
@@ -221,6 +281,7 @@ class EntityDistanceCondition(CompositionCondition):
                 "edge_to_edge": self._edge_to_edge,
                 "coordinate_system": self._coordinate_system.name,
                 "signed": self._signed,
+                "in_its_lane": self._in_its_lane,
             }
         )
         return details
@@ -237,21 +298,40 @@ class EntityDistanceCondition(CompositionCondition):
         if source is None or target is None:
             return None
 
+        if (
+            self._coordinate_system is DistanceCoordinateSystem.LANE
+            and self._distance_type is RelativeDistanceType.LATERAL
+        ):
+            return self._across_lane(source, target)
+
         if self._coordinate_system is DistanceCoordinateSystem.LANE:
             # Unsigned, so neither entity has to be moving for this to mean
             # something -- unlike a headway, a separation has no direction.
+            if self._in_its_lane and not self._in_one_lane(source, target):
+                return None
             src_loc = source.get_location()
             tgt_loc = target.get_location()
+            yaw = float(source.get_transform().rotation.yaw)
+            along: Optional[float]
+            route = self._on_route(source, target)
+            if route is not None:
+                along = route.gap if self._signed else abs(route.gap)
+                if not self._edge_to_edge:
+                    return along
+                return free_along_road(source, target, along, yaw)
             if self._signed:
-                yaw = float(source.get_transform().rotation.yaw)
-                return lane_offset(
+                along = lane_offset(
                     CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=yaw),
                     CarlaWorldPose(x=tgt_loc.x, y=tgt_loc.y, z=tgt_loc.z, yaw=0.0),
                 )
-            return lane_separation(
-                CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=0.0),
-                CarlaWorldPose(x=tgt_loc.x, y=tgt_loc.y, z=tgt_loc.z, yaw=0.0),
-            )
+            else:
+                along = lane_separation(
+                    CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=0.0),
+                    CarlaWorldPose(x=tgt_loc.x, y=tgt_loc.y, z=tgt_loc.z, yaw=0.0),
+                )
+            if along is None or not self._edge_to_edge:
+                return along
+            return free_along_road(source, target, along, yaw)
 
         if self._coordinate_system is DistanceCoordinateSystem.ROUTE:
             from .route_distance import route_place, route_separation  # noqa: PLC0415
@@ -278,6 +358,83 @@ class EntityDistanceCondition(CompositionCondition):
             signed=self._signed,
         )
 
+    def _across_lane(
+        self, source: "carla.Actor", target: "carla.Actor"
+    ) -> Optional[float]:
+        """The distance across the source's lane from *source* to *target*
+        (:func:`~...coordinate.lane_distance.lane_lateral`), between the
+        boxes with *edge_to_edge*: less each box's reach across the lane
+        where it is, clamped at zero while they overlap, keeping its sign."""
+        route = self._on_route(source, target)
+        if route is not None:
+            across_offset = route.offset
+            source_left = route.source.left
+            target_left = route.target.left
+        else:
+            src_loc = source.get_location()
+            tgt_loc = target.get_location()
+            yaw = float(source.get_transform().rotation.yaw)
+            target_yaw = float(target.get_transform().rotation.yaw)
+            across = lane_lateral(
+                CarlaWorldPose(x=src_loc.x, y=src_loc.y, z=src_loc.z, yaw=yaw),
+                CarlaWorldPose(x=tgt_loc.x, y=tgt_loc.y, z=tgt_loc.z, yaw=target_yaw),
+                in_its_lane=self._in_its_lane,
+            )
+            if across is None:
+                return None
+            across_offset = across.offset
+            source_left = across.source_left
+            target_left = across.target_left
+        offset = across_offset if self._signed else abs(across_offset)
+        if not self._edge_to_edge:
+            return offset
+        reach = half_extent_along(
+            source, Vector3(source_left[0], source_left[1], 0.0)
+        ) + half_extent_along(target, Vector3(target_left[0], target_left[1], 0.0))
+        return math.copysign(max(0.0, abs(offset) - reach), offset)
+
+    def _on_route(
+        self, source: "carla.Actor", target: "carla.Actor"
+    ) -> Optional[AlongRoute]:
+        """The two on the route assigned to the source, which the lane frame
+        measures along where it has one and the target is abreast of it
+        (:mod:`~...coordinate.assigned_route`); ``None`` otherwise, and with
+        *in_its_lane*, which asks about the source's lane itself."""
+        if self._in_its_lane:
+            return None
+        src_loc = source.get_location()
+        tgt_loc = target.get_location()
+        return along_assigned_route(
+            str(self._entity_name),
+            actor_id(source),
+            (src_loc.x, src_loc.y),
+            (tgt_loc.x, tgt_loc.y),
+        )
+
+    def _in_one_lane(self, source: "carla.Actor", target: "carla.Actor") -> bool:
+        """Whether *target* is in *source*'s lane, ahead or behind
+        (*in_its_lane*): on the lanelets each is read on, joined without a
+        lane change within a measurement's reach.  Not, when either is off
+        the map or no map is loaded."""
+        ids = []
+        for actor in (source, target):
+            loc = actor.get_location()
+            yaw = float(actor.get_transform().rotation.yaw)
+            try:
+                pose = to_lanelet2(CarlaWorldPose(x=loc.x, y=loc.y, z=loc.z, yaw=yaw))
+            except (RuntimeError, ValueError, KeyError, AttributeError):
+                return False
+            ids.append(int(pose.lanelet_id))
+        key = (ids[0], ids[1])
+        joined = self._joined.get(key)
+        if joined is None:
+            try:
+                joined = in_one_lane(ids[0], ids[1], _IN_ONE_LANE_M)
+            except (RuntimeError, ValueError, KeyError, AttributeError):
+                return False
+            self._joined[key] = joined
+        return joined
+
     def _check(self, world: "carla.World", elapsed: float) -> Optional[ScenarioResult]:
         """Return a pass result when the distance satisfies the comparison rule."""
         distance = self._measure(world)
@@ -288,7 +445,10 @@ class EntityDistanceCondition(CompositionCondition):
             return None
 
         in_lane = self._coordinate_system is DistanceCoordinateSystem.LANE
-        if self._signed:
+        lateral = self._distance_type is RelativeDistanceType.LATERAL
+        if in_lane and lateral:
+            measure = "left across lane" if self._signed else "across lane"
+        elif self._signed:
             measure = (
                 "ahead along lane"
                 if in_lane

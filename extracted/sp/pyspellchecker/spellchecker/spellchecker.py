@@ -22,6 +22,8 @@ from spellchecker.utils import (
     write_file,
 )
 
+_FIRST_COMBINING_MARK = "\u0300"  # edits using only characters below it never change under NFC
+
 
 class SpellChecker:
     """A simple spell checker based on the work by Peter Norvig.
@@ -203,9 +205,11 @@ class SpellChecker:
         # Prefer exact matches with incorrect diacritics
         word_no_accents = self._remove_diacritics(word if self._case_sensitive else word.lower())
         diacritics_candidates = [c for c in candidates if self._remove_diacritics(c) == word_no_accents]
+        # sort before max() so equal-frequency candidates always correct to the same word,
+        # instead of depending on set iteration order (which varies with hash randomization)
         if diacritics_candidates:
-            return max(diacritics_candidates, key=self.__getitem__)
-        return max(candidates, key=self.__getitem__)
+            return max(sorted(diacritics_candidates), key=self.__getitem__)
+        return max(sorted(candidates), key=self.__getitem__)
 
     def candidates(self, word: KeyT) -> set[str] | None:
         """Generate possible spelling corrections for the word.
@@ -302,7 +306,10 @@ class SpellChecker:
         transposes = [L + R[1] + R[0] + R[2:] for L, R in splits if len(R) > 1]
         replaces = [L + c + R[1:] for L, R in splits if R for c in letters]
         inserts = [L + c + R for L, R in splits for c in letters]
-        return set(deletes + transposes + replaces + inserts)
+        edits = deletes + transposes + replaces + inserts
+        if max(tmp_word, default="") < _FIRST_COMBINING_MARK and max(letters, default="") < _FIRST_COMBINING_MARK:
+            return set(edits)
+        return {unicodedata.normalize("NFC", edit) for edit in edits}
 
     def edit_distance_2(self, word: KeyT) -> list[str]:
         """Compute all strings two edits away from `word`, using only the letters in the corpus.

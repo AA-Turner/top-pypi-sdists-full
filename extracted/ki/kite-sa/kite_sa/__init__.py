@@ -10,4 +10,4 @@
 from .client import Kite, KiteError
 
 __all__ = ["Kite", "KiteError"]
-__version__ = "1.15.3"
+__version__ = "1.15.4"

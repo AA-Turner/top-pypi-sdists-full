@@ -5,9 +5,11 @@ import copy
 import hashlib
 import heapq
 import hmac
+import logging
 import re
 import threading
 import time
+import unicodedata
 from base64 import b64decode
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -79,6 +81,52 @@ def _quote_param(value: str) -> str:
     """Quote a parameter value using RFC 7616 quoted-string syntax."""
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
+
+
+_USERNAME_MAX_LENGTH = 128
+_USERNAME_MAX_BYTES = 255
+_USERNAME_EXTRA_CHARS = frozenset({".", "_", "@", "-"})
+
+
+def _is_valid_username(username: str) -> bool:
+    # Reject empty names and names with a trailing dot, which some filesystems normalize.
+    if not username:
+        return False
+    if username.endswith("."):
+        return False
+
+    # Bound the character count before scanning the characters.
+    if len(username) > _USERNAME_MAX_LENGTH:
+        return False
+
+    for index, char in enumerate(username):
+        category = unicodedata.category(char)
+
+        # The first character cannot be punctuation or a combining mark.
+        if index == 0:
+            if category[0] in {"L", "N"} or char == "_":
+                continue
+            return False
+
+        # Allow Unicode letters, numbers, combining marks, and the explicit
+        # ASCII punctuation set; reject separators, controls, symbols, emoji,
+        # and LDAP DN special characters.
+        if category[0] in {"L", "N", "M"} or char in _USERNAME_EXTRA_CHARS:
+            continue
+        return False
+
+    # Check the encoded length after character validation so invalid code points
+    # such as lone surrogates are rejected without raising UnicodeEncodeError.
+    if len(username.encode("utf-8")) > _USERNAME_MAX_BYTES:
+        return False
+
+    return True
+
+
+def _is_valid_password(password: str, *, allow_empty: bool = False) -> bool:
+    if "\x00" in password:
+        return False
+    return allow_empty or password != ""
 
 
 # RFC 7616 3.4-style parameter: name = ( quoted-string | token )
@@ -232,6 +280,9 @@ class DAVPassword:
         """
         <ldap>#{version}#{ldap-uri}#{ldap-extra-info}#{ldap-user}
         """
+        if not _is_valid_password(password):
+            return False, "LDAP password must not be empty"
+
         # match ldap password format version code
         match self.data[1]:
             case "1":
@@ -310,7 +361,7 @@ class HTTPBasicAuth(HTTPAuthAbc):
     def parser_auth_header_data(auth_header_data: bytes) -> tuple[str, str]:
         try:
             data = b64decode(auth_header_data).decode("utf-8")
-        except binascii.Error:
+        except (binascii.Error, UnicodeDecodeError):
             raise DAVExceptionAuthFailed()
 
         index = data.find(":")
@@ -321,6 +372,9 @@ class HTTPBasicAuth(HTTPAuthAbc):
 
     @staticmethod
     async def check_password(user: DAVUser, password: str) -> bool:
+        if not _is_valid_password(password, allow_empty=user.anonymous):
+            return False
+
         pw_obj = DAVPassword(user.password)
 
         match pw_obj.type:
@@ -567,7 +621,8 @@ class HTTPDigestAuth(HTTPAuthAbc):
             else:
                 data[name] = token
 
-        logger.debug(f"Digest string param names:{sorted(data)}")
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(f"Digest string param names:{sorted(data)}")
         return data
 
     @staticmethod
@@ -581,9 +636,28 @@ class HTTPDigestAuth(HTTPAuthAbc):
         pw_obj = DAVPassword(user.password)
         match pw_obj.type:
             case DAVPasswordType.RAW:
+                if not _is_valid_password(user.password, allow_empty=user.anonymous):
+                    logger.error(
+                        f"Invalid password for HTTP Digest, username:{user.username}"
+                    )
+                    return None
                 return self.build_md5_digest([user.username, self.realm, user.password])
 
             case DAVPasswordType.DIGEST:
+                if not user.anonymous:
+                    realms = {self.realm}
+                    credential_realm = pw_obj.data[1]
+                    if credential_realm != self.realm:
+                        realms.add(credential_realm)
+                    for realm in realms:
+                        empty_ha1 = self.build_md5_digest([user.username, realm, ""])
+                        if _constant_time_equal(
+                            pw_obj.data[2].lower(), empty_ha1.lower()
+                        ):
+                            logger.error(
+                                f"Digest credential derived from empty password, username:{user.username}"
+                            )
+                            return None
                 return pw_obj.data[2]
 
             case _:
@@ -650,32 +724,41 @@ class DAVAuth:
 
         self.user_mapping = dict()
         for config_account in config.account_mapping:
+            if not config_account.username.startswith("*") and not _is_valid_username(
+                config_account.username
+            ):
+                logger.error(
+                    f"Invalid username in config: {config_account.username!r}, Skip it."
+                )
+                continue
+
             user = DAVUser(
                 username=config_account.username,
                 password=config_account.password,
                 permissions=config_account.permissions,
                 admin=config_account.admin,
+                allow_home_dir=config_account.allow_home_dir,
             )
 
             self.user_mapping[config_account.username] = user
             logger.info(f"Register User: {user}")
 
-        if (
-            self.config.anonymous.enable
-            and self.config.anonymous.allow_missing_auth_header
-        ):
-            self.anonymous_auto_match_user = self.user_mapping.get(
-                self.config.anonymous.user.username
-            )
-            if self.anonymous_auto_match_user is None:
-                message = f"Anonymous auto match user: {self.config.anonymous.user.username} not found, please check config"
-                logger.error(message)
-                raise DAVExceptionConfig(message)
+        if self.config.anonymous.enable:
+            anonymous_user = self.user_mapping.get(self.config.anonymous.user.username)
+            if anonymous_user is not None:
+                anonymous_user.anonymous = True
 
-            self.anonymous_auto_match_user.anonymous = True
-            logger.info(
-                f"Enable anonymous auto match, user: {self.config.anonymous.user.username}"
-            )
+            if self.config.anonymous.allow_missing_auth_header:
+                if anonymous_user is None:
+                    message = f"Anonymous auto match user: {self.config.anonymous.user.username} not found, please check config"
+                    logger.error(message)
+                    raise DAVExceptionConfig(message)
+                else:
+                    self.anonymous_auto_match_user = anonymous_user
+
+                logger.info(
+                    f"Enable anonymous auto match, user: {self.config.anonymous.user.username}"
+                )
 
         self.http_basic_auth = HTTPBasicAuth(
             realm=self.realm,
@@ -720,6 +803,8 @@ class DAVAuth:
 
             user = await self.http_basic_auth.get_user_from_cache(auth_header_data)
             if user is not None:
+                if not _is_valid_username(user.username):
+                    return "no permission"
                 request.user = user
                 return None
 
@@ -731,6 +816,9 @@ class DAVAuth:
             except DAVExceptionAuthFailed:
                 return "no permission"  # TODO
 
+            if not _is_valid_username(username):
+                return "no permission"
+
             user = self.user_mapping.get(username)
             if user is None:
                 # The user does not exist in the data file, but may be in the LDAP fallback.
@@ -739,7 +827,7 @@ class DAVAuth:
                 # All future third-party authentication backends will begin with "*"
                 # - use "*ldap" for ldap.
                 if fallback is None:
-                    # A fallback is not configured.
+                    # No LDAP fallback is configured.
                     return "no permission"
 
                 user = copy.copy(fallback)
@@ -814,7 +902,11 @@ class DAVAuth:
                 if nc <= 0:
                     return "no permission"
 
-            user = self.user_mapping.get(digest_auth_data.get("username", ""))
+            username = digest_auth_data.get("username", "")
+            if not _is_valid_username(username):
+                return "no permission"
+
+            user = self.user_mapping.get(username)
             if user is None:
                 return "no permission"
 

@@ -33,6 +33,8 @@ class Host:
         #: The readiness report exits 1, printing what is not ready.
         self.not_ready = False
         self.tree = "a" * 40
+        #: The version that the lock installs; empty: the one that the configuration names.
+        self.installs = ""
         self.calls: list[str] = []
         self.slept: list[float] = []
         self.unit_content = {
@@ -62,7 +64,9 @@ class Host:
             _ = (folder / "units" / name).write_text(text)
         _ = (folder / Path(self.block["lock_path"] or "host.lock").name).write_bytes(LOCK)
         config = folder / "config.yaml"
-        _ = config.write_text(yaml.safe_dump({"product_settings": {"any": 1}, "deploy": self.block}))
+        block = {key: value for key, value in self.block.items() if key != "release"}
+        line = f"  release: {json.dumps(self.block['release'])}\n"  # one JSON object, as `choose` needs it
+        _ = config.write_text(yaml.safe_dump({"product_settings": {"any": 1}, "deploy": block}, sort_keys=False) + line)
         return config
 
     def run(self, argv: Sequence[str]) -> str:
@@ -73,6 +77,9 @@ class Host:
             _ = self.write(self.root / "source/example")
         elif "rev-parse" in argv:
             return self.tree
+        elif "-c" in argv and "importlib.metadata" in argv[-2]:  # what the lock has installed
+            lock = (Path(argv[0]).parents[1] / "host.lock").read_bytes()
+            return self.installs or (self.block["release"]["version"] if lock == LOCK else lock.decode().removeprefix("v"))
         elif "venv" in argv:  # a host builds with `-m venv`, the check with uv
             (Path(argv[-1]) / "bin").mkdir(parents=True, exist_ok=True)
         elif argv[0] == "systemctl":
@@ -124,6 +131,15 @@ def test_a_product_deploys_from_its_section_and_static_units_alone(host: Host, t
     assert f"{release}/config/probe --ready" in host.calls
     own_check = f"{release}/venv/bin/python -I -m nousergon_lib.host_deploy --config {release}/config/config.yaml check"
     assert any(call.startswith("setpriv ") and call.endswith(own_check) for call in host.calls)
+
+
+def test_a_lock_that_installs_another_version_is_published_as_the_one_the_file_names(host: Host, tmp_path: Path) -> None:
+    host.block["package"] = "example"
+    running = host_deploy.load(host.write(tmp_path / "bootstrap"))
+    host.installs = "0.9"
+    with pytest.raises(host_release.Refused, match="installs another version"):
+        _ = host.deploy(running)
+    assert not (host.root / "current").exists()
 
 
 def test_a_running_deployer_moves_to_a_release_whose_worker_and_keys_it_does_not_know(
@@ -196,7 +212,7 @@ def test_missing_unit_sources_refusal_names_deploy_unit_as_an_option(
 ) -> None:
     config = host.write(tmp_path / "product")
     shutil.rmtree(config.parent / "units")
-    assert "provide units/, render, or deploy_unit" in refused(config, capsys)
+    assert "provide units/, render, deploy_unit, check_unit, or timers" in refused(config, capsys)
 
 
 def test_conflicting_unit_sources_refusal_says_to_remove_units_or_render(
@@ -206,7 +222,7 @@ def test_conflicting_unit_sources_refusal_says_to_remove_units_or_render(
     reason = refused(host.write(tmp_path / "product"), capsys)
     assert "units/ and render cannot be combined" in reason
     assert "remove one" in reason
-    assert "deploy_unit is optional and can accompany either" in reason
+    assert "deploy_unit, check_unit and timers are optional and can accompany either" in reason
 
 
 def test_deploy_unit_writes_units_that_keep_deploying_the_product(
@@ -226,6 +242,54 @@ def test_deploy_unit_writes_units_that_keep_deploying_the_product(
     _ = capsys.readouterr()
     host.unit_content[TIMER] = "[Timer]\nOnBootSec=1\n[Install]\nWantedBy=timers.target\n"
     assert "which the product also brings" in refused(host.write(config.parent), capsys)
+
+
+def test_a_products_checks_run_from_the_unit_and_the_timers_that_the_section_states(host: Host, tmp_path: Path) -> None:
+    host.block |= {"check_unit": {"name": "monitor", "groups": ["systemd-journal"], "notify": "ping"},
+                   "credentials": {"ssm_prefix": "/example/", "region": "example-region"},
+                   "timers": {"unit": "monitor@{name}.service", "at": [{"name": "cost", "when": "*-*-* 05:00:00 Europe/Paris"}, {"name": "asks", "when": "*:0/5"}]}}
+    host.unit_content = {WORKER: host.unit_content[WORKER]}
+    host.block["enable"] = []
+    assert host.deploy(host_deploy.load(host.write(tmp_path / "bootstrap"))) == "ok"
+    assert {"cost.timer", "asks.timer"} <= set(host.systemd.active)
+    timer = (host.units / "cost.timer").read_text().splitlines()
+    assert {"OnCalendar=*-*-* 05:00:00 Europe/Paris", "Unit=monitor@cost.service"} <= {*timer}
+    unit = (host.units / "monitor@.service").read_text().splitlines()
+    live = host.root / "current"
+    assert {"SuccessExitStatus=3 4", "OnFailure=ping-fail@%i.service", "SupplementaryGroups=systemd-journal",
+            "Environment=AWS_DEFAULT_REGION=example-region", f"EnvironmentFile={live}/config/%i.conf", "MemoryMax=320M",
+            f"ExecStart={live}/venv/bin/python -I -m nousergon_lib.${{MODULE}} --publish $ARGS $DAYS"} <= {*unit}
+
+
+@pytest.mark.parametrize(("section", "why"), [
+    ({"check_unit": {"name": "own"}}, "deploy.check_unit writes unit 0, which the product also brings"),
+    ({"timers": {"unit": "own@{name}.service", "at": [{"name": "cost", "when": "daily"}, {"name": "own", "when": "hourly"}]}}, "deploy.timers writes unit 1, which the product also brings"),
+    ({"timers": {"unit": "own@{name}.service", "at": [{"name": "cost", "when": "daily"}, {"name": "cost", "when": "hourly"}]}}, "timers writes unit 1 a second time"),
+    ({"deploy_unit": {}, "enable": [], "timers": {"unit": "own@{name}.service", "at": [{"name": "example-deploy", "when": "hourly"}]}},
+     "timers writes unit 0 a second time"),
+    ({"timers": {"unit": "own@{name}.service", "at": [{"name": "example-deploy", "when": "hourly"}]}}, "enable[0] is a timer that timers writes"),
+    ({"timers": {"unit": "own@{name}.service", "at": []}}, "timers.at"),
+    ({"timers": {"unit": "own@.service", "at": [{"name": "cost", "when": "hourly"}]}}, "timers.unit"),
+    ({"timers": {"unit": "own@{name}.service", "at": [{"name": "cost", "when": "hourly\nUnit=other.service"}]}}, "timers.at"),
+    ({"timers": {"unit": "own@{name}.service", "at": [{"name": "a/b", "when": "hourly"}]}}, "timers.at.0.name"),
+    ({"check_unit": {}}, "check_unit.name"),
+])
+def test_a_written_unit_that_has_two_homes_or_no_sense_is_refused(
+    host: Host, tmp_path: Path, capsys: pytest.CaptureFixture[str], section: dict[str, object], why: str
+) -> None:
+    host.block |= section
+    host.unit_content |= {"own@.service": "[Service]\nType=oneshot\n", "own.timer": f"[Timer]\nOnCalendar=hourly\n{INSTALL}"}
+    assert why in refused(host.write(tmp_path / "product"), capsys)
+
+
+def test_a_name_written_twice_is_refused_before_a_product_that_renders_its_units_is_built(
+    host: Host, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    host.block |= {"render": ["render", "{units}"],
+                   "timers": {"unit": "a@{name}.service", "at": [{"name": "cost", "when": "daily"}] * 2}}
+    config = host.write(tmp_path / "product")
+    shutil.rmtree(config.parent / "units")
+    assert "timers writes unit 1 a second time" in refused(config, capsys)
 
 
 def test_failed_qualification_diagnostics_leak_into_the_published_failure(
@@ -286,6 +350,7 @@ GIT_ERROR = "fatal: unable to access 'https://user@private-git.invalid/private-t
         ({"enable": [TIMER, "private-text.timer"]}, "enable[1] is not shipped"),
         ({"private-text": 1}, "deploy: Value error, unknown key at position "),
         ({"health": {"private-text": 1}}, "deploy.health: Value error, unknown key at position 0"),
+        ({"timers": {"unit": "a@{name}.service", "at": [{"name": "private-text/", "when": "daily"}]}}, "deploy.timers.at.0.name: "),
         ({"release": {"version": "1", "lock_sha256": "private-text"}}, "deploy.release.lock_sha256: "),
         ({"git": GIT_ERROR}, "CommandFailed at host_release.py:"),
         ({"alarm": "private-text"}, "MetricName: not "),
@@ -447,7 +512,7 @@ def test_an_unchanged_deploy_keeps_the_activation_time_and_a_rollback_dates_the_
     now = now.replace(hour=12)
     assert host_deploy.main(argv) == 0
     live = json.loads(aws.bodies[-1])
-    assert live["release"] == {"package": "example-wheel", "version": "5"}
+    assert live["release"] == {"package": "example-wheel", "version": "5", "lock_sha256": hashlib.sha256(LOCK).hexdigest()}
     assert live["live_since"] == now.isoformat()
 
     now = now.replace(minute=20)
@@ -462,7 +527,7 @@ def test_an_unchanged_deploy_keeps_the_activation_time_and_a_rollback_dates_the_
         assert not {"release", "live_since"} & json.loads(aws.bodies[-1]).keys()
     assert host_deploy.main(argv) == 1
     restored = json.loads(aws.bodies[-1])
-    assert restored["release"] == {"package": "example-wheel", "version": "4"}
+    assert restored["release"] == {"package": "example-wheel", "version": "4", "lock_sha256": hashlib.sha256(LOCK).hexdigest()}
     assert restored["live_since"] == now.isoformat()
 
 
@@ -508,7 +573,7 @@ def test_a_first_install_that_failed_is_tried_again_and_a_held_upgrade_is_not(
     _ = deploy_missing(on_host, tmp_path)
     assert aws.stored[-1] == "ok" and on_host.systemd.active == {WORKER, TIMER}
     installed = json.loads(aws.bodies[-1])
-    assert installed["release"] == {"package": "example-wheel", "version": "1.0"}
+    assert installed["release"] == {"package": "example-wheel", "version": "1.0", "lock_sha256": hashlib.sha256(LOCK).hexdigest()}
     assert installed["live_since"]
     held = on_host.root / "held" / ("b" * 40)
     held.parent.mkdir(exist_ok=True)  # the first install's failure held its release there
@@ -527,7 +592,7 @@ def test_a_staged_product_and_a_stopped_first_install_are_deployed_again(
     on_host.block["release"]["staged"] = True
     _ = deploy_missing(on_host, tmp_path)
     staged = json.loads(aws.bodies[-1])
-    assert staged["release"] == {"package": "example-wheel", "version": "1.0"}
+    assert staged["release"] == {"package": "example-wheel", "version": "1.0", "lock_sha256": hashlib.sha256(LOCK).hexdigest()}
     assert staged["live_since"]
     assert (on_host.root / "current").is_symlink() and not on_host.systemd.active
     on_host.block["release"]["staged"], on_host.tree = False, "b" * 40
@@ -929,12 +994,13 @@ def test_invalid_agent_json_names_the_file_and_line(repository: Repository, caps
 
 
 def test_since_does_not_discard_exceptions_for_generated_services(repository: Repository) -> None:
-    repository.host.block["deploy_unit"] = {}
+    repository.host.block |= {"deploy_unit": {}, "check_unit": {"name": "monitor"}}
     repository.put("example/config.yaml", {"deploy": repository.host.block})
     for name in ("example-deploy.service", TIMER):
         (repository.root / "example/units" / name).unlink()
     _log_agent(repository, [{"units": [WORKER]}],
-               left_out={"own.service": "logs elsewhere", "example-deploy.service": "logs elsewhere"})
+               left_out={"own.service": "logs elsewhere", "example-deploy.service": "logs elsewhere",
+                         "monitor@.service": "logs elsewhere"})
     assert repository.check() == 0
     _ = repository.git("commit", "--quiet", "-m", "base")
     repository.put("notes/change.yaml", "x: 1")
@@ -1080,6 +1146,19 @@ def test_a_missing_or_bad_artifact_registry_fails_check_repository(
         assert "registry.yaml: the artifact registry is missing" in err
     elif case == "misspelled-key":
         assert "registry.yaml:" in err and "sla_minutes_after_crom" in err
+
+
+def test_a_unit_that_an_unchanged_product_has_written_for_it_cannot_be_brought_by_another(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    waiting = yaml.safe_load((repository.root / "waiting/config.yaml").read_text())
+    waiting["deploy"]["timers"] = {"unit": "a@{name}.service", "at": [{"name": "cost", "when": "hourly"}]}
+    repository.put("waiting/config.yaml", waiting)
+    assert repository.check() == 0
+    _ = repository.git("commit", "--quiet", "-m", "base")
+    repository.put("example/units/cost.timer", "[Timer]\nOnCalendar=hourly\n")
+    assert repository.check("--since", "HEAD") == 1
+    assert "waiting: cost.timer is also a unit of example" in capsys.readouterr().err
 
 
 def test_two_products_that_bring_the_same_unit_are_refused(
@@ -1330,6 +1409,15 @@ def test_an_enabled_unit_without_a_component_row_is_refused_once_the_product_is_
     else:
         assert repository.check() == 0
         assert capsys.readouterr().err == ""
+
+
+def test_a_timer_that_the_section_states_needs_a_component_row_too(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repository.host.block["timers"] = {"unit": "own@{name}.service", "at": [{"name": "cost", "when": "hourly"}]}
+    _ = repository.host.write(repository.root / "example")
+    assert repository.check() == 1
+    assert "example: cost.timer has no component row" in capsys.readouterr().err
 
 
 def test_a_broken_site_or_first_boot_file_fails_before_it_can_merge(
@@ -1866,3 +1954,212 @@ def test_an_installer_waiting_for_a_release_cannot_use_another_products_build(
     _product_lists(repository, {"products.yaml": "a/b"})
     assert repository.check() == 1
     assert capsys.readouterr().err.strip() == "products.yaml: installer a/b: no release was built for it"
+
+
+class Releases:
+    """GitHub's releases of `nousergon/example`. A lock is its version's name."""
+
+    def __init__(self, host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.now = datetime(2030, 3, 1, 13, tzinfo=timezone.utc)
+        self.listed: list[dict[str, Any]] = []
+        host.block |= {
+            "lock_path": None, "package": "example", "lock_asset": "example.lock", "workers": [], "enable": [TIMER],
+            "health": {"seconds": 1}, "credentials": {"ssm_prefix": "/example/", "region": "example-region"},
+            "release": {"versions": "1.*"},
+        }
+        host.unit_content[WORKER] = "[Service]\n"
+        monkeypatch.setattr(host_deploy, "api_json", self.answer)
+        monkeypatch.setattr(host_deploy.time, "time", lambda: self.now.timestamp())
+        monkeypatch.setattr(host_release, "download", lambda url: url.split("/")[-2].encode())
+
+    def answer(self, _method: str, path: str, _token: str) -> tuple[object, str]:
+        assert path.startswith("/repos/nousergon/example/releases?")
+        return (self.listed if path.endswith("&page=1") else []), ""
+
+    def publish(self, version: str, hour: int, **changes: object) -> dict[str, Any]:
+        digest = hashlib.sha256(f"v{version}".encode()).hexdigest()
+        self.listed.insert(0, {
+            "tag_name": f"v{version}", "published_at": f"2030-03-01T{hour:02}:00:00Z", "draft": False, "prerelease": False,
+            "immutable": True, "assets": [{"name": "example.lock", "digest": f"sha256:{digest}"}], **changes})
+        return self.listed[0]
+
+
+@pytest.fixture
+def releases(host: Host, monkeypatch: pytest.MonkeyPatch) -> Releases:
+    return Releases(host, monkeypatch)
+
+
+def running_version(host: Host) -> str:
+    return host_deploy.load(host.root / "current/config/config.yaml").release.version
+
+
+def deploy_once(host: Host, tmp_path: Path) -> str:
+    """One run of the deployer: `ok`, or why not."""
+    running = host_deploy.load(host.write(tmp_path / "bootstrap"))
+    deployer = host_release.Deployer(host_deploy.spec(running), run=host.run, units_dir=host.units, sleep=host.slept.append,
+                                     clock=lambda: sum(host.slept), fetch_url=lambda url: url.split("/")[-2].encode())
+    with deployer.locked():
+        try:
+            status, summary = deployer.deploy()
+        except host_release.Refused as failure:
+            return str(failure)
+    return status if status == "ok" else summary
+
+
+def test_a_host_takes_the_newest_release_of_the_last_period_and_never_goes_back_by_itself(
+    host: Host, releases: Releases, tmp_path: Path
+) -> None:
+    for version, hour in (("1.9", 1), ("1.10", 11), ("2.0", 11), ("1.11", 12), ("1.12", 13)):
+        _ = releases.publish(version, hour)
+    assert deploy_once(host, tmp_path) == "ok" and running_version(host) == "1.11"  # 2.0 is another line of versions
+    current = (host.root / "current").resolve()
+    assert current.name == f"{host.tree}-1.11"
+    assert deploy_once(host, tmp_path) == "ok" and (host.root / "current").resolve() == current
+    releases.now = releases.now.replace(hour=18)
+    assert deploy_once(host, tmp_path) == "ok" and running_version(host) == "1.12"
+    del releases.listed[0]
+    assert deploy_once(host, tmp_path) == "deploy.release: running_release_not_published_and_none_newer" and running_version(host) == "1.12"
+    lock = hashlib.sha256(b"v1.9").hexdigest()
+    host.block["release"], host.tree = {"version": "1.9", "lock_sha256": lock}, "b" * 40  # a person's way back
+    assert deploy_once(host, tmp_path) == "ok" and running_version(host) == "1.9"
+    host.block["release"], host.tree = {"versions": "1.*"}, "c" * 40
+    assert deploy_once(host, tmp_path) == "ok" and running_version(host) == "1.11"
+
+
+def test_an_activation_that_was_cut_short_is_finished_while_github_names_no_release(
+    host: Host, releases: Releases, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ = releases.publish("1.1", 1)
+    assert deploy_once(host, tmp_path) == "ok"
+    _ = releases.publish("1.2", 2)
+
+    def cut_short(*_: object) -> float:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patched:
+        patched.setattr(host_release.Deployer, "prove", cut_short)
+        with pytest.raises(KeyboardInterrupt):
+            _ = deploy_once(host, tmp_path)
+    assert host_release.Activation.read(host.root) is not None
+    releases.listed.clear()
+    assert deploy_once(host, tmp_path) == "deploy.release: no_published_release"
+    assert host_release.Activation.read(host.root) is None and running_version(host) == "1.2"
+
+
+def test_a_failed_version_is_not_started_again_until_there_is_a_newer_one(
+    host: Host, releases: Releases, tmp_path: Path
+) -> None:
+    _ = releases.publish("1.1", 1)
+    assert deploy_once(host, tmp_path) == "ok"
+    _ = releases.publish("1.2", 2)
+    host.block["health"] = {"seconds": 1, "commands": [["{release}/probe"]]}
+    host.tree = "b" * 40
+    host.failing = f"{host.tree}-1.2/probe"
+    assert "failed activation and is held" in deploy_once(host, tmp_path) and running_version(host) == "1.1"
+    host.failing = ""
+    assert deploy_once(host, tmp_path) == f"{'b' * 12} (1.2) held after a failed activation"
+    assert running_version(host) == "1.1"
+    _ = releases.publish("1.3", 3)
+    assert deploy_once(host, tmp_path) == "ok" and running_version(host) == "1.3"
+
+
+def test_a_newer_release_that_does_not_install_keeps_the_running_one_from_being_repaired(
+    host: Host, releases: Releases, tmp_path: Path
+) -> None:
+    _ = releases.publish("1.1", 1)
+    assert deploy_once(host, tmp_path) == "ok"
+    (host.units / TIMER).unlink()
+    _ = releases.publish("1.2", 2, assets=[{"name": "example.lock", "digest": f"sha256:{'0' * 64}"}])
+    assert deploy_once(host, tmp_path) == "the lock does not match the pinned lock_sha256"
+    assert (host.units / TIMER).is_symlink() and running_version(host) == "1.1"
+
+
+@pytest.mark.parametrize(("change", "refusal"), [
+    ({"immutable": False}, "release_can_be_altered"),
+    ({"assets": [{"name": "example.lock", "digest": f"sha256:{'0' * 64}"}]}, "the lock does not match the pinned lock_sha256"),
+])
+def test_a_release_that_could_be_another_one_tomorrow_is_not_installed(
+    host: Host, releases: Releases, tmp_path: Path, change: dict[str, Any], refusal: str
+) -> None:
+    _ = releases.publish("1.1", 1, **change)
+    assert deploy_once(host, tmp_path).endswith(refusal)
+    assert not (host.root / "current").exists()
+
+
+@pytest.mark.parametrize(("release", "clue"), [
+    ({"versions": "1.*", "version": "1.1", "lock_sha256": "0" * 64}, "names a version and versions"),
+    ({"version": "1.1"}, "set together"),
+    ({"staged": False}, "names a version with its lock_sha256, or versions"),
+    ({"versions": "1.*", "every_hours": 0}, "every_hours"),
+])
+def test_a_release_line_that_says_two_things_or_nothing_is_refused(
+    host: Host, releases: Releases, tmp_path: Path, release: dict[str, Any], clue: str
+) -> None:
+    _ = releases.publish("1.1", 1)
+    host.block["release"] = release
+    with pytest.raises(host_release.Refused, match=clue):
+        host_deploy.choose(host.write(tmp_path / "product"), None, lambda: "read-token")
+
+
+def test_a_host_that_chooses_a_version_cannot_compare_it_without_the_packages_name(
+    host: Host, releases: Releases, tmp_path: Path
+) -> None:
+    _ = releases.publish("1.1", 1)
+    host.block |= {"package": "", "release_url_template": "https://github.com/nousergon/example/releases/download/v{version}/{asset}"}
+    with pytest.raises(host_release.Refused, match="needs package, lock_asset and credentials"):
+        host_deploy.choose(host.write(tmp_path / "product"), None, lambda: "read-token")
+
+
+def test_a_configuration_repository_is_checked_with_the_release_that_its_host_would_take(
+    repository: Repository, releases: Releases, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _ = releases.publish("1.0", 1)
+    _ = repository.host.write(repository.root / "example")
+    monkeypatch.setattr(host_deploy, "app_signing_works", lambda: None)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    assert repository.check() == 1
+    assert "GITHUB_TOKEN is not set" in capsys.readouterr().err
+    monkeypatch.setenv("GITHUB_TOKEN", "read-token")
+    assert repository.check() == 0, capsys.readouterr().err
+    assert '"version"' not in (repository.root / "example/config.yaml").read_text()  # only its copy is changed
+
+
+def test_a_product_s_own_command_is_given_the_token_that_lists_releases(
+    repository: Repository, releases: Releases, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _ = releases.publish("1.0", 1)
+    _ = repository.host.write(repository.root / "example")
+    inherited: list[str | None] = []
+
+    def run(argv: Sequence[str], *, show_failure: bool = False) -> str:
+        inherited.append(os.environ.get("GITHUB_" + "TOKEN"))
+        return repository.run(argv, show_failure=show_failure)
+
+    monkeypatch.setattr(host_deploy, "run_command", run)
+    monkeypatch.setattr(host_deploy, "app_signing_works", lambda: None)
+    monkeypatch.setenv("GITHUB_TOKEN", "read-token")
+    assert repository.check() == 0, capsys.readouterr().err
+    assert inherited and set(inherited) == {None}
+
+
+def test_a_product_that_moves_from_a_version_to_a_pattern_is_checked_with_an_older_release_than_its_host_keeps(
+    repository: Repository, releases: Releases, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(host_deploy, "app_signing_works", lambda: None)
+    monkeypatch.setenv("GITHUB_TOKEN", "read-token")
+    _, _ = releases.publish("0.9", 1), releases.publish("1.0", 13)  # the next period's
+    repository.host.block["release"] = {"version": "1.0", "lock_sha256": hashlib.sha256(b"v1.0").hexdigest()}
+    _ = repository.host.write(repository.root / "example")
+    assert repository.check() == 0, capsys.readouterr().err
+    _ = repository.git("commit", "--quiet", "-m", "base")
+    repository.host.block["release"] = {"versions": "*"}
+    _ = repository.host.write(repository.root / "example")
+    monkeypatch.setenv("GITHUB_TOKEN", "read-token")
+    built: list[str] = []
+    monkeypatch.setattr(host_release, "download", lambda url: built.append(url) or url.split("/")[-2].encode())
+    assert repository.check("--since", "HEAD") == 0, capsys.readouterr().err
+    assert {url.split("/")[-2] for url in built} == {"v1.0"}
+    del releases.listed[0]
+    monkeypatch.setenv("GITHUB_TOKEN", "read-token")
+    assert repository.check("--since", "HEAD") == 1
+    assert "running_release_not_published_and_none_newer" in capsys.readouterr().err

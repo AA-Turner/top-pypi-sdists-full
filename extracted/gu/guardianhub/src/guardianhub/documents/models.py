@@ -222,7 +222,8 @@ class IndexReport(BaseModel):
     documents: int = 0
     chunks: int = 0
     skipped: int = 0
-    failed: List[str] = Field(default_factory=list)
+    failed: List[str] = Field(default_factory=list)          # "document id: error"
+    failed_ids: List[str] = Field(default_factory=list)
 
 
 # ----------------------------------------------------------------------------- retrieval and answers

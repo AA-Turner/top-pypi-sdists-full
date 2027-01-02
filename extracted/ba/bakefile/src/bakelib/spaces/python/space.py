@@ -28,11 +28,10 @@ from bakelib.spaces.base import (
     TestStep,
     TestSteps,
     TestTier,
-    TokenPermission,
     UpdateStep,
     UpdateSteps,
 )
-from bakelib.spaces.base.steps import OWN_REPO, CiWorkflow
+from bakelib.spaces.base.steps import CiWorkflow
 from bakelib.spaces.python._test_times import warn_over_limit
 from bakelib.utils._release_age import ReleaseAgeFile, UvReleaseAge, in_days
 from bakelib.utils.project_dir import in_project_dir, project_cwd
@@ -47,8 +46,6 @@ UV_SYNC = "uv sync --all-extras --all-groups"
 VENV = ".venv"
 WORKSPACE = "${{ github.workspace }}"
 TEST_ONLY: frozenset[CiWorkflow] = frozenset({"test"})
-ON_TARGET = "runner.os == 'Linux' && matrix.python-version == inputs.target_python_version"
-ID_TOKEN_FOR_CODECOV = TokenPermission("write", "upload coverage to Codecov by OIDC")
 SET_PYTHON_VERSION = """\
 - name: set-python-version
   env:
@@ -64,29 +61,6 @@ SETUP_PATH = """\
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
       fi
 """
-CODECOV = f"""\
-- name: upload-coverage-reports-to-codecov
-  if: ${{{{ inputs.upload_coverage && {OWN_REPO} }}}}
-  uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
-  with:
-      fail_ci_if_error: true
-      use_oidc: true
-      verbose: true
-"""
-SONARQUBE_SCAN = f"""\
-- name: sonarqube-auth
-  id: sonarqube-auth
-  if: ${{{{ {ON_TARGET} && {OWN_REPO} }}}}
-  uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
-
-- name: sonarqube-scan
-  if: ${{{{ {ON_TARGET} && {OWN_REPO} }}}}
-  uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
-  with:
-      args: >-
-          -Dsonar.organization=${{{{ steps.sonarqube-auth.outputs.organization }}}}
-          -Dsonar.projectKey=${{{{ steps.sonarqube-auth.outputs.project-key }}}}
-"""
 PYTHON_TEST_INPUTS = {
     "python_versions": (
         "type: string\n"
@@ -97,12 +71,7 @@ PYTHON_TEST_INPUTS = {
     "target_python_version": """\
 type: string
 default: "{% editable target_python_version %}3.15{% endeditable %}"
-description: "Python version to use for coverage and SonarQube scans"
-""",
-    "upload_coverage": """\
-type: boolean
-default: true
-description: "Whether to upload coverage reports"
+description: "Python version whose test run takes the steps that must run once"
 """,
 }
 
@@ -485,21 +454,11 @@ class PythonSpace(BaseSpace):
             **super()._get_ci_steps(),
             "set-python-version": CiStep("before_tools", SET_PYTHON_VERSION, TEST_ONLY),
             "setup-path": CiStep("after_install", SETUP_PATH),
-            "upload-coverage-reports-to-codecov": CiStep(
-                "after_test",
-                CODECOV,
-                TEST_ONLY,
-                permissions={"id-token": ID_TOKEN_FOR_CODECOV},
-            ),
-            "sonarqube-scan": CiStep(
-                "after_test",
-                SONARQUBE_SCAN,
-                TEST_ONLY,
-                permissions={
-                    "id-token": TokenPermission("write", "SonarQube Cloud secretless analysis")
-                },
-            ),
         }
+
+    def _get_ci_report_files(self) -> set[str]:
+        coverage = in_project_dir(self.python_project_dir, "coverage.xml")
+        return {*super()._get_ci_report_files(), coverage}
 
     def _get_ci_test_matrix(self) -> dict[str, str]:
         return {

@@ -1,8 +1,24 @@
 import pytest
 
-from xdsl.dialects.builtin import IntegerAttr, ModuleOp, StringAttr, SymbolRefAttr
-from xdsl.dialects.test import TestOp, TestSymbolOp
-from xdsl.ir import Block, Region
+from xdsl.dialects.builtin import (
+    IntegerAttr,
+    ModuleOp,
+    StringAttr,
+    SymbolNameConstraint,
+    SymbolRefAttr,
+    UnregisteredOp,
+)
+from xdsl.dialects.test import TestOp, TestSymbolOp, TestTermOp
+from xdsl.ir import Block, Operation, Region
+from xdsl.irdl import (
+    IRDLOperation,
+    attr_def,
+    irdl_op_definition,
+    region_def,
+    traits_def,
+)
+from xdsl.traits import SymbolOpInterface
+from xdsl.traits import SymbolTable as SymbolTableTrait
 from xdsl.utils.symbol_table import (
     SymbolTable,
     SymbolTableCollection,
@@ -49,6 +65,84 @@ def test_walk_symbol_table():
     assert len(unique_sym_names) == len(sym_names)
 
 
+def test_walk_symbol_table_from_region():
+    nested = ModuleOp([TestOp()])
+    inner_term = TestTermOp()
+    wrapper = TestOp(regions=[Region(Block([nested, inner_term]))])
+    term = TestTermOp()
+    parent = TestOp(
+        regions=[
+            Region(Block([TestOp(), TestTermOp()])),
+            Region(Block([wrapper, term])),
+        ]
+    )
+
+    parent.verify()
+    visited = list(walk_symbol_table(parent.regions[1]))
+    assert set(visited) == {wrapper, term, nested, inner_term}
+    assert len(visited) == 4
+
+
+@pytest.mark.parametrize("start_at_unknown", [True, False])
+@pytest.mark.parametrize("num_regions", [1, 2])
+def test_walk_symbol_table_unregistered(start_at_unknown: bool, num_regions: int):
+    leaves = [TestOp() for _ in range(num_regions)]
+    unknown = UnregisteredOp.with_name("demo.unknown").create(
+        regions=[Region(Block([leaf])) for leaf in leaves]
+    )
+    outer = TestOp(regions=[Region(Block([unknown]))])
+    start = unknown if start_at_unknown else outer
+
+    visited = list(walk_symbol_table(start))
+    expected = {unknown, *leaves}
+    if not start_at_unknown:
+        expected.add(outer)
+    assert set(visited) == expected
+    assert len(visited) == len(expected)
+
+
+def test_symbol_table_init_no_regions():
+    """Test that a symbol table requires a region."""
+    module = ModuleOp.create(regions=[])
+
+    with pytest.raises(
+        AssertionError, match="Expected operation to have a single region"
+    ):
+        SymbolTable(module)
+
+
+def test_symbol_table_init_no_blocks():
+    """Test that a symbol table requires a block."""
+    module = ModuleOp.create(regions=[Region()])
+
+    with pytest.raises(
+        AssertionError, match="Expected operation to have a single block"
+    ):
+        SymbolTable(module)
+
+
+def test_symbol_table_init_multiple_blocks():
+    """Test that a symbol table requires exactly one block."""
+    module = ModuleOp([])
+    module.body.add_block(Block())
+
+    with pytest.raises(
+        AssertionError, match="Expected operation to have a single block"
+    ):
+        SymbolTable(module)
+
+
+def test_symbol_table_init_multiple_regions():
+    """Test that a symbol table requires exactly one region."""
+    module = ModuleOp([])
+    module.add_region(Region(Block()))
+
+    with pytest.raises(
+        AssertionError, match="Expected operation to have a single region"
+    ):
+        SymbolTable(module)
+
+
 def test_symbol_table_init():
     op_a = TestSymbolOp(properties={"sym_name": StringAttr("a")})
     op_b = TestSymbolOp(properties={"sym_name": StringAttr("b")})
@@ -62,6 +156,17 @@ def test_symbol_table_init():
         AssertionError, match="Expected operation to have SymbolTable trait"
     ):
         SymbolTable(op_a)
+
+
+def test_symbol_table_init_duplicate_names():
+    """Test that the first symbol is kept when names are duplicated."""
+    first = TestSymbolOp(properties={"sym_name": StringAttr("a")})
+    second = TestSymbolOp(properties={"sym_name": StringAttr("a")})
+
+    module = ModuleOp([first, second])
+    table = SymbolTable(module)
+
+    assert table.lookup("a") is first
 
 
 def test_symbol_table_lookup():
@@ -127,6 +232,44 @@ def test_symbol_table_remove():
         match="Expected this operation to be inside of the operation with this SymbolTable",
     ):
         table.remove(op_c)
+
+
+def test_symbol_table_remove_duplicate_names():
+    """Removing an unmapped duplicate preserves the mapped symbol."""
+    first = TestSymbolOp(properties={"sym_name": StringAttr("a")})
+    second = TestSymbolOp(properties={"sym_name": StringAttr("a")})
+
+    module = ModuleOp([first, second])
+    table = SymbolTable(module)
+
+    current = table.lookup("a")
+    assert current is first or current is second
+
+    duplicate = second if current is first else first
+    table.remove(duplicate)
+
+    assert table.lookup("a") is current
+
+
+def test_symbol_table_remove_wrong_parent():
+    """Test that a symbol from another table cannot be removed."""
+    first = TestSymbolOp(properties={"sym_name": StringAttr("a")})
+    second = TestSymbolOp(properties={"sym_name": StringAttr("a")})
+
+    module_a = ModuleOp([first])
+    module_b = ModuleOp([second])
+
+    table_a = SymbolTable(module_a)
+
+    assert second.parent_op() is module_b
+
+    with pytest.raises(
+        ValueError,
+        match="Expected this operation to be inside of the operation with this SymbolTable",
+    ):
+        table_a.remove(second)
+
+    assert table_a.lookup("a") is first
 
 
 def test_symbol_table_erase():
@@ -196,11 +339,11 @@ def test_symbol_table_rename_to_unique():
 # SymbolTable static method tests
 def test_symbol_table_get_symbol_name():
     """Test SymbolTable.get_symbol_name static method."""
-    test_op = TestOp()
+    symbol = TestSymbolOp(properties={"sym_name": StringAttr("a")})
 
-    # This will raise NotImplementedError until implemented
-    with pytest.raises(NotImplementedError):
-        SymbolTable.get_symbol_name(test_op)
+    assert SymbolTable.get_symbol_name(symbol) == StringAttr("a")
+    assert SymbolTable.get_symbol_name(ModuleOp([])) is None
+    assert SymbolTable.get_symbol_name(TestOp()) is None
 
 
 def test_symbol_table_set_symbol_name():
@@ -211,6 +354,27 @@ def test_symbol_table_set_symbol_name():
     # This will raise NotImplementedError until implemented
     with pytest.raises(NotImplementedError):
         SymbolTable.set_symbol_name(test_op, name)
+
+
+def test_symbol_table_get_symbol_visibility_override():
+    class PrivateSymbol(SymbolOpInterface):
+        def get_visibility(self, op: Operation) -> Visibility:
+            return Visibility.PRIVATE
+
+    @irdl_op_definition
+    class PrivateSymbolOp(IRDLOperation):
+        name = "test.private_symbol"
+        sym_name = attr_def(SymbolNameConstraint())
+        traits = traits_def(PrivateSymbol())
+
+    op = PrivateSymbolOp(attributes={"sym_name": StringAttr("f")})
+    assert SymbolTable.get_symbol_visibility(op) is Visibility.PRIVATE
+
+
+def test_symbol_table_get_symbol_visibility_without_interface():
+    op = TestOp(attributes={"sym_visibility": StringAttr("private")})
+    with pytest.raises(ValueError, match="Expected a symbol operation"):
+        SymbolTable.get_symbol_visibility(op)
 
 
 def test_symbol_table_get_symbol_visibility():
@@ -295,13 +459,102 @@ def test_symbol_table_get_nearest_symbol_table():
     assert SymbolTable.get_nearest_symbol_table(nested_test_op) is inner_module
 
 
-def test_symbol_table_walk_symbol_tables():
-    """Test SymbolTable.walk_symbol_tables static method."""
-    test_op = TestOp()
+@pytest.mark.parametrize("visible", [False, True])
+def test_symbol_table_walk_symbol_tables(visible: bool):
+    d = ModuleOp([], sym_name=StringAttr("D"))
+    b = ModuleOp(
+        [d],
+        attributes={"sym_visibility": StringAttr("private")},
+        sym_name=StringAttr("B"),
+    )
+    c = ModuleOp(
+        [],
+        attributes={"sym_visibility": StringAttr("nested")},
+        sym_name=StringAttr("C"),
+    )
+    a = ModuleOp([b, c], sym_name=StringAttr("A"))
 
-    # This will raise NotImplementedError until implemented
-    with pytest.raises(NotImplementedError):
-        list(SymbolTable.walk_symbol_tables(test_op, True))
+    assert list(SymbolTable.walk_symbol_tables(a, visible)) == [
+        (d, True),
+        (b, True),
+        (c, visible),
+        (a, visible),
+    ]
+
+
+def test_walk_symbol_tables_through_non_symbol_tables():
+    b, c, d, e = [ModuleOp([]) for _ in range(4)]
+
+    x = TestOp(
+        regions=[
+            Region(
+                [
+                    Block([b, TestTermOp()]),
+                    Block([c, TestTermOp()]),
+                ]
+            ),
+            Region(Block([d, TestTermOp()])),
+        ]
+    )
+
+    y = UnregisteredOp.with_name("demo.unknown").create(
+        regions=[Region(Block([e, TestTermOp()]))]
+    )
+
+    a = ModuleOp([x, y])
+    a.verify()
+
+    assert list(SymbolTable.walk_symbol_tables(a, False)) == [
+        (b, True),
+        (c, True),
+        (d, True),
+        (e, True),
+        (a, False),
+    ]
+
+
+def test_walk_symbol_tables_without_symbol_interface():
+    @irdl_op_definition
+    class SymbolTableOp(IRDLOperation):
+        name = "test.symbol_table"
+        body = region_def("single_block")
+        traits = traits_def(SymbolTableTrait())
+
+    inner = ModuleOp([])
+    outer = SymbolTableOp(regions=[Region(Block([inner, TestTermOp()]))])
+    outer.verify()
+
+    assert list(SymbolTable.walk_symbol_tables(outer, False)) == [
+        (inner, True),
+        (outer, True),
+    ]
+
+
+@pytest.mark.parametrize("start_at_unknown", [True, False])
+def test_get_nearest_symbol_table_unknown(start_at_unknown: bool):
+    """Test that lookup stops at a potentially unknown symbol table."""
+    leaf = TestOp()
+    unknown = UnregisteredOp.with_name("demo.unknown").create(
+        regions=[Region(Block([leaf]))]
+    )
+    outer = ModuleOp([unknown])
+
+    assert unknown.parent_op() is outer
+
+    start = unknown if start_at_unknown else leaf
+
+    assert SymbolTable.get_nearest_symbol_table(start) is None
+
+
+@pytest.mark.parametrize("num_regions", [0, 2])
+def test_get_nearest_symbol_table_unknown_non_single_region(num_regions: int):
+    """Test that unknown operations without exactly one region are skipped."""
+    unknown = UnregisteredOp.with_name("demo.unknown").create(
+        regions=[Region(Block()) for _ in range(num_regions)]
+    )
+    outer = ModuleOp([unknown])
+
+    assert SymbolTable.get_nearest_symbol_table(unknown) is outer
 
 
 def test_symbol_table_lookup_symbol_in():
@@ -478,3 +731,24 @@ def test_symbol_table_collection_get_symbol_table():
     assert table.lookup("a") is op_a
     assert collection.symbol_tables[module] is table
     assert collection.get_symbol_table(module) is table
+
+
+def test_symbol_table_collection_invalidate_symbol_table():
+    module = ModuleOp([])
+    other = ModuleOp([])
+    collection = SymbolTableCollection()
+    old_table = collection.get_symbol_table(module)
+    other_table = collection.get_symbol_table(other)
+
+    # Modify the IR without updating the cached symbol table.
+    symbol = TestSymbolOp(properties={"sym_name": StringAttr("a")})
+    module.body.block.add_op(symbol)
+    assert collection.lookup_symbol_in(module, "a") is None
+
+    collection.invalidate_symbol_table(module)
+    assert module not in collection.symbol_tables
+    assert collection.get_symbol_table(other) is other_table
+    collection.invalidate_symbol_table(module)
+
+    assert collection.lookup_symbol_in(module, "a") is symbol
+    assert collection.get_symbol_table(module) is not old_table

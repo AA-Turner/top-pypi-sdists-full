@@ -1,0 +1,1 @@
+import{n as e}from"./element-dialogs-Dwfjppg1BJ.js";import"./element-plus-nPgD3GF1Rh.js";import{Dn as t,Jt as n,Q as r,tn as i}from"./vue-vendor-CMsFuqYWbA.js";var a={__name:`NoticeButton`,setup(a){return(a,o)=>{let s=e;return n(),r(s,{size:`small`},{default:t(()=>[i(a.$slots,`default`)]),_:3})}}};export{a as default};

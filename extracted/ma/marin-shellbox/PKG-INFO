@@ -1,17 +1,17 @@
 Metadata-Version: 2.5
 Name: marin-shellbox
-Version: 0.2.590.dev53147639098
+Version: 0.2.594.dev53300372845
 Summary: Shell execution machines with local and remote backends
 Requires-Python: >=3.12
 Requires-Dist: bubblewrap-bin==0.11.0; sys_platform == 'linux'
 Requires-Dist: httpx>=0.27
-Requires-Dist: marin-rigging==0.2.590.dev53147639098
+Requires-Dist: marin-rigging==0.2.594.dev53300372845
 Requires-Dist: pydantic<3,>=2.12
 Provides-Extra: daytona
 Requires-Dist: daytona==0.200.2; extra == 'daytona'
 Provides-Extra: gvisor
 Provides-Extra: iris
-Requires-Dist: marin-iris==0.2.590.dev53147639098; extra == 'iris'
+Requires-Dist: marin-iris==0.2.594.dev53300372845; extra == 'iris'
 Provides-Extra: qemu
 Requires-Dist: quicksand-qemu<0.6,>=0.5.12; extra == 'qemu'
 Provides-Extra: shellsim

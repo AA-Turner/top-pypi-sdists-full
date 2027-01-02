@@ -134,8 +134,8 @@ def test_DAVPath_add_child_invalid_name() -> None:
             DAVPath("/a").add_child(bad_value)
 
 
-def test_DAVPath_add_child_multi_segment_str() -> None:
-    # multi-segment strings go through the full-parse fallback branch
+def test_DAVPath_add_child_multi_part_str() -> None:
+    # multi-part strings go through the full-parse fallback branch
     assert DAVPath("/a").add_child("b/c") == DAVPath("/a/b/c")
     assert DAVPath("/a").add_child("b") == DAVPath("/a/b")
     assert DAVPath("/a").add_child(b"d") == DAVPath("/a/d")  # type: ignore[arg-type]

@@ -40,6 +40,33 @@ class InboxTests(FdbCase):
         message.set_content(body, subtype='html' if markup else 'plain')
         return bytes(message)
 
+    def test_a_mail_is_read_without_its_styling(self):
+        """Issue 199: the style sheet of an HTML mail was read as the broker's words. A long one filled what is read of a
+        reply before its first sentence, and a rule for a whole notice found code around it."""
+        def words(page):
+            return inbound.message_text(email.message_from_bytes(self.raw_mail('privacy@example.com', 'Your request', page, markup=True), policy=email.policy.default))
+        deleted = '<p>Your personal data has been deleted.</p>'
+        for block in ('<style>.pending{color:red}</style>', '<STYLE type="text/css">\n.pending{}\n</STYLE >', '<script>var pending = "<b>1</b>"</script>',
+                      '<!--[if mso]><style>.pending{}</style><![endif]-->', '<!--[if !mso]><!--><style>.pending{}</style><!--<![endif]-->', '<style>.pending{}</style>' * 3):
+            self.assertEqual(words('<html><head>' + block + '</head><body>' + deleted + '</body></html>').split(), 'Your request Your personal data has been deleted.'.split(), block)
+        long = '<style>' + '.pending{color:red}' * (replies.READ_LIMIT // 10) + '</style>'
+        self.assertEqual(replies.classify(words(long + deleted)), 'done')
+        # What a mail program shows is read: words between two comments, after a tag that closes itself or a title that names one.
+        asks = '<p>Please reply with your date of birth.</p>'
+        for shown in ('<!--<script>-->' + asks + '<!--</script>-->', '<!-- <style> -->' + asks, '<svg><style/></svg>' + asks + '<style>.a{}</style>', '<p title="<style>">' + asks + '</p><style>.a{}</style>',
+                      '<style><!-- .a{} </style>' + asks + '<!-- x -->', '<!-->' + asks + '<!-- x -->', '<!-- note --!>' + asks + '<!-- x -->', '<style-x>' + asks + '</style-x>', '<p>1 < 2 ' + asks + '<style>.a{}</style>'):
+            self.assertIn('Please reply with your date of birth.', words(shown + '<p>Your request has been completed.</p>'), shown)
+            self.assertEqual(replies.classify(words(shown + '<p>Your request has been completed.</p>')), 'wants_details', shown)
+        self.assertNotIn('deleted', words('<!-- <p>Your data has been deleted.</p> --><p>We received your request.</p>'))
+        # A block nobody closed stays, and so does everything said after it.
+        self.assertIn('has been deleted', words('<style>.a{}' + deleted))
+        self.assertIn('we will style your answer', words('<p>we will style your answer &lt;style&gt;</p>'))
+        notice = ('<html><head><title>(Request ID: ABCD1234EF) Your Privacy Request has been completed</title><style>.link{color:red}</style></head><body><h1>Example GmbH</h1><p>Dear Avery Exampleton,</p>'
+                  '<p>Your privacy-related request (Request ID: ABCD1234EF) has been completed. To view your completed request in the privacy portal, click the following link.</p>'
+                  '<a href="https://example.com/r">Open request</a><p>If you have any questions, please contact a member of the privacy team.</p><p>This email was sent from Example GmbH</p></body></html>')
+        message = email.message_from_bytes(self.raw_mail('privacy@example.com', '(Request ID: ABCD1234EF) Your Privacy Request has been completed', notice, markup=True), policy=email.policy.default)
+        self.assertEqual(replies.classify(inbound.message_text(message)), 'done')
+
     def imap_server(self, boxes, calls=None):
         """A stand-in for the IMAP mailbox: `boxes` maps `ref` -> {msg_num: raw_bytes_or_None}."""
         calls = [] if calls is None else calls
@@ -93,6 +120,113 @@ class InboxTests(FdbCase):
             result = inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(),
                                           request['ref'], 'domain', raw)
             self.assertEqual((result['kind'], request['state']), (outcome, outcome))
+
+    def passed_on(self, request, body, writer='', subject='', sender='', headers=None, act=True):
+        """A mail the way SimpleLogin passes it on: from its own address, with the writer's in a header."""
+        named = {'X-SimpleLogin-Type': 'Forward', 'X-SimpleLogin-Original-From': writer} if writer else {'X-SimpleLogin-Type': 'Forward'}
+        raw = self.raw_mail(sender or 'ab12cd34@' + inbound.SIMPLELOGIN, subject or 'Re: ' + request['subject'], body, headers=dict(named, **(headers or {})))
+        return inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), request['ref'], 'subject', raw, act=act)
+
+    def test_a_reply_through_simplelogin_is_judged_by_who_wrote_it(self):
+        """Issue 357: a broker's answer to an alias comes from an address of SimpleLogin's own, so it was listed as a stranger's."""
+        deleted = 'Your information has been deleted.'
+        request = self.sent_request()
+        theirs = self.state['brokers'][request['broker']]['email']
+        fresh = dict(request, log=list(request['log']))
+        for writer in (theirs, 'Privacy Team <' + theirs + '>', 'Privacy, Team <' + theirs.upper() + '>', '"J\u00f6rg (Privacy)" <' + theirs + '>', '<other@example.org> via desk <' + theirs + '>'):
+            request.clear()
+            request.update(fresh, log=list(fresh['log']))
+            self.assertEqual(self.passed_on(request, deleted, writer, act=False)['kind'], 'done', writer)
+            self.assertEqual((self.passed_on(request, deleted, writer)['kind'], request['state']), ('done', 'done'), writer)
+        request.clear()
+        request.update(fresh, log=list(fresh['log']))
+        # Everyone who was given the alias can write to it, and quote the reference of a letter that was passed on to them.
+        for writer in ('someone@example.org', theirs + ' <someone@example.org>', '"Team <' + theirs + '>" <someone@example.org>', 'x@' + theirs.partition('@')[2] + '.example.org', '', 'nobody'):
+            found = self.passed_on(request, deleted, writer)
+            self.assertEqual((found['kind'], request['state']), ('stranger', 'sent'), writer)
+            if '@' in writer:
+                self.assertNotIn(inbound.SIMPLELOGIN, found['meaning'])
+        # The header is SimpleLogin's word only in mail SimpleLogin passed on, where it stands once.
+        for changed in ({'sender': 'someone@example.org'}, {'headers': {'X-SimpleLogin-Type': 'Reply'}}, {'sender': 'x@' + inbound.SIMPLELOGIN + '.example.org'}):
+            self.assertEqual(self.passed_on(request, deleted, theirs, **changed)['kind'], 'stranger', changed)
+        twice = self.raw_mail('ab12cd34@' + inbound.SIMPLELOGIN, 'Re: ' + request['subject'], deleted, headers={'X-SimpleLogin-Type': 'Forward', 'X-SimpleLogin-Original-From': 'someone@example.org'})
+        twice = b'X-SimpleLogin-Original-From: ' + theirs.encode() + b'\n' + twice
+        self.assertEqual(inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), request['ref'], 'subject', twice)['kind'], 'stranger')
+        # Mail that failed SimpleLogin's own sender check, or your provider's check of SimpleLogin, proves nothing.
+        found = self.passed_on(request, deleted, theirs, subject='[Possible phishing attempt] Re: ' + request['subject'])
+        self.assertEqual((found['kind'], request['state']), ('unconfirmed', 'sent'))
+        self.assertIn("SimpleLogin's checks", found['meaning'])
+        found = self.passed_on(request, deleted, theirs, headers={'Authentication-Results': 'mx.example.com; dkim=none; spf=fail smtp.mailfrom=example.org; dmarc=fail header.from=' + inbound.SIMPLELOGIN})
+        self.assertEqual((found['kind'], request['state']), ('unconfirmed', 'sent'))
+        self.assertIn("your mail provider's checks", found['meaning'])
+
+    def test_doubts_about_who_wrote_to_an_alias_are_kept(self):
+        """Found by trying to break the rule above."""
+        request = self.sent_request()
+        theirs, deleted = self.state['brokers'][request['broker']]['email'], 'Your information has been deleted.'
+        home = theirs.partition('@')[2]
+        # A mailbox can have a fixed subject for all mail: SimpleLogin's warning is then in the text only.
+        warning = 'This email failed anti-phishing checks when it was received by SimpleLogin, be careful with its content.\n\n'
+        self.assertEqual(self.passed_on(request, warning + deleted, theirs, subject='New mail for your alias')['kind'], 'unconfirmed')
+        # SimpleLogin leaves in the lines a mail came with, below the one your provider writes about SimpleLogin.
+        def checked(*lines, act=True):
+            raw = self.raw_mail('ab12cd34@' + inbound.SIMPLELOGIN, 'Re: ' + request['subject'], deleted, headers={'X-SimpleLogin-Type': 'Forward', 'X-SimpleLogin-Original-From': theirs})
+            raw = b''.join(b'Authentication-Results: ' + line.encode() + b'\n' for line in lines) + raw
+            return inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), request['ref'], 'subject', raw, act=act)['kind']
+        mine = 'mx.example.com; dkim=pass header.d=simplelogin.co; spf=pass smtp.mailfrom=sl.1@' + inbound.SIMPLELOGIN + '; dmarc=pass header.from=simplelogin.co'
+        several = ('dmarc.example.com; dmarc=pass header.from=simplelogin.co', 'dkim.example.com; dkim=pass header.d=simplelogin.co', 'spf.example.com; spf=softfail smtp.mailfrom=sl.1@' + inbound.SIMPLELOGIN)
+        for bad in ('mx.simplelogin.co; dkim=pass header.d=example.org; spf=pass smtp.mailfrom=bounce@example.org', 'mx.simplelogin.co; spf=fail smtp.mailfrom=' + theirs, 'mx.simplelogin.co; dmarc=fail header.from=' + home):
+            self.assertEqual((checked(mine, bad), checked(*several, bad), request['state']), ('unconfirmed', 'unconfirmed', 'sent'), bad)
+        for good in ((mine,), several, (mine, 'mx.simplelogin.co; dkim=pass header.d=' + home), (mine, 'mx.simplelogin.co; dkim=pass header.d=example.org; dmarc=pass header.from=' + home),
+                     (mine, 'mx.simplelogin.co; dkim=none; spf=none'), (*several, 'mx.simplelogin.co; spf=pass smtp.mailfrom=bounce@mail.' + home)):
+            self.assertEqual(checked(*good, act=False), 'done', good)
+        # Their server's delivery report says the same through an alias as it does directly.
+        for body, kind in (('Your message to old.desk@example.org could not be delivered.', None), ('Delivery incomplete: ' + theirs + '. We are still trying.\n\nAction: delayed\n', 'delayed'),
+                           ('Delivery has failed: ' + theirs + ' user unknown.', 'bounced')):
+            for found in (self.passed_on(request, body, 'postmaster@' + home, subject='Undeliverable: ' + request['subject'], act=False),
+                          inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), request['ref'], 'subject', self.raw_mail('postmaster@' + home, 'Undeliverable: ' + request['subject'], body), act=False)):
+                self.assertEqual(found and found['kind'], kind, body)
+
+    def test_the_address_simplelogin_made_for_a_broker_is_known_again(self):
+        """Without SimpleLogin's header, which can be switched off, and at any of its domains."""
+        request = self.sent_request()
+        theirs = self.state['brokers'][request['broker']]['email']
+        request['relay'] = {'alias': 'alias@example.net', 'reverse': 'ab12cd34@example.net', 'to': theirs}
+        self.assertEqual(self.passed_on(request, 'Your information has been deleted.', sender='ef56@example.net')['kind'], 'stranger')
+        self.assertEqual(self.passed_on(request, 'Your information has been deleted.', theirs, sender='ef56@example.net', act=False)['kind'], 'done')
+        self.assertEqual(self.passed_on(request, 'We received your request.', sender='ab12cd34@example.net', subject='[Possible phishing attempt] Re: ' + request['subject'])['kind'], 'unconfirmed')
+        self.passed_on(request, 'Your information has been deleted.', sender='ab12cd34@example.net')
+        self.assertEqual(request['state'], 'done')
+
+    def test_a_letter_simplelogin_could_not_deliver_has_bounced(self):
+        request = self.sent_request()
+        ref, broker = request['ref'], self.state['brokers'][request['broker']]
+        self.state['simplelogin_aliases'] = {request['broker']: {'id': 1, 'email': 'alias@example.net'}}
+        notice, body = 'noreply@simplelogin.io', 'Email cannot be sent to {0} from your alias {1}\n\nThis might mean {0}\n- is not a valid address, or\n- doesn\'t exist, or\n- its mail server refuses your email.\n'
+        subject = 'Email cannot be sent to {} from your alias {}'
+        named = lambda to, alias, sender=notice: inbound.simplelogin_refusal(self.state, self.state['requests'], sender, subject.format(to, alias))
+        self.assertEqual(named(broker['email'], 'alias@example.net'), ref)
+        for other in ((broker['email'], 'other@example.net'), ('old@example.org', 'alias@example.net'), (broker['email'], 'alias@example.net', 'noreply@example.org')):
+            self.assertEqual(named(*other), '', other)
+            if len(other) == 2:  # it reaches the reader only when something else in it names the request
+                raw = self.raw_mail(notice, subject.format(*other), body.format(*other))
+                inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), ref, 'bounce', raw)
+                self.assertEqual(request['state'], 'sent', other)
+        records.queue(self.state, self.state['profile'], broker, ref, 'reminder', 'Reminder', 'Please answer.')
+        raw = self.raw_mail(notice, subject.format(broker['email'], 'alias@example.net'), body.format(broker['email'], 'alias@example.net'))
+        forged = b'Authentication-Results: mx.example.com; spf=fail smtp.mailfrom=example.org; dmarc=fail header.from=simplelogin.io\n' + raw
+        self.assertEqual(inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), ref, 'bounce', forged)['kind'], 'unconfirmed')
+        self.assertEqual((request['state'], len(self.state['mail'])), ('sent', 1))
+        result = inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), ref, 'bounce', raw)
+        self.assertEqual((result['kind'], request['state'], request['via'], request['bounced_to'], self.state['mail']), ('bounced', 'form', 'form', broker['email'], []))
+        # A fixed alias is known from the letter itself. One address asked twice names neither request.
+        request.update(state='sent', relay={'alias': 'fixed@example.net', 'reverse': 'ab12cd34@example.net', 'to': broker['email']})
+        self.state['simplelogin_aliases'] = {}
+        self.assertEqual(named(broker['email'].upper(), 'fixed@example.net'), ref)
+        self.state['requests']['req-00000000'] = dict(request, ref='req-00000000')
+        self.assertEqual(named(broker['email'], 'fixed@example.net'), '')
+        request['state'] = 'done'
+        self.assertEqual(named(broker['email'], 'fixed@example.net'), 'req-00000000')
 
     def test_identity_form_needs_a_matching_sender_and_request(self):
         request = self.sent_request()

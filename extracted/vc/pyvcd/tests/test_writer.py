@@ -309,7 +309,7 @@ def test_vcd_scopes(capsys: pytest.CaptureFixture[str]):
         "bx &",
         "$end",
     ]
-    for line, expected in zip(split_lines(capsys), expected_lines):
+    for line, expected in zip(split_lines(capsys), expected_lines, strict=True):
         print(line, "|", expected)
         assert line.startswith(expected)
 
@@ -330,7 +330,7 @@ def test_vcd_init_timestamp(capsys: pytest.CaptureFixture[str]):
         "bz !",
         "$end",
     ]
-    for line, expected in zip(split_lines(capsys), expected_lines):
+    for line, expected in zip(split_lines(capsys), expected_lines, strict=True):
         print(line, "|", expected)
         assert line.startswith(expected)
 
@@ -353,6 +353,7 @@ def test_vcd_scope_tuple(capsys: pytest.CaptureFixture[str]):
             "$scope module ccc",
             "$var",
         ],
+        strict=False,
     ):
         assert line.startswith(expected)
 
@@ -764,8 +765,8 @@ def test_vcd_real_var(capsys: pytest.CaptureFixture[str]):
 def test_vcd_real_typed_var(
     capsys: pytest.CaptureFixture[str],
     var_type: str | VarType,
-    initial: int | float,
-    changed: int | float,
+    initial: float,
+    changed: float,
 ) -> None:
     with VCDWriter(sys.stdout, timescale="1 ns", date="") as vcd:
         var = vcd.register_var("top", "elapsed", var_type, size=64, init=initial)

@@ -15,7 +15,7 @@ from cosmosforge.core.agent_usage import rubric_trials
 from cosmosforge.core.environment.harbor_task import stage_harbor_task, load_task_config
 from cosmosforge.core.environment.harbor_timeouts import task_timeouts
 from cosmosforge.core.environment.review_progress import can_retry, retry_limit, save_attempt, write_progress
-from cosmosforge.core.checks import CHECK_NAMES, MODEL_CHECKS
+from cosmosforge.core.checks import CHECK_NAMES, EVIDENCE_CHECKS, MODEL_CHECKS
 from cosmosforge.core.k8s.cluster import cluster_scope, review_settings, task_images, validate_review_limit
 from cosmosforge.core.k8s.isolation.identity import ROOT_USERS
 from cosmosforge.core.oracle_nop import EXPECTED_REWARDS, _task_display_name, run_harbor_job, write_oracle_job
@@ -142,10 +142,8 @@ def evaluate(owner, task_id, task_dir, output, checks, *, harness="codex", model
     if not checks or set(checks) - SUPPORTED:
         raise ValueError("Invalid K8s review checks")
     config = review_settings()
-    if set(checks) == {"trace-audit"}:
-        kind = "trace-audit"
-    else:
-        kind = "tbs-analyze" if "tbs-analyze" in checks else "review"
+    kind = next((name for name in EVIDENCE_CHECKS if name in checks
+                 and (name != "trace-audit" or len(checks) == 1)), "review")
     cluster = cluster_scope(config, output, review_kind=kind)
     lock = Path(config["kubeconfig"]).resolve()
     with review_slot(lock, config.get("max_concurrent_reviews", 1)):
@@ -219,8 +217,8 @@ def _evaluate(owner, task_id, task_dir, output, checks, config, cluster, harness
                 rubric_model, route = review_route(model, harness, backend="k8s")
             current_model = rubric_model
             stage_cluster = cluster
-            if stage == "trace-audit" and (cohort := cluster.get("review_request_canary")):
-                stage_cluster = {**cluster, "review_request_canary": {**cohort, "kind": "trace-audit"}}
+            if stage in EVIDENCE_CHECKS and (cohort := cluster.get("review_request_canary")):
+                stage_cluster = {**cluster, "review_request_canary": {**cohort, "kind": stage}}
             from cosmosforge.core.providers import cooldown
             cooldown.wait(current_model)
             options = {"analysis": stage} if stage != "rubrics" else {}

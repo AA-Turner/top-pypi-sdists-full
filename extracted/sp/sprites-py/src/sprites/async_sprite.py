@@ -8,7 +8,12 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 import httpx
 
-from ._utils import parse_sprite_info, quote_path_segment, sprite_base_url
+from ._utils import (
+    parse_datetime,
+    parse_sprite_info,
+    quote_path_segment,
+    sprite_base_url,
+)
 from .automations import (
     automation_payload,
     automations_url,
@@ -20,6 +25,8 @@ from .checkpoint import (
     CheckpointStream,
     RestoreStream,
     _MessageIterator,
+    fork_payload,
+    parse_fork,
 )
 from .exceptions import APIError, NetworkError, NotFoundError, SpriteError
 from .services import ServiceStream, _parse_service_with_state, _parse_stream_response
@@ -175,7 +182,7 @@ class AsyncSprite:
 
         sessions = []
         for item in response.json().get("sessions", []):
-            created = _parse_time(item.get("created")) or datetime.now()
+            created = parse_datetime(item.get("created")) or datetime.now()
             sessions.append(
                 Session(
                     id=item.get("id", ""),
@@ -185,7 +192,7 @@ class AsyncSprite:
                     bytes_per_second=int(item.get("bytes_per_second", 0)),
                     is_active=item.get("is_active", False),
                     tty=item.get("tty", False),
-                    last_activity=_parse_time(item.get("last_activity")),
+                    last_activity=parse_datetime(item.get("last_activity")),
                 )
             )
         return sessions
@@ -247,18 +254,22 @@ class AsyncSprite:
         self,
         comment: str = "",
         *,
+        id: Optional[str] = None,
         timeout: Union[float, httpx.Timeout] = CHECKPOINT_TIMEOUT,
     ) -> CheckpointStream:
         """Create a checkpoint and return its progress messages.
 
         Args:
             comment: Optional checkpoint comment.
+            id: Optional custom checkpoint ID (Sprites 2).
             timeout: HTTP timeout in seconds or an ``httpx.Timeout``.
 
         Returns:
             A finite iterator of checkpoint progress messages.
         """
         payload = {"comment": comment} if comment else {}
+        if id is not None:
+            payload["id"] = id
         try:
             response = await self.client._client.post(
                 f"{self._base_url()}/checkpoint",
@@ -275,6 +286,33 @@ class AsyncSprite:
                 response=response.text,
             )
         return _MessageIterator(_parse_messages(response.text))
+
+    async def fork(
+        self,
+        checkpoint_id: str,
+        *,
+        name: Optional[str] = None,
+        ephemeral_disk: bool = False,
+        timeout: Union[float, httpx.Timeout] = CHECKPOINT_TIMEOUT,
+    ) -> AsyncSprite:
+        """Fork a Sprites 2 checkpoint and return the independent async child.
+
+        Omit name to let the API choose it. With ephemeral_disk, the child's
+        disk resets to the checkpoint on each cold start. Raises APIError on
+        HTTP or stream failure. The request isn't retried.
+        """
+        try:
+            response = await self.client.http_client.post(
+                f"{self._base_url()}/fork",
+                json=fork_payload(checkpoint_id, name, ephemeral_disk),
+                timeout=timeout,
+            )
+        except httpx.RequestError as exc:
+            raise APIError(f"Failed to fork sprite: {exc}") from exc
+        info = parse_fork(response, self.name, name)
+        child = self.client.sprite(info["name"])
+        child._update_from_info(info)
+        return child
 
     async def restore_checkpoint(
         self,
@@ -795,19 +833,10 @@ class AsyncSprite:
         return has_control_connection(self)
 
 
-def _parse_time(value: Any) -> Optional[datetime]:
-    if value:
-        try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except (ValueError, AttributeError):
-            pass
-    return None
-
-
 def _checkpoint_from_dict(data: Dict[str, Any]) -> Checkpoint:
     return Checkpoint(
         id=data.get("id", ""),
-        create_time=_parse_time(data.get("create_time")) or datetime.now(),
+        create_time=parse_datetime(data.get("create_time")) or datetime.now(),
         comment=data.get("comment"),
         history=data.get("history"),
     )

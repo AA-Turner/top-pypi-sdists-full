@@ -179,9 +179,9 @@ class _StubDeepTAPPredictor:
 
 
 class _StubCalibratedPredictor:
-    """Probability-only pMHC predictor needing on-the-fly reference %Rank calibration."""
+    """Probability-only pan-species pMHC predictor needing on-the-fly reference %Rank calibration."""
 
-    name = "caphla-el"
+    name = "stub-calibrated"
     flank_radius_n = 0
     flank_radius_c = 0
     min_peptide_length = 7
@@ -485,11 +485,11 @@ def test_on_the_fly_canine_rank_calibration_and_deeptap_15mer_capping(tmp_path):
         calibration_n_peptides=50,
     )
     assert isinstance(archive, ProteomeArchive)
-    cal_df = archive.calibration("caphla-el")
+    cal_df = archive.calibration("stub-calibrated")
     assert cal_df is not None and not cal_df.empty
-    pmhc = archive.pmhc("caphla-el")
-    assert "caphla_el_pr" in pmhc.columns
-    siin_pr = pmhc.loc[pmhc["peptide"] == "SIINFEKLA", "caphla_el_pr"].iloc[0]
+    pmhc = archive.pmhc("stub-calibrated")
+    assert "stub_calibrated_score_pr" in pmhc.columns
+    siin_pr = pmhc.loc[pmhc["peptide"] == "SIINFEKLA", "stub_calibrated_score_pr"].iloc[0]
     assert 0.0 <= siin_pr <= 5.0  # strongest binder calibrated near 0% rank
     # DeepTAP scored 15-mers without exceeding 17 aa precursor bound
     assert max(dt.seen_lengths) <= 17
@@ -858,7 +858,7 @@ def test_archive_readers_and_rerun_prevent_stale_rankings_and_predictors(tmp_pat
     )
     assert isinstance(arch_cal1, ProteomeArchive)
     fp1 = arch_cal1.manifest["corpus"]["fingerprint"]
-    cal_before = arch_cal1.calibration("caphla-el")
+    cal_before = arch_cal1.calibration("stub-calibrated")
     assert cal_before is not None
 
     cal_pred2 = _StubCalibratedPredictor()
@@ -878,7 +878,7 @@ def test_archive_readers_and_rerun_prevent_stale_rankings_and_predictors(tmp_pat
     )
     assert isinstance(arch_cal2, ProteomeArchive)
     assert arch_cal2.manifest["corpus"]["fingerprint"] != fp1
-    cal_after = arch_cal2.calibration("caphla-el")
+    cal_after = arch_cal2.calibration("stub-calibrated")
     assert cal_after is not None
     assert set(cal_after["peptide"]) != set(cal_before["peptide"])
 
@@ -1625,11 +1625,12 @@ def test_haplotype_allele_set_mode_vs_per_allele_and_for_genotype_views(tmp_path
     )
     assert isinstance(arch, ProteomeArchive)
 
-    # Every per-allele call used strictly 1 allele in presentation_allele_mode='per_allele'
+    # Per-allele scoring batches identical-delta alleles in presentation_allele_mode='per_allele'
+    # so the processing network runs once per allele batch instead of N_alleles times (#1050)
     per_allele_calls = [(als, mode) for als, mode in stub.call_log if mode == "per_allele"]
     haplotype_calls = [(als, mode) for als, mode in stub.call_log if mode == "haplotype"]
-    assert len(per_allele_calls) == 4
-    assert all(len(als) == 1 for als, _ in per_allele_calls)
+    assert len(per_allele_calls) == 1
+    assert set(per_allele_calls[0][0]) == {"HLA-A*01:01", "HLA-A*02:01", "HLA-B*07:02", "HLA-B*08:01"}
     assert len(haplotype_calls) == 2
     assert {len(als) for als, _ in haplotype_calls} == {2}
 
@@ -1683,15 +1684,14 @@ def test_cell_line_genotypes_from_hitlist_and_reference_expression(monkeypatch, 
 
     monkeypatch.setattr(
         alleles_mod,
-        "load_cell_line_expression",
-        lambda name, *, granularity="gene": (
-            (
-                {"ENSG00000001": 88.5},
-                {"source": "oncoref:hpa_cell_line_rna", "cell_line_matched": "HeLa", "n_genes": 1},
-            )
-            if granularity == "gene"
-            else (None, {"source": None})
-        ),
+        "load_cell_line_expression_batch",
+        lambda names: {
+            name: {
+                "gene": ({"ENSG00000001": 88.5}, {"source": "oncoref:hpa_cell_line_rna", "cell_line_matched": "HeLa", "n_genes": 1}),
+                "transcript": (None, {"source": None}),
+            }
+            for name in names
+        },
     )
     monkeypatch.setattr(
         alleles_mod,
@@ -1738,15 +1738,14 @@ def test_predict_cell_line_reuse_archives_and_matching_haplotype_dedup(monkeypat
 
     monkeypatch.setattr(
         alleles_mod,
-        "load_cell_line_expression",
-        lambda name, *, granularity="gene": (
-            (
-                {"ENSG00000001": 42.0},
-                {"source": "hitlist.line_expression", "expression_backend": "packaged_csv", "n_genes": 1},
-            )
-            if granularity == "gene"
-            else (None, {"source": None})
-        ),
+        "load_cell_line_expression_batch",
+        lambda names: {
+            name: {
+                "gene": ({"ENSG00000001": 42.0}, {"source": "hitlist.line_expression", "expression_backend": "packaged_csv", "n_genes": 1}),
+                "transcript": (None, {"source": None}),
+            }
+            for name in names
+        },
     )
     monkeypatch.setattr(
         alleles_mod,
@@ -2196,7 +2195,7 @@ def test_colocate_pepsickle_on_gpu_and_target_duration_sharding():
     }
     assert specs["mhcflurry_gpu"].shard_items >= 250_000
     assert specs["mhcflurry_gpu"].max_concurrency <= 24
-    assert 25_000 <= specs["hlapollo_cpu"].shard_items <= 50_000
+    assert 5_000 <= specs["hlapollo_cpu"].shard_items <= 25_000
     assert specs["hlapollo_cpu"].n_shards > specs["mhcflurry_gpu"].n_shards
     assert specs["hlapollo_cpu"].shard_unit == "allele_length_chunk"
     # proc_cpu is allele-invariant: sharded on 200k contexts (1 shard), NOT 200k x 20!
@@ -2509,11 +2508,11 @@ def test_predictor_capability_priors_and_two_layer_cost_estimation(monkeypatch):
     cap_hlapollo = resolve_predictor_capability("hlapollo")
     cap_pepsickle = resolve_predictor_capability("pepsickle")
 
-    assert cap_flurry.throughput_pairs_per_sec_gpu == 150_000.0
+    assert cap_flurry.throughput_pairs_per_sec_gpu == 75_000.0
     assert cap_flurry.scales_with_alleles is True
     assert cap_flurry.min_vram_gb >= 8.0
     assert cap_hlapollo.throughput_pairs_per_sec_gpu is None
-    assert cap_hlapollo.throughput_pairs_per_sec_cpu == 2_000.0
+    assert cap_hlapollo.throughput_pairs_per_sec_cpu == 20.0
     assert cap_pepsickle.scales_with_alleles is False
 
     # Allele-independent processing stays 1x regardless of 1 vs 100 alleles; pMHC scales 100x
@@ -3138,3 +3137,231 @@ def test_class1_only_predictors_and_presets_do_not_extract_class2_lengths_1027(t
     assert set(ctx["peptide"].str.len().unique().tolist()) == {9}
 
 
+
+
+def cohort_hitlist_fixture(tmp_path, monkeypatch):
+    """Small projected Parquet reads with duplicate measurements and overlapping labels."""
+    from collections import Counter
+
+    calls = Counter()
+    pd.DataFrame([
+        ("HeLa", "gene", "ENSG1", "", 2.0),
+        ("HeLa", "gene", "ENSG1", "", 6.0),
+        ("HeLa", "transcript", "ENSG1", "ENST1", 28.0),
+        ("JY", "gene", "ENSG1", "", 0.0),
+        ("JY", "transcript", "ENSG1", "ENST1", 9.0),
+        ("other", "gene", "ENSG1", "", 1000.0),
+    ], columns=["line_key", "granularity", "gene_id", "transcript_id", "tpm"]).to_parquet(
+        tmp_path / "rna.parquet", index=False
+    )
+    ms = pd.DataFrame([
+        ("HeLa", "HeLa_1", "siinfekla", "DIA", "32"),
+        ("HeLa", "HeLa_2", "SIINFEKLA", "DDA", "21"),
+        ("HeLa", "HeLa_2", "SIINFEKLA", "dda", "21"),
+        ("J-Y", "JY_1", "SIINFEKLA", "DDA", "45"),
+        ("", "JY_2", "MMMSIINFE", "DIA", None),
+        ("", "JY2", "OTHERPEPT", "DIA", "99"),
+    ], columns=["cell_line_name", "sample_label", "peptide", "acquisition_mode", "pmid"])
+    ms.to_parquet(tmp_path / "ms.parquet", index=False)
+
+    def read_rna(*, line_key, granularity, columns):
+        calls["rna"] += 1
+        calls["keys"] = tuple(line_key)
+        calls["columns"] = tuple(columns)
+        filters = [("line_key", "in", line_key)]
+        if granularity:
+            filters.append(("granularity", "==", granularity))
+        return pd.read_parquet(tmp_path / "rna.parquet", filters=filters, columns=columns)
+
+    def read_ms(*, bundle, mhc_class, with_sample_context):
+        calls["ms"] += 1
+        assert with_sample_context
+        return pd.read_parquet(bundle / "ms.parquet")
+
+    def inventory():
+        calls["inventory"] += 1
+        return ms.drop_duplicates("sample_label")
+
+    monkeypatch.setitem(sys.modules, "hitlist", SimpleNamespace(
+        generate_ms_samples_table=inventory, load_ms_dataset=read_ms, latest_bundle=lambda: tmp_path,
+    ))
+    monkeypatch.setitem(sys.modules, "hitlist.line_expression", SimpleNamespace(
+        resolve_sample_expression_anchor=lambda name: SimpleNamespace(
+            expression_match_tier=1, expression_key=name, expression_backend="test"
+        ),
+        load_line_expression=read_rna,
+    ))
+    monkeypatch.setattr("topiary.proteome.alleles._try_import_hitlist_bulk_proteomics", lambda: None)
+    return calls
+
+
+def test_predict_proteome_reads_hitlist_once_for_cohort(tmp_path, monkeypatch):
+    _ensure_public_hitlist_genotypes(monkeypatch)
+    calls = cohort_hitlist_fixture(tmp_path, monkeypatch)
+    archive = predict_proteome(
+        output_dir=tmp_path / "cohort",
+        cell_lines=["HeLa", "JY"],
+        sequences={"P1": "AAAAMMMSIINFEKLAVVVVVV"},
+        predictors=[_StubGenotypeAwareMHCflurry()],
+        lengths=(9,), translation_model="none", backend="local",
+        attach_hitlist_ligands=True,
+    )
+    assert calls["rna"] == calls["ms"] == calls["inventory"] == 1
+    assert set(calls["keys"]) == {"HeLa", "JY"}
+    assert set(calls["columns"]) == {"line_key", "granularity", "gene_id", "transcript_id", "tpm"}
+    rna = archive.sample_expression().set_index(["sample_name", "granularity"])["tpm"]
+    assert rna.to_dict() == {
+        ("HeLa", "gene"): 4.0, ("HeLa", "transcript"): 28.0,
+        ("JY", "gene"): 0.0, ("JY", "transcript"): 9.0,
+    }
+    ligands = archive.hitlist_ligands().set_index(["cell_line", "peptide"])
+    assert len(ligands) == 3
+    shared = ligands.loc[("HeLa", "SIINFEKLA")]
+    assert shared["hitlist_acquisition_modes"] == "DDA;DIA"
+    assert shared["hitlist_pmids"] == "21;32"
+    assert shared["hitlist_n_observations"] == 3
+    assert ligands.loc[("JY", "SIINFEKLA"), "hitlist_pmids"] == "45"
+    assert ligands.loc[("JY", "MMMSIINFE"), "hitlist_pmids"] == ""
+    assert "hitlist_ms_observed" not in archive.contexts()
+    assert archive.provenance["hitlist_ligands"]["JY"]["n_matched_peptides"] == 2
+
+
+def test_screen_cost_uses_class_and_actual_allele_coverage():
+    from topiary import estimate_proteome_cost_and_schedule
+
+    c1, c2, both = "netmhcpan42-el", "netmhciipan43-el", "caphla-ba"
+    caps = [resolve_predictor_capability(name) for name in (c1, c2, both)]
+
+    def estimate(retention, *, screens=("caphla-el",), targets=None, budget=None, n1=2):
+        plan = estimate_proteome_cost_and_schedule(
+            caps, backend="gcp", n_class1_contexts=1_000_000, n_class2_contexts=1_000_000,
+            n_class1_alleles=n1, n_class2_alleles=2, compatible_alleles_by_predictor=targets,
+            prefilter_predictors=screens, prefilter_retention_fraction=retention,
+            use_runplz_plan_call=False, max_cost_usd=budget,
+        )
+        return plan, {row.predictor: row for row in plan.predictor_estimates}
+
+    full, base = estimate(1)
+    screened, rows = estimate(0.05)
+    assert rows["caphla-el"].n_items == base["caphla-el"].n_items == 4_000_000
+    assert rows[c1].n_items == rows[c2].n_items == 100_000
+    assert rows[both].n_items == 200_000
+    assert rows[c2].estimated_output_mb < base[c2].estimated_output_mb
+    assert screened.total_compute_hours < full.total_compute_hours
+    budget = (full.total_cost_usd_high + screened.total_cost_usd_high) / 2
+    assert estimate(0.05, budget=budget)[0].within_budget
+    assert not estimate(1, budget=budget)[0].within_budget
+    assert estimate(0.05, n1=0)[1][c2].n_items == 100_000
+    assert estimate(0.05, screens=["mhcflurry"])[1][c2].n_items == 2_000_000
+    assert estimate(0)[1][c2].n_items == 0
+    with pytest.raises(ValueError, match="retention_fraction"):
+        estimate(1.01)
+
+    a, b, dr, dp = "HLA-A*02:01", "HLA-B*07:02", "HLA-DRB1*01:01", "HLA-DPA1*01:03/DPB1*02:01"
+    targets = {c1: [a, b], c2: [dr, dp], both: [a, b, dr, dp], "caphla-el": [dr, a], "mhcflurry": [a]}
+    _, partial = estimate(0.05, screens=["caphla-el", "mhcflurry"], targets=targets)
+    assert partial[c1].n_items == partial[c2].n_items == 1_050_000
+    assert partial[both].n_items == 2_100_000
+    assert partial["mhcflurry"].n_items == 1_000_000
+    assert partial["caphla-el"].n_items == 2_000_000
+
+
+def test_screen_only_estimate_replays_separately_from_rank_cutoff(tmp_path, capsys):
+    from topiary import load_proteome_run_spec
+
+    fasta = tmp_path / "prame.fa"
+    fasta.write_text(">PRAME\nLSFYGNSISISALQSLLQHLIGLSNLTHVLYPVPLESYEDIHGTL\n")
+    args = [
+        "predict-proteome", "--proteome-fasta", str(fasta), "--alleles", "HLA-DRB1*01:01",
+        "--predictors", "hlaiipred", "--class2-lengths", "15", "--translation-model", "none",
+        "--backend", "local", "--prefilter-predictors", "caphla-el", "--prefilter-max-rank", "2",
+        "--dry-run-json", "--output-dir", str(tmp_path / "out"),
+    ]
+    rows = []
+    for fraction in ("0.25", "1"):
+        assert topiary_cli_main([*args, "--prefilter-retention-fraction", fraction]) == 0
+        plan = json.loads(capsys.readouterr().out)
+        path = tmp_path / "plan.json"
+        path.write_text(json.dumps(plan))
+        replay = load_proteome_run_spec(path)
+        assert replay["prefilter_retention_fraction"] == float(fraction)
+        assert replay["prefilter_max_rank"] == 2
+        rows.append({p["predictor"]: p["n_items"] for p in plan["cost_and_schedule"]["predictors"]})
+    assert rows[0]["caphla-el"] == rows[1]["caphla-el"] > 0
+    assert rows[0]["hlaiipred"] == round(rows[1]["hlaiipred"] * 0.25) > 0
+
+
+def test_class_ii_planning_requires_dp_dq_partners_even_without_model_catalog(monkeypatch):
+    import mhctools.metadata
+
+    monkeypatch.delattr(mhctools.metadata, "filter_supported_alleles", raising=False)
+    incomplete = ["HLA-DPB1*04:01", "HLA-DQB1*02:01", "HLA-DPA1*01:03", "HLA-DQA1*05:01"]
+    valid = ["HLA-DPA1*01:03/DPB1*04:01", "HLA-DQA1*05:01/DQB1*02:01", "HLA-DRB1*01:01"]
+    caps = [resolve_predictor_capability("aegis")]
+    report = build_allele_compatibility_matrix(caps, incomplete + valid)
+    assert list(report.compatible_alleles_by_predictor["aegis"]) == valid
+    assert [r["allele"] for r in report.skipped_pairs if "unpaired" in r["reason"]] == incomplete
+    with pytest.raises(ValueError, match="unpaired"):
+        build_allele_compatibility_matrix(caps, incomplete + valid, strict_alleles=True)
+
+
+def test_combined_model_scores_and_calibrates_only_its_class_lengths(tmp_path):
+    from topiary.proteome.local_execution import is_predictor_complete_in_archive
+
+    class DualClass(_StubSlowDownstreamPredictor):
+        name = "caphla-el"
+        mhc_class = "both"
+        min_peptide_length = 7
+        max_peptide_length = 25
+        flank_radius_n = flank_radius_c = 0
+        requires_calibration = True
+
+    fasta = tmp_path / "prame.fa"
+    fasta.write_text(">PRAME\nLSFYGNSISISALQSLLQHLIGLSNLTHVLYPVPLESYEDIHGTL\n")
+    a, dr = "HLA-A*02:01", "HLA-DRB1*01:01"
+    model = DualClass()
+    archive = predict_proteome(
+        proteome_fasta=fasta, alleles=[a, dr], predictors=[model],
+        class1_lengths=[9], class2_lengths=[15], translation_model="none", backend="local",
+        output_dir=tmp_path / "out", live_progress=False,
+    )
+    contexts = archive.contexts()
+    for allele, length in [(a, 9), (dr, 15)]:
+        expected = set(contexts.loc[contexts.peptide_length == length, "peptide"])
+        assert model.scored_by_allele[allele] == expected
+        assert set(archive.pmhc(model.name, alleles=[allele]).peptide) == expected
+    assert is_predictor_complete_in_archive(
+        archive.root, resolve_predictor_capability(model), contexts, [a, dr],
+        class_lengths={"I": [9], "II": [15]}, require_calibrated_ranks=False,
+    ) == (True, 68)
+
+
+def test_stale_colo829_catalog_does_not_override_verified_genotypes(monkeypatch):
+    from topiary.proteome import alleles as catalog
+
+    hit = SimpleNamespace(name="COLO 829", alleles=["HLA-C*03:04", "HLA-C*07:06"])
+    registry = SimpleNamespace(lookup_cell_line_genotype=lambda name: hit)
+    monkeypatch.setattr(catalog, "_try_import_hitlist_genotypes", lambda: registry)
+    with pytest.raises(ValueError, match="--samples-file"):
+        catalog.resolve_cell_line_profile("COLO829")
+    assert resolve_allele_panels(alleles=["HLA-C*07:06"]).alleles == ("HLA-C*07:06",)
+    hit.alleles[-1] = "HLA-C*07:01"
+    assert catalog.resolve_cell_line_profile("COLO829").class1_alleles == ("HLA-C*03:04", "HLA-C*07:01")
+
+
+def test_tapsmm_long_precursors_ignore_only_out_of_window_flanks(tmp_path):
+    from topiary.proteome.local_execution import run_predictor_local
+
+    inputs = pd.DataFrame({
+        "context_id": [1, 2, 3],
+        "peptide": ["SLLQHLIGLSNLTHV"] * 3,
+        "n_flank": ["XQ", "QX", "QQ"],
+        "c_flank": ["X", "", ""],
+    })
+    scores, counts = run_predictor_local(
+        resolve_predictor_capability("human-tapsmm"), inputs, [], archive_dir=tmp_path
+    )
+    assert counts["n_skipped_unsupported_flank"] == 1
+    assert ProteomeArchive(tmp_path).flank_exclusions("human-tapsmm").context_id.tolist() == [2]
+    assert set(scores.n_flank) == {"XQ", "QQ"}
+    assert scores.tapsmm_max_k0_4.nunique() == 1

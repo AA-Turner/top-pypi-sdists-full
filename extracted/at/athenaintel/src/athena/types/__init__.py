@@ -159,6 +159,19 @@ if typing.TYPE_CHECKING:
     from .database_tables_response import DatabaseTablesResponse
     from .database_wake_response_out import DatabaseWakeResponseOut
     from .database_wake_response_out_status import DatabaseWakeResponseOutStatus
+    from .deep_research_cost_out import DeepResearchCostOut
+    from .deep_research_grounding_out import DeepResearchGroundingOut
+    from .deep_research_output_out import DeepResearchOutputOut
+    from .deep_research_page_out import DeepResearchPageOut
+    from .deep_research_rows_in import DeepResearchRowsIn
+    from .deep_research_run_listed_out import DeepResearchRunListedOut
+    from .deep_research_run_listed_out_status import DeepResearchRunListedOutStatus
+    from .deep_research_run_out import DeepResearchRunOut
+    from .deep_research_run_out_status import DeepResearchRunOutStatus
+    from .deep_research_run_out_stop_reason import DeepResearchRunOutStopReason
+    from .deep_research_runs_out import DeepResearchRunsOut
+    from .deep_research_step_out import DeepResearchStepOut
+    from .deep_research_usage_out import DeepResearchUsageOut
     from .default_visibility import DefaultVisibility
     from .delete_data_request import DeleteDataRequest
     from .delete_ssh_key_response_out import DeleteSshKeyResponseOut
@@ -225,11 +238,15 @@ if typing.TYPE_CHECKING:
     from .grid_range import GridRange
     from .grid_row_detail_out import GridRowDetailOut
     from .grid_row_filter_in import GridRowFilterIn
+    from .grid_row_filter_in_by import GridRowFilterInBy
+    from .grid_row_filter_in_by_one import GridRowFilterInByOne
     from .grid_row_filter_in_op import GridRowFilterInOp
     from .grid_row_filter_in_value import GridRowFilterInValue
     from .grid_row_ids_in import GridRowIdsIn
     from .grid_row_out import GridRowOut
     from .grid_row_sort_in import GridRowSortIn
+    from .grid_row_sort_in_by import GridRowSortInBy
+    from .grid_row_sort_in_by_one import GridRowSortInByOne
     from .grid_rows_changed_out import GridRowsChangedOut
     from .grid_rows_out import GridRowsOut
     from .grid_run_from_grid_out import GridRunFromGridOut
@@ -303,6 +320,11 @@ if typing.TYPE_CHECKING:
     from .notebook_machine_size_out import NotebookMachineSizeOut
     from .number_format_model import NumberFormatModel
     from .number_format_type import NumberFormatType
+    from .own_api_usage_out import OwnApiUsageOut
+    from .own_calls_out import OwnCallsOut
+    from .own_limit_out import OwnLimitOut
+    from .own_limit_out_id import OwnLimitOutId
+    from .own_limit_out_per import OwnLimitOutPer
     from .paginated_approvals_out import PaginatedApprovalsOut
     from .paginated_assets_out import PaginatedAssetsOut
     from .paginated_automation_runs_out import PaginatedAutomationRunsOut
@@ -487,6 +509,7 @@ if typing.TYPE_CHECKING:
     from .update_workspace_tool_registry_tool_in import UpdateWorkspaceToolRegistryToolIn
     from .upload_link_response_out import UploadLinkResponseOut
     from .upload_link_response_out_method import UploadLinkResponseOutMethod
+    from .used_on_day_out import UsedOnDayOut
     from .user_info_out import UserInfoOut
     from .workspace_access_response_out import WorkspaceAccessResponseOut
     from .workspace_configuration_response_out import WorkspaceConfigurationResponseOut
@@ -666,6 +689,19 @@ _dynamic_imports: typing.Dict[str, str] = {
     "DatabaseTablesResponse": ".database_tables_response",
     "DatabaseWakeResponseOut": ".database_wake_response_out",
     "DatabaseWakeResponseOutStatus": ".database_wake_response_out_status",
+    "DeepResearchCostOut": ".deep_research_cost_out",
+    "DeepResearchGroundingOut": ".deep_research_grounding_out",
+    "DeepResearchOutputOut": ".deep_research_output_out",
+    "DeepResearchPageOut": ".deep_research_page_out",
+    "DeepResearchRowsIn": ".deep_research_rows_in",
+    "DeepResearchRunListedOut": ".deep_research_run_listed_out",
+    "DeepResearchRunListedOutStatus": ".deep_research_run_listed_out_status",
+    "DeepResearchRunOut": ".deep_research_run_out",
+    "DeepResearchRunOutStatus": ".deep_research_run_out_status",
+    "DeepResearchRunOutStopReason": ".deep_research_run_out_stop_reason",
+    "DeepResearchRunsOut": ".deep_research_runs_out",
+    "DeepResearchStepOut": ".deep_research_step_out",
+    "DeepResearchUsageOut": ".deep_research_usage_out",
     "DefaultVisibility": ".default_visibility",
     "DeleteDataRequest": ".delete_data_request",
     "DeleteSshKeyResponseOut": ".delete_ssh_key_response_out",
@@ -732,11 +768,15 @@ _dynamic_imports: typing.Dict[str, str] = {
     "GridRange": ".grid_range",
     "GridRowDetailOut": ".grid_row_detail_out",
     "GridRowFilterIn": ".grid_row_filter_in",
+    "GridRowFilterInBy": ".grid_row_filter_in_by",
+    "GridRowFilterInByOne": ".grid_row_filter_in_by_one",
     "GridRowFilterInOp": ".grid_row_filter_in_op",
     "GridRowFilterInValue": ".grid_row_filter_in_value",
     "GridRowIdsIn": ".grid_row_ids_in",
     "GridRowOut": ".grid_row_out",
     "GridRowSortIn": ".grid_row_sort_in",
+    "GridRowSortInBy": ".grid_row_sort_in_by",
+    "GridRowSortInByOne": ".grid_row_sort_in_by_one",
     "GridRowsChangedOut": ".grid_rows_changed_out",
     "GridRowsOut": ".grid_rows_out",
     "GridRunFromGridOut": ".grid_run_from_grid_out",
@@ -808,6 +848,11 @@ _dynamic_imports: typing.Dict[str, str] = {
     "NotebookMachineSizeOut": ".notebook_machine_size_out",
     "NumberFormatModel": ".number_format_model",
     "NumberFormatType": ".number_format_type",
+    "OwnApiUsageOut": ".own_api_usage_out",
+    "OwnCallsOut": ".own_calls_out",
+    "OwnLimitOut": ".own_limit_out",
+    "OwnLimitOutId": ".own_limit_out_id",
+    "OwnLimitOutPer": ".own_limit_out_per",
     "PaginatedApprovalsOut": ".paginated_approvals_out",
     "PaginatedAssetsOut": ".paginated_assets_out",
     "PaginatedAutomationRunsOut": ".paginated_automation_runs_out",
@@ -992,6 +1037,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "UpdateWorkspaceToolRegistryToolIn": ".update_workspace_tool_registry_tool_in",
     "UploadLinkResponseOut": ".upload_link_response_out",
     "UploadLinkResponseOutMethod": ".upload_link_response_out_method",
+    "UsedOnDayOut": ".used_on_day_out",
     "UserInfoOut": ".user_info_out",
     "WorkspaceAccessResponseOut": ".workspace_access_response_out",
     "WorkspaceConfigurationResponseOut": ".workspace_configuration_response_out",
@@ -1195,6 +1241,19 @@ __all__ = [
     "DatabaseTablesResponse",
     "DatabaseWakeResponseOut",
     "DatabaseWakeResponseOutStatus",
+    "DeepResearchCostOut",
+    "DeepResearchGroundingOut",
+    "DeepResearchOutputOut",
+    "DeepResearchPageOut",
+    "DeepResearchRowsIn",
+    "DeepResearchRunListedOut",
+    "DeepResearchRunListedOutStatus",
+    "DeepResearchRunOut",
+    "DeepResearchRunOutStatus",
+    "DeepResearchRunOutStopReason",
+    "DeepResearchRunsOut",
+    "DeepResearchStepOut",
+    "DeepResearchUsageOut",
     "DefaultVisibility",
     "DeleteDataRequest",
     "DeleteSshKeyResponseOut",
@@ -1261,11 +1320,15 @@ __all__ = [
     "GridRange",
     "GridRowDetailOut",
     "GridRowFilterIn",
+    "GridRowFilterInBy",
+    "GridRowFilterInByOne",
     "GridRowFilterInOp",
     "GridRowFilterInValue",
     "GridRowIdsIn",
     "GridRowOut",
     "GridRowSortIn",
+    "GridRowSortInBy",
+    "GridRowSortInByOne",
     "GridRowsChangedOut",
     "GridRowsOut",
     "GridRunFromGridOut",
@@ -1337,6 +1400,11 @@ __all__ = [
     "NotebookMachineSizeOut",
     "NumberFormatModel",
     "NumberFormatType",
+    "OwnApiUsageOut",
+    "OwnCallsOut",
+    "OwnLimitOut",
+    "OwnLimitOutId",
+    "OwnLimitOutPer",
     "PaginatedApprovalsOut",
     "PaginatedAssetsOut",
     "PaginatedAutomationRunsOut",
@@ -1521,6 +1589,7 @@ __all__ = [
     "UpdateWorkspaceToolRegistryToolIn",
     "UploadLinkResponseOut",
     "UploadLinkResponseOutMethod",
+    "UsedOnDayOut",
     "UserInfoOut",
     "WorkspaceAccessResponseOut",
     "WorkspaceConfigurationResponseOut",

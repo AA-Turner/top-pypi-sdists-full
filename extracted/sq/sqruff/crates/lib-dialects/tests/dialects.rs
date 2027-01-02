@@ -153,10 +153,12 @@ fn known_missing_references(dialect: DialectKind) -> &'static [&'static str] {
         ],
         DialectKind::Redshift => &[
             "ALLOW_CONNECTIONS",
+            "BUFFER_USAGE_LIMIT",
             "COMMUTATOR",
             "CORRELATION",
             "DEPENDENCIES",
             "FORMATS",
+            "GENERIC_PLAN",
             "HASHES",
             "ICU",
             "IS_TEMPLATE",
@@ -166,6 +168,7 @@ fn known_missing_references(dialect: DialectKind) -> &'static [&'static str] {
             "LIBC",
             "LOCALE",
             "MCV",
+            "MEMORY",
             "MERGES",
             "NDISTINCT",
             "NEGATOR",
@@ -174,6 +177,7 @@ fn known_missing_references(dialect: DialectKind) -> &'static [&'static str] {
             "PROVIDER",
             "RESTRICTIVE",
             "RIGHTARG",
+            "SERIALIZE",
             "SKIP_LOCKED",
             "SUMMARY",
             "TIMING",
@@ -193,9 +197,8 @@ fn known_missing_references(dialect: DialectKind) -> &'static [&'static str] {
             "STATIC",
         ],
         DialectKind::Sqlite => &["BINDING", "DATA", "MATCHED", "PARTIAL", "SCHEMA", "SIMPLE"],
-        // Inherited MySQL reference absent from the upstream Doris keyword sets.
-        DialectKind::Doris => &["OPTIMIZER_COSTS"],
-        DialectKind::Starrocks => &["BITMAP", "OPTIMIZER_COSTS"],
+        // Inherited MySQL reference absent from both upstream keyword sets.
+        DialectKind::Doris | DialectKind::Starrocks => &["OPTIMIZER_COSTS"],
         DialectKind::Trino => &["BINDING", "LANGUAGE", "RETURNS"],
         _ => &[],
     }
@@ -457,6 +460,33 @@ fn bigquery_semi_structured_wildcard_accepts_except_replace() {
 }
 
 #[test]
+fn clickhouse_rejects_misplaced_commas() {
+    let dialect = kind_to_dialect(&DialectKind::Clickhouse, None).unwrap();
+    let tables = Tables::default();
+    let lexer = Lexer::from(&dialect);
+    let parser = Parser::from(&dialect);
+
+    for sql in [
+        "CREATE TABLE t (,a UInt8) ENGINE = Memory",
+        "CREATE TABLE t (a UInt8,,) ENGINE = Memory",
+        "CREATE TEMPORARY TABLE t (a UInt8,, b UInt8)",
+        "SELECT (,)",
+        "SELECT (1,,2)",
+        "SELECT (1,2,,)",
+        "SELECT a IN (SELECT 1,) FROM t",
+        "SELECT [1,2,]",
+        "SELECT tuple(1,2,)",
+        "SELECT a FROM t GROUP BY a,",
+        "SELECT a FROM t ORDER BY a,",
+    ] {
+        let (tokens, lex_errors) = lexer.lex(&tables, sql);
+        assert!(lex_errors.is_empty(), "{sql}");
+        let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
+        assert!(!check_no_unparsable_segments(&tree).is_empty(), "{sql}");
+    }
+}
+
+#[test]
 fn clickhouse_regexp_rejects_not_and_escape() {
     let dialect = kind_to_dialect(&DialectKind::Clickhouse, None).unwrap();
     let tables = Tables::default();
@@ -475,6 +505,37 @@ fn clickhouse_regexp_rejects_not_and_escape() {
 }
 
 #[test]
+fn clickhouse_index_granularity_requires_unsigned_integer() {
+    let dialect = kind_to_dialect(&DialectKind::Clickhouse, None).unwrap();
+    let tables = Tables::default();
+    let lexer = Lexer::from(&dialect);
+    let parser = Parser::from(&dialect);
+
+    for sql in [
+        "ALTER TABLE t ADD INDEX idx_a a TYPE minmax GRANULARITY 1.5;",
+        "ALTER TABLE t ADD INDEX idx_a a TYPE minmax GRANULARITY 1e2;",
+    ] {
+        let (tokens, lex_errors) = lexer.lex(&tables, sql);
+        assert!(lex_errors.is_empty(), "{sql}");
+        let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
+        assert!(!check_no_unparsable_segments(&tree).is_empty(), "{sql}");
+    }
+}
+
+#[test]
+fn databricks_replace_using_requires_sequence_by() {
+    let dialect = kind_to_dialect(&DialectKind::Databricks, None).unwrap();
+    let tables = Tables::default();
+    let lexer = Lexer::from(&dialect);
+    let parser = Parser::from(&dialect);
+    let sql = "CREATE FLOW f AS INSERT INTO t BY NAME REPLACE USING (a) SELECT * FROM STREAM s;";
+    let (tokens, lex_errors) = lexer.lex(&tables, sql);
+    assert!(lex_errors.is_empty());
+    let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
+    assert!(!check_no_unparsable_segments(&tree).is_empty(), "{sql}");
+}
+
+#[test]
 fn databricks_materialized_view_rejects_invalid_constraint_order() {
     let dialect = kind_to_dialect(&DialectKind::Databricks, None).unwrap();
     let tables = Tables::default();
@@ -484,6 +545,48 @@ fn databricks_materialized_view_rejects_invalid_constraint_order() {
     for sql in [
         "CREATE MATERIALIZED VIEW bad_mv (CONSTRAINT c EXPECT (value > 0), value INT) AS SELECT 1 AS value;",
         "CREATE MATERIALIZED VIEW bad_mv (value INT, CONSTRAINT pk PRIMARY KEY (value), CONSTRAINT c EXPECT (value > 0)) AS SELECT 1 AS value;",
+    ] {
+        let (tokens, lex_errors) = lexer.lex(&tables, sql);
+        assert!(lex_errors.is_empty(), "{sql}");
+        let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
+        assert!(!check_no_unparsable_segments(&tree).is_empty(), "{sql}");
+    }
+}
+
+#[test]
+fn databricks_or_refresh_is_not_a_view_clause() {
+    // OR REFRESH belongs to streaming tables and materialized views, not to a
+    // plain CREATE VIEW, so these must not parse as a create_view_statement.
+    let dialect = kind_to_dialect(&DialectKind::Databricks, None).unwrap();
+    let tables = Tables::default();
+    let lexer = Lexer::from(&dialect);
+    let parser = Parser::from(&dialect);
+
+    for sql in [
+        "CREATE OR REFRESH VIEW v AS SELECT 1;",
+        "CREATE OR REFRESH LIVE VIEW v AS SELECT 1;",
+        "CREATE OR REFRESH TEMPORARY STREAMING LIVE VIEW v AS SELECT 1;",
+    ] {
+        let (tokens, lex_errors) = lexer.lex(&tables, sql);
+        assert!(lex_errors.is_empty(), "{sql}");
+        let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
+        assert!(!check_no_unparsable_segments(&tree).is_empty(), "{sql}");
+    }
+}
+
+#[test]
+fn databricks_view_requires_bound_clauses() {
+    // `USING` needs a data source, the data-source production is only for a
+    // TEMPORARY view, and `WITH` needs a clause.
+    let dialect = kind_to_dialect(&DialectKind::Databricks, None).unwrap();
+    let tables = Tables::default();
+    let lexer = Lexer::from(&dialect);
+    let parser = Parser::from(&dialect);
+
+    for sql in [
+        "CREATE TEMPORARY VIEW v USING;",
+        "CREATE VIEW v USING csv OPTIONS (path '/data');",
+        "CREATE VIEW v WITH AS SELECT a FROM t;",
     ] {
         let (tokens, lex_errors) = lexer.lex(&tables, sql);
         assert!(lex_errors.is_empty(), "{sql}");
@@ -512,6 +615,62 @@ fn teradata_rejects_duplicate_data_type_attributes() {
 }
 
 #[test]
+fn mysql_family_rejects_invalid_typed_literals_and_aggregate_clauses() {
+    let mysql = [
+        "SELECT HARD 5",
+        "SELECT foo 5 FROM t",
+        "SELECT INT 5",
+        "SELECT GROUP_CONCAT(v SEPARATOR '|' ORDER BY v) FROM t",
+        "SELECT GROUP_CONCAT(v SEPARATOR 5) FROM t",
+        "SELECT GROUP_CONCAT(v SEPARATOR 'a' 'b') FROM t",
+        "SELECT GROUP_CONCAT(v SEPARATOR CONCAT('|')) FROM t",
+        "SELECT GROUP_CONCAT(v LIMIT 2) FROM t",
+    ];
+    let mariadb = [
+        "SELECT GROUP_CONCAT(v LIMIT 1 SEPARATOR '|') FROM t",
+        "SELECT JSON_ARRAYAGG(v SEPARATOR ',') FROM t",
+        "SELECT GROUP_CONCAT(v LIMIT ALL) FROM t",
+        "SELECT GROUP_CONCAT(v LIMIT 1 + 1) FROM t",
+        "SELECT GROUP_CONCAT(v LIMIT @x) FROM t",
+    ];
+    for (kind, cases) in [
+        (DialectKind::Mysql, mysql.as_slice()),
+        (DialectKind::Mariadb, mariadb.as_slice()),
+    ] {
+        let dialect = kind_to_dialect(&kind, None).unwrap();
+        let tables = Tables::default();
+        let lexer = Lexer::from(&dialect);
+        let parser = Parser::from(&dialect);
+        for &sql in cases {
+            let (tokens, errors) = lexer.lex(&tables, sql);
+            assert!(errors.is_empty(), "{sql}");
+            let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
+            assert!(!check_no_unparsable_segments(&tree).is_empty(), "{sql}");
+        }
+    }
+}
+
+#[test]
+fn mysql_kill_rejects_mariadb_only_forms() {
+    let dialect = kind_to_dialect(&DialectKind::Mysql, None).unwrap();
+    let tables = Tables::default();
+    let lexer = Lexer::from(&dialect);
+    let parser = Parser::from(&dialect);
+
+    for sql in [
+        "KILL HARD 5",
+        "KILL SOFT CONNECTION 5",
+        "KILL QUERY ID 5",
+        "KILL USER 'u'@'h'",
+    ] {
+        let (tokens, lex_errors) = lexer.lex(&tables, sql);
+        assert!(lex_errors.is_empty(), "{sql}");
+        let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
+        assert!(!check_no_unparsable_segments(&tree).is_empty(), "{sql}");
+    }
+}
+
+#[test]
 fn mysql_rejects_mariadb_alter_table_conditions() {
     let dialect = kind_to_dialect(&DialectKind::Mysql, None).unwrap();
     let tables = Tables::default();
@@ -522,11 +681,151 @@ fn mysql_rejects_mariadb_alter_table_conditions() {
         "ALTER TABLE t DROP INDEX IF EXISTS idx;",
         "ALTER TABLE t ADD INDEX IF NOT EXISTS idx (a);",
         "ALTER TABLE t ALTER KEY IF EXISTS idx NOT IGNORED;",
+        "ALTER TABLE t RENAME COLUMN IF EXISTS a TO b;",
     ] {
         let (tokens, lex_errors) = lexer.lex(&tables, sql);
         assert!(lex_errors.is_empty(), "{sql}");
         let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
         assert!(!check_no_unparsable_segments(&tree).is_empty(), "{sql}");
+    }
+}
+
+#[test]
+fn mysql_routine_header_rejects_invalid_syntax() {
+    let dialect = kind_to_dialect(&DialectKind::Mysql, None).unwrap();
+    let tables = Tables::default();
+    let lexer = Lexer::from(&dialect);
+    let parser = Parser::from(&dialect);
+
+    for sql in [
+        // In MySQL only procedure parameters take a direction; MariaDB also
+        // allows one on function parameters.
+        "CREATE FUNCTION f(IN a INT) RETURNS INT RETURN a",
+        "CREATE FUNCTION f(OUT a INT) RETURNS INT RETURN 1",
+        "CREATE FUNCTION f(INOUT a INT) RETURNS INT RETURN a",
+        // A characteristic counts only when complete: READS SQL needs DATA,
+        // SQL SECURITY needs DEFINER or INVOKER, NOT needs DETERMINISTIC.
+        "CREATE FUNCTION f() RETURNS INT READS SQL RETURN 1",
+        "CREATE FUNCTION f() RETURNS INT SQL SECURITY OWNER RETURN 1",
+        "CREATE PROCEDURE p() NOT SELECT 1",
+        // A character set is a name, not a variable.
+        "CREATE FUNCTION f() RETURNS VARCHAR(10) CHARACTER SET @cs RETURN 'x'",
+        // A parameter needs a name as well as a type.
+        "CREATE PROCEDURE p(INT) SELECT 1",
+        "CREATE FUNCTION f(INT) RETURNS INT RETURN 1",
+        // The brackets are required even when there are no parameters.
+        "CREATE PROCEDURE p SELECT 1",
+        "CREATE FUNCTION f RETURNS INT RETURN 1",
+        // The header order is fixed: CREATE [DEFINER = user]
+        // {FUNCTION | PROCEDURE} [IF NOT EXISTS] name (params)
+        // [RETURNS type] [characteristics].
+        "CREATE FUNCTION f() DETERMINISTIC RETURNS INT RETURN 1",
+        "CREATE FUNCTION DEFINER = CURRENT_USER f() RETURNS INT RETURN 1",
+        "CREATE IF NOT EXISTS FUNCTION f() RETURNS INT RETURN 1",
+        // OR REPLACE, parameter defaults, AGGREGATE and CURRENT_ROLE() are
+        // MariaDB-only.
+        "CREATE OR REPLACE FUNCTION f() RETURNS INT RETURN 1",
+        "CREATE FUNCTION f(a INT DEFAULT 1) RETURNS INT RETURN a",
+        "CREATE AGGREGATE FUNCTION f(x INT) RETURNS INT RETURN x",
+        "CREATE DEFINER = CURRENT_ROLE() PROCEDURE p() SELECT 1",
+    ] {
+        let (tokens, lex_errors) = lexer.lex(&tables, sql);
+        assert!(lex_errors.is_empty(), "{sql}");
+        let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
+        assert!(!check_no_unparsable_segments(&tree).is_empty(), "{sql}");
+    }
+}
+
+#[test]
+fn mysql_family_user_variable_is_not_a_name() {
+    // Labels, collations, character sets and cursor names are names on the
+    // server; a user variable is a syntax error in each place.
+    for dialect_kind in [DialectKind::Mysql, DialectKind::Mariadb] {
+        let dialect = kind_to_dialect(&dialect_kind, None).unwrap();
+        let tables = Tables::default();
+        let lexer = Lexer::from(&dialect);
+        let parser = Parser::from(&dialect);
+
+        for sql in [
+            "CREATE PROCEDURE p() @lbl: BEGIN END",
+            "CREATE FUNCTION f() RETURNS VARCHAR(10) COLLATE @c RETURN 'x'",
+            "CREATE TABLE t (a TEXT CHARACTER SET @cs)",
+            "CREATE TABLE t (a TEXT COLLATE @c)",
+            "CREATE PROCEDURE p() BEGIN DECLARE c CURSOR FOR SELECT 1; OPEN @c; END",
+        ] {
+            let (tokens, lex_errors) = lexer.lex(&tables, sql);
+            assert!(lex_errors.is_empty(), "{dialect_kind:?}: {sql}");
+            let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
+            assert!(
+                !check_no_unparsable_segments(&tree).is_empty(),
+                "{dialect_kind:?}: {sql}"
+            );
+        }
+    }
+}
+
+#[test]
+fn mysql_case_statement_rejects_invalid_syntax() {
+    let dialect = kind_to_dialect(&DialectKind::Mysql, None).unwrap();
+    let tables = Tables::default();
+    let lexer = Lexer::from(&dialect);
+    let parser = Parser::from(&dialect);
+
+    // The simple form carries a case value, then compares it with each value;
+    // the searched form tests each condition. Both are rejected the same way.
+    for (head, a, b) in [("CASE @v", "1", "2"), ("CASE", "@v = 1", "@v = 2")] {
+        for body in [
+            // A branch must contain a statement, wherever it is.
+            format!("WHEN {a} THEN SET @x = 1; WHEN {b} THEN END CASE"),
+            format!("WHEN {a} THEN SET @x = 1; WHEN {b} THEN SET @x = 2; ELSE END CASE"),
+            // At least one WHEN is required.
+            "ELSE SET @x = 1; END CASE".to_string(),
+            // The statement ends with END CASE; a plain END ends the expression.
+            format!("WHEN {a} THEN SET @x = 1; WHEN {b} THEN SET @x = 2; END"),
+        ] {
+            let sql = format!("CREATE PROCEDURE p() BEGIN {head} {body}; END");
+            let (tokens, lex_errors) = lexer.lex(&tables, sql.as_str());
+            assert!(lex_errors.is_empty(), "{sql}");
+            let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
+            assert!(!check_no_unparsable_segments(&tree).is_empty(), "{sql}");
+        }
+    }
+}
+
+#[test]
+fn postgres_family_checks_column_type_keywords() {
+    for kind in [DialectKind::Postgres, DialectKind::Greenplum] {
+        let dialect = kind_to_dialect(&kind, None).unwrap();
+        let tables = Tables::default();
+        let lexer = Lexer::from(&dialect);
+        let parser = Parser::from(&dialect);
+        let valid_type = |columns: &str| {
+            let sql = format!("CREATE TABLE t ({columns})");
+            let (tokens, errors) = lexer.lex(&tables, sql.as_str());
+            assert!(errors.is_empty(), "{sql}");
+            let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
+            check_no_unparsable_segments(&tree).is_empty()
+        };
+
+        for columns in [
+            "a int, b varchar(10), c timestamp, d numeric(5, 2)",
+            "a dec, b dec(10, 2)",
+            "a nchar(5), b national character(5), c national char",
+            "a nchar varying(5), b national character varying(5), c national char varying(5)",
+            "x my_custom_type",
+            r#"x "between""#,
+            "a bigint, b boolean, c json",
+        ] {
+            assert!(valid_type(columns), "{kind:?}: {columns}");
+        }
+        for columns in ["type between NOT NULL", "a values", "a setof", "a row"] {
+            assert!(!valid_type(columns), "{kind:?}: {columns}");
+        }
+        if kind == DialectKind::Greenplum {
+            for keyword in ["cube", "rollup", "sets", "median", "group_id", "grouping"] {
+                assert!(!valid_type(&format!("a {keyword} NOT NULL")), "{keyword}");
+            }
+        }
     }
 }
 
@@ -587,6 +886,29 @@ fn redshift_rejects_comma_before_select_exclude() {
         assert!(lex_errors.is_empty(), "{sql}");
         let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
         assert!(!check_no_unparsable_segments(&tree).is_empty(), "{sql}");
+    }
+}
+
+#[test]
+fn sqlite_targetless_upsert_must_be_last() {
+    let dialect = kind_to_dialect(&DialectKind::Sqlite, None).unwrap();
+    let tables = Tables::default();
+    let lexer = Lexer::from(&dialect);
+    let parser = Parser::from(&dialect);
+
+    // Only the last ON CONFLICT clause may omit its conflict target.
+    for source in ["VALUES (1, 2)", "SELECT 1, 2 WHERE true"] {
+        for clauses in [
+            "ON CONFLICT DO NOTHING ON CONFLICT (a) DO NOTHING",
+            "ON CONFLICT DO UPDATE SET b = excluded.b ON CONFLICT (a) DO NOTHING",
+            "ON CONFLICT (a) DO NOTHING ON CONFLICT DO NOTHING ON CONFLICT (b) DO NOTHING",
+        ] {
+            let sql = format!("INSERT INTO t1 (a, b) {source} {clauses};");
+            let (tokens, lex_errors) = lexer.lex(&tables, sql.as_str());
+            assert!(lex_errors.is_empty(), "{sql}");
+            let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
+            assert!(!check_no_unparsable_segments(&tree).is_empty(), "{sql}");
+        }
     }
 }
 
@@ -915,6 +1237,117 @@ fn oracle_rejects_duplicate_physical_attributes() {
             !check_no_unparsable_segments(&tree).is_empty(),
             "expected duplicate or mutually exclusive Oracle attributes to be rejected: {sql}",
         );
+    }
+}
+
+#[test]
+fn oracle_merge_clauses_require_mandatory_subclauses() {
+    let dialect = kind_to_dialect(&DialectKind::Oracle, None).unwrap();
+    let tables = Tables::default();
+    let lexer = Lexer::from(&dialect);
+    let parser = Parser::from(&dialect);
+
+    for sql in [
+        // INSERT clause cannot omit VALUES before WHERE.
+        "MERGE INTO target t USING source s ON (t.id = s.id) \
+         WHEN NOT MATCHED THEN INSERT (id) WHERE s.id > 0;",
+        // DELETE clause cannot omit WHERE.
+        "MERGE INTO target t USING source s ON (t.id = s.id) \
+         WHEN MATCHED THEN UPDATE SET t.value = s.value DELETE;",
+    ] {
+        let (tokens, lex_errors) = lexer.lex(&tables, sql);
+        assert!(lex_errors.is_empty(), "{sql}");
+
+        let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
+        assert!(
+            !check_no_unparsable_segments(&tree).is_empty(),
+            "expected Oracle MERGE clause missing a mandatory subclause to be rejected: {sql}",
+        );
+    }
+}
+
+#[test]
+fn oracle_sqlplus_set_requires_integer_operands() {
+    let dialect = kind_to_dialect(&DialectKind::Oracle, None).unwrap();
+    let tables = Tables::default();
+    let lexer = Lexer::from(&dialect);
+    let parser = Parser::from(&dialect);
+
+    for (sql, valid) in [
+        ("SET LONG 42", true),
+        ("SET LONG 10.5", false),
+        ("SET LONG", false),
+        ("SET PAGESIZE -1", false),
+    ] {
+        let (tokens, lex_errors) = lexer.lex(&tables, sql);
+        assert!(lex_errors.is_empty(), "{sql}");
+
+        let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
+        assert_eq!(
+            check_no_unparsable_segments(&tree).is_empty(),
+            valid,
+            "unexpected parse result for {sql}",
+        );
+    }
+}
+
+#[test]
+fn trino_show_catalog_operands_are_single_identifiers() {
+    let dialect = kind_to_dialect(&DialectKind::Trino, None).unwrap();
+    let lexer = Lexer::from(&dialect);
+    let parser = Parser::from(&dialect);
+    for command in ["ROLES", "CURRENT ROLES", "ROLE GRANTS", "SCHEMAS"] {
+        for preposition in ["FROM", "IN"] {
+            for (catalog, valid) in [
+                ("hive", true),
+                ("\"hive.sales\"", true),
+                ("hive.sales", false),
+                ("\"hive\".\"sales\"", false),
+            ] {
+                let sql = format!("SHOW {command} {preposition} {catalog};");
+                let tables = Tables::default();
+                let (tokens, errors) = lexer.lex(&tables, sql.as_str());
+                assert!(errors.is_empty(), "{sql}");
+                let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
+                assert_eq!(
+                    check_no_unparsable_segments(&tree).is_empty(),
+                    valid,
+                    "{sql}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn snowflake_workload_identity_requires_a_known_provider() {
+    let dialect = kind_to_dialect(&DialectKind::Snowflake, None).unwrap();
+    let lexer = Lexer::from(&dialect);
+    let parser = Parser::from(&dialect);
+    for prefix in ["CREATE USER svc", "ALTER USER svc SET"] {
+        for (properties, valid) in [
+            ("TYPE = AWS", true),
+            ("TYPE = AZURE", true),
+            ("TYPE = GCP", true),
+            ("TYPE = OIDC", true),
+            ("", false),
+            ("SUBJECT = 'service'", false),
+            ("TYPE = CUSTOM", false),
+            ("TYPE = GCP TYPE = AWS", false),
+            ("TYPE = GCP SUBJECT = 'a' SUBJECT = 'b'", false),
+            ("TYPE = OIDC OIDC_AUDIENCE_LIST = ()", false),
+        ] {
+            let sql = format!("{prefix} WORKLOAD_IDENTITY = ({properties});");
+            let tables = Tables::default();
+            let (tokens, errors) = lexer.lex(&tables, sql.as_str());
+            assert!(errors.is_empty(), "{sql}");
+            let tree = parser.parse(&tables, &tokens).unwrap().unwrap();
+            assert_eq!(
+                check_no_unparsable_segments(&tree).is_empty(),
+                valid,
+                "{sql}",
+            );
+        }
     }
 }
 

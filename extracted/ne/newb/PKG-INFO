@@ -1,8 +1,8 @@
 Metadata-Version: 2.4
 Name: newb
-Version: 0.27.0
+Version: 0.28.0
 Summary: A fresh AI agent tries to use your package — pytest-style. If it succeeds, your docs work.
-Author-email: Yusuke Watanabe <ywata1989@gmail.com>
+Author-email: Yusuke Watanabe <ywatanabe@scitex.ai>
 License-Expression: AGPL-3.0-only
 Project-URL: Homepage, https://github.com/ywatanabe1989/newb
 Project-URL: Repository, https://github.com/ywatanabe1989/newb
@@ -116,7 +116,28 @@ quick_start
 post_install_check
 ```
 
-Tested with 0.27.0.
+Tested with 0.28.0.
+
+## Check your README before release
+
+In your checkout, install newb and the version of your package you want to
+test, along with the example's dependencies. Then run:
+
+```bash
+newb check-readme .
+```
+
+It runs the first fenced Python or shell example in a temporary copy with a
+fresh home directory. No account or API key is required. The command prints
+one line and exits with 0 for PASS or 1 for FAIL. A failure includes the README
+line and names a missing file, module, or command when the runtime reports it.
+The copy is no sandbox: run only READMEs you trust.
+The check hashes regular files in the original checkout, including untracked
+and ignored files, and lists changed paths on failure. It skips `.git`,
+virtual environments, and common cache directories.
+
+See the [README check guide](docs/sphinx/quickstart.rst#check-the-first-readme-example)
+for supported fences and how to use the check in CI.
 
 ## Demo
 

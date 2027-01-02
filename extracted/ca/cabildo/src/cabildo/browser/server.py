@@ -81,6 +81,10 @@ def _launch_args(size: Size) -> tuple[str, ...]:
 
 
 _NOT_DEFAULT_ARGS = ("--enable-automation",)
+# Chromium shows a prompt for these and nobody answers it in a window an agent drives, so a page
+# that reads the clipboard (a "paste" button) waits for ever (BROWSER-10). The person's own Chrome
+# keeps its own prompt: the extension does not grant anything.
+_PERMISSIONS = ("clipboard-read", "clipboard-write")
 _KEEP = 500
 _WAIT_MS = 30_000
 _STEP_SECONDS = _WAIT_MS / 1000  # Playwright's own limit for one action, such as a click
@@ -263,6 +267,7 @@ class Session:
                 state = self.storage_state
                 self._context = await self._browser.new_context(
                     no_viewport=True,
+                    permissions=list(_PERMISSIONS),
                     storage_state=str(state) if state and state.is_file() else None,
                 )
                 self._context.on("page", self._watch)

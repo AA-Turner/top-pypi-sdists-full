@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use super::super::execute::{Execution, Lanes, execute_as};
-use super::super::{DerefMode, ExecError, Op, Program, to_scalar};
+use super::super::{ExecError, Op, Program, to_scalar};
 use super::{FIRST, LOOPS, LOW, may_be_loop};
 use isa::{KeccakFlags, RHint};
 use primitives::field::{F64, F192, g_pow};
@@ -42,12 +42,7 @@ fn set(o: usize, k: F192) -> Op {
 }
 
 fn deref(o1: u32, o3: u32) -> Op {
-    Op::Deref {
-        o1,
-        o2: 0,
-        o3,
-        mode: DerefMode::Cell,
-    }
+    Op::Deref { o1, o2: 0, o3 }
 }
 
 /// One iteration's witness: the cells its four `DEREF`s equate with frame cells 24..28, the cells three heap hints
@@ -68,9 +63,8 @@ fn main(frame0: usize) -> usize {
 /// The loop over `iterations`, its first frame at `frame0`, with `prefix` run in main's frame before it. With `heap`,
 /// each iteration allocates two buffers of `HEAP / 2` cells, at its first instruction and after its `DEREF`s. With
 /// `keccak`, each iteration runs a `KECCAK` of its hinted cells after its `DEREF`s, writing its first two cells into
-/// its frame cells 50 and 51, both value slots the zero cells 52 and 53. An iteration that takes the extra path pops
-/// one more entry of `pad`, or with `heap` allocates one more buffer, in its frame and at the same frame cells as the
-/// others.
+/// its frame cells 50 and 51. An iteration that takes the extra path pops one more entry of `pad`, or with `heap`
+/// allocates one more buffer, in its frame and at the same frame cells as the others.
 fn program(frame0: usize, iterations: &[Iteration], heap: bool, keccak: bool, prefix: [Op; 2]) -> Run {
     let mut code = vec![set(7, F192::ZERO); 64];
     code[0] = set(frame0, word(7));
@@ -93,19 +87,10 @@ fn program(frame0: usize, iterations: &[Iteration], heap: bool, keccak: bool, pr
     ];
     body.extend((0..4).map(|k| deref(8 + k, 24 + k)));
     if keccak {
-        // The value slots, which a row without `val` reads as zero.
-        body.extend([set(52, F192::ZERO), set(53, F192::ZERO)]);
         body.push(Op::Keccak {
-            m: [1, 2, 3, 4],
-            tail: 8,
-            b8: 5,
-            cap: 8,
+            o: [1, 2, 3, 4, 8, 9, 10, 11, 5, 8],
             out: 50,
-            x: [52, 52],
-            flags: KeccakFlags {
-                two: true,
-                ..KeccakFlags::default()
-            },
+            flags: KeccakFlags { input: 0, output: 8 },
         });
     }
     // To the extra path if cell 34 is nonzero, in this frame, whose address is cell 35.
@@ -353,6 +338,31 @@ fn keccak_steps_are_the_serial_ones() {
     assert_eq!(divergence(&run), (None, (merges(), merges())), "merged");
     shift_frames(&mut run, FRAME0, FIRST + 1);
     assert_eq!(divergence(&run), (None, (merges(), 0)), "fallen back");
+}
+
+/// A loop whose every iteration takes its extra path in a frame of its own past the shared g-power table: two of its
+/// heap writes put there the condition and the frame its `JUMP` back reads. Below `LOW` the segments own no cell and
+/// reach that frame through their overlays, so they merge; above `LOW` it lies past every segment's cells, so they give
+/// up. The run is the serial one either way.
+#[test]
+fn a_frame_past_the_g_power_table_is_serial() {
+    const FAR: usize = 1 << 20;
+    for (frame0, merged) in [(LOWER[0], merges()), (FRAME0, 0)] {
+        let iterations: Vec<_> = (0..ITERATIONS)
+            .map(|i| Iteration {
+                wptrs: [FAR + i * STRIDE + 5, FAR + i * STRIDE + 35, 2008 + 16 * i],
+                values: [1, g_pow(frame0 + i * STRIDE).0, 7],
+                extra: true,
+                ..benign(i)
+            })
+            .collect();
+        let mut run = plain(frame0, &iterations, false);
+        for (i, entry) in run.1[6].1.iter_mut().enumerate() {
+            entry[1] = address(FAR + i * STRIDE);
+        }
+        assert!(execute(&run, false).0.is_ok(), "frame0 {frame0}");
+        assert_eq!(divergence(&run), (None, (merges(), merged)), "frame0 {frame0}");
+    }
 }
 
 /// A segment sees its own cells as memory holds them when the loop dispatches, so a run whose prefix writes or links a

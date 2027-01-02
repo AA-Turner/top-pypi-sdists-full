@@ -245,6 +245,9 @@ RESULT_STATUS_REGISTRY: dict[str, ResultStatusEntry] = {
 
 
 
+UNKNOWN_ID_CALLER_NOTE = "An ask from another caller or an earlier session is one possible reason."
+
+
 REGISTRY: dict[str, GuidanceEntry] = {
     "abandoned": GuidanceEntry(
         code="abandoned", meaning="An operator closed the stranded ask and recorded the queue decision.",
@@ -300,7 +303,9 @@ REGISTRY: dict[str, GuidanceEntry] = {
                 "local drive with access control lists, a drive root, holds the temp folder, or has a link), git (DIR "
                 "is a checkout or inside one), protected_path (the store, config, peer home, PeerHub or peer program), "
                 "local_settings (DIR/.peerhub or DIR/.codex), system_config (ProgramData/OpenAI/Codex), hard_link, "
-                "scan, and at delivery proof_failed.",
+                "scan, and at delivery proof_failed. A clone made with git clone --local can share object files "
+                "through hard links. For a clone inside DIR, use git clone --shared SOURCE DIR/REPO. The clone "
+                "reads objects from SOURCE, which must stay readable and keep the objects the clone uses.",
         why="Stated limits of a turn that is accepted: a folder that grants Everyone write access, and likely a volume "
             "without ACLs, stay writable; the peer writes its own state in its home; there is no workspace_changes "
             "report; your config.toml does not apply (only the login), so choose -p, --model or --effort and no custom "
@@ -1038,6 +1043,7 @@ REGISTRY: dict[str, GuidanceEntry] = {
         code="unknown_id",
         meaning="The selected scope returned no ask evidence for this ID.",
         why=("The ID did not match readable evidence in the selected store and workspace generation. "
+             f"{UNKNOWN_ID_CALLER_NOTE} "
              "Show ask exits 3 for an eligible held prompt."),
         recover=[{
             "argv": ["peerhub", "result", "ID"],

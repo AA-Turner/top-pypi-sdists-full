@@ -9,8 +9,14 @@ from collections import deque
 from typing import Any
 from urllib.parse import quote, quote_plus, unquote
 
+import httpx
+
 MAX_DEPTH = 4
 HARMLESS = {"http", "https", "true", "false", "www.tiktok.com"}
+
+logging.getLogger("httpcore.socks").addFilter(
+    lambda record: "auth=" not in record.getMessage()
+)
 
 
 def _get(value: Any, name: str, default: Any = None) -> Any:
@@ -58,7 +64,7 @@ def _strings(values: Any) -> set[str]:
         ):
             continue
         seen.add(id(value))
-        if isinstance(value, dict):
+        if isinstance(value, (dict, types.MappingProxyType)):
             queue += [(item, depth) for item in list(value.values())]
         elif isinstance(value, (list, tuple, set, frozenset, deque)):
             queue += [(item, depth) for item in list(value)]
@@ -81,7 +87,11 @@ def _forms(value: str) -> set[str]:
         parts.update(re.split(r"[:/?#\\]", login))
     for host in re.findall(r"://(?:[^\s@]*@)?([^\s/@]+)", value):
         if "tiktok" not in host:
-            parts.update({host, re.sub(r":\d+$", "", host)})
+            name = re.sub(r":\d+$", "", host)
+            parts.update({host, name})
+            with contextlib.suppress(httpx.InvalidURL, UnicodeError):
+                sent = httpx.URL(f"http://{name}").raw_host.decode()
+                parts.add(sent.rstrip("."))
     return {
         form
         for part in parts

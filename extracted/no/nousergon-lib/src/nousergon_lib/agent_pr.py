@@ -32,7 +32,8 @@ the branch has. It takes no branch outside :data:`AGENT_BRANCHES`, so never ``ma
 
 ``merge`` lands exactly the commit it was given, by the branch's merge queue or by squash. It refuses when the
 head moved, a check is not green, the pull request is a draft, the change can't be classified, or the review it needs has
-not passed this commit. It never approves, and never asks GitHub to bypass a rule.
+not passed this commit. Right before it merges it reads again what it judged people's word by, and fails when that changed while it worked:
+a rerun judges it anew. It never approves, and never asks GitHub to bypass a rule.
 
 A change on a red line, or one whose own ``Merge:`` line leaves it to a person, also needs the approval of the login in
 ``AGENT_PR_APPROVER``, by the rule of :mod:`~nousergon_lib.redline.approval`: the comment ``approve SHA`` for exactly this
@@ -71,19 +72,19 @@ import urllib.error
 import urllib.parse
 from collections.abc import Iterable, Sequence
 from datetime import datetime
-from functools import cache, partial
+from functools import partial
 from pathlib import Path
-from typing import Protocol, cast, get_args
+from typing import NamedTuple, Protocol, cast, get_args
 
 from nousergon_lib import github_app, github_http
 from nousergon_lib.github_app import CredentialConfig, CredentialError, mode_token
 from nousergon_lib.github_http import api_json
 from nousergon_lib.issue_rules import Stopped, check_start, check_text
-from nousergon_lib.merge_policy import Family, complexity_of, may_judge, review_required, reviewed_at, reviewers
+from nousergon_lib.merge_policy import Family, complexity_at, may_judge, review_required, reviewed_at, reviewers
 from nousergon_lib.merge_queue import active_merge_queue, required_contexts
 from nousergon_lib.principles_review import git_command
 from nousergon_lib.redline import classify_change, declared, lines_of, policy_at
-from nousergon_lib.redline.approval import VOTES, comments_of, reviews_of, said_yes
+from nousergon_lib.redline.approval import VOTES, Comment, Review, comments_of, reviews_of, said_yes
 
 COMPONENT = "agent-pr"
 BASE = "main"
@@ -276,11 +277,28 @@ def _label_name(row: Json) -> str:
     return name
 
 
-def _operator_hold(repo: Repository, pull: int, approver: str) -> bool:
+class _People(NamedTuple):
+    """What the merge judges people's word by, and they can still change. The text of a review and the comments on lines
+    of code aren't in it: no rule reads them, so they decide nothing."""
+
+    pull: Json
+    events: list[Json]
+    comments: list[Comment]
+    reviews: list[Review]
+
+
+def _people(repo: Repository, pull: Json) -> _People:
+    number, get = cast(int, pull["number"]), partial(repo.call, "GET")
+    return _People({field: pull.get(field) for field in ("state", "draft", "base", "body", "labels")},
+                   list(_pages(repo, f"issues/{number}/events?per_page=100")),
+                   list(comments_of(get, repo.full_name, number)), list(reviews_of(get, repo.full_name, number)))
+
+
+def _operator_hold(events: Iterable[Json], approver: str) -> bool:
     """When the label is absent, only its last issue event says who lifted the hold."""
     bot = os.environ.get("AGENT_PR_BOT")
     held = False
-    for row in _pages(repo, f"issues/{pull}/events?per_page=100"):
+    for row in events:
         event = row.get("event")
         if not isinstance(event, str) or not event:
             raise Stopped("failed", "github_answer_malformed")
@@ -291,23 +309,15 @@ def _operator_hold(repo: Repository, pull: int, approver: str) -> bool:
     return held
 
 
-def _verdicts(repo: Repository, pull: int, reviewers: Sequence[str]) -> list[tuple[str, str]]:
+def _verdicts(people: _People, reviewers: Sequence[str]) -> list[tuple[str, str]]:
     """Every comment of a person or of one of the ``reviewers`` on the pull request, and every review of the latter in the
     words of a verdict, oldest first: login and text. Another App's is left out, and so are an edited one and one that an
     App wrote with a person's login: somebody else may have written the words."""
-    votes = [vote for vote in reviews_of(partial(repo.call, "GET"), repo.full_name, pull)
-             if vote.user is not None and vote.user.login in reviewers and vote.state in VOTES] if reviewers else []
-    out = [(vote.submitted_at or "", vote.user.login if vote.user else "",
-            f"{'PASS' if vote.state == 'APPROVED' else 'FAIL'} at head {vote.commit_id}") for vote in votes]
-    path = f"/repos/{repo.full_name}/issues/{pull}/comments?per_page=100"
-    while path:
-        page, link = repo.call("GET", path)
-        for row in _rows(page):
-            user = _obj(row.get("user") or {})
-            own = user.get("type") == "User" and row.get("performed_via_github_app") is None
-            if (own or user.get("login") in reviewers) and row.get("updated_at") == row.get("created_at"):
-                out.append((str(row.get("created_at")), str(user.get("login")), str(row.get("body"))))
-        path = _next(link)
+    out = [(vote.submitted_at or "", vote.user.login, f"{'PASS' if vote.state == 'APPROVED' else 'FAIL'} at head {vote.commit_id}")
+           for vote in people.reviews if vote.user is not None and vote.user.login in reviewers and vote.state in VOTES]
+    out += [(said.created_at, said.user.login, said.body) for said in people.comments
+            if said.user is not None and said.created_at == said.updated_at
+            and (said.user.login in reviewers or (said.user.type == "User" and said.performed_via_github_app is None))]
     return [(login, text) for _, login, text in sorted(out, key=lambda said: said[0])]
 
 
@@ -387,10 +397,10 @@ def _enqueue(repo: Repository, pull: Json, head: str) -> Json:
     return {"state": "enqueued", "merge_action": "merge_queue"}
 
 
-def submit_merge(repo: Repository, pull: Json, head: str) -> Json:
+def submit_merge(repo: Repository, pull: Json, head: str, *, queue: bool) -> Json:
     """Hand GitHub the exact commit: to the branch's merge queue, or merged by squash. GitHub refuses if
     the head moved, and applies every branch rule."""
-    if active_merge_queue(repo.full_name, api=repo.get) is not None:
+    if queue:
         return _enqueue(repo, pull, head)
     how: Json = {"merge_action": "direct_merge", "merge_method": "squash"}
     path = f"/repos/{repo.full_name}/pulls/{pull['number']}/merge-async"
@@ -475,6 +485,13 @@ def _issue_id(issue: Json, field: str) -> int:
     return value
 
 
+def _is_blocked_by(repo: Repository, number: int, blocking_id: int) -> bool:
+    try:
+        return any(row.get("id") == blocking_id for row in _pages(repo, f"issues/{number}/dependencies/blocked_by?per_page=100"))
+    except Stopped:
+        return False  # The caller's own error says more.
+
+
 def _contents_found(repo: Repository, path: str) -> bool:
     # The shared retry warning includes the URL, which can contain rejected issue text.
     endpoint = f"contents/{urllib.parse.quote(path)}"
@@ -512,7 +529,7 @@ def _check_files(repo: Repository, body: str, log: Log, *, local: bool) -> None:
             if line == "## Files":
                 heading = number
             continue
-        if re.match(r"#{1,2}(?:\s|$)", line):
+        if line == "---" or re.match(r"#{1,2}(?:\s|$)", line):
             break
         if not line:
             continue
@@ -588,8 +605,7 @@ def _issue_changes(issue: Json, body: str | None, add: list[str], remove: list[s
     return changes, labels
 
 
-def _issue_repositories(args: argparse.Namespace) -> tuple[Repository, Repository, int | None]:
-    config = CredentialConfig.load(args.config)
+def _issue_repositories(args: argparse.Namespace, config: CredentialConfig) -> tuple[Repository, Repository, int | None]:
     related = getattr(args, "by_repo", args.repo)
     parent = None
     if hasattr(args, "parent"):
@@ -614,6 +630,28 @@ def _issue_repositories(args: argparse.Namespace) -> tuple[Repository, Repositor
         token = github_app.installation_token(ssm_prefix=config.ssm_prefix, region=config.region, owner=config.owner,
                                               permissions=permissions, repositories=[args.repo, related])
     return Repository(config.owner, args.repo, token), Repository(config.owner, related, token), parent
+
+
+def _parent_url(value: object) -> str:
+    if not isinstance(value, str) or not re.fullmatch(
+        rf"{re.escape(github_app.GITHUB_API)}/repos/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/issues/[1-9][0-9]*", value
+    ):
+        raise Stopped("failed", "github_answer_malformed")
+    return value
+
+
+def _read_parent(config: CredentialConfig, args: argparse.Namespace, path: str) -> str | None:
+    # The edit token cannot see a parent in another repository.
+    grant = config.modes[args.command]
+    token = github_app.installation_token(ssm_prefix=config.ssm_prefix, region=config.region, owner=config.owner,
+                                          permissions={"issues": "read"}, repositories=grant.repositories)
+    try:
+        parent = Repository(config.owner, args.repo, token).get(f"{path}/parent")
+    except Stopped as exc:
+        if exc.reason == "github_http_404":
+            return None
+        raise
+    return _parent_url(_obj(parent).get("url"))
 
 
 def _choose_unlink(repo: Repository, parent: int, issue: Json) -> tuple[int, str] | None:
@@ -669,6 +707,7 @@ def _milestone(repo: Repository, title: str) -> int:
             raise Stopped("failed", "github_answer_malformed")
         if row["title"] == title and row.get("state", "open") == "open":
             return _issue_id(row, "number")
+    repo.check_public_text(title, None)
     created, _ = repo.call("POST", f"/repos/{repo.full_name}/milestones", {"title": title})
     return _issue_id(_obj(created), "number")
 
@@ -703,7 +742,8 @@ def _write_issue(args: argparse.Namespace, log: Log) -> None:
         raise Stopped("refused", "input")
     if reason is not None and (state != "closed" or reason not in ISSUE_CLOSE_REASONS):
         raise Stopped("refused", "input")
-    repo, related, parent = _issue_repositories(args)
+    config = CredentialConfig.load(args.config)
+    repo, related, parent = _issue_repositories(args, config)
     repo.check_public_text(getattr(args, "title", None), body)
     _check_labels(repo, labels + add + remove)
     path = f"/repos/{repo.full_name}/issues"
@@ -716,7 +756,12 @@ def _write_issue(args: argparse.Namespace, log: Log) -> None:
         repo.call("POST", f"{path}/comments", {"body": body})
     elif args.command == "issue-blocked-by":
         blocking_id = _issue_id(_issue(related, args.by), "id")
-        repo.call("POST", f"{path}/dependencies/blocked_by", {"issue_id": blocking_id})
+        try:
+            repo.call("POST", f"{path}/dependencies/blocked_by", {"issue_id": blocking_id})
+        except Stopped as exc:
+            if exc.reason != "github_http_422" or not _is_blocked_by(repo, args.number, blocking_id):
+                raise
+            log.run["already"] = True
     else:
         creating = args.command == "issue-create"
         if creating:
@@ -732,10 +777,8 @@ def _write_issue(args: argparse.Namespace, log: Log) -> None:
             elif not changes:
                 raise Stopped("refused", "input")
         current = issue.get("parent_issue_url")
-        if current is not None and (not isinstance(current, str) or not re.fullmatch(
-            rf"{re.escape(github_app.GITHUB_API)}/repos/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/issues/[1-9][0-9]*", current
-        )):
-            raise Stopped("failed", "github_answer_malformed")
+        if current is not None:
+            current = _parent_url(current)
         if "ready:shipru" in labels:
             final_state = state or ("open" if creating else issue.get("state"))
             if final_state not in ISSUE_STATES:
@@ -747,6 +790,8 @@ def _write_issue(args: argparse.Namespace, log: Log) -> None:
                 if final_body is not None and not isinstance(final_body, str):
                     raise Stopped("failed", "github_answer_malformed")
                 final_body = final_body or ""
+                if not creating and parent is None and current is None and "ad-hoc" not in labels:
+                    current = _read_parent(config, args, path)
                 local = check_start(repo.full_name, final_body, labels, has_parent=parent is not None or current is not None)
                 _check_files(repo, final_body, log, local=local)
                 _check_cases(final_body)
@@ -833,14 +878,12 @@ def _merge(args: argparse.Namespace, log: Log) -> None:
         raise Stopped("refused", reason)
     approver = os.environ.get("AGENT_PR_APPROVER", "")
 
-    @cache
-    def approved() -> bool:
-        return bool(approver) and said_yes(comments_of(partial(repo.call, "GET"), repo.full_name, args.pull), head, approver)
-
+    people = _people(repo, pull)
+    approved = bool(approver) and said_yes(people.comments, head, approver)
     labels = [_label_name(row) for row in _rows(pull.get("labels"))]
-    if (ASK_LABEL in labels or _operator_hold(repo, args.pull, approver)) and not approved():
+    if (ASK_LABEL in labels or _operator_hold(people.events, approver)) and not approved:
         raise Stopped("refused", "person_merges")
-    complexity = complexity_of(labels)
+    complexity = complexity_at(pull, repo.repo)
     log.step("pull", complexity=complexity)
     combined = _obj(repo.repo(f"commits/{head}/status?per_page=100"))
     statuses = _rows(combined.get("statuses"))
@@ -853,19 +896,23 @@ def _merge(args: argparse.Namespace, log: Log) -> None:
         lines, read = red_lines(repo, head=head, body=str(pull.get("body") or ""))
     except Exception as exc:  # noqa: BLE001 -- whatever stops the classifier, an unclassified change is held
         raise Stopped("refused", "red_line_unclassifiable", error=type(exc).__name__) from None
-    if lines and not (read and approved()):
+    if lines and not (read and approved):
         _ask_operator(repo, args.pull, log)
         raise Stopped("refused", "red_line_needs_a_person", red_lines=lines)
     log.step("red-line", red_lines=lines, approver=approver if lines else None)
     if review_required(complexity, red_line=bool(lines)):
         apps = os.environ.get("AGENT_PR_REVIEWERS", "").split()
         # On a red line a person's PASS is not the independent review; their FAIL still holds the change.
-        said = [(who, text) for who, text in _verdicts(repo, args.pull, apps)
+        said = [(who, text) for who, text in _verdicts(people, apps)
                 if not lines or who in apps or not text.startswith("PASS")]
         if not reviewed_at(head, said, lambda who: who in apps or may_judge(repo.repo, who)):
             raise Stopped("refused", "review_missing", complexity=complexity)
         log.step("review")
-    log.step("merge", url=pull.get("html_url"), **submit_merge(repo, pull, head))
+    queue = active_merge_queue(repo.full_name, api=repo.get) is not None
+    # Everything above took its time. An approval, a review or a hold that changed meanwhile was judged as it no longer is.
+    if _people(repo, _obj(repo.repo(f"pulls/{args.pull}"))) != people:
+        raise Stopped("failed", "pull_request_changed")
+    log.step("merge", url=pull.get("html_url"), **submit_merge(repo, pull, head, queue=queue))
 
 
 # ── command line ─────────────────────────────────────────────────────────────

@@ -80,6 +80,22 @@ def test_a_picture_map_has_one_plain_answer(roads: str, ways: int, want: str) ->
     assert len(answers) == ways  # the answer is not always the same road
 
 
+def test_the_shortest_of_three_roads_is_not_always_the_middle_one() -> None:
+    from strata_python.maths.path_count import PathCountParams, extreme_routes
+
+    params = {"walks": [{"who": "dog", "to": "bone"}], "roads": "three"}
+    middle = 0
+    for built in _rounds("path_count", "PathCountGenerator", params, 100):
+        p = PathCountParams.model_validate(built.key["params"])
+        # Each road's height where it crosses the middle of the map.
+        heights = {
+            r.id: min((q for a, b in pairwise(r.path) for q in _along(p, a, b)), key=lambda q: abs(q[0] - 0.5))[1]
+            for r in p.routes
+        }
+        middle += sorted(heights, key=heights.__getitem__)[1] == extreme_routes(p)[0]
+    assert 30 < middle < 70
+
+
 def _along(p: Any, a: str, b: str) -> list[tuple[float, float]]:
     at = {n.id: (n.x, n.y) for n in p.nodes}
     (edge,) = [e for e in p.edges if (e.a, e.b) == (a, b)]
@@ -87,6 +103,18 @@ def _along(p: Any, a: str, b: str) -> list[tuple[float, float]]:
     return [
         (x1 + (x2 - x1) * t / 20, y1 + (y2 - y1) * t / 20) for (x1, y1), (x2, y2) in pairwise(line) for t in range(21)
     ]
+
+
+def test_a_map_of_two_roads_says_it_has_two_answers() -> None:
+    """The verifier asks for three different answers unless told there are fewer, so no step of two roads could be saved."""
+    from strata_python.maths.path_count import PathCountGenerator, PathCountGeneratorParams
+
+    gen, step = PathCountGenerator(), Step(label="s", scaffolding="independent")
+    walks = [{"who": "dog", "to": "bone"}]
+    for params, answers in (({"walks": walks}, 2), ({"walks": walks, "roads": "three"}, 3), ({}, None)):
+        assert (
+            gen.expected_cardinality(PathCountGeneratorParams.model_validate(params), gen.DataModel(), step) == answers
+        )
 
 
 def test_walks_take_no_other_map() -> None:

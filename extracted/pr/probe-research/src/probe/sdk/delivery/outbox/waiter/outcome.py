@@ -60,6 +60,20 @@ class WaitOutcome(StrEnum):
 
 #: Outcomes after which the writes are still being sent: the caller returns as `wait=False`.
 STILL_SENDING = frozenset({WaitOutcome.STOPPED_WAITING, WaitOutcome.OUT_OF_TIME})
+#: Outcomes that say something is wrong with these writes: the run's other writes landed, and waiting changes nothing.
+REFUSED_OUTCOMES = frozenset({
+    WaitOutcome.REFUSED, WaitOutcome.SET_ASIDE, WaitOutcome.UNSENT, WaitOutcome.DATA_REFUSED,
+})
+#: Outcomes only a person ends: a sign-in, a switch, an update. Trying again by itself changes nothing.
+NEEDS_PERSON_OUTCOMES = frozenset({
+    WaitOutcome.LOGIN_REFUSED, WaitOutcome.PAUSED, WaitOutcome.RETIRED_HERE, WaitOutcome.KEY_NOT_HANDED,
+    WaitOutcome.NEEDS_NEWER_SERVICE, WaitOutcome.CLOSE_UNRECORDED,
+})
+
+#: Outcomes of a computer with nothing that sends: no connection was lost, and its Probe service has to run again.
+NO_SENDER_OUTCOMES = frozenset({
+    WaitOutcome.NO_SENDER, WaitOutcome.OLD_WORKER, WaitOutcome.WORKER_CRASH_LOOP,
+})
 
 
 @dataclass
@@ -104,6 +118,11 @@ class WaitResult:
     @property
     def is_delivered(self) -> bool:
         return self.outcome == WaitOutcome.DELIVERED
+
+    @property
+    def is_held(self) -> bool:
+        """Did the server keep failing a write of this run alone (set aside in held/, tried again every hour)?"""
+        return self.outcome == WaitOutcome.STALLED and self.held > 0 and self.pending == 0
 
     @property
     def is_still_sending(self) -> bool:

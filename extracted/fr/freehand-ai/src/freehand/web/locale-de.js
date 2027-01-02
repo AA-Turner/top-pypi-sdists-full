@@ -1,4 +1,15 @@
 export default {
+  "This connection does not support side questions.": "Diese Verbindung unterstützt keine Zwischenfragen.",
+  "Stopped after 2 minutes. The answer may be incomplete.":
+    "Nach 2 Minuten beendet. Die Antwort ist möglicherweise unvollständig.",
+  "The answer was cut off before it finished.": "Die Antwort wurde vor dem Ende abgeschnitten.",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "Das Modell wollte ein Werkzeug verwenden, statt zu antworten. Formulieren Sie die Frage um.",
+  "No answer was returned.": "Es kam keine Antwort zurück.",
+  "Side question": "Zwischenfrage",
+  "Side questions take text only.": "Zwischenfragen sind nur als Text möglich.",
+  "ask about the current context (separate request, tools disabled)":
+    "zum aktuellen Kontext fragen (separate Anfrage, Werkzeuge deaktiviert)",
   "$1 d": "$1 T.",
   "$1 turns · $2–$3 of $4": "$1 Runden · $2–$3 von $4",
   "Turn $1: $2": "Runde $1: $2",
@@ -165,7 +176,9 @@ export default {
   "Add “$1”": "„$1“ hinzufügen",
   "Added": "Hinzugefügt",
   "Additional folder added": "Zusätzlicher Ordner hinzugefügt",
+  "Additional folder added; file access is off": "Zusätzlicher Ordner hinzugefügt, Dateizugriff bleibt deaktiviert",
   "Additional folder removed": "Zusätzlicher Ordner entfernt",
+  "Additional folder removed and file access revoked": "Zusätzlicher Ordner entfernt und Dateizugriff entzogen",
   "Additional folders": "Zusätzliche Ordner",
   "Additional folders…": "Zusätzliche Ordner…",
   "Address": "Adresse",
@@ -241,6 +254,27 @@ export default {
       + "authentication for a local server."]:
     "Bei „Automatisch“ wird am offiziellen OpenAI-Endpunkt ChatGPT bevorzugt. Wähle für kompatible "
       + "Dienste „API-Schlüssel“ und für einen lokalen Server „Keine Authentifizierung“.",
+  "Notify only": "Nur benachrichtigen",
+  "Install on quit": "Beim Beenden installieren",
+  "Check for updates without downloading them.": "Nach Updates suchen, ohne sie herunterzuladen.",
+  "Freehand $1 downloaded": "Freehand $1 heruntergeladen",
+  "Freehand $1 is available": "Freehand $1 ist verfügbar",
+  "Install and restart": "Installieren und neu starten",
+  "Automatic updates are on. Freehand may save your work and restart, even in the background.":
+    "Automatische Updates sind aktiv. Freehand kann auch im Hintergrund deine Arbeit speichern und neu starten.",
+  "Restarts after saving your work. In the foreground you have 30 seconds to postpone.":
+    "Startet nach dem Speichern neu. Im Vordergrund bleiben 30 Sekunden zum Verschieben.",
+  "Only check when I ask.": "Nur auf Anfrage prüfen.",
+  "Freehand $1 will restart in $2 s": "Neustart für Freehand $1 in $2 s",
+  "Later": "Später",
+  "Waiting for work to finish. Freehand will retry automatically.":
+    "Nach Abschluss der Arbeit versucht Freehand es erneut.",
+  "Close integrated terminals to update without interrupting them.":
+    "Integrierte Terminals vor dem Update schließen, um sie nicht zu unterbrechen.",
+  "Finish editing or save your drafts before restarting.":
+    "Vor dem Neustart Bearbeitung abschließen oder Entwürfe speichern.",
+  "Postponed for 6 hours. You can update now.": "Um 6 Stunden verschoben. Ein Update ist jetzt möglich.",
+  "Could not install the update. Try again later.": "Installation fehlgeschlagen. Später erneut versuchen.",
   "Automatic updates": "Automatische Updates",
   "Available": "Verfügbar",
   "Available models": "Verfügbare Modelle",
@@ -574,12 +608,14 @@ export default {
   "Feedback added to draft": "Feedback zum Entwurf hinzugefügt",
   "Fetch": "Fetch",
   "Fewer providers": "Weniger Anbieter",
+  "File access allowed across this project": "Dateizugriff für das gesamte Projekt erlaubt",
+  "File access allowed for this conversation": "Dateizugriff für diese Unterhaltung erlaubt",
+  "File access revoked": "Dateizugriff entzogen",
   "File path copied": "Dateipfad kopiert",
   "File preview": "Dateivorschau",
-  "File preview unavailable. Your selection has not changed.":
-    "Dateivorschau nicht verfügbar. Deine Auswahl bleibt unverändert.",
+  "File preview unavailable. Retry or uncheck the box to undo only the conversation.":
+    "Keine Dateivorschau. Erneut versuchen oder das Häkchen entfernen, um nur den Chat zurückzusetzen.",
   "Files": "Dateien",
-  "Files are checked again when you confirm.": "Die Dateien werden beim Bestätigen erneut geprüft.",
   "Filter sessions": "Sitzungen filtern",
   "Filter this folder": "Diesen Ordner filtern",
   "Find in this conversation": "In dieser Unterhaltung suchen",
@@ -909,6 +945,10 @@ export default {
   "Nothing to go back to yet": "Noch kein vorheriger Eintrag",
   "Nothing to revert": "Nichts rückgängig zu machen",
   "Nothing used on this plan in this period.": "Keine Nutzung dieses Tarifs in diesem Zeitraum.",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]:
+    "Es wurde nichts committet: In $1 gibt es ungelöste Konflikte. Löse die Konflikte, füge die Dateien "
+      + "im Git-Bereich zum Index hinzu und committe dann erneut.",
   "Notifications": "Benachrichtigungen",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:
@@ -1002,6 +1042,8 @@ export default {
   "Pinned": "Angeheftet",
   "Pinned to the top": "Oben angeheftet",
   "Pinned to the top of the list": "Oben in der Liste angeheftet",
+  "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+    "HTTP ist nicht verschlüsselt: Andere im Netzwerk könnten deinen API-Schlüssel und deine Nachrichten lesen.",
   "Plan limits": "Tariflimits",
   "Pop stash": "Stash anwenden und entfernen",
   "Press keys…": "Tasten drücken…",
@@ -1098,6 +1140,8 @@ export default {
     + "then reopen its address."]:
     "Starte den lokalen Dienst neu, um die Einstellungen für proaktive Fragen zu ändern. Beende freehand "
       + "web, starte es neu und öffne die Adresse erneut.",
+  "Restart the local service to revert files, or uncheck the box to undo only the conversation.":
+    "Zum Zurücksetzen der Dateien den lokalen Dienst neu starten. Für den Chat allein das Häkchen entfernen.",
   ["Restart the local service to use next-question suggestions. Reloading the window only "
       + "refreshes the interface."]:
     "Starte den lokalen Dienst neu, um Vorschläge für Folgefragen zu nutzen. Wenn du das Fenster "
@@ -1148,6 +1192,9 @@ export default {
   "Reviewed ones leave this list; All still has them.":
     "Geprüfte Einträge verschwinden aus dieser Liste, bleiben aber unter „Alle“ sichtbar.",
   "Rewind": "Zurückspulen",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "Zurückgespult, aber es wurde kein gespeicherter Kontext gefunden. Das Modell erinnert "
+      + "sich eventuell noch an Teile dessen, was nach dieser Nachricht kam.",
   "Rewound": "Zurückgespult",
   "Room between lines of lists and messages": "Zeilenabstand in Listen und Nachrichten",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1276,9 +1323,6 @@ export default {
   "Some attachments could not be added. Remove or reattach the failed files before sending.":
     "Einige Anhänge konnten nicht hinzugefügt werden. Entferne die betroffenen Dateien oder hänge "
       + "sie erneut an, bevor du die Nachricht sendest.",
-  "Some file changes may not be listed. Files are checked again when you confirm.":
-    "Möglicherweise sind nicht alle Dateiänderungen aufgeführt. Bei der Bestätigung werden die "
-      + "Dateien erneut geprüft.",
   "Some models have no known price, so the totals leave them out.":
     "Für einige Modelle sind keine Preise bekannt. Sie werden daher bei den Gesamtkosten nicht berücksichtigt.",
   "Some models have unknown pricing; totals are incomplete.":
@@ -1356,10 +1400,14 @@ export default {
     "Die Unterhaltung beginnt in einem neuen Ordner auf Branch $1, ausgehend von $2",
   "The conversation will go back to before this message.":
     "Die Unterhaltung wird auf den Stand vor dieser Nachricht zurückgesetzt.",
+  "The current branch changed. Review the branch and try again.":
+    "Der aktuelle Branch hat sich geändert. Prüfe den Branch und versuche es erneut.",
   "The diff is long; only its beginning is shown.": "Der Diff ist lang. Nur der Anfang wird angezeigt.",
   "The editor that Open in editor uses": "Der für „Im Editor öffnen“ verwendete Editor",
   "The file checkpoint is still being saved. Only the conversation will be undone.":
     "Der Datei-Prüfpunkt wird noch gespeichert. Nur die Unterhaltung wird zurückgesetzt.",
+  "The file preview changed. Review the updated list before confirming.":
+    "Die Dateivorschau hat sich geändert. Prüfe vor der Bestätigung die aktualisierte Liste.",
   "The files could not be restored: Cannot restore $1: a folder is in the way. No files were changed.":
     "Die Dateien konnten nicht wiederhergestellt werden: Ein Ordner blockiert die Wiederherstellung "
       + "von $1. Es wurden keine Dateien geändert.",
@@ -1426,13 +1474,14 @@ export default {
       + "herunter oder öffne sie mit einer App.",
   "This is the folder Freehand was opened in: it stays":
     "In diesem Ordner wurde Freehand geöffnet. Er bleibt erhalten.",
-  ["This may increase your costs. Each suggestion sends recent messages to that conversation's model in "
-    + "a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. "
-    + "Suggestions never send themselves."]:
-    "Dadurch können höhere Kosten entstehen. Für jeden Vorschlag wird der jüngste Teil der Unterhaltung "
-      + "in einer separaten Anfrage an das Modell der jeweiligen Unterhaltung gesendet. Diese Anfrage wird "
-      + "im Kostenzähler der Unterhaltung nicht berücksichtigt. Bereits abgerechnete Tokens werden bei einem "
-      + "Abbruch nicht erstattet. Vorschläge werden nie automatisch gesendet.",
+  ["Each suggestion sends the conversation to its model once more, in a separate request not included "
+    + "in its cost counter. Freehand sends it only when the prompt cache should cover most of it, and "
+    + "stops in a conversation where that fails. It can still add some cost. Suggestions never send themselves."]:
+    "Jeder Vorschlag sendet die Unterhaltung noch einmal an ihr Modell, in einer eigenen Anfrage, die "
+      + "nicht in der Kostenanzeige enthalten ist. Freehand sendet sie nur, wenn der Prompt-Cache "
+      + "voraussichtlich den größten Teil abdeckt, und beendet die Vorschläge in einer Unterhaltung, in der "
+      + "das nicht gelingt. Es können trotzdem geringe Kosten entstehen. Vorschläge werden nie automatisch "
+      + "gesendet.",
   "This model inherits connection defaults. Empty output uses the runtime default.":
     "Dieses Modell übernimmt die Standardwerte der Verbindung. Bleibt das Ausgabefeld leer, gilt "
       + "der Standardwert der Laufzeitumgebung.",
@@ -1443,10 +1492,6 @@ export default {
       + "manuellen Änderungen gehen verloren.",
   "This restores the file as it was before your last message.":
     "Die Datei wird auf den Stand vor deiner letzten Nachricht zurückgesetzt.",
-  ["This running service cannot preview this message. You can still choose whether to revert "
-      + "files; they will be checked when you confirm."]:
-    "Der aktuell laufende Dienst kann keine Vorschau dieser Nachricht anzeigen. Du kannst trotzdem "
-      + "entscheiden, ob die Dateien zurückgesetzt werden sollen. Sie werden bei der Bestätigung geprüft.",
   ["This running service cannot queue a separate turn. Your message has not been sent. Wait for "
       + "running tasks to finish, then restart the local service; reloading the window is not enough."]:
     "Der aktuell laufende Dienst kann keinen separaten Verarbeitungsschritt einreihen. Deine "
@@ -1477,6 +1522,9 @@ export default {
     "Tools von MCP-Servern. Das Modell greift aus bash mit freehand mcp darauf zu.",
   "Trash": "Papierkorb",
   "Trash is empty.": "Der Papierkorb ist leer.",
+  "Retry compaction and continue": "Erneut zusammenfassen und fortfahren",
+  "Your messages are saved. Retrying may incur charges.":
+    "Nachrichten gespeichert. Ein neuer Versuch kann Kosten verursachen.",
   "Try again": "Erneut versuchen",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "Aktiviere die Modelle, die aufgelistet werden sollen. Bis dahin zeigt die Modellauswahl alle "
@@ -1517,6 +1565,9 @@ export default {
     "Verwende für den Schlüssel eine Variable in Großbuchstaben, etwa CUSTOM_API_KEY.",
   "Use folder name": "Ordnernamen verwenden",
   "Use for new conversations": "Für neue Unterhaltungen verwenden",
+  "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+    "Verwende HTTPS für einen Host außerhalb deines eigenen Netzwerks: HTTP würde den API-Schlüssel "
+      + "unverschlüsselt senden.",
   "Use worktree": "Worktree verwenden",
   "Use your ChatGPT plan": "ChatGPT-Abo nutzen",
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "
@@ -1606,6 +1657,11 @@ export default {
   "Your model. Your files. Room to get things done.": "Dein Modell. Deine Dateien. Platz für produktives Arbeiten.",
   "Your resource's name, as it appears in its endpoint address.":
     "Der Name deiner Ressource, wie er in der Endpunktadresse steht.",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "Deine Shell hat zu lange zum Starten gebraucht, daher konnte Freehand die dort gesetzten "
+      + "API-Schlüssel nicht lesen. Speichere den Schlüssel in den Einstellungen oder entferne langsame "
+      + "Befehle aus den Startdateien deiner Shell.",
   "Your skills": "Deine Skills",
   "Zoom in": "Vergrößern",
   "Zoom level": "Zoomstufe",
@@ -1730,7 +1786,11 @@ export default {
   "Not a text file": "Keine Textdatei",
   "Could not read this file": "Diese Datei konnte nicht gelesen werden",
   "This image could not be read back": "Dieses Bild konnte nicht wieder eingelesen werden",
-  "take back": "zurückholen",
+  "Up next": "Als Nächstes",
+  "Show less": "Weniger anzeigen",
+  "Collapse": "Einklappen",
+  "Take back": "Zurückholen",
+  "$1 more": "Weitere $1",
   "Back to the question, before the model reads it": "Zurück zur Frage, bevor das Modell sie liest",
   "Back into the input, before the model reads it": "Zurück ins Eingabefeld, bevor das Modell die Nachricht liest",
   "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -1896,4 +1956,31 @@ export default {
   "Remove worktree?": "Worktree entfernen?",
   "Remove skill?": "Skill entfernen?",
   "restored": "Wiederhergestellt",
+  "Ask a side question": "Zwischenfrage stellen",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "Fragen Sie etwas zu dieser Unterhaltung, ohne sie zu unterbrechen. Das Modell antwortet anhand "
+      + "dessen, was es bereits gesehen hat.",
+  "Temporary: not saved, and cleared when the page reloads":
+    "Temporär: wird nicht gespeichert und beim Neuladen der Seite gelöscht",
+  "ask a side question without interrupting the model": "eine Zwischenfrage stellen, ohne das Modell zu unterbrechen",
+  "Add files and more": "Dateien und mehr hinzufügen",
+  "Send now": "Jetzt senden",
+  "Stop the current step and send the waiting messages now":
+    "Aktuellen Schritt stoppen und die wartenden Nachrichten jetzt senden",
+  "The model has read it already.": "Das Modell hat die Nachricht bereits gelesen.",
+  "Previous slide": "Vorherige Folie",
+  "Next slide": "Nächste Folie",
+  "Hidden slide": "Ausgeblendete Folie",
+  "Formula without a saved result": "Formel ohne gespeichertes Ergebnis",
+  "No slides to display": "Keine Folien zum Anzeigen",
+  "Partial preview. Open the file in its app to see everything.":
+    "Teilvorschau. Öffne die Datei in ihrer App, um alles zu sehen.",
+  "Chart": "Diagramm",
+  "Diagram": "Schaubild",
+  "Picture": "Bild",
+  "Embedded object": "Eingebettetes Objekt",
+  "Shape": "Form",
+  "This document could not be previewed. Download it or open it with an app instead.":
+    "Für dieses Dokument konnte keine Vorschau erstellt werden. Lade das Dokument herunter oder öffne es "
+      + "mit einer App.",
 };

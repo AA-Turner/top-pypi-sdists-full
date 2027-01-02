@@ -31,6 +31,10 @@ if TYPE_CHECKING:  #pragma: no cover
 
 __all__ = ('stop', 'hint', 'interpolator', 'Interpolate', 'Interpolator')
 
+# Positions this close to a stop are treated as on the stop. Points arrive through different arithmetic
+# (domains, padding, etc.) than the stops, and rounding must not move them across a hard transition.
+STOP_TOLERANCE = 1e-12
+
 
 def _iter_weights(weights: Iterable[float] | None) -> Iterator[float]:
     """Fill missing weights with the largest supplied weight, or 1 if none were supplied."""
@@ -175,6 +179,10 @@ def multi_mix(
     usin = 0.0
     ucos = 0.0
 
+    # Sum of the defined values with no weighting applied. When mixing, an undefined channel inherits from the colors
+    # that define it, even if those colors have no weight, but weighting discards the values of such colors.
+    sums = [0.0] * chan_count
+
     # Sum channel values using a rolling average. Apply premultiplication and additional weighting as required.
     count = 0
     for c, w in zip(colors, _iter_weights(weights)):
@@ -193,6 +201,10 @@ def multi_mix(
         count += 1
         wavg += (w - wavg) / count
 
+        # A color with no weight has no say in an average, so it should not be considered as defining any channels.
+        if average and not w:
+            continue
+
         # Include alpha in average if it is defined.
         alpha = coords[-1]
         undefined = math.isnan(alpha)
@@ -200,6 +212,7 @@ def multi_mix(
             counts[-1] += 1
             avgs[-1] += ((coords[-1] * w) - avgs[-1]) / counts[-1]
             wavgs[-1] += (w - wavgs[-1]) / counts[-1]
+            sums[-1] += alpha
 
         # Colors with an undefined alpha inherit the resulting alpha, so alpha weighting must be deferred.
         # If not premultiplying, alpha only matters when averaging.
@@ -210,6 +223,9 @@ def multi_mix(
         for i in range(chan_count - 1):
             coord = coords[i]
             is_hue = i == hue_index
+
+            if not is_hue and not math.isnan(coord):
+                sums[i] += coord
 
             # Defer color components that need the resulting alpha (hues are not alpha weighted when not averaging).
             if defer and not math.isnan(coord) and (average or not is_hue):
@@ -222,9 +238,9 @@ def multi_mix(
                 else:
                     usums[i] += coord * w
 
-            # When averaging, mo need to include a color component alpha is zero and not doing premultiplication.
+            # When averaging, a fully transparent color only contributes to alpha, not to the color components.
             # Also, don't include if coordinate is undefined; hues are an exception when not averaging.
-            elif (not math.isnan(coord) or (not average and is_hue)) and (premultiplied or not average or alpha):
+            elif (not math.isnan(coord) or (not average and is_hue)) and (not average or alpha):
                 counts[i] += 1
                 n = counts[i]
                 wavgs[i] += (wfactor - wavgs[i]) / n
@@ -234,10 +250,11 @@ def multi_mix(
                         rad = coord * to_rad
                         sin += ((math.sin(rad) * wfactor) - sin) / n
                         cos += ((math.cos(rad) * wfactor) - cos) / n
-                    # CSS style hue interpolation
+                    # CSS style hue interpolation. If nothing has any weight yet, mix evenly so that the hue is not
+                    # lost and can still be inherited.
                     else:
                         avgs[i], coord = normalize_hue(avgs[i], coord, hue, hue_max)
-                        avgs[i] += (coord - avgs[i]) * (w / (wavg * n)) if wavg else math.nan
+                        avgs[i] += (coord - avgs[i]) * (w / (wavg * n) if wavg else 1 / n)
                 else:
                     avgs[i] += (coord * wfactor - avgs[i]) / n
 
@@ -248,7 +265,12 @@ def multi_mix(
     # Adjust a channel to be undefined if all values in channel were undefined or if it is an achromatic hue channel.
     if not wavg:
         wavg = math.nan
-    avgs[-1] = alpha = math.nan if not counts[-1] else avgs[-1] / (wavgs[-1] or wavg)
+    if not average and counts[-1] and not wavgs[-1] and not math.isnan(wavg):
+        # Only colors with no weight define alpha, so inherit from them
+        avgs[-1] = sums[-1] / counts[-1]
+    else:
+        avgs[-1] = math.nan if not counts[-1] else avgs[-1] / (wavgs[-1] or wavg)
+    alpha = avgs[-1]
     if math.isnan(alpha):
         alpha = 1.0
 
@@ -282,8 +304,13 @@ def multi_mix(
                     avgs[i] = math.nan
                 else:
                     avgs[i] = util.constrain_hue(math.atan2(sin, cos) * to_hue, hue_max)
+            elif math.isnan(factor):
+                avgs[i] = math.nan
         elif factor:
             avgs[i] /= factor
+        elif not average and (alpha or not premultiplied):
+            # Only colors with no weight, or that are fully transparent, define the channel, so inherit from them
+            avgs[i] = sums[i] / (counts[i] + ucounts[i])
 
     # Create the color.
     color = obj.update(space, avgs[:-1], avgs[-1])
@@ -318,14 +345,10 @@ def hint(mid: float) -> Callable[..., float]:
 def normalize_domain(d: Vector) -> Vector:
     """Normalize domain between 0 and 1."""
 
-    total = d[-1] - d[0]
-    regions = len(d) - 1
-    values = [0.0]
-    for index in range(regions):
-        a, b = d[index:index + 2]
-        l = b - a
-        values.append(values[-1] + (l / total if total else 0))
-    return values
+    start = d[0]
+    total = d[-1] - start
+    # Accumulating rounded intervals can move a boundary across a hard stop.
+    return [(value - start) / total if total else 0.0 for value in d]
 
 
 class Interpolator(Generic[AnyColor], metaclass=ABCMeta):
@@ -514,7 +537,7 @@ class Interpolator(Generic[AnyColor], metaclass=ABCMeta):
             delta_e_args = {}
 
         # Allocate at least two steps if we are doing a maximum delta E,
-        if max_delta_e != 0 and actual_steps < 2:
+        if max_delta_e > 0 and actual_steps < 2:
             actual_steps = 2
 
         # Make sure we don't start out allocating too many colors
@@ -525,24 +548,31 @@ class Interpolator(Generic[AnyColor], metaclass=ABCMeta):
         if actual_steps == 1:
             ret = [(0.5, self(0.5))]
         elif actual_steps > 1:
-            step = 1 / (actual_steps - 1)
-            for i in range(actual_steps - 1):
-                p = i * step
+            # Multiplying by a rounded step can put a sample on the wrong side of a hard stop.
+            intervals = actual_steps - 1
+            for i in range(actual_steps):
+                p = i / intervals
                 ret.append((p, self(p)))
-            # A rounded step can fall just short of a hard transition at the last stop.
-            ret.append((1.0, self(1.0)))
 
         # Iterate over all the stops inserting stops in between all colors
         # if we have any two colors with a max delta greater than what was requested.
         # We inject between every stop to ensure the midpoint does not shift.
         if max_delta_e > 0:
+            # Each color is compared multiple times, so convert it to the space distance is measured in only once
+            cls = self.color_cls
+            method = cls.DE_MAP.get(cls.DELTA_E if delta_e is None else delta_e)
+            space = method.get_space(**delta_e_args) if method else None
+            if space not in cls.CS_MAP:
+                space = None
+            samples = [c if space is None else c.convert(space, norm=False) for _, c in ret]
+
             # Initial check to see if we need to insert more stops
             m_delta = 0.0
             for i in range(1, len(ret)):
                 m_delta = max(
                     m_delta,
-                    ret[i - 1][1].delta_e(
-                        ret[i][1],
+                    samples[i - 1].delta_e(
+                        samples[i],
                         method=delta_e,
                         **delta_e_args
                     )
@@ -561,12 +591,14 @@ class Interpolator(Generic[AnyColor], metaclass=ABCMeta):
                     cur = ret[index]
                     p = (cur[0] + prev[0]) / 2
                     color = self(p)
+                    sample = color if space is None else color.convert(space, norm=False)
                     m_delta = max(
                         m_delta,
-                        prev[1].delta_e(color, method=delta_e, **delta_e_args),
-                        color.delta_e(cur[1], method=delta_e, **delta_e_args)
+                        samples[index - 1].delta_e(sample, method=delta_e, **delta_e_args),
+                        sample.delta_e(samples[index], method=delta_e, **delta_e_args)
                     )
                     ret.insert(index, (p, color))
+                    samples.insert(index, sample)
                     total += 1
                     index += 2
 
@@ -621,7 +653,8 @@ class Interpolator(Generic[AnyColor], metaclass=ABCMeta):
         elif point > last:
             adjusted_time = 1 + point - last if self.extrapolate else 1
         else:
-            adjusted_time = (point - first) / r if r else 1
+            # On a hard transition at the very start, pick the side which belongs to the larger input
+            adjusted_time = (point - first) / r if r else int(self.increasing)
 
         # Do we have an easing function between these stops?
         self.current_easing = self.easings[index - 1]
@@ -675,16 +708,18 @@ class Interpolator(Generic[AnyColor], metaclass=ABCMeta):
             p = 1.0 + (p - self._domain[-1]) / span if self.extrapolate and span else 1.0
         else:
             regions = len(self._domain) - 1
-            size = (1 / regions)
             index = bisect_left(self._domain, p) - 1
             a, b = self._domain[index:index + 2]
             l = b - a
             adjusted = ((p - a) / l) if l else 0.0
-            p = size * index + (adjusted * size)
+            p = (index + adjusted) / regions
         return p
 
     def __call__(self, point: float) -> AnyColor:
         """Find which leg of the interpolation the request is between."""
+
+        if math.isnan(point):
+            raise ValueError('Interpolation point cannot be NaN')
 
         if self._domain:
             point = self.handle_domain(point)
@@ -694,6 +729,12 @@ class Interpolator(Generic[AnyColor], metaclass=ABCMeta):
             point = self._padding[0] + slope * point
             if not self.extrapolate:
                 point = min(max(point, self._padding[0]), self._padding[1])
+
+        # Rounding must not move a point off of the first or last stop
+        if abs(point - self.start) <= STOP_TOLERANCE:
+            point = self.start
+        elif abs(point - self.end) <= STOP_TOLERANCE:
+            point = self.end
 
         # See if point extends past either the first or last stop
         if point < self.start:
@@ -707,7 +748,12 @@ class Interpolator(Generic[AnyColor], metaclass=ABCMeta):
             first = self.start
             for i in range(1, self.length):
                 last = self.stops[i]
-                if point <= last:
+                if abs(point - last) <= STOP_TOLERANCE:
+                    point = last
+                # A point on a hard transition belongs to the side with the larger input. When inputs increase,
+                # that is the side after the transition, so move past this segment.
+                hard = i < self.length - 1 and self.stops[i + 1] == last
+                if point < last or (point == last and not (hard and self.increasing)):
                     return self.begin(point, first, last, i)
                 first = last
 
@@ -783,9 +829,9 @@ def calc_stops(stops: dict[int, float], count: int) -> dict[int, float]:
 
     # Ensure the first stop is set to zero if not explicitly set
     if 0 not in stops or stops[0] is None:
-        stops[0] = 0
+        stops[0] = 0.0
 
-    last = stops[0] * 100
+    last = stops[0]
     highest = last
     empty = None
     final = {}
@@ -793,8 +839,6 @@ def calc_stops(stops: dict[int, float], count: int) -> dict[int, float]:
     # Build up normalized stops
     for i in range(count):
         value = stops.get(i)
-        if value is not None:
-            value *= 100
 
         # Found an empty hole, track the start
         if value is None and empty is None:
@@ -816,15 +860,15 @@ def calc_stops(stops: dict[int, float], count: int) -> dict[int, float]:
         # current and last stop.
         if empty is not None:
             r = i - empty
-            increment = (value - last) / r
+            span = value - last
             for j in range(empty + 1, i):
-                last += increment
-                final[j] = last / 100
+                # Calculate directly from the last stop to avoid accumulating rounding error.
+                final[j] = last + span * (j - empty) / r
             empty = None
 
         # Set the stop and track it as the last
         last = value
-        final[i] = last / 100
+        final[i] = last
 
     # If there is a hole at the end, fill in the hole,
     # equally spacing the stops from the last to 100%.
@@ -832,15 +876,11 @@ def calc_stops(stops: dict[int, float], count: int) -> dict[int, float]:
     # be equal to the last.
     if empty is not None:
         r = (count - 1) - empty
-        if highest > 100:
-            increment = 0
-        else:
-            increment = (100 - last) / r
+        span = max(0.0, 1.0 - last)
         for j in range(empty + 1, count - 1):
-            last += increment
-            final[j] = last / 100
-        # Keep the implicit endpoint exact instead of accumulating rounding error.
-        final[count - 1] = max(1.0, highest / 100)
+            final[j] = last + span * (j - empty) / r
+        # Keep the implicit endpoint exact.
+        final[count - 1] = max(1.0, highest)
 
     return final
 

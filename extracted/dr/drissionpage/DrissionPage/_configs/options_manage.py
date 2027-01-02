@@ -92,9 +92,9 @@ class OptionsManager(object):
 
         for j in items:
             try:
-                option[j[0]] = eval(self._conf.get(section, j[0]))
-            except Exception:
-                option[j[0]] = self._conf.get(section, j[0])
+                option[j[0]] = literal_eval(self._conf.get(item, j[0]))
+            except (ValueError, SyntaxError):
+                option[j[0]] = self._conf.get(item, j[0])
 
         return option
 

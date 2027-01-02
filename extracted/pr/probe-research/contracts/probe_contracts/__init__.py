@@ -76,11 +76,17 @@ _RECORDS = (
 
 _CLIENT_MESSAGES = (
     "Action",
+    "AnswerReasonState",
     "Audience",
     "ClientMessage",
     "ClientMessageList",
+    "ClientMessageOut",
     "ClientRefusalBody",
     "MessageCode",
+    "NoticeDelivery",
+    "NoticePerson",
+    "NoticeReach",
+    "NoticeRecipient",
     "Severity",
 )
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: webai-provider
-Version: 3.3.4
+Version: 3.3.6
 Summary: Independent Python clients for ChatGPT, Gemini, Claude and Grok web sessions
 Author: TahsinCr
 License-Expression: GPL-3.0-only
@@ -21,7 +21,7 @@ License-File: LICENSE
 License-File: COPYRIGHT
 Requires-Dist: flowevent<3,>=2.0.0
 Provides-Extra: browser-auth
-Requires-Dist: webaiprovider-browser-auth>=3.3.4; extra == "browser-auth"
+Requires-Dist: webaiprovider-browser-auth>=3.3.6; extra == "browser-auth"
 Provides-Extra: dev
 Requires-Dist: build<2,>=1; extra == "dev"
 Requires-Dist: ruff<1,>=0.11; extra == "dev"

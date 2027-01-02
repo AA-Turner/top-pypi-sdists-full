@@ -62,7 +62,11 @@ def get_experiment_status(status_counts: Mapping[str, int], quiet_counts: Mappin
     """The status of an experiment whose runs count `status_counts` (stored status -> runs) and, of those, `quiet_counts`
     (silence reason -> runs): a run status, `mixed` or `idle`. A failed and a crashed run are one group, so the two read
     `failed`; runs that all read "No data" are `crashed`."""
-    groups = count_run_groups(status_counts, quiet_counts)
+    return get_status_from_groups(status_counts, count_run_groups(status_counts, quiet_counts))
+
+
+def get_status_from_groups(status_counts: Mapping[str, int], groups: Mapping[str, int]) -> str:
+    """Use the groups already counted for a breakdown, keeping the original status when all runs agree."""
     if not groups:
         return ExperimentStatus.IDLE.value
     if len(groups) > 1:

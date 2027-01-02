@@ -7,6 +7,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 from ....values import values as _coerce
+from ....values.values import to_metadata
 from ....values.times import to_iso_time
 from ....values.run_type import to_run_type
 from ....values.total_steps import to_total_steps
@@ -83,7 +84,7 @@ class RunCreateMixin:
         # `<slug>-N` (a slug never stops a run); the CLI sends `refuse` to ask.
         if slug is not None:
             body["slug"] = slug
-            body["on_slug_taken"] = OnSlugTaken(on_slug_taken).value
+            body["on_slug_taken"] = _to_slug_policy(on_slug_taken)
         if description is not None:
             body["description"] = description
         # Separate from `description` on purpose (server 0096): a description says
@@ -102,8 +103,8 @@ class RunCreateMixin:
             # of the four honestly describes "evaluated this run's checkpoint", so it
             # deliberately omitted the relation, and this line supplied `fork` anyway.
             if not parent_relation:
-                raise errors.ValidationError(
-                    "parent_run_id needs parent_relation — fork, resume, retry or "
+                raise errors.BadArgument(
+                    argument="parent_run_id", message="parent_run_id needs parent_relation — fork, resume, retry or "
                     "branch. They mean different things and a guess is stored as a "
                     "claim. If this run CONSUMED the parent's output rather than "
                     "re-attempting it (an eval of its checkpoint, training on its "
@@ -127,7 +128,7 @@ class RunCreateMixin:
         if tags is not None:
             body["tags"] = tags
         if metadata is not None:
-            body["metadata"] = metadata
+            body["metadata"] = to_metadata(metadata)
         # Per-run labeled-point budget (server 0061): a run that will log more
         # per-sample points than the server default declares its plan up front.
         if labeled_point_budget is not None:
@@ -321,8 +322,14 @@ class RunCreateMixin:
         self._last_run_create = record
 
         def attempt(replay: bool) -> Any:
-            with use_run_reason(None, surface=self.transport.surface):  # a direct `create_run` in a job
-                created = send(replay)
+            try:
+                with use_run_reason(None, surface=self.transport.surface):  # a direct `create_run` in a job
+                    created = send(replay)
+            except errors.RosError as exc:
+                status = exc.status
+                if record is not None and status is not None and 400 <= status < 500 and status not in (408, 429):
+                    record["refused"] = True  # Probe answered (a 409 a resume then acts on): never deferred
+                raise
             if record is not None:
                 record["landed"] = True
             return created
@@ -332,8 +339,6 @@ class RunCreateMixin:
         try:
             return attempt(replay_known)
         except errors.RosError as exc:
-            if record is not None and exc.status is not None and 400 <= exc.status < 500 and exc.status not in (408, 429):
-                record["refused"] = True  # Probe answered (a 409 a resume then acts on): never deferred
             if replay_known:
                 raise  # the transport already retried it within its own policy
             rate_limited = exc.status == 429
@@ -502,6 +507,14 @@ class RunCreateMixin:
         )
 from probe.sdk.values.stage_key import warn_if_stage_not_applied  # noqa: E402 -- pieces need each other
 from probe.sdk.client.authorship import _put_authorship  # noqa: E402 -- pieces need each other; the front door loads this one first
+
+
+def _to_slug_policy(value: str) -> str:
+    try:
+        return OnSlugTaken(value).value
+    except ValueError:
+        choices = ", ".join(member.value for member in OnSlugTaken)
+        raise errors.BadArgument(f"{value!r} is not one of: {choices}", argument="on_slug_taken") from None
 
 
 def _as_missing_project(exc: errors.NotFoundError) -> errors.ProjectNotFound:

@@ -3441,6 +3441,11 @@ pub fn raw_dialect() -> Dialect {
                 Some(vec![
                     Ref::new("ObjectUnpivotSegment").optional().to_matchable(),
                     Ref::new("ArrayUnnestSegment").optional().to_matchable(),
+                    Sequence::new(vec![
+                        Ref::new("TableReferenceSegment").to_matchable(),
+                        Ref::new("AccessorGrammar").to_matchable(),
+                    ])
+                    .to_matchable(),
                 ]),
                 None,
                 Some(Ref::new("TableReferenceSegment").to_matchable()),
@@ -3785,13 +3790,11 @@ pub fn raw_dialect() -> Dialect {
                     Ref::keyword("EXCLUDE").to_matchable(),
                     one_of(vec![
                         Bracketed::new(vec![
-                            Delimited::new(vec![
-                                Ref::new("SingleIdentifierGrammar").to_matchable(),
-                            ])
-                            .to_matchable(),
+                            Delimited::new(vec![Ref::new("ColumnReferenceSegment").to_matchable()])
+                                .to_matchable(),
                         ])
                         .to_matchable(),
-                        Delimited::new(vec![Ref::new("SingleIdentifierGrammar").to_matchable()])
+                        Delimited::new(vec![Ref::new("ColumnReferenceSegment").to_matchable()])
                             .to_matchable(),
                     ])
                     .to_matchable(),

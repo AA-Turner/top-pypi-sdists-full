@@ -1,0 +1,1 @@
+import{r as e}from"./empty-state-B6LbG39n.js";import{L as t}from"./time-CTWRpT1u.js";var n=e();function r({className:e,...r}){return(0,n.jsx)(`input`,{type:`checkbox`,className:t(`size-4 shrink-0 accent-accent disabled:opacity-50`,e),...r})}export{r as t};

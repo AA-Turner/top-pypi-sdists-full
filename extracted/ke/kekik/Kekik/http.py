@@ -13,7 +13,7 @@ from curl_cffi.requests.exceptions import ConnectionError, ConnectTimeout, DNSEr
 from concurrent.futures            import CancelledError
 from typing                        import Self
 from urllib.parse                  import SplitResult, urlsplit
-import asyncio, re, threading
+import asyncio, builtins, re, threading
 
 # Tarayıcı kimliği isteyen sitede istemcinin adı yerine: HttpClient(USER_AGENT)
 USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
@@ -21,7 +21,7 @@ USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.1
 __all__ = (
     "HttpClient", "SyncHttpClient", "USER_AGENT", "Response", "Headers", "Cookies", "RequestException", "HTTPError", "ConnectionError",
     "ConnectTimeout", "Timeout", "DNSError", "SSLError", "ProxyError", "InvalidSchema", "InvalidURL",
-    "CurlInfo", "CurlMime", "CurlOpt"
+    "CurlInfo", "CurlMime", "CurlOpt", "outage_text"
 )
 
 
@@ -39,6 +39,22 @@ def _parsed(url: str) -> SplitResult:
         raise InvalidURL("Adres geçersiz") from error
 
     return target
+
+
+def outage_text(error: Exception) -> str:
+    """İnsana yazılan uyarının sonundaki neden cümlesi. Tanınmayan hatanın metni yazılmaz, günlüğe yönlendirir."""
+    if isinstance(error, (Timeout, TimeoutError)):
+        return "Kaynak zamanında yanıt vermedi."
+
+    status = getattr(getattr(error, "response", None), "status_code", None) or 0
+    if status == 429 or status >= 500:
+        return f"Kaynak şu an yanıt vermiyor ({status})."
+
+    # Buradaki ConnectionError curl_cffi'nindir, asyncio yerleşik olanı yükseltir
+    if isinstance(error, (ConnectionError, builtins.ConnectionError)):
+        return "Kaynağa bağlanılamadı."
+
+    return "Nedeni günlükte."
 
 
 class HttpClient:

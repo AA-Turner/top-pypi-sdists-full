@@ -31,7 +31,7 @@ requires-python = ">=3.11"
 dependencies = [
     "cryptography>=50.0.0,<52.0.0",
     "fonttools>=4.63.0,<5.0.0",
-    "pikepdf>=10.17.0,<11.0.0",
+    "pikepdf>=10.19.0,<11.0.0",
     "pillow>=13.0.0,<14.0.0",
     "pypdf>=6.19.0,<8.0.0",
     "reportlab>=4.5.1,<6.0.0",
@@ -42,7 +42,7 @@ Homepage = "https://github.com/chinapandaman/PyPDFForm"
 Documentation = "https://chinapandaman.github.io/PyPDFForm/"
 
 [project.optional-dependencies]
-# update `CLI_DEPENDENCIES` in `PyPDFForm/cli/entry.py` when changing cli dependencies
+# update `CLI_DEPENDENCIES` in `PyPDFForm/_cli/entry.py` when changing cli dependencies
 cli = [
     "typer>=0.26.1,<1.0.0",
     "jsonschema>=4.26.0,<5.0.0",
@@ -50,13 +50,18 @@ cli = [
 ]
 dev = [
     "coverage>=7.14.1,<8.0.0",
+    # checks the import rules of the Code Standard; 2.18 added `allowed_imports`
+    # and renamed `ignore_imports` to `ignored_imports`
+    "import-linter>=2.18,<3.0.0",
     "mike>=2.2.0,<3.0.0",
     "mkdocs>=1.6.1,<2.0.0",
     "mkdocs-material>=9.7.6,<10.0.0",
     "pudb>=2025.1.5,<2027.0.0",
+    # verifies digital signatures in tests, separately from the code that signs
+    "pyHanko>=0.38.2,<1.0.0",
     "pylint>=4.0.5,<5.0.0",
     # renders MuPDF rows in `make viewers`; 2.x needs onnxruntime, which has no Python 3.15 wheels
-    "PyMuPDF>=1.28.2,<2.0.0",
+    "PyMuPDF>=1.28.2,<3.0.0",
     # renders PDFium rows in `make viewers`
     "pypdfium2>=5.15.2,<6.0.0",
     "pyright>=1.1.409,<2.0.0",
@@ -67,7 +72,7 @@ dev = [
 ]
 
 [project.scripts]
-pypdfform = "PyPDFForm.cli.entry:main"
+pypdfform = "PyPDFForm._cli.entry:main"
 
 [tool.coverage.run]
 include = ["PyPDFForm/*"]
@@ -89,10 +94,28 @@ max-locals = 20
 max-attributes = 15
 # A helper can expose a single operation.
 min-public-methods = 1
+# PdfWrapper combines one class for each User Guide topic, as decision 6 of
+# the source restructure plan chose, so they don't count as its ancestors.
+ignored-parents = [
+    "PyPDFForm._lib.wrapper.output.OutputMethods",
+    "PyPDFForm._lib.wrapper.coordinate.CoordinateMethods",
+    "PyPDFForm._lib.wrapper.merge.MergeMethods",
+    "PyPDFForm._lib.wrapper.font.FontMethods",
+    "PyPDFForm._lib.wrapper.prepare.PrepareMethods",
+    "PyPDFForm._lib.wrapper.inspect.InspectMethods",
+    "PyPDFForm._lib.wrapper.fill.FillMethods",
+    "PyPDFForm._lib.wrapper.style.StyleMethods",
+    "PyPDFForm._lib.wrapper.rename.RenameMethods",
+    "PyPDFForm._lib.wrapper.remove.RemoveMethods",
+    "PyPDFForm._lib.wrapper.annotation.AnnotationMethods",
+    "PyPDFForm._lib.wrapper.acro_js.AcroJsMethods",
+    "PyPDFForm._lib.wrapper.draw.DrawMethods",
+    "PyPDFForm._lib.wrapper.version.VersionMethods",
+]
 
 [tool.pylint.format]
-# Allow documented backend and field operations to stay with their helpers.
-max-module-lines = 1500
+# Split a module that grows past this, as the Code Standard says.
+max-module-lines = 800
 
 [tool.ruff.lint]
 select = [
@@ -126,8 +149,11 @@ select = [
     "TC",
     "YTT",
     "W",
-    "UP007",
+    "UP",
 ]
+# UP042 would make PdfVersion and DocumentEvent StrEnums, which changes how
+# they print in CLI options.
+ignore = ["UP042"]
 
 [tool.ruff.lint.pycodestyle]
 # Match Pylint while keeping the formatter at 88 columns.
@@ -158,8 +184,37 @@ reportReturnType = "error"
 reportAssignmentType = "error"
 reportOptionalSubscript = "error"
 executionEnvironments = [
-    { root = "PyPDFForm/lib", extraPaths = ["."], reportArgumentType = "error", reportIndexIssue = "error", reportAttributeAccessIssue = "error" },
+    { root = "PyPDFForm/_lib", extraPaths = ["."], reportArgumentType = "error", reportIndexIssue = "error", reportAttributeAccessIssue = "error" },
 ]
+
+[tool.importlinter]
+root_package = "PyPDFForm"
+
+[[tool.importlinter.contracts]]
+name = "Each layer of _lib imports only from the layers below it"
+type = "layers"
+containers = ["PyPDFForm._lib"]
+layers = ["wrapper", "operations", "appearance", "pdf", "model", "backends", "core"]
+exhaustive = true
+
+[[tool.importlinter.contracts]]
+name = "Modules of one layer don't import each other in a cycle"
+type = "acyclic_siblings"
+ancestors = ["PyPDFForm._lib.*"]
+
+[[tool.importlinter.contracts]]
+name = "_lib doesn't import _cli"
+type = "forbidden"
+source_modules = ["PyPDFForm._lib"]
+forbidden_modules = ["PyPDFForm._cli"]
+
+[[tool.importlinter.contracts]]
+name = "_cli imports internal names only through _cli/internals.py"
+type = "forbidden"
+source_modules = ["PyPDFForm._cli"]
+forbidden_modules = ["PyPDFForm._lib"]
+allow_indirect_imports = true
+allowed_imports = ["PyPDFForm._cli.internals -> PyPDFForm._lib.**"]
 
 [tool.setuptools.dynamic]
 version = { attr = "PyPDFForm.__version__" }

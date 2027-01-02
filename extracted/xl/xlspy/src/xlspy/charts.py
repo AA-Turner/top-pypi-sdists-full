@@ -15,14 +15,20 @@ from ._text import check_xml_text
 from .refs import parse_cell_range
 from .chart_edit import (
     LEGEND_POSITIONS as LEGEND_POSITIONS,
+    get_axis_options,
     get_axis_title,
+    get_chart_data_labels,
     get_legend_position,
     get_series_titles,
+    get_series_trendlines,
+    set_axis_option,
     set_axis_title,
+    set_chart_data_labels,
     set_chart_title,
     set_legend_position,
     set_series_color,
     set_series_title,
+    set_series_trendline,
 )
 
 CHART_TYPES = frozenset(
@@ -177,16 +183,149 @@ def _check_number(
     return float(value)
 
 
+class LoadedChartAxis:
+    """A mutable proxy for one axis of a ``LoadedChart``.
+
+    Reached through ``chart.x_axis``, ``chart.y_axis`` (and ``chart.y2_axis``
+    on a combined chart). Each field reads the chart XML and writes just its
+    own element, so setting one option never resets the others. ``gridlines``
+    reports whether a ``majorGridlines`` element is present; ``visible`` is
+    False only for a ``delete val="1"`` axis.
+    """
+
+    __slots__ = ("_chart", "_index")
+
+    def __init__(self, chart: LoadedChart, index: int) -> None:
+        self._chart = chart
+        self._index = index
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+        return f"LoadedChartAxis(index={self._index}, kind={self.kind!r})"
+
+    @property
+    def kind(self) -> str | None:
+        """The axis element kind (``"catAx"``, ``"valAx"`` and so on), if read."""
+        options = get_axis_options(self._chart.xml, self._index) if self._chart.xml else None
+        return options["kind"] if options else None
+
+    def _options(self) -> dict | None:
+        return get_axis_options(self._chart.xml, self._index) if self._chart.xml else None
+
+    def _set(self, field: str, value: Any) -> None:
+        self._chart.xml = set_axis_option(self._chart.xml, self._index, field, value)
+
+    @property
+    def title(self) -> str | None:
+        """The axis title, or None."""
+        return get_axis_title(self._chart.xml, self._index) if self._chart.xml else None
+
+    @title.setter
+    def title(self, value: str | None) -> None:
+        self._chart._set_axis_title(self._index, value)
+
+    @property
+    def minimum(self) -> float | None:
+        """The axis minimum, or None for automatic."""
+        options = self._options()
+        return options["minimum"] if options else None
+
+    @minimum.setter
+    def minimum(self, value: float | None) -> None:
+        checked = _check_number(value, "axis minimum")
+        options = self._options()
+        if checked is not None and options and options["maximum"] is not None and checked >= options["maximum"]:
+            raise ValueError("axis minimum must be less than axis maximum")
+        self._set("minimum", checked)
+
+    @property
+    def maximum(self) -> float | None:
+        """The axis maximum, or None for automatic."""
+        options = self._options()
+        return options["maximum"] if options else None
+
+    @maximum.setter
+    def maximum(self, value: float | None) -> None:
+        checked = _check_number(value, "axis maximum")
+        options = self._options()
+        if checked is not None and options and options["minimum"] is not None and checked <= options["minimum"]:
+            raise ValueError("axis minimum must be less than axis maximum")
+        self._set("maximum", checked)
+
+    @property
+    def major_unit(self) -> float | None:
+        """The major unit, or None for automatic."""
+        options = self._options()
+        return options["major_unit"] if options else None
+
+    @major_unit.setter
+    def major_unit(self, value: float | None) -> None:
+        checked = _check_number(value, "axis major_unit")
+        if checked is not None and checked <= 0:
+            raise ValueError("axis major_unit must be positive")
+        self._set("major_unit", checked)
+
+    @property
+    def number_format(self) -> str | None:
+        """The tick-label number format, or None."""
+        options = self._options()
+        return options["number_format"] if options else None
+
+    @number_format.setter
+    def number_format(self, value: str | None) -> None:
+        if value is not None and (not isinstance(value, str) or not value):
+            raise TypeError("axis number_format must be a non-empty string or None")
+        self._set("number_format", value)
+
+    @property
+    def gridlines(self) -> bool:
+        """Whether major gridlines are drawn."""
+        options = self._options()
+        return bool(options["gridlines"]) if options else False
+
+    @gridlines.setter
+    def gridlines(self, value: bool | None) -> None:
+        if value is not None and not isinstance(value, bool):
+            raise TypeError("axis gridlines must be a bool or None")
+        self._set("gridlines", bool(value))
+
+    @property
+    def reverse(self) -> bool:
+        """Whether the axis is reversed (maximum first)."""
+        options = self._options()
+        return bool(options["reverse"]) if options else False
+
+    @reverse.setter
+    def reverse(self, value: bool) -> None:
+        if not isinstance(value, bool):
+            raise TypeError("axis reverse must be a bool")
+        self._set("reverse", value)
+
+    @property
+    def visible(self) -> bool:
+        """Whether the axis is drawn."""
+        options = self._options()
+        return bool(options["visible"]) if options else True
+
+    @visible.setter
+    def visible(self, value: bool) -> None:
+        if not isinstance(value, bool):
+            raise TypeError("axis visible must be a bool")
+        self._set("visible", value)
+
+
 @dataclass(slots=True, eq=False)
 class LoadedChart:
     """A chart read back from a workbook, preserved as its original parts.
 
-    The title, the axis titles, the legend position and the titles and colours
-    of the series (``set_series_title()``, ``set_series_color()``) can be
-    changed; the rest of the chart is saved as it was read. ``x_axis_title`` is
-    the title of the category (or X) axis and ``y_axis_title`` that of the
-    value axis; ``legend_position`` is ``None`` when the chart has no legend.
-    Setting ``None`` removes the title or the legend.
+    The title, the axis titles and options (``x_axis``/``y_axis`` proxies),
+    the legend position, the chart-level data labels (``data_labels``), the
+    trendline of each series (``trendlines``, ``set_series_trendline()``) and
+    the titles and colours of the series (``set_series_title()``,
+    ``set_series_color()``) can be changed; the rest of the chart is saved as
+    it was read. ``x_axis_title`` is the title of the category (or X) axis and
+    ``y_axis_title`` that of the value axis; ``legend_position`` is ``None``
+    when the chart has no legend. Setting ``None`` removes the title, the
+    legend or the data labels.
     """
 
     chart_type: str | None = None
@@ -265,6 +404,110 @@ class LoadedChart:
     @legend_position.setter
     def legend_position(self, value: str | None) -> None:
         self.xml = set_legend_position(self.xml, value)
+
+    @property
+    def x_axis(self) -> LoadedChartAxis:
+        """A mutable proxy for the first axis (usually the category or X axis)."""
+        return LoadedChartAxis(self, 0)
+
+    @property
+    def y_axis(self) -> LoadedChartAxis:
+        """A mutable proxy for the second axis (usually the value axis)."""
+        return LoadedChartAxis(self, 1)
+
+    @property
+    def y2_axis(self) -> LoadedChartAxis:
+        """A mutable proxy for a third axis (the secondary value axis of a combined chart)."""
+        return LoadedChartAxis(self, 2)
+
+    @property
+    def data_labels(self) -> DataLabels | None:
+        """The chart-level data labels, or None when the chart has none."""
+        if not self.xml:
+            return None
+        parsed = get_chart_data_labels(self.xml)
+        if parsed is None:
+            return None
+        return DataLabels(
+            number_format=parsed["number_format"],
+            position=parsed["position"],
+            show_category=parsed["show_category"],
+            show_series_name=parsed["show_series_name"],
+        )
+
+    @data_labels.setter
+    def data_labels(self, value: DataLabels | None) -> None:
+        if value is not None and not isinstance(value, DataLabels):
+            raise TypeError("data_labels must be a DataLabels or None")
+        if value is not None and value.position is not None and self.chart_type in _LABEL_POSITIONS_BY_TYPE:
+            if value.position not in _LABEL_POSITIONS_BY_TYPE[self.chart_type]:
+                raise ValueError(
+                    f"data label position {value.position!r} is not valid for {self.chart_type!r} charts"
+                )
+        parsed = (
+            None
+            if value is None
+            else {
+                "number_format": value.number_format,
+                "position": value.position,
+                "show_category": value.show_category,
+                "show_series_name": value.show_series_name,
+            }
+        )
+        self.xml = set_chart_data_labels(self.xml, parsed)
+
+    @property
+    def trendlines(self) -> list[Trendline | None]:
+        """The trendline of each series (``None`` where a series has none)."""
+        if not self.xml:
+            return []
+        result: list[Trendline | None] = []
+        for parsed in get_series_trendlines(self.xml):
+            if parsed is None:
+                result.append(None)
+            else:
+                result.append(
+                    Trendline(
+                        type=parsed["type"],
+                        order=parsed["order"],
+                        period=parsed["period"],
+                        forward=parsed["forward"],
+                        backward=parsed["backward"],
+                        display_equation=parsed["display_equation"],
+                        display_r_squared=parsed["display_r_squared"],
+                        name=parsed["name"],
+                        color=parsed["color"],
+                    )
+                )
+        return result
+
+    @property
+    def series_trendlines(self) -> list[Trendline | None]:
+        """An alias of ``trendlines``."""
+        return self.trendlines
+
+    def set_series_trendline(self, index: int, trendline: Trendline | None) -> None:
+        """Give series ``index`` a trendline, or remove it with None."""
+        if trendline is not None and not isinstance(trendline, Trendline):
+            raise TypeError("series trendline must be a Trendline or None")
+        if trendline is not None and self.chart_type in _NO_SERIES_EXTRAS_TYPES:
+            raise ValueError(f"trendlines are not valid for {self.chart_type!r} charts")
+        parsed = (
+            None
+            if trendline is None
+            else {
+                "type": trendline.type,
+                "order": trendline.order,
+                "period": trendline.period,
+                "forward": trendline.forward,
+                "backward": trendline.backward,
+                "display_equation": trendline.display_equation,
+                "display_r_squared": trendline.display_r_squared,
+                "name": trendline.name,
+                "color": trendline.color,
+            }
+        )
+        self.xml = set_series_trendline(self.xml, index, parsed)
 
 
 @dataclass(frozen=True, slots=True)

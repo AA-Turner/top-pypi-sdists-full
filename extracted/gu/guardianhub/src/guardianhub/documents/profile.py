@@ -21,9 +21,34 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from guardianhub.documents.models import SourceSpec
+
+
+class FacetRule(BaseModel):
+    """Gives a document this label when it comes from one of the sources and has one of the words (documents/labels.py)."""
+    value: str = Field(min_length=1, max_length=80)
+    sources: List[str] = Field(default_factory=list)  # source ids (empty: any)
+    words: List[str] = Field(default_factory=list)    # in the address or title; whole words, * for any letters
+
+    @field_validator("value")
+    @classmethod
+    def _value_says_something(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("a rule needs a name for its label")
+        return v.strip()
+
+    @model_validator(mode="after")
+    def _has_a_condition(self) -> "FacetRule":
+        self.words = [w.strip() for w in self.words if w.strip()]
+        self.sources = [s for s in self.sources if s]
+        if not self.sources and not self.words:
+            raise ValueError(f"rule for '{self.value}' needs a source or a word")
+        for w in self.words:
+            if len(w) > 100 or not any(ch.isalnum() for ch in w):
+                raise ValueError(f"'{w[:40]}' is not a word to look for")
+        return self
 
 
 class FacetSpec(BaseModel):
@@ -33,6 +58,13 @@ class FacetSpec(BaseModel):
     values: List[str] = Field(default_factory=list)   # known values (empty: open vocabulary)
     filterable: bool = True
     from_url: List[str] = Field(default_factory=list) # regexes with one group, read from the URL (e.g. /state/(\w+)/)
+    rules: List[FacetRule] = Field(default_factory=list)   # the first that fits gives the document's one label
+
+    @model_validator(mode="after")
+    def _values_come_from_the_rules(self) -> "FacetSpec":
+        if self.rules:
+            self.values = list(dict.fromkeys(r.value for r in self.rules))
+        return self
 
 
 class ChunkingSettings(BaseModel):
@@ -41,14 +73,17 @@ class ChunkingSettings(BaseModel):
     overlap_tokens: int = 50
     keep_tables_whole: bool = True
     max_table_tokens: int = 900     # larger tables are split by rows, repeating the header row
+    join_tables_across_pages: bool = True    # parts of one table on following pages become one (documents/tables.py)
 
 
 class EmbeddingSettings(BaseModel):
     model: str = "bge-m3"           # LiteLLM model group name
     dim: int = 1024
+    max_input_tokens: int = 1024    # the model reads no further: passages are cut to fit
     sparse: bool = False            # the embedder also returns lexical (sparse) weights
     sparse_dim: int = 250002        # BGE-M3 vocabulary
-    batch_size: int = 32
+    batch_size: int = 32            # most passages in one embedding request
+    batch_chars: int = 20_000       # and most characters: big table passages go in smaller groups (0: no limit)
     query_prefix: str = ""          # e5-style models want "query: " / "passage: "
     passage_prefix: str = ""
 

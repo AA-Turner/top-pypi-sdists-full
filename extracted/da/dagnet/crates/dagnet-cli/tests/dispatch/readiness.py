@@ -202,9 +202,10 @@ trusted_peers = ["127.0.0.1"]
 [retention]
 scheduler_event_days = 30
 ''')
-        if group_case and group_case not in {"between", "retry", "inventory", "placement", "browser", "job_concurrency_limits", "sweep"}:
-            launched = config.read_text()
-            config.write_text(launched.split("[[sandbox_workers.local]]")[0] + "[trusted_proxy]" + launched.split("[trusted_proxy]")[1])
+        launched = config.read_text()
+        without_worker = launched.split("[[sandbox_workers.local]]")[0] + "[trusted_proxy]" + launched.split("[trusted_proxy]")[1]
+        if group_case and group_case not in {"between", "retry", "inventory", "placement", "browser", "job_concurrency_limits", "sweep", "named_grants"}:
+            config.write_text(without_worker)
         if group_case == "inventory":
             hardware = root / "hardware"
             hardware.mkdir(mode=0o700)
@@ -453,6 +454,8 @@ class BoardBinder(LeaseBinder):
                 ) as reply:
                     return 200, json.loads(reply.read())
             except HTTPError as error:
+                if error.code == 422 and error.headers.get_content_type() == "text/plain":
+                    return error.code, error.read().decode()
                 return error.code, json.loads(error.read())
 
         manual = {
@@ -466,10 +469,92 @@ class BoardBinder(LeaseBinder):
         }
         nightly = {**manual, "run_id": str(uuid4()), "job_key": "nightly_job_group", "exclude": []}
         if group_case:
-            (project / "orchestration/watch.py").unlink()
             jobs = project / "orchestration/jobs"
             scheduled = jobs / "orders_job.toml"
             scheduled.write_text(scheduled.read_text().split("schedule =")[0])
+        if group_case == "named_grants":
+            roles = project / "roles.toml"
+            roles.write_text(
+                '[roles.daily]\ndescription="Run daily"\n[[roles.daily.grants]]\n'
+                'nodes=["tag:daily"]\npermissions=["view","job.run","run.cancel","run.rerun"]\n'
+            )
+            publish_default()
+            roles.write_text(roles.read_text().replace("tag:daily", "tag:weekly"))
+            (jobs / "branch_job.toml").write_text(
+                (jobs / "orders_only_job.toml").read_text().replace("orders_only_job", "branch_job")
+            )
+            orders = project / "python/nodes/orders.py"
+            cached = orders.read_text().replace("@asset(", "@asset(cache=True,")
+            orders.write_text(cached.replace('"daily"', '"weekly"'))
+            invoke("publish", "--snapshot", "history", *scope)
+            history = {**manual, "job_key": "branch_job", "exclude": [], "snapshot": "history"}
+            assert launch(history)[0] == 200
+            assert wait_for(lambda: query(
+                "SELECT status FROM dgn_runs WHERE run_id=? AND ended_at IS NOT NULL", history["run_id"]
+            ).fetchone(), location_process, 60) == ("success",)
+            orders.write_text(cached)
+            invoke("publish", "--snapshot", "history", *scope)
+            for tag in ("daily", "weekly"):
+                (project / f"python/nodes/{tag}_items.py").write_text(
+                    f'from dagnet.assets import asset\n@asset(tags=["{tag}"])\n'
+                    f'def {tag}_items(ctx):\n    """Count items."""\n    return 9\n'
+                )
+                (jobs / f"{tag}_job.toml").write_text(
+                    f'name="{tag}_job"\ndescription="Count items"\nselect="{tag}_items"\n'
+                )
+            invoke("publish", "--snapshot", "review", *scope)
+            orders.write_text(orders.read_text().replace('"daily"', '"weekly"'))
+            invoke("publish", "--snapshot", "retagged", *scope)
+            stop(location_process)
+            # Keep launches queued while testing cancellation and rerun permissions.
+            stop(server)
+            config.write_text(without_worker)
+            server, _ = start("server", "--config", str(config))
+            wait_for(lambda: serving(origin), server)
+
+            def guest_status(job):
+                request = {**manual, "run_id": str(uuid4()), "job_key": job, "exclude": [], "snapshot": "review"}
+                return launch(request, as_user="guest")[0]
+
+            assert guest_status("branch_job") == 403
+            with psycopg.connect(postgres) if postgres else closing(sqlite3.connect(database)) as writer:
+                # A proxy login also assigns viewer, which would permit all historical reads.
+                assert writer.execute(
+                    "DELETE FROM dgn_role_assignments WHERE role_key='viewer' AND principal_id IN "
+                    "(SELECT principal_id FROM dgn_principals WHERE name='guest')"
+                ).rowcount == 1
+                sql = (
+                    "INSERT INTO dgn_role_assignments(assignment_id,principal_id,role_key,location_id,target,active_key) "
+                    "SELECT ?,principal_id,'daily',?,'local','test_daily' FROM dgn_principals WHERE name='guest'"
+                )
+                assert writer.execute(sql.replace("?", "%s") if postgres else sql, (str(uuid4()), location)).rowcount == 1
+                writer.commit()
+            assert guest_status("branch_job") == 200
+            assert guest_status("daily_job") == 200
+            assert guest_status("weekly_job") == 403
+            plan_route = "/api/control/runs/plan"
+            preview = {**history, "run_id": str(uuid4()), "reuse": True}
+            assert launch(preview, plan_route)[1]["reuse"]["asset:orders"]["source_run_id"] == history["run_id"]
+            estimate = launch(preview, plan_route, as_user="guest")[1]["reuse"]["asset:orders"]
+            assert estimate["outcome"] == "unknown_until_run" and not estimate.get("source_run_id"), estimate
+            for name, job, allowed in (("retagged", "branch_job", False), ("review", "daily_job", True)):
+                request = {**manual, "run_id": str(uuid4()), "job_key": job, "exclude": [], "snapshot": name}
+                status, result = launch(request)
+                assert status == 200, result
+                source = result["run_id"]
+                cancel = {"event_id": str(uuid4()), "run_id": source, "reason": "Stop queued job"}
+                route = "/api/control/runs/cancel"
+                expected = 200 if allowed else 403
+                assert launch(cancel, route, as_user="guest")[0] == expected
+                if not allowed:
+                    assert launch(cancel, route)[0] == 200
+                rerun = {"run_id": str(uuid4()), "source_run_id": source, "nodes": [],
+                         "from_failure": False, "reason": "Retry job", "priority": 0}
+                assert launch(rerun, "/api/control/runs/rerun", as_user="guest")[0] == expected
+            print("PASS default grants on named snapshot jobs and assets")
+            return
+        if group_case:
+            (project / "orchestration/watch.py").unlink()
             nodes = project / "python/nodes"
             if previous:
                 # The previous worker passes the slot record through to the server.
@@ -560,6 +645,47 @@ def items(ctx):
                     assert not query("SELECT 1 FROM dgn_runs WHERE rerun_of_run_id=?", run_id).fetchone()
                 assert marker.read_text() == "xxxx"
                 print("PASS job retries stay within one server run")
+                # A missing input in the check job must stop even the independent items job.
+                original_group = group.read_text()
+                marker.unlink()
+                group.write_text(group.read_text().split("[retry]")[0].replace('"orders_only_job"', '"counted_job"'))
+                check = nodes / "verify.py"
+                check.write_text(check.read_text().replace("python.nodes.orders import orders", "python.nodes.stock import stock")
+                                 .replace("depends_on=orders", "depends_on=stock").replace("result_of(orders)", "result_of(stock)"))
+                (nodes / "stock.py").write_text('from dagnet.assets import asset\n@asset()\ndef stock(ctx):\n    """Count inventory."""\n    return {"rows": 17}\n')
+                publish_default()
+                run_id = str(uuid4())
+                assert launch({**nightly, "run_id": run_id})[1]["applied"]
+                wait_for(lambda: query("SELECT 1 FROM dgn_runs WHERE run_id=? AND status='failed'", run_id).fetchone(), server, 90)
+                assert not marker.exists()
+                assert not query("SELECT 1 FROM dgn_node_results n JOIN dgn_runs r ON n.run_id=r.run_id WHERE r.parent_run_id=?", run_id).fetchone()
+                print("PASS missing outside input prevents all group work")
+                if not postgres:
+                    group.write_text(original_group)
+                    check.write_text(check.read_text().replace("stock", "orders"))
+                    (nodes / "stock.py").unlink()
+                    # Drop capacity at the parent verdict, before the retry checks placement.
+                    (nodes / "items.py").write_text('''from dagnet.assets import Resources, asset
+
+@asset(resources=Resources(memory="192Mi"))
+def items(ctx):
+    """Fail with a pinned memory override."""
+    raise ValueError("items unavailable")
+''')
+                    (jobs / "items_job.toml").write_text('name="items_job"\ndescription="Count items"\nselect="items"\n')
+                    publish_default()
+                    with closing(sqlite3.connect(database)) as writer:
+                        writer.execute("""CREATE TRIGGER reduce_capacity AFTER UPDATE OF status ON dgn_runs
+                            WHEN NEW.job_key='nightly_job_group' AND NEW.status='failed' BEGIN
+                            UPDATE dgn_sandbox_worker_units SET memory_bytes=251658240, live_free_bytes=251658240 WHERE kind='cpu';
+                            END""")
+                        writer.commit()
+                    run_id = str(uuid4())
+                    assert launch({**nightly, "run_id": run_id, "resource_overrides": ["memory=256Mi@items"]})[1]["applied"]
+                    reason, = wait_for(lambda: query("SELECT status_reason FROM dgn_runs WHERE run_id=? AND status='failed'", run_id).fetchone(), server, 60)
+                    assert "no available worker" in reason, reason
+                    assert not query("SELECT 1 FROM dgn_runs WHERE rerun_of_run_id=?", run_id).fetchone()
+                    assert not query("SELECT 1 FROM dgn_concurrency_slots WHERE run_id=?", run_id).fetchone()
                 return
             if group_case == "job_concurrency_limits":
                 with (project / "dagnet_project.toml").open("a") as settings:
@@ -656,7 +782,7 @@ host_id = "{uuid4()}"
 from pathlib import Path
 from dagnet.assets import Resources, asset
 
-@asset(tags=["daily"], resources=Resources(cpu=1))
+@asset(tags=["daily"], cache=True, resources=Resources(cpu=1))
 def items(ctx):
     """Count items on the remote host."""
     assert not {{{API_KEY_ENV!r}, "DAGNET_CONTROL_DATABASE_URL"}}.intersection(os.environ)
@@ -664,6 +790,13 @@ def items(ctx):
     print("counted remote items")
     Path({str(root / "remote-result")!r}).touch()
     return 17
+
+@asset(tags=["daily"], cache=True, depends_on=items)
+def total(ctx):
+    # The read evidence must span multiple worker polls, including on reuse.
+    for size in range(1, 701):
+        assert len(ctx.results_of(items, limit=size)) == 1
+    return ctx.result_of(items).payload + 1
 
 @asset(tags=["daily"], resources=Resources(cpu=1))
 def pending(ctx):
@@ -678,10 +811,18 @@ def pending(ctx):
         time.sleep(.1)
     return 1
 ''')
+                scheduled.write_text(scheduled.read_text() + "\n[settings]\nreuse = true\n")
                 publish_default()
+                route = "/api/control/runs/plan"
+                preview = {**manual, "select": ["asset:total"], "exclude": []}
+                before = launch(preview, route)[1]
+                assert before["inputs"]["asset:total"] == {"asset:items": "outside"}
+                assert before["reuse"]["asset:total"]["outcome"] == "unknown_until_run"
+                suppressed = {**preview, "no_job_settings": True}
+                assert launch(suppressed, route)[1]["reuse"]["asset:total"]["outcome"] == "build"
                 run_id = str(uuid4())
                 post(sessions, account("orders-capacity", "admin"), {**registration, "host_id": str(uuid4()), "devices": [{**device, "unit_id": "cpu", "kind": "cpu"}]})
-                assert launch({**manual, "run_id": run_id, "select": ["asset:items"], "exclude": []})[1]["applied"]
+                assert launch({**manual, "run_id": run_id, "select": ["asset:items", "asset:total"], "exclude": []})[1]["applied"]
                 assert "run_id" not in post(f"{sessions}/{replacement['session_id']}/poll", replacement["session_token"], update)
                 env[API_KEY_ENV] = account("orders-execute", "admin")
                 worker_dir = root / "worker"
@@ -698,6 +839,23 @@ def pending(ctx):
                 assert {"node_resource_leased", "node_resource_released"} <= {event["event_type"] for event in events}, events
                 assert not db.execute("SELECT 1 FROM dgn_node_resource_leases").fetchone()
                 print("PASS installed sandbox worker, frozen inputs, CPU placement and release")
+                estimate = launch({**suppressed, "reuse": True}, route)[1]["reuse"]["asset:total"]
+                assert estimate["outcome"] == "likely_reuse" and estimate["source_run_id"] == run_id, estimate
+                for selection in (["asset:items", "asset:total"], ["asset:total"]):
+                    again = str(uuid4())
+                    explicit = len(selection) == 1
+                    assert launch({**manual, "run_id": again, "select": selection, "exclude": [], "reuse": explicit, "no_job_settings": explicit})[1]["applied"]
+                    row = wait_for(lambda: query("SELECT status FROM dgn_runs WHERE run_id=? AND ended_at IS NOT NULL", again).fetchone(), supervisor, 60)
+                    events = read(f"/runs/{again}/events")
+                    assert row == ("success",), (row, events)
+                    assert not {"node_started", "node_resource_leased"}.intersection(e["event_type"] for e in events), events
+                    results = [e for e in events if e["event_type"] == "node_result"]
+                    assert [e["node_key"] for e in results] == selection, events
+                    assert all(e["outcome"] == "reused" and e["source_run_id"] == run_id and e["reuse_reason"] == ("--reuse" if explicit else "job") for e in results), results
+                    assert results[-1]["inputs"]["items"]["source_run_id"] == run_id
+                    assert len(results[-1]["inputs"]) == 701
+                    assert all(item["source_run_id"] == run_id for item in results[-1]["inputs"].values())
+                print("PASS remote reuse and outside input identify the original run without another lease")
                 assert launch(nightly)[1]["applied"]
                 group = wait_for(lambda: query("SELECT status FROM dgn_runs WHERE run_id=? AND ended_at IS NOT NULL", nightly["run_id"]).fetchone(), supervisor, 60)
                 assert group == ("success",), (group, log.read_text())
@@ -939,7 +1097,7 @@ from pathlib import Path
 from dagnet.assets import Resources, asset
 threads = os.getenv("OMP_NUM_THREADS")
 
-@asset(tags=["daily"], resources=Resources(cpu=1, memory="256Mi"))
+@asset(tags=["daily"], resources=Resources(cpu=1, memory="192Mi"))
 def items(ctx):
     """Count items with one CPU."""
     assert threads == os.getenv("POLARS_MAX_THREADS") == "1"
@@ -981,10 +1139,30 @@ def delayed(ctx):
     raise TimeoutError
 ''')
                 (jobs / "inventory_job.toml").write_text(scheduled.read_text().replace("orders_job", "inventory_job"))
+                with scheduled.open("a") as job:
+                    job.write('\n[settings]\nresources = ["memory=224Mi@items"]\n')
+                with (project / "dagnet_project.toml").open("a") as config_file:
+                    config_file.write('\n[resource_profiles.batch]\nmemory = "256Mi"\n')
                 publish_default()
                 request = {**manual, "select": ["asset:items"], "exclude": []}
+                route = "/api/control/runs/plan"
+                assert launch(request, route)[1]["resources"]["asset:items"]["memory"] == "224Mi"
+                assert launch({**request, "no_job_settings": True}, route)[1]["resources"]["asset:items"]["memory"] == "192Mi"
+                code, rejection = launch({**request, "resolved_resources": {"asset:items": {"cpu": 1}}})
+                assert code == 422 and "resolved_resources" in rejection, rejection
+                for value in ("unknown", "cpu=999999", "memory=256Mi@delayed", "gpu=1,memory=256Mi"):
+                    assert launch({**request, "resource_overrides": [value]})[0] >= 400, value
+                assert not query("SELECT 1 FROM dgn_runs WHERE run_id=?", request["run_id"]).fetchone()
+                request["resource_overrides"] = ["batch@tag:daily"]
+                change = launch(request, route)[1]["resource_overrides"]["asset:items"]
+                assert change["before"]["memory"] == "192Mi" and change["after"]["memory"] == "256Mi", change
+                assert [v["value"] for v in change["applied"]] == ["memory=224Mi@items", "batch@tag:daily"]
                 assert launch(request) == (200, {"applied": True, "run_id": manual["run_id"]})
                 wait_for((root / "placed").exists, server, 60)
+                pinned = query("SELECT request_json FROM dgn_runs WHERE run_id=?", request["run_id"]).fetchone()[0]
+                if isinstance(pinned, str):
+                    pinned = json.loads(pinned)
+                assert pinned["resolved_resources"] == {"asset:items": change["after"]}
                 large = {**manual, "job_key": "inventory_job", "run_id": str(uuid4()), "select": ["asset:oversized"], "exclude": []}
                 assert launch(large)[0] == 200
                 row = wait_for(lambda: query("SELECT status FROM dgn_runs WHERE run_id=? AND ended_at IS NOT NULL", large["run_id"]).fetchone(), server, 60)
@@ -1008,6 +1186,7 @@ def delayed(ctx):
                 assert not db.execute("SELECT 1 FROM dgn_node_resource_leases").fetchone()
                 assert not db.execute("SELECT 1 FROM dgn_node_resource_waits").fetchone()
                 assert {"node_resource_leased", "node_resource_released"} <= {event["event_type"] for event in events}, events
+                manual["no_job_settings"] = True
                 late = {**manual, "run_id": str(uuid4()), "select": ["asset:delayed"], "exclude": []}
                 assert launch(late)[0] == 200
                 wait_for((root / "started").exists, server, 60)
@@ -2117,12 +2296,18 @@ if Path({str(gate)!r}).exists() and not Path({str(paused)!r}).exists():
         stop(server)
         server, _ = start("server", "--config", str(config))
         wait_for(lambda: serving(origin), server)
+        narrowed = {
+            "run_id": str(uuid4()), "source_run_id": queued["run_id"], "from_failure": False,
+            "reason": "orders only", "priority": 0, "nodes": ["asset:orders"],
+        }
+        assert change("rerun", narrowed) == (200, {"applied": True})
         waiting = json.loads(
             invoke(
                 "build", "job:orders_job", "--exclude", "check:counted",
                 "--snapshot", "my_branch", "--json", *scope,
             )
         )
+        assert not waiting["joined"] and waiting["run_id"] != narrowed["run_id"], waiting
         joined = json.loads(
             invoke(
                 "build", "job:orders_job", "--exclude", "check:counted",
@@ -2139,11 +2324,6 @@ if Path({str(gate)!r}).exists() and not Path({str(paused)!r}).exists():
         assert not separate["joined"] and separate["run_id"] != waiting["run_id"], separate
         urgent = launch({**manual, "run_id": str(uuid4()), "snapshot": "my_branch", "priority": 5})
         assert urgent[0] == 200 and urgent[1]["run_id"] != waiting["run_id"], urgent
-        narrowed = {
-            "run_id": str(uuid4()), "source_run_id": queued["run_id"], "from_failure": False,
-            "reason": "orders only", "priority": 0, "nodes": ["asset:orders"],
-        }
-        assert change("rerun", narrowed) == (200, {"applied": True})
         (project / "python/nodes/returns.py").write_text(
             "from dagnet.assets import asset\n\n\n"
             '@asset(tags=["daily"])\ndef returns(ctx):\n    """Count returns."""\n    return 3\n'
@@ -2235,6 +2415,9 @@ if Path({str(gate)!r}).exists() and not Path({str(paused)!r}).exists():
         needs = json.loads(invoke("plan", *sized))
         assert needs["resources"] == {"asset:returns": {"gpu": 0.5, "gpu_memory": "8Gi"}}, needs
         assert needs["unplaceable"] == ["asset:returns"], needs
+        scoped = json.loads(invoke("plan", *sized, "--resources", "gpu=1@orders_job", "--resources", "gpu_memory=4Gi@returns"))
+        assert scoped["resources"]["asset:returns"] == {"gpu": 1, "gpu_memory": "4Gi"}, scoped
+        assert scoped["resource_overrides"]["asset:orders"]["skipped"], scoped
         refused = run("build", *sized)
         assert refused.returncode and "requests resources" in refused.stderr, refused
         assert not db.execute("SELECT 1 FROM dgn_runs WHERE snapshot_id=?", (needs["snapshot_id"],)).fetchone()

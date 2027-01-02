@@ -79,6 +79,21 @@ async function selectWikipedia(page, url) {
 }
 
 exports['ArchiveBox peer configuration'] = page => connect(page, 'archivebox')
+exports['Request connection'] = async page => {
+  await connect(page, 'archivebox')
+  await page.type('#serverUrl', 'https://web.archivebox.io')
+  await page.click('#modal [data-action=next]')
+  await waitForCollection(page, '#sharing .shareWarning')
+  // Preview both scopes without sending a connection request to the peer.
+  await page.waitForSelector('#sharing .shareWarning', { hidden: true })
+  await page.click('#sharing [value=all]')
+  await page.waitForSelector('#sharing .shareWarning', { visible: true })
+  await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).searchParams.get('count') === 'public'),
+    page.click('#sharing [value=public]'),
+  ])
+  await page.waitForSelector('#sharing .shareWarning', { hidden: true })
+}
 exports['BitTorrent peer configuration'] = page => connect(page, 'bittorrent')
 exports['Torznab configuration'] = async page => {
   await connect(page, 'bittorrent')
@@ -87,6 +102,63 @@ exports['Torznab configuration'] = async page => {
 exports['Kiwix peer configuration'] = (page, dir) => wikipedia(dir, async url => {
   await selectWikipedia(page, url)
 })
+
+exports['Kiwix sharing'] = async page => {
+  const row = 'tr[data-adapter="kiwix"]'
+  const enabled = await page.$(row + '.connected')
+  if (!enabled) await page.click(row + ' [data-action=enable]')
+  const edit = row + '.connected [data-action=edit]'
+  await page.waitForSelector(edit)
+  const key = await page.$eval(edit, el => el.closest('tr').dataset.id)
+  try {
+    // Discovery can move a row under the pointer as more servers appear.
+    await page.focus(edit)
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('#modal[open] #sharing [name=include_files]')
+    // Preview a scope without saving a new share on the gallery collection.
+    if (await page.$('[name=share][value=none]:checked')) {
+      await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).searchParams.get('count') === 'public'),
+        page.click('[name=share][value=public]'),
+      ])
+    }
+    const files = '#sharing [name=include_files]'
+    if (!await page.$(files + ':checked')) await page.click(files)
+    await page.waitForSelector('.exchange .remote #editUrl')
+    await page.waitForSelector('.exchange .local .outgoing')
+    const header = await page.$eval('.local .cardHead + .direction h3', el => el.innerText.trim())
+    if (header !== 'Choose what to share with them') throw Error('Missing local sharing heading')
+    const remote = await page.$eval('.remote .cardHead + .direction h3', el => el.innerText.trim())
+    if (remote !== 'Shared with you') throw Error('Missing incoming sharing heading')
+    const panel = await page.$eval('template[data-share-dialog]', el => !!el.content.querySelector('dialog [data-share-review]'))
+    if (!panel) throw Error('Missing share review panel')
+    const label = await page.$eval(files, el => el.closest('label').innerText)
+    if (!label.includes('Share full web captures in addition to URL and tags') || !label.includes('logins')) {
+      throw Error('The capture option must explain Persona login exposure')
+    }
+    // A long collection name or a changing delivery count can resize either card.
+    const aligned = await page.evaluate(() => {
+      if (!document.querySelector('.local #sharing + .direction:last-child')) return false
+      if (matchMedia('(width <= 720px)').matches) return true
+      const center = selector => {
+        const box = document.querySelector(selector).getBoundingClientRect()
+        return box.top + box.height / 2
+      }
+      return Math.abs(center('.fromPeer') - center('.remote .direction h3')) < 1 &&
+        Math.abs(center('.fromUs') - center('.local .outgoing h3')) < 1
+    })
+    if (!aligned) throw Error('Sharing arrows must align with their sources')
+    if (await page.$('.remote .delivery')) throw Error('Outgoing counts belong on your server')
+  } finally {
+    if (!enabled) {
+      const cleanup = await page.browserContext().newPage()
+      await cleanup.goto(page.url())
+      await cleanup.click('tr[data-id="' + key + '"] [data-action=disable]')
+      await cleanup.waitForSelector('tr[data-id="' + key + '"] [data-action=enable]')
+      await cleanup.close()
+    }
+  }
+}
 
 exports['Browsertrix peer configuration'] = async page => {
   await connect(page, 'browsertrix')
@@ -101,7 +173,18 @@ async function linkwarden(page) {
   await page.keyboard.press('Home')
   await page.keyboard.press('Tab')
 }
-exports['Linkwarden peer configuration'] = linkwarden
+exports['Linkwarden peer configuration'] = async page => {
+  // A hosted account token must never go to an editable destination.
+  await connect(page, 'karakeep')
+  await page.waitForSelector('#karakeepFields:not([hidden]) #karakeepUrl[required]')
+  for (const type of ['raindrop', 'instapaper']) {
+    await page.click('#peer-' + type)
+    await page.waitForSelector('#' + type + 'Fields:not([hidden]) input[type=password][required]')
+    if (await page.$('#' + type + 'Fields input[type=url]')) throw Error('Hosted server must be fixed')
+  }
+  await page.keyboard.press('Escape')
+  await linkwarden(page)
+}
 
 async function search(page, adapter, name, query, configure, links, minimum = 2) {
   // Leave existing peer choices intact when a local gallery reuses a collection.
@@ -135,6 +218,16 @@ async function search(page, adapter, name, query, configure, links, minimum = 2)
     if (wasDisabled) {
       await activate(enable)
       await peers.waitForSelector(disable)
+    }
+    if ((adapter === 'linkwarden' && !existing) || adapter === 'browsertrix') {
+      // The gallery adds a public collection. Only authenticated peers
+      // can authorize automatic imports or edits to local tags.
+      await activate(row + ' [data-action=edit]')
+      await peers.waitForSelector('#modal[open] .remote #editUrl')
+      if (await peers.$('#modal [name=import_wacz], #modal [name=import_bookmarks], #modal [name=sync_tags]')) {
+        throw Error('Public ' + adapter + ' collection offers automatic sync')
+      }
+      await peers.click('#modal footer [data-action=close]')
     }
     await page.bringToFront()
     await page.type('[aria-controls=searchbar-options]', query + ' peer:' + name)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import threading
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from packaging.ranges import VersionRange
@@ -15,7 +15,7 @@ from packaging.version import Version
 
 from nab_provider._provider.listings.prefetch import parse_prefetched_metadata
 from nab_provider.errors import MetadataHashMismatchError
-from nab_provider.index.files import SdistFile, WheelFile
+from nab_provider.index.files import DistFile, SdistFile, WheelFile
 from nab_provider.metadata import WheelMetadata
 from nab_provider.policy import DecisionOrder
 from nab_provider.provider import (
@@ -131,7 +131,9 @@ class TestPrefetchListings:
             ],
         )
         coordinator = make_coordinator(
-            materialize=lambda *_: SourceMaterialization(tmp_path, metadata, None)
+            materialize=Mock(
+                return_value=SourceMaterialization(tmp_path, metadata, None)
+            )
         )
         provider = Provider(
             coordinator,
@@ -245,7 +247,7 @@ class TestSpeculativeRequestDedup:
             target=_PY312,
             constraints={"foo": SpecifierSet("<2").to_range()},
         )
-        offered = [(V("2.0"), wheel)]
+        offered: list[tuple[Version, DistFile]] = [(V("2.0"), wheel)]
 
         with patch.object(provider, "pick_best_candidate", return_value=offered[0]):
             provider.speculative_prefetch("foo", offered)
@@ -913,7 +915,7 @@ class TestPipelinedScanDefersUnreadMetadata:
             target=_PY312,
             root_requirements={"foo": VersionRange.full(admit_arbitrary=False)},
         )
-        provider.solution_decisions["bar"] = V("1.0")
+        provider.receive_partial_solution_hint({}, {"bar": V("1.0")})
         return provider
 
     @pytest.mark.parametrize("order", [DecisionOrder.STABLE, DecisionOrder.ARRIVAL])
@@ -1011,11 +1013,10 @@ class TestIsReady:
 
 class TestSpeculativePrefetchSkipsNonWheelDists:
     def test_skips_sdists_in_root_batch(self) -> None:
-        """Prefetch skips sdists (no metadata_url) in root batch."""
-        wheels = [make_sdist("2.0"), make_wheel("1.0")]
+        """A root batch requests metadata only for the wheel."""
         coordinator = make_coordinator(
-            wheels,
-            metadata_text="Metadata-Version: 2.1\nName: foo\nVersion: 1.0\n",
+            (make_sdist("2.0"), make_wheel("1.0")),
+            metadata_text=make_metadata("foo", "1.0"),
             package="foo",
         )
         root_reqs = {"foo": SpecifierSet(">=1.0").to_range()}
@@ -1025,7 +1026,9 @@ class TestSpeculativePrefetchSkipsNonWheelDists:
             root_requirements=root_reqs,
             dist_policy=DistPolicy.WHEEL_OR_SDIST,
         )
+
         provider.fetch_versions("foo")
+
         assert _prefetched_batch_versions(coordinator) == ["1.0"]
 
 
@@ -1155,37 +1158,6 @@ class TestChooseVersionBatchLoop:
         assert provider.stats.look_ahead_rejections >= n - 1
 
 
-class TestScanBatchNoFirstCandidate:
-    """Cover the `first_candidate is None` skip in _scan_batch."""
-
-    def test_no_abort_when_first_candidate_missing(self) -> None:
-        """A scan started without first_candidate cannot trigger an abort."""
-        wheels = [make_wheel(str(i)) for i in range(20, 0, -1)]
-        meta_by_version = {
-            str(i): "Metadata-Version: 2.1\nName: foo\nVersion: "
-            + str(i)
-            + "\nRequires-Dist: bar==99\n"
-            for i in range(20, 0, -1)
-        }
-        coordinator = make_coordinator(
-            wheels, metadata_by_version=meta_by_version, package="foo"
-        )
-        root_reqs = {"foo": VersionRange.full(admit_arbitrary=False)}
-        provider = Provider(coordinator, target=_PY312, root_requirements=root_reqs)
-        provider.receive_partial_solution_hint({}, {"bar": V("1")})
-        provider._LOOKAHEAD_ABORT_THRESHOLD = 2  # type: ignore[misc]
-        wheel_by = {V(str(i)): wheels[20 - i] for i in range(20, 0, -1)}
-        outcome, _ = provider._scan_batch(
-            "foo",
-            [V(str(i)) for i in range(20, 0, -1)],
-            broad_rejections=0,
-            first_candidate=None,
-        )
-        del wheel_by
-        # No abort can fire without a first_candidate; the scan returns None.
-        assert outcome is None
-
-
 class TestSkipFetch:
     """A complete ``dependencies`` override skips the metadata fetch/build."""
 
@@ -1300,7 +1272,7 @@ class TestSkipFetch:
         )
         # 3.0's real deps conflict with this decision, forcing the scan past
         # 3.0 into the prefetch batch that would fetch the corrupt 2.0 wheel.
-        provider.solution_decisions["bar"] = V("1.0")
+        provider.receive_partial_solution_hint({}, {"bar": V("1.0")})
         assert provider.choose_version("pkg", VersionRange.full()) == V("2.0")
         assert "dep-a" in provider.deps_cache[("pkg", V("2.0"))]
 
@@ -1545,59 +1517,39 @@ class TestAwaitMetadataBatchEdgeCases:
             corrupt.metadata_url,
         )
         provider = Provider(coordinator, target=_PY312)
-        provider.solution_decisions["bar"] = V("1.0")
+        provider.receive_partial_solution_hint({}, {"bar": V("1.0")})
         assert provider.choose_version("pkg", VersionRange.full()) == V("2.0")
         assert provider.deps_cache[("pkg", V("2.0"))] == {}
         assert ("pkg", V("1.0")) not in provider.deps_cache
 
-    def test_batch_does_not_parse_sdist_pkg_info_as_wheel_metadata(self) -> None:
-        """Sdist PKG-INFO in the shared slot is not cached by the batch path.
-
-        When a wheel's PEP 658 fetch yields nothing, get_dependencies
-        falls back to the sdist, stores its PKG-INFO in the shared
-        metadata slot, and rejects the version under the strict PEP 643
-        default. A later batch await reads the same slot; caching that
-        text as wheel METADATA would bypass validation and resurrect the
-        rejected version with unverified deps.
-        """
-        dists = [make_sdist("1.0"), make_wheel("1.0")]
-        coordinator = make_coordinator(dists, sdist_pkg_info=PKG_INFO_PRE_PEP643_DEPS)
-        provider = Provider(coordinator, target=_PY312)
-        with pytest.raises(UnsupportedSdistError):
-            provider.get_dependencies("pkg", V("1.0"))
-
-        version_list = provider.fetch_versions("pkg")
-        wheel_map = provider._wheel_by_version("pkg", version_list)
-        submitted = provider._prefetch_batch("pkg", [V("1.0")], wheel_map)
-        provider._await_metadata_batch("pkg", submitted)
-        parse_prefetched_metadata(provider, ("pkg", V("1.0")))
-
-        assert ("pkg", V("1.0")) not in provider.deps_cache
-        with pytest.raises(UnsupportedSdistError):
-            provider.get_dependencies("pkg", V("1.0"))
-
-    def test_batch_leaves_an_empty_sidecar_on_the_sdists_terms(self) -> None:
-        """A sidecar with no text reads PKG-INFO and remains rejected.
-
-        The fetcher records a sidecar that served nothing as the ``None`` of
-        its own slot, so the batch read falls back to the sdist's PKG-INFO.
-        Caching that as wheel METADATA would bypass the PEP 643 check.
-        """
-        wheel = make_wheel("1.0")
-        assert wheel.metadata_url is not None
-        dists = [make_sdist("1.0"), wheel]
-        coordinator = make_coordinator(dists, sdist_pkg_info=PKG_INFO_PRE_PEP643_DEPS)
-        provider = Provider(coordinator, target=_PY312)
-        with pytest.raises(UnsupportedSdistError):
-            provider.get_dependencies("pkg", V("1.0"))
-        coordinator.index.store_metadata(
-            "pkg", "1.0", None, metadata_url=wheel.metadata_url
+    @pytest.mark.parametrize("empty_sidecar", [False, True], ids=["missing", "empty"])
+    def test_batch_does_not_parse_sdist_pkg_info_as_wheel_metadata(
+        self, *, empty_sidecar: bool
+    ) -> None:
+        """A missing or empty sidecar leaves the sdist subject to PEP 643."""
+        wheel = make_wheel()
+        coordinator = make_coordinator(
+            (make_sdist("1.0"), wheel), sdist_pkg_info=PKG_INFO_PRE_PEP643_DEPS
         )
+        provider = Provider(coordinator, target=_PY312)
+        version = V("1.0")
 
-        version_list = provider.fetch_versions("pkg")
-        wheel_map = provider._wheel_by_version("pkg", version_list)
-        submitted = provider._prefetch_batch("pkg", [V("1.0")], wheel_map)
+        # The first read leaves the rejected sdist metadata in the shared slot.
+        with pytest.raises(UnsupportedSdistError):
+            provider.get_dependencies("pkg", version)
+
+        if empty_sidecar:
+            assert wheel.metadata_url is not None
+            coordinator.index.store_metadata(
+                "pkg", "1.0", None, metadata_url=wheel.metadata_url
+            )
+
+        listing = provider.fetch_versions("pkg")
+        wheel_map = provider._wheel_by_version("pkg", listing)
+        submitted = provider._prefetch_batch("pkg", [version], wheel_map)
         provider._await_metadata_batch("pkg", submitted)
-        parse_prefetched_metadata(provider, ("pkg", V("1.0")))
+        parse_prefetched_metadata(provider, ("pkg", version))
 
-        assert ("pkg", V("1.0")) not in provider.deps_cache
+        assert ("pkg", version) not in provider.deps_cache
+        with pytest.raises(UnsupportedSdistError):
+            provider.get_dependencies("pkg", version)

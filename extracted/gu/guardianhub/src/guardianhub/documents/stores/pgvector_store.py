@@ -20,6 +20,7 @@ import re
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from guardianhub.documents.labels import BY_HAND
 from guardianhub.documents.models import (
     Block, Chunk, BlockKind, DocumentRecord, DocumentStatus, Embedding, Hit, IndexStatus, IndexVersion, SearchQuery,
 )
@@ -196,9 +197,10 @@ class PgVectorStore:
             rows = await c.fetch(
                 f"""SELECT url, doc_id, content_hash, etag, last_modified, status, missed_runs,
                            coalesce(attributes ->> 'raw_hash', '') AS raw_hash,
-                           (attributes ->> 'duplicate_of') IS NOT NULL AS duplicate
+                           (attributes ->> 'duplicate_of') IS NOT NULL AS duplicate,
+                           attributes ->> '{BY_HAND}' AS by_hand
                     FROM {self.s}.document WHERE corpus = $1 AND source_id = $2""", corpus, source_id)
-        return {r["url"]: dict(r) for r in rows}
+        return {r["url"]: {**dict(r), "by_hand": json.loads(r["by_hand"] or "{}")} for r in rows}
 
     async def save_document(self, doc: DocumentRecord, *, etag: str = "", last_modified: str = "",
                             run_id: str = "") -> None:
@@ -247,6 +249,40 @@ class PgVectorStore:
             authority=r["authority"], facets=json.loads(r["facets"]), attributes=json.loads(r["attributes"]),
             status=DocumentStatus(r["status"]), superseded_by=r["superseded_by"],
             blocks=[Block.model_validate(b) for b in json.loads(r["blocks"])])
+
+    async def labelled_documents(self, corpus: str, source_id: Optional[str] = None) -> List[dict]:
+        async with self.pool.acquire() as c:
+            rows = await c.fetch(
+                f"""SELECT doc_id, source_id, url, title, facets, attributes ->> '{BY_HAND}' AS by_hand
+                    FROM {self.s}.document WHERE corpus = $1 AND status <> 'withdrawn'
+                      AND ($2::text IS NULL OR source_id = $2)""", corpus, source_id)
+        return [{**dict(r), "facets": json.loads(r["facets"]), "by_hand": json.loads(r["by_hand"] or "{}")}
+                for r in rows]
+
+    async def set_facets(self, corpus: str, facets: Dict[str, Dict[str, List[str]]]) -> None:
+        if not facets:
+            return
+        ids, values = list(facets), [json.dumps(v, ensure_ascii=False) for v in facets.values()]
+        new = "unnest($2::text[], $3::text[]) AS n(doc_id, facets)"
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute(f"UPDATE {self.s}.document d SET facets = n.facets::jsonb FROM {new} "
+                            f"WHERE d.corpus = $1 AND d.doc_id = n.doc_id", corpus, ids, values)
+            for v in await c.fetch(f"SELECT version FROM {self.s}.index_version WHERE corpus = $1", corpus):
+                await c.execute(f"UPDATE {self.s}.chunk p SET facets = n.facets::jsonb FROM {new} "
+                                f"WHERE p.index_key = $1 AND p.doc_id = n.doc_id",
+                                _index_key(corpus, v["version"]), ids, values)
+
+    async def set_label_by_hand(self, corpus: str, doc_id: str, name: str, value: Optional[str]) -> bool:
+        async with self.pool.acquire() as c, c.transaction():
+            r = await c.fetchrow(f"SELECT attributes ->> '{BY_HAND}' AS by_hand FROM {self.s}.document "
+                                 f"WHERE corpus = $1 AND doc_id = $2 FOR UPDATE", corpus, doc_id)
+            if r is None:
+                return False
+            kept = {k: v for k, v in json.loads(r["by_hand"] or "{}").items() if k != name}
+            await c.execute(f"UPDATE {self.s}.document SET attributes = attributes || "
+                            f"jsonb_build_object('{BY_HAND}', $3::jsonb) WHERE corpus = $1 AND doc_id = $2",
+                            corpus, doc_id, json.dumps({**kept, name: value} if value else kept, ensure_ascii=False))
+        return True
 
     async def find_near_duplicate(self, corpus: str, simhash: int, *, exclude_doc_id: str,
                                   max_distance: int = 3) -> Optional[str]:

@@ -1732,7 +1732,7 @@ def start_from_words(body: StartBody):
     if not words: raise HTTPException(422, 'say what the agent should do')
     # ...ON THE AI HE PICKED (the owner, 2026-11-24: "in New I asked for a certain model ... the agent did not start with it"): the task
     # header's chooser, checked the same way (_ready_ai), the session opened on it. His words are the agent's, never read here for a model
-    debate = {}
+    debate, said = {}, words
     if body.swarm:
         if body.partner: raise HTTPException(422, 'Choose Dual or Agent Swarms, not both.')
         from . import swarm
@@ -1744,13 +1744,15 @@ def start_from_words(body: StartBody):
         try: brief = swarm.skill(body.vision, body.interview, body.perspectives, body.saveSwarmSkill)
         except ValueError as exc: raise HTTPException(422, str(exc)) from exc
         debate['swarm'] = {'pick': body.pick, 'skill': brief}
+        # ...what success looks like is his own words too, and his line holds all he typed (the owner, 2027-01-01: "make sure it'es there"); the to-do stays the job
+        if vision := body.vision.strip(): debate['todo'] = words; said = f'{words}\n\nWhat success looks like:\n{vision}'
     if body.partner:
         from .debate import pair
         try:
             debate['debate'] = pair(body.pick, body.model, body.partner.pick, body.partner.model, general.brain_options(store))
         except ValueError as exc: raise HTTPException(422, str(exc)) from exc
     if body.pick: _ready_ai(body.pick)
-    try: made = concierge.handoff_task(store, general.with_picked(words, _picked(body)), 'general', ACTOR, said=words, files=prompt_images(body.images), door='New',
+    try: made = concierge.handoff_task(store, general.with_picked(words, _picked(body)), 'general', ACTOR, said=said, files=prompt_images(body.images), door='New',
                                        pick=body.pick or None, model=body.model or None, **debate)
     except ValueError as e: _start_refused(None, None, e)
     return {'taskId': made['taskId'], 'ref': made['ref'], 'started': bool(made.get('started')), 'joined': bool(made.get('joined'))}
@@ -1896,6 +1898,7 @@ def _start_on_item(start, p: dict, where) -> dict:
         if e.status_code != 409 or not body.instruction or not (tid := where()): raise
         from . import general
         _bring(tid, body.also)
+        if ai := body.pick or (f'cli:{body.brain}' if body.brain else ''): _take_ai(tid, ai, body.model)      # ...on the AI he chose with them
         general.to_agent(store, tid, body.instruction, ACTOR, frm='owner', files=body.files or None)
         return {'taskId': tid, 'ref': task_ref(tid), 'existing': True}
 
@@ -1944,7 +1947,7 @@ def _run_kind(op: dict, background: BackgroundTasks):
         # the handler directly skipped that, so the task page's Start showed "422: I could not tell which
         # checkout this belongs in" as a dead end - and its advice named a task menu the card redesign
         # had already removed (the owner, 2026-09-22: "don't see anywhere on agent or task to choose repo").
-        out = dispatch_task(tid, DispatchBody(kind=p.get('kind'), agent=p.get('agent'), brain=p.get('brain'),
+        out = dispatch_task(tid, DispatchBody(kind=p.get('kind'), agent=p.get('agent'), brain=p.get('brain'), pick=p.get('pick'),
                                               instruction=p.get('instructions'), model=p.get('model'), files=p.get('files') or []), background)
         if out.get('dispatch') == 'needs_repo':
             raise operations.Halt(f"{out.get('ref') or 'it'} needs a repository first - {out.get('reason') or 'pick one'}", out)
@@ -2936,7 +2939,7 @@ def _task_read(task_id: int, whole: bool = False):
             # ...and WHICH BRAIN ACTUALLY RAN IT, for a session that has ended (_ran_on)
             'ranOn': _ran_on(task_id, tr),
             # ...and before any has, WHICH WILL (_will_run): the head's AI pill names it, never a bare "AI" (the owner, 2026-11-23)
-            'willRun': _will_run(d['task']),
+            'willRun': _will_run(d['task']), 'nextAi': general.next_ai(store, task_id) or None,
             # ...and, where that AI stands in for one that is off, the line that says so (brainroute.stands_in): the pill's own words
             'aiOff': _safe_off(d['task']),
             # ...and why the router put its last AI call on that brain, for the AI pill's tooltip (brainroute.why_for_task)
@@ -3051,7 +3054,8 @@ def _ran_on(task_id: int, tr=None):
         from .aidefaults import runs                 # ...the model as that brain runs it: a Claude name saved on Codex is Codex's own
         from .aiusage import ran_model               # ...and the one that answered, by its run's own record, before what was saved
         from .harness import road
-        return {'brain': name, 'model': ran_model(store, task_id, (pick, road(store, pick, install=False))) or runs(store, pick, saved.get('Model')), 'pick': pick}
+        from .general import picked_on               # ...his pick before the turn that runs it
+        return {'brain': name, 'model': picked_on(store, task_id, pick) or ran_model(store, task_id, (pick, road(store, pick, install=False))) or runs(store, pick, saved.get('Model')), 'pick': pick}
     # ...with the pick it is in the AI pickers (`pick`), so the task's head marks the one at work (TaskPage's SwitchAi)
     return {'brain': tr['Brain'], 'model': '', 'pick': pick} if pick else None
 
@@ -3893,6 +3897,32 @@ def _ready_ai(pick: str, coding: bool = False) -> dict:
     raise HTTPException(422, f"That AI is not ready here - connect it under {words.name('ai')}, then pick it again.")
 
 
+def _keep_for_next(task_id: int, pick: str, model: str | None) -> bool:
+    "His pick while the agent works is kept for his next prompt (general.next_ai) - False where nothing is at work, or it is the AI at work already."
+    from . import agents as hub_agents, general, taskstate
+    task = store.get_task(task_id)
+    s = general.session_for(task_id) if task else None
+    if not task or not (s and s.busy or taskstate.at_work(store, task_id)): return False
+    if task.get('SwarmPick'):
+        from . import swarm
+        try: pick, model = swarm.choose(general.brain_options(store), pick, model)
+        except ValueError as e: raise HTTPException(422, str(e))
+    _ready_ai(pick, str(task.get('Kind') or '').lower() in hub_agents.CODING_KINDS)
+    if s and s.pick == pick and (model or s.model) == s.model:
+        if general.next_ai(store, task_id): store.keep_next_ai(task_id)
+        return False
+    store.keep_next_ai(task_id, pick, model or '')
+    return True
+
+
+def to_next_ai(task_id: int, n: dict) -> None:
+    "The task handed to the AI he picked for this prompt; one no longer ready is said, and its pick let go so his line can go to the one there is."
+    try: _take_ai(task_id, n['pick'], n['model'] or None)
+    except HTTPException as e:
+        store.keep_next_ai(task_id)
+        raise ValueError(str(e.detail))
+
+
 def _take_ai(task_id: int, pick: str, model: str | None) -> str | None:
     """HAND THE TASK TO ANOTHER AI (the owner, 2026-11-18: "i need way to hand this to new AI agent instead of the one that blocked me"): the
     chosen AI must be one ready here; what works the task now is stopped - a chat's turn stopped and its session closed, a coding session paused
@@ -3902,8 +3932,12 @@ def _take_ai(task_id: int, pick: str, model: str | None) -> str | None:
     from . import agents as hub_agents, general
     task = store.get_task(task_id)
     if not task: raise HTTPException(404, 'task not found')
-    if task.get('SwarmPick') and task['SwarmPick'] != pick:
-        raise HTTPException(422, 'Agent Swarms requires its original subscription.')
+    # ...A SWARM'S LEAD CHANGES AS ANY TASK'S AI DOES (the owner, 2027-01-01: "you can't choose which model provider on swarms why?"): its skill and its
+    # chat are the task's, not one CLI's, so the next lead carries them on - on anything that can lead a swarm, and nothing else
+    if task.get('SwarmPick'):
+        from . import swarm
+        try: pick, model = swarm.choose(general.brain_options(store), pick, model)
+        except ValueError as e: raise HTTPException(422, str(e))
     coding = str(task.get('Kind') or '').lower() in hub_agents.CODING_KINDS
     o = _ready_ai(pick, coding)
     from . import workerstate as ws
@@ -3926,6 +3960,8 @@ def _take_ai(task_id: int, pick: str, model: str | None) -> str | None:
         try: _pause_task(task_id)
         except HTTPException: hub_term.close(live.sid)       # nothing of it to save: it goes all the same
     store.audit('task', task_id, 'ai_switched', ACTOR, detail={'to': o['label'] + (f' ({model})' if model else ''), 'pick': pick, 'model': model or ''})
+    if task.get('SwarmPick'): store.lead_swarm(task_id, pick)
+    store.keep_picked(task_id, pick, model)
     brain = pick[4:] if coding and pick.startswith('cli:') else None
     if brain:                       # ...kept as his choice, which every later start reads (general.picked_cli); a session of the old CLI that idled out is over
         store.save_session(task_id, pick, model or '', '', '')
@@ -3948,6 +3984,9 @@ def continue_work(task_id: int, body: ContinueBody = None):
     coding agent reopens its own CLI session by the id its CLI gave it, or - where there is none to reopen - a fresh
     one seeded with the handover. The owner's note, when there is one, is the first thing it hears."""
     from . import general as _g
+    if body and body.pick and not (body.note or '').strip() and not body.images and _keep_for_next(task_id, body.pick, body.model):
+        return {'continued': False, 'later': True, 'taskId': task_id}
+    if not (body and (body.pick or (body.note or '').strip() or body.images)) and (n := _g.next_ai(store, task_id)): body = ContinueBody(**n)      # ...Continue after a Stop goes on, on it
     brain, at_work = _take_ai(task_id, body.pick, body.model) if body and body.pick else (None, False)
     # ...A PICK WITH NO LINE ONLY SWITCHES, unless work is owed on it (locked rule 4; walk 28, Q2: the new AI ran, searched again and asked
     # a second question under the first; walk 30, C: a done task ran a 2-minute turn re-checking three sites before he typed a word): what stands
@@ -4025,7 +4064,7 @@ def continue_work(task_id: int, body: ContinueBody = None):
     brain = brain or ((_g.picked_cli(store, task_id, last) or last.get('Brain') or None) if isinstance(last, dict) else None)
     # ...and a reply the owner has since SENT is said too: a fresh session told nothing drafted it again (2026-10-20)
     sent = continuity.sent_block(store, task_id, quote=0, cmd='`taskuary --follow-up --reply "<text>"`')
-    fresh = lambda: continue_task(task_id, CodeBody(brain=brain, model=(body.model if body and body.pick else None) or None, instruction=continuity.RESUME_PROMPT + (f'\n\n{sent}' if sent else '')))
+    fresh = lambda: continue_task(task_id, CodeBody(brain=brain, model=_g.picked_on(store, task_id, f'cli:{brain}') or None, instruction=continuity.RESUME_PROMPT + (f'\n\n{sent}' if sent else '')))
     if row:
         # the conversation belongs to the CLI that made it; when THAT CLI cannot open now (out of sessions, signed out), a fresh
         # session seeded with the handover is the way on - not an error (the owner, 2026-09-30, TQ-0887: codex made it, codex was
@@ -5533,6 +5572,9 @@ def _dispatch_one(tid: int, body: DispatchBody, background: BackgroundTasks) -> 
         raise HTTPException(422, 'kind must be general or coding')
     # DEVELOPER MODE OFF, a coding hand-off is a general agent's (the owner, 2026-11-02) - a task already coding keeps its kind
     if requested == 'coding' and task_kind != 'coding' and not hub_agents.developer_mode(store): requested = 'general'
+    # ...EVERY BOX SENDS THE AI HE CHOSE AS ONE `pick`: a coding start reads a CLI as its `brain`, and a `cli:` pick sent alone was dropped
+    if (requested or task_kind) in hub_agents.CODING_KINDS and not body.brain and str(body.pick or '').startswith('cli:'):
+        body = body.model_copy(update={'brain': body.pick[4:], 'pick': None})
     card = general.on_card(store, {**task, 'Kind': requested or task_kind}, body.pick, body.brain)    # a coding task on an AI card
     if not card and (why := _no_brain(task, body)): raise HTTPException(422, why)
 
@@ -5573,6 +5615,12 @@ def _dispatch_one(tid: int, body: DispatchBody, background: BackgroundTasks) -> 
         had_session = general.session_for(tid) is not None
         # ...and Run another agent starts a NEW conversation: without it this resumed the stopped one and, nothing typed, sent nothing
         if body.fresh and not had_session: general.new_run(store, tid, ACTOR)
+        if body.pick and task.get('SwarmPick'):            # ...another lead for a team: only one that can lead (as _take_ai)
+            from . import swarm
+            try: body.pick, body.model = swarm.choose(general.brain_options(store), body.pick, body.model)
+            except ValueError as e: raise HTTPException(422, str(e))
+            store.lead_swarm(tid, body.pick)
+        if body.pick: store.keep_picked(tid, body.pick, body.model)
         if card:                                    # ...a coding task on an AI card works in the checkout its CLI would have
             try: general.place_coding(store, tid)
             except ValueError as e: raise HTTPException(422, str(e))
@@ -5622,6 +5670,7 @@ def _dispatch_one(tid: int, body: DispatchBody, background: BackgroundTasks) -> 
     # THE BRAIN TRAVELS WITH THE ROLE. This called start_session without it, so a picked CLI got as
     # far as the door and no further: "chose devin from start coding agent screen but it started
     # claude code" (the owner, 2026-09-22). agent = who works it, brain = what runs it.
+    if body.brain: store.keep_picked(tid, f'cli:{body.brain}', body.model)
     # ...a coding CLI is told his files under his words, the block built for its prompt from the field (general.with_files)
     ses = start_session(store, tid, agent, body.model, general.with_files(body.instruction or '', body.files) if body.files else body.instruction, brain=body.brain)
     existing = bool((ses or {}).get('existing'))
@@ -6382,8 +6431,8 @@ def task_work(tid: int, diff: bool = False):
 def task_swarm(tid: int):
     "What each helper of this task's swarm is doing and has done (swarmview) - the strip over its box."
     if not store.get_task(tid): raise HTTPException(404, 'task not found')
-    from . import swarmview
-    return swarmview.read(store, tid, turnend.working(store, tid))
+    from . import general, swarmview
+    return swarmview.read(store, tid, general.working(store, tid))
 
 
 @app.get('/api/tasks/{tid}/record')
@@ -8244,9 +8293,12 @@ def concierge_ai(body: ConciergeAiBody):
     store.set_setting(concierge.AI_KEY, str(body.pick or ''), ACTOR)
     from . import aidefaults
     aidefaults.keep_model(store, concierge.MODEL_KEY, body.model, ACTOR)
-    task, _ = general.dock_task(store, ACTOR)
-    store.set_setting(f"{concierge.SID_KEY}:{task['TaskId']}", '', ACTOR)
-    from . import clipool; clipool.close(f"{concierge.LIVE_KEY}:{task['TaskId']}")   # a new brain is a new process
+    # ...in both of his conversations with it, the desk's and MetaChat's: a turn being written is finished by the AI it began on, and the next
+    # one, with no conversation of that AI's to go on with, opens the new one's (clipool._take, a fresh conversation)
+    from . import metachat, railwalk
+    for seat in ('', metachat.SEAT):
+        with railwalk.seated(seat): dock = general.dock_of(store)
+        if dock: store.set_setting(f"{concierge.SID_KEY}:{dock['TaskId']}", '', ACTOR)
     return {'pick': concierge.pick(store), 'model': body.model or ''}
 
 @app.get('/api/funnel/mutes')
@@ -8334,6 +8386,10 @@ def _walk_answer(out: dict, body: RailWalkBody, along: bool = True) -> Response:
             # ...where the page holds it, the name alone answers: its open is never built for it (a long chat's was 1.2 s of a Back's press)
             if (name := _open_name(int(tid))) and (body.have or {}).get(str(tid)) == name:
                 slowwhere.note('open', 'same'); out['open'], old = {'name': name, 'same': True}, True
+            # ...AND ONE NOBODY HAS READ YET IS NEVER BUILT IN HIS PRESS: the answer says so (`unread`) and the page reads it behind the move (his live app,
+            # 2027-01-01: Next took 6.2 s, 5.7 of them the whole open of a chat of 2,850 rows, and could not be pressed again until it was done)
+            elif body.light and not ((k := _opens()[0].get(int(tid))) and name and k[0] == name):
+                slowwhere.note('open', 'unread'); out['unread'], old = int(tid), False
             else:
                 got, opened = _open_kept(int(tid), name)
                 if opened is None: out['open'] = got
@@ -11174,9 +11230,12 @@ def cli_setup_progress(sid: str, request: Request):
 
 @app.post('/api/cli/setup/{sid}/verify')
 def cli_setup_verify(sid: str, request: Request):
+    from . import clisetup
     _owner_only(request, "a sign-in is the owner's")
     signin = _signin_of(sid)
-    try: return {'ok': signin.verify()}
+    try:
+        if ok := signin.verify(): clisetup.keep_account(store, signin.t.setup)
+        return {'ok': ok}
     except Exception:
         # Never echo CLI output, sign-in codes, command lines or credentials into a setup card.
         return {'ok': False}
@@ -11535,7 +11594,8 @@ def cli_base(cmd) -> str:
 
 @app.get('/api/cli/connections')
 def list_cli_connections():
-    from . import acpadapter, clis, climodels
+    from . import acpadapter, clis, clisetup, climodels
+    who = clisetup.accounts(store)
     known = {r['name']: r for r in clis.detect(store) if not r.get('profile')}
     configured = cfg.get('cli_connections', {})
     rows = []
@@ -11546,7 +11606,7 @@ def list_cli_connections():
         row = {**known.get(base, {}), **known.get(name, {}), 'name': name,
                'label': known.get(name, {}).get('label') or name,
                'config': command, 'configured': name in configured,
-               'models': climodels.catalog(base),
+               'models': climodels.catalog(base), 'account': who.get(base, ''),
                # the profiles on it - Remove names them before it leaves them with no CLI
                'used_by': [n for n, p in cfg.get('agents', {}).items() if p.get('provider') == f'cli:{name}']}
         if name in configured: row['installed'] = hub_agents.runs_here(command)
@@ -11571,11 +11631,16 @@ def put_cli_connection(name: str, body: dict):
                       if key != name and cli_connections.cli_key(c.get('cmd')) == base), None)
     if duplicate: raise HTTPException(409, f'This CLI already has a connection: {duplicate}. Edit that connection instead.')
     connection = cli_connections.with_defaults({k: v for k, v in body.items() if k in cli_connections.COMMAND_FIELDS})
+    # ...CONNECTED AGAIN IS SIGNED IN AGAIN: the account he disconnected is not put back (recentlydeleted.reconnect_cli), and the page opens the sign-in
+    from . import clisetup, recentlydeleted
+    new = name not in cfg.get('cli_connections', {})
+    was = new and recentlydeleted.reconnect_cli(store, base)
+    signin = new and base in clisetup.SETUP and (was or clisetup.own_sign_in(base) and not clisetup.signed_in(base))
     cfg.setdefault('cli_connections', {})[name] = connection
     config.save(cfg); pathcache.forget()     # a (re)connected CLI is looked up afresh by every page after it
     cli_connections.sync(cfg, store)
     store.audit('cli_connection', 0, 'save', ACTOR, detail=name)
-    return {'ok': True}
+    return {'ok': True, 'signin': bool(signin)}
 
 
 @app.delete('/api/cli/connections/{name}')
@@ -11607,6 +11672,8 @@ def test_cli_connection(name: str):
     try:
         result, _, _ = hub_agents.run_cli({**connection, 'timeout': 30}, 'Reply with exactly: ok', lambda *a: None)
         hub_agents.record_cli_test(store, name, True)
+        from . import clisetup
+        clisetup.keep_account(store, cli_connections.cli_key(connection.get('cmd')))
         return {'ok': True, 'result': str(result or '')[:300]}
     except Exception as e:
         # a brain nobody chose is never one whose own test failed (ready_brains) - but one refused on its usage limit did not fail:
@@ -11625,7 +11692,7 @@ def agents():
 
 
 def _agents():
-    from . import climodels
+    from . import climodels, concierge
 
     def _models(a):
         prof = json.loads(a.get('Config') or '{}')
@@ -11659,6 +11726,7 @@ def _agents():
             'general_brains': _general.brain_options(store),
             # ...and what Auto starts one on: the router's own answer (_will_run), said on New's chooser before anything is picked
             'general_runs': _will_run(None),
+            'assistant_ai': {'pick': concierge.pick(store), 'model': concierge.model_of(store)},        # ...who answers him in MetaChat, for its box's picker
             'brain_list': brains_here,
             # ...and the CODING picker's full list - every CLI and every active AI card - with what a start that names none runs
             # (resolve_brain: chosen -> a ready CLI -> the only card), so the picker shows what will actually run
@@ -11847,12 +11915,14 @@ def learned_changes(days: int = 30):
 class MarkBody(BaseModel):
     key: str
     how: str
+    text: str = ''
 
 @app.post('/api/learned/mark')
 def learned_mark(body: MarkBody):
-    """Keep (confirm), Wrong or Forget one line of the memory - from the Memory page or What changed. No AI needed. 409 with the reason
+    """Keep (confirm), Wrong, Forget or Edit (what he is driving, in his own words) one line of the memory - from the Memory page
+    or What changed. No AI needed. 409 with the reason
     in words when the line cannot take it (Wrong on a line the owner said); 404 when it changed under the page."""
-    try: return memory.mark(store, body.key, body.how)
+    try: return memory.mark(store, body.key, body.how, body.text)
     except LookupError as e: raise HTTPException(404, str(e).strip("'\""))
     except ValueError as e: raise HTTPException(409, str(e))
 

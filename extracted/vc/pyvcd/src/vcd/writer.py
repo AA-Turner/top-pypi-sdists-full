@@ -20,9 +20,9 @@ from typing import IO, Any, Generic, TypeVar, cast
 # The checker is configured for the oldest supported version, so it sees only
 # one side of this.
 if sys.version_info >= (3, 12):
-    from typing import override  # pyright: ignore[reportUnreachable]
+    from typing import Self, override  # pyright: ignore[reportUnreachable]
 else:
-    from typing_extensions import override
+    from typing_extensions import Self, override
 
 from vcd.common import ScopeType, Timescale, TimescaleUnit, VarType
 
@@ -496,13 +496,13 @@ class VCDWriter:
         else:
             raise TypeError(f"Invalid timescale type {type(timescale).__name__}")  # pyright: ignore[reportUnreachable]
 
-    def __enter__(self) -> VCDWriter:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(
         self,
-        exc_type: type[Exception] | None,
-        exc_value: Exception | None,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
         self.close()
@@ -598,7 +598,7 @@ ValueType = TypeVar("ValueType")
 class Variable(ABC, Generic[ValueType]):
     """VCD variable details needed to call :meth:`VCDWriter.change()`."""
 
-    __slots__: tuple[str, ...] = ("ident", "type", "size", "value")
+    __slots__: tuple[str, ...] = ("ident", "size", "type", "value")
 
     def __init__(self, ident: str, type: VarType, size: VariableSize, init: ValueType):
         #: Identifier used in VCD output stream.
@@ -812,7 +812,7 @@ class CompoundVectorVariable(Variable[CompoundValue]):
         vstr_list: list[str] = []
         vstr_len = 0
         size_sum = 0
-        for v, size in zip(reversed(value), reversed(self.size)):
+        for v, size in zip(reversed(value), reversed(self.size), strict=True):
             vstr = _format_scalar_value(v, size, check)
             if not vstr_list:
                 vstr_list.insert(0, vstr)

@@ -21,17 +21,24 @@
 # @author: ballance
 
 
+from vsc.model.bin_hit_event import BinHitCallbacks
 from vsc.model.coverpoint_model import CoverpointModel
 from vsc.model.coverpoint_cross_model import CoverpointCrossModel
 from vsc.model.field_composite_model import FieldCompositeModel
 from vsc.model.coverage_options_model import CoverageOptionsModel
 
-class CovergroupModel(FieldCompositeModel):
+class CovergroupModel(FieldCompositeModel, BinHitCallbacks):
     
     def __init__(self, 
                  name:str,
                  options=None):
         super().__init__(name)
+        BinHitCallbacks.__init__(self)
+
+        # Less-common results of the current sample, for bin-hit callbacks:
+        # newly-covered bins, and ignore/illegal/default coverpoint bins hit
+        self._sampled_new_l = []
+        self._sampled_excl_l = []
 
         # Handle to the type covergroup this instance is associated with
         self.type_cg : CovergroupModel = None
@@ -66,6 +73,11 @@ class CovergroupModel(FieldCompositeModel):
             cp.finalize()
 
     def sample(self):
+        if self._sampled_new_l:
+            self._sampled_new_l = []
+        if self._sampled_excl_l:
+            self._sampled_excl_l = []
+
         # First, sample the coverpoints
         for cp in self.coverpoint_l:
             cp.sample()
@@ -75,23 +87,50 @@ class CovergroupModel(FieldCompositeModel):
 
         if self.type_cg is not None:
             # Propagate cached values to the type
-            for i in range(len(self.cross_l)):
-                self.type_cg.cross_l[i].set_target_value_cache(
-                    self.cross_l[i].iff_val_cache)
+            for cr,cr_t in zip(self.cross_l, self.type_cg.cross_l):
+                cr_t.set_target_value_cache(cr.iff_val_cache)
                 
-            for i in range(len(self.coverpoint_l)):
-                self.type_cg.coverpoint_l[i].set_target_value_cache(
-                    self.coverpoint_l[i].target_val_cache,
-                    self.coverpoint_l[i].iff_val_cache)
+            for cp,cp_t in zip(self.coverpoint_l, self.type_cg.coverpoint_l):
+                cp_t.set_target_value_cache(
+                    cp.target_val_cache, cp.iff_val_cache)
 
             # Now, sample the type
             self.type_cg.sample()
 
+        have_cb = self.bin_hit_cb_l
         for cp in self.coverpoint_l:
             cp.reset()
+            if cp.bin_hit_cb_l:
+                have_cb = True
             
         for cr in self.cross_l:
             cr.reset()
+            if cr.bin_hit_cb_l:
+                have_cb = True
+
+        # Callbacks run last, so that they see complete coverage and may
+        # safely raise an exception or sample again. Only the instance has
+        # callbacks: clone() does not copy them to the type covergroup.
+        if have_cb:
+            self._call_bin_hit_callbacks()
+
+    def _call_bin_hit_callbacks(self):
+        # Collect all events first, since a callback may sample again
+        pending = []
+        for cp in self.coverpoint_l:
+            cb_l = cp.bin_hit_cb_l + self.bin_hit_cb_l
+            if cb_l:
+                pending.extend((cb_l, ev) for ev in cp.get_bin_hit_events(
+                    self._sampled_new_l, self._sampled_excl_l))
+        for cr in self.cross_l:
+            cb_l = cr.bin_hit_cb_l + self.bin_hit_cb_l
+            if cb_l:
+                pending.extend((cb_l, ev) for ev in cr.get_bin_hit_events(
+                    self._sampled_new_l))
+
+        for cb_l,ev in pending:
+            for cb in cb_l:
+                cb(ev)
 
     def add_coverpoint(self, cp):
         cp.parent = self
@@ -113,7 +152,14 @@ class CovergroupModel(FieldCompositeModel):
             return self._weighted_coverage(lambda ci: ci.type_options.weight)
         
     def coverage_ev(self, cp, bin_idx):
+        """Called by a coverpoint or cross when a bin is newly covered"""
         self.coverage_calc_valid = False
+        self._sampled_new_l.append((cp, bin_idx))
+
+    def excluded_ev(self, cp, bin_idx, bin_type):
+        """Called by a coverpoint when an ignore, illegal, or default
+        bin is hit"""
+        self._sampled_excl_l.append((cp, bin_idx, bin_type))
     
     def get_inst_coverage(self):
         """Instance coverage: coverpoints and crosses are weighted by
@@ -124,7 +170,8 @@ class CovergroupModel(FieldCompositeModel):
 
     def _weighted_coverage(self, weight_f):
         """Weighted mean of coverpoint/cross coverage (IEEE 1800 19.11).
-        An item with weight 0 does not contribute. A covergroup with no
+        An item with weight 0, or a coverpoint with no bins to cover (eg only
+        a default bin), does not contribute. A covergroup with no
         items is vacuously covered (100%); one whose items all have
         weight 0 has 0% coverage (matching the PyUCIS report)."""
         item_l = self.coverpoint_l + self.cross_l
@@ -134,7 +181,7 @@ class CovergroupModel(FieldCompositeModel):
         coverage = 0.0
         total_weight = 0
         for ci in item_l:
-            w = weight_f(ci)
+            w = weight_f(ci) if ci.get_n_bins() > 0 else 0
             if w > 0:
                 coverage += ci.get_coverage() * w
                 total_weight += w

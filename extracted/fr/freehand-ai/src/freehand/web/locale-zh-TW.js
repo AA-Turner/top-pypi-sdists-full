@@ -1,4 +1,19 @@
 export default {
+  "This connection does not support side questions.": "此連線不支援順便提問。",
+  "Stopped after 2 minutes. The answer may be incomplete.": "已在 2 分鐘後停止，回答可能不完整。",
+  "The answer was cut off before it finished.": "回答尚未完成就被截斷。",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.": "模型沒有回答，而是試圖使用工具。請換個問法再試。",
+  "No answer was returned.": "沒有傳回回答。",
+  "Add files and more": "新增檔案與更多",
+  "Temporary: not saved, and cleared when the page reloads": "臨時對話：不會儲存，重新整理頁面後清空",
+  "Ask a side question": "順便問一下",
+  ["Ask about this conversation without interrupting it. The model answers from what it "
+    + "has already seen."]:
+    "在不打斷目前工作的情況下，詢問這個對話的相關問題。模型只根據已看過的內容回答。",
+  "ask a side question without interrupting the model": "順便問一句，不打斷模型",
+  "Side question": "順便問一下",
+  "Side questions take text only.": "只接受文字，請先移除附件。",
+  "ask about the current context (separate request, tools disabled)": "根據目前的上下文順便提問（另發請求，停用工具）",
   "$1 d": "$1 天",
   "$1 turns · $2–$3 of $4": "$1 輪 · 第 $2–$3 輪，共 $4 輪",
   "Turn $1: $2": "第 $1 輪：$2",
@@ -142,7 +157,9 @@ export default {
   "Add “$1”": "新增「$1」",
   "Added": "新增",
   "Additional folder added": "已新增額外資料夾",
+  "Additional folder added; file access is off": "已新增額外資料夾，未授予檔案存取權",
   "Additional folder removed": "已移除額外資料夾",
+  "Additional folder removed and file access revoked": "已移除額外資料夾並撤銷檔案存取權",
   "Additional folders": "額外資料夾",
   "Additional folders…": "額外資料夾…",
   "Address": "地址",
@@ -205,6 +222,24 @@ export default {
   ["Automatic prefers ChatGPT on OpenAI's own endpoint. Use API key for compatible services, or no "
       + "authentication for a local server."]:
     "自動模式在 OpenAI 官方介面優先使用 ChatGPT 登入；相容服務選擇 API 金鑰，本機服務可選擇無需認證。",
+  "Notify only": "僅通知",
+  "Install on quit": "結束時安裝",
+  "Check for updates without downloading them.": "只檢查更新，不自動下載。",
+  "Freehand $1 downloaded": "已下載 Freehand $1",
+  "Freehand $1 is available": "Freehand $1 可用",
+  "Install and restart": "安裝並重新啟動",
+  "Automatic updates are on. Freehand may save your work and restart, even in the background.":
+    "已開啟自動更新。即使在背景執行，Freehand 也可能儲存工作後自動重新啟動。",
+  "Restarts after saving your work. In the foreground you have 30 seconds to postpone.":
+    "儲存工作後自動重新啟動。視窗在前景時，你有 30 秒可以選擇稍後。",
+  "Only check when I ask.": "只在你手動檢查時查詢更新。",
+  "Freehand $1 will restart in $2 s": "Freehand 將在 $2 秒後重新啟動並更新至 $1",
+  "Later": "稍後",
+  "Waiting for work to finish. Freehand will retry automatically.": "等候工作完成，完成後將自動重試。",
+  "Close integrated terminals to update without interrupting them.": "為避免中斷指令，請先關閉整合式終端機。",
+  "Finish editing or save your drafts before restarting.": "請先完成編輯或儲存草稿，再重新啟動。",
+  "Postponed for 6 hours. You can update now.": "已延後 6 小時，亦可立即更新。",
+  "Could not install the update. Try again later.": "無法安裝更新，請稍後再試。",
   "Automatic updates": "自動更新",
   "Available": "可用",
   "Available models": "可用模型",
@@ -486,11 +521,14 @@ export default {
   "Feedback added to draft": "反饋已加入草稿",
   "Fetch": "取得",
   "Fewer providers": "收起服務商",
+  "File access allowed across this project": "已允許此專案的所有對話存取檔案",
+  "File access allowed for this conversation": "已允許目前對話存取檔案",
+  "File access revoked": "已撤銷檔案存取權",
   "File path copied": "已複製檔案路徑",
   "File preview": "檔案預覽",
-  "File preview unavailable. Your selection has not changed.": "暫時無法預覽檔案改動，已保留你的回退選項。",
+  "File preview unavailable. Retry or uncheck the box to undo only the conversation.":
+    "暫時無法預覽檔案。請重試，或取消勾選以僅復原對話。",
   "Files": "檔案",
-  "Files are checked again when you confirm.": "確認時會再次檢查檔案是否可以安全回退。",
   "Filter sessions": "篩選會話",
   "Filter this folder": "篩選當前資料夾",
   "Find in this conversation": "在此會話中查詢",
@@ -779,6 +817,8 @@ export default {
   "Nothing to go back to yet": "還沒有可回退的內容",
   "Nothing to revert": "沒有可還原的改動",
   "Nothing used on this plan in this period.": "這段時間沒有使用該訂閱。",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]: "未提交任何內容：$1 中仍有未解決的衝突。請先解決衝突，在 Git 面板中暫存這些檔案，然後重新提交。",
   "Notifications": "通知",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, then "
     + "choose Notify again."]: "此頁面的通知已被阻止：請在瀏覽器的網站設定中允許通知，然後再次選擇「通知」。",
@@ -860,6 +900,8 @@ export default {
   "Pinned": "已置頂",
   "Pinned to the top": "已置頂",
   "Pinned to the top of the list": "已置頂",
+  "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+    "HTTP 連線未加密：網路中的其他人可能讀取你的 API 金鑰和訊息。",
   "Plan limits": "訂閱額度",
   "Pop stash": "恢復最近的貯藏",
   "Press keys…": "按下快捷鍵…",
@@ -951,6 +993,8 @@ export default {
   "Restart the local service to change proactive question settings.": "請重新啟動本機服務以變更主動提問設定。",
   ["Restart the local service to change proactive question settings. Stop and restart freehand web, "
     + "then reopen its address."]: "請重新啟動本機服務以變更主動提問設定。請停止並重新啟動 freehand web，然後重新開啟服務網址。",
+  "Restart the local service to revert files, or uncheck the box to undo only the conversation.":
+    "請重新啟動本機服務後再復原檔案，或取消勾選以僅復原對話。",
   ["Restart the local service to use next-question suggestions. Reloading the window only "
       + "refreshes the interface."]:
     "重啟本機服務後即可使用下一問建議，僅重新載入視窗不會更新後端服務。",
@@ -992,6 +1036,8 @@ export default {
   "Review feedback": "評審反饋",
   "Reviewed ones leave this list; All still has them.": "標為已檢視後會離開這個列表，「全部」裡仍然能找到。",
   "Rewind": "回退",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "已回退，但找不到當時的存檔，模型可能還記得這則訊息之後的部分內容。",
   "Rewound": "已回退",
   "Room between lines of lists and messages": "列表與訊息的間距",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1108,7 +1154,6 @@ export default {
   "Skipped": "已跳過",
   "Some attachments could not be added. Remove or reattach the failed files before sending.":
     "部分附件新增失敗。請先移除或重新新增失敗的檔案，再傳送訊息。",
-  "Some file changes may not be listed. Files are checked again when you confirm.": "部分檔案改動可能未列出，確認時會再次檢查檔案是否可以安全回退。",
   "Some models have no known price, so the totals leave them out.": "部分模型沒有已知價格，總計未包含它們。",
   "Some models have unknown pricing; totals are incomplete.": "部分模型價格未知，總額不完整。",
   "Something else…": "其他回答…",
@@ -1175,9 +1220,12 @@ export default {
     "會話將獲得獨立目錄，基於 $1 新建分支，可與其他會話並行而不影響當前檢出。分支名：",
   "The conversation starts in a new folder on branch $1, from $2": "會話將在新目錄中開始，分支 $1，基於 $2",
   "The conversation will go back to before this message.": "對話將回退到這條訊息傳送之前。",
+  "The current branch changed. Review the branch and try again.": "目前分支已變更。請檢查分支後重試。",
   "The diff is long; only its beginning is shown.": "差異較長，僅顯示開頭部分。",
   "The editor that Open in editor uses": "「在編輯器中開啟」使用的編輯器",
   "The file checkpoint is still being saved. Only the conversation will be undone.": "檔案檢查點仍在儲存中，本次僅回退對話。",
+  "The file preview changed. Review the updated list before confirming.":
+    "檔案預覽已變更。請檢查更新後的清單，再確認復原。",
   "The files could not be restored: Cannot restore $1: a folder is in the way. No files were changed.":
     "無法還原「$1」：此路徑已有資料夾。未改動任何檔案。",
   "The files could not be restored: The selected files changed. Review the latest changes and try again.":
@@ -1227,19 +1275,17 @@ export default {
   "This is a binary file or not UTF-8 text. Download it or open it with an app instead.":
     "此檔案是二進位制檔案或不是 UTF-8 文字，可以下載後檢視。",
   "This is the folder Freehand was opened in: it stays": "這是 Freehand 啟動時所在的資料夾，會一直保留",
-  ["This may increase your costs. Each suggestion sends recent messages to that conversation's model in "
-    + "a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. "
-    + "Suggestions never send themselves."]:
-    "這可能會增加您的費用。每條建議會透過獨立請求，將近期對話文字發給該對話所用的模型，不計入會話內的費用統計。取消無法撤銷已計費的 tokens。建議絕不會自動傳送。",
+  ["Each suggestion sends the conversation to its model once more, in a separate request not included "
+    + "in its cost counter. Freehand sends it only when the prompt cache should cover most of it, and "
+    + "stops in a conversation where that fails. It can still add some cost. Suggestions never send themselves."]:
+    "每則建議會把對話再傳給對應的模型一次，這是獨立請求，不計入對話內的費用統計。只有預計大部分內容能用上提示快取時，Freehand "
+      + "才會傳送；如果某個對話沒用上快取，就不再為它產生建議。仍可能產生少量費用。建議絕不會自動傳送。",
   "This model inherits connection defaults. Empty output uses the runtime default.": "此模型沿用連線預設限額，輸出上限留空時使用執行時預設值。",
   "This month": "本月",
   ["This replaces the entire file with the version from before your last message. Any later manual "
       + "edits will be lost."]:
     "整個檔案將還原到你傳送上一條訊息之前的狀態，之後的手動修改也會丟失。",
   "This restores the file as it was before your last message.": "檔案將恢復到你傳送上一條訊息之前的狀態。",
-  ["This running service cannot preview this message. You can still choose whether to revert "
-      + "files; they will be checked when you confirm."]:
-    "當前本機服務不支援預覽這條訊息。你仍可選擇是否回退檔案，確認時會檢查。",
   ["This running service cannot queue a separate turn. Your message has not been sent. Wait for "
       + "running tasks to finish, then restart the local service; reloading the window is not enough."]:
     "當前本機服務不支援排隊到下一輪，訊息尚未傳送。請等待正在執行的任務結束後重啟本機服務；僅重新整理視窗不夠。",
@@ -1263,6 +1309,8 @@ export default {
     "來自 MCP 伺服器的工具。模型透過 bash 中的 freehand mcp 使用它們。",
   "Trash": "垃圾桶",
   "Trash is empty.": "廢紙簍為空。",
+  "Retry compaction and continue": "重試壓縮並繼續",
+  "Your messages are saved. Retrying may incur charges.": "訊息已儲存。重試可能產生費用。",
   "Try again": "重試",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "開啟要列出的模型。在此之前選擇器仍顯示服務提供的全部模型。",
@@ -1296,6 +1344,8 @@ export default {
   "Use an uppercase key variable, such as CUSTOM_API_KEY.": "請使用大寫金鑰變數名，例如 CUSTOM_API_KEY。",
   "Use folder name": "使用資料夾名",
   "Use for new conversations": "用於新會話",
+  "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+    "不在你本機網路中的位址請使用 HTTPS：HTTP 會以明文傳送 API 金鑰。",
   "Use worktree": "使用工作樹",
   "Use your ChatGPT plan": "使用你的 ChatGPT 訂閱",
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "
@@ -1376,6 +1426,9 @@ export default {
   "Your manual limits are kept. You can also set limits for individual models below.": "已保留手動限額，也可在下方為單個模型設定限額。",
   "Your model. Your files. Room to get things done.": "用你選擇的模型，在你的檔案裡，把想法變成成果。",
   "Your resource's name, as it appears in its endpoint address.": "資源名稱，即端點地址中的那一段。",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "你的 shell 啟動太慢，Freehand 未能讀取其中設定的 API 金鑰。請在設定中儲存金鑰，或從 shell 啟動檔案中移除較慢的命令。",
   "Your skills": "你的技能",
   "Zoom in": "放大",
   "Zoom level": "縮放比例",
@@ -1484,7 +1537,11 @@ export default {
   "Not a text file": "不是文字檔",
   "Could not read this file": "無法讀取此檔案",
   "This image could not be read back": "無法重新讀取這張圖片",
-  "take back": "收回",
+  "Up next": "下一則",
+  "Show less": "收合",
+  "Collapse": "收合",
+  "Take back": "收回",
+  "$1 more": "還有 $1 則",
   "Back to the question, before the model reads it": "在模型讀取前，回到問題",
   "Back into the input, before the model reads it": "在模型讀取前，收回至輸入框",
   "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -1624,4 +1681,19 @@ export default {
   "Remove worktree?": "移除工作樹？",
   "Remove skill?": "移除技能？",
   "restored": "已還原",
+  "Send now": "立即傳送",
+  "Stop the current step and send the waiting messages now": "停止目前步驟，並立即傳送等待中的訊息",
+  "The model has read it already.": "模型已經讀過這則訊息。",
+  "Previous slide": "上一張投影片",
+  "Next slide": "下一張投影片",
+  "Hidden slide": "隱藏的投影片",
+  "Formula without a saved result": "沒有儲存計算結果的公式",
+  "No slides to display": "沒有可顯示的投影片",
+  "Partial preview. Open the file in its app to see everything.": "僅顯示部分內容，用對應的應用程式開啟檔案即可查看全部。",
+  "Chart": "圖表",
+  "Diagram": "圖解",
+  "Picture": "圖片",
+  "Embedded object": "內嵌物件",
+  "Shape": "圖案",
+  "This document could not be previewed. Download it or open it with an app instead.": "無法預覽此文件，可以下載或使用預設應用程式開啟。",
 };

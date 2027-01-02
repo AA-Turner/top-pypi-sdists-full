@@ -8,6 +8,7 @@ from typing import Any
 
 import torch
 from torch import Tensor
+from torch.autograd import Function
 from torch.func import functional_call, vjp, vmap
 from torch.nn import Module
 from torch.utils._pytree import tree_flatten, tree_unflatten
@@ -30,6 +31,123 @@ def mask_grad(t, mask):
     # bool mask drops grads, float mask scales them
     masked = t * mask
     return t.detach() + masked - masked.detach()
+
+# directed gradients
+# exact forward, backward lets gradients escape saturation while blocking / leaking deeper pushes
+
+def _inset_bound(bound, margin, sign, finfo):
+    ulp = torch.where(bound * sign < 0., 0.5 * finfo.eps, finfo.eps)
+    step = (ulp * bound.abs()).clamp(min = finfo.tiny)
+    return torch.where(margin > 0., bound + sign * torch.maximum(margin, step), bound)
+
+class _DirectedClamp(Function):
+    @staticmethod
+    def forward(ctx, t, lo, hi, leak):
+        ctx.save_for_backward(t, lo, hi)
+        ctx.leak = leak
+        return t.clamp(min = lo, max = hi)
+
+    @staticmethod
+    def backward(ctx, grad):
+        t, lo, hi = ctx.saved_tensors
+        blocked = False
+
+        if exists(hi):
+            blocked = blocked | ((t >= hi) & (grad < 0.))
+
+        if exists(lo):
+            blocked = blocked | ((t <= lo) & (grad > 0.))
+
+        return torch.where(blocked, grad * ctx.leak, grad), None, None, None
+
+def directed_clamp(t, lo = None, hi = None, *, eps = 0., leak = 0.):
+    if not exists(lo) and not exists(hi):
+        return t
+
+    assert leak >= 0.
+
+    lo = torch.as_tensor(lo, device = t.device, dtype = t.dtype) if exists(lo) else None
+    hi = torch.as_tensor(hi, device = t.device, dtype = t.dtype) if exists(hi) else None
+
+    if exists(lo) and exists(hi):
+        assert (lo <= hi).all(), 'invalid clamp bounds'
+
+    if not t.is_floating_point():
+        return t.clamp(min = lo, max = hi)
+
+    if torch.is_tensor(eps) or eps > 0.:
+        finfo = torch.finfo(t.dtype)
+        margin = torch.as_tensor(eps, device = t.device, dtype = t.dtype)
+        assert (margin >= 0.).all(), 'eps must be non-negative'
+
+        mid = (0.5 * lo + 0.5 * hi) if (exists(lo) and exists(hi)) else None
+
+        if exists(lo):
+            lo = _inset_bound(lo, margin, +1., finfo)
+
+        if exists(hi):
+            hi = _inset_bound(hi, margin, -1., finfo)
+
+        if exists(mid):
+            lo, hi = torch.minimum(lo, mid), torch.maximum(hi, mid)
+
+    return _DirectedClamp.apply(t, lo, hi, float(leak))
+
+class _DirectedStraightThrough(Function):
+    @staticmethod
+    def forward(ctx, src, tgt, leak):
+        ctx.save_for_backward(src, tgt)
+        ctx.leak = leak
+        return tgt.clone()
+
+    @staticmethod
+    def backward(ctx, grad):
+        src, tgt = ctx.saved_tensors
+        blocked = ((src - tgt) * grad) < 0.
+        return torch.where(blocked, grad * ctx.leak, grad), None, None
+
+def directed_straight_through(src, tgt, *, leak = 0.):
+    # forward -> tgt, backward -> src (blocks / leaks pushing further away from tgt)
+    assert leak >= 0.
+    return _DirectedStraightThrough.apply(src, tgt, float(leak))
+
+class _DirectedTanh(Function):
+    @staticmethod
+    def forward(ctx, t, leak):
+        out = t.tanh()
+        ctx.save_for_backward(out)
+        ctx.leak = leak
+        return out
+
+    @staticmethod
+    def backward(ctx, grad):
+        out, = ctx.saved_tensors
+        deriv = 1. - out.square()
+        escaping = (grad * out) > 0.
+        return grad * torch.where(escaping, deriv.clamp(min = ctx.leak), deriv), None
+
+def directed_tanh(t, leak = 0.01):
+    assert 0. <= leak <= 1.
+    return _DirectedTanh.apply(t, float(leak))
+
+class _DirectedSigmoid(Function):
+    @staticmethod
+    def forward(ctx, t, leak):
+        out = t.sigmoid()
+        ctx.save_for_backward(out)
+        ctx.leak = leak
+        return out
+
+    @staticmethod
+    def backward(ctx, grad):
+        out, = ctx.saved_tensors
+        deriv = out * (1. - out)
+        escaping = (grad * (out - 0.5)) > 0.
+        return grad * torch.where(escaping, deriv.clamp(min = ctx.leak), deriv), None
+
+def directed_sigmoid(t, leak = 0.01):
+    assert 0. <= leak <= 1.
+    return _DirectedSigmoid.apply(t, float(leak))
 
 # frozen subnetwork
 # deepcopy once so the live module can keep training independently

@@ -47,7 +47,7 @@ import logging
 import threading
 import time
 import uuid
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Iterable
 from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import timedelta
@@ -1044,35 +1044,62 @@ def key_index_refresh(
     tried once more, then gives ``CONFLICT``; any other error ``FAILED``.
     Records no maintenance success.
     """
+    return _claimed_index_update(
+        "key-index refresh",
+        lambda: refresh_key_indexes(store),
+        count_key_index_refresh,
+        db,
+        key,
+        owner=owner,
+        sleep=sleep,
+        timer=timer,
+    )
+
+
+def _claimed_index_update(
+    what: str,
+    update: Callable[[], int],
+    count: Callable[[UpkeepResult, float | None], None],
+    db: MaintenanceDB,
+    key: str,
+    *,
+    owner: str | None,
+    sleep: Callable[[float], None],
+    timer: Callable[[], float],
+) -> UpkeepResult:
+    """``update()`` under the table's claim, with the rules of the key-index
+    refresh (ADR-047 §11): skip when the claim is held, one retry after a
+    commit conflict, never raise. ``update`` returns the rows indexed."""
     owner = owner or UPKEEP_OWNER_PREFIX + uuid.uuid4().hex
     started = timer()
     try:
         taken = db.take_claim(key, owner)
     except Exception:  # noqa: BLE001 -- counted as failed
-        logger.warning("Lance key-index refresh: claim not taken", exc_info=True)
-        count_key_index_refresh(UpkeepResult.FAILED, None)
+        logger.warning("Lance %s: claim not taken", what, exc_info=True)
+        count(UpkeepResult.FAILED, None)
         return UpkeepResult.FAILED
     if not taken:
-        logger.info("Lance key-index refresh skipped: another run holds the claim")
-        count_key_index_refresh(UpkeepResult.SKIPPED, None)
+        logger.info("Lance %s skipped: another run holds the claim", what)
+        count(UpkeepResult.SKIPPED, None)
         return UpkeepResult.SKIPPED
     indexed = 0
     result = UpkeepResult.FAILED
     try:
         for attempt in range(1, KEY_INDEX_ATTEMPTS + 1):
             try:
-                indexed = refresh_key_indexes(store)
+                indexed = update()
                 result = UpkeepResult.DONE
                 break
             except Exception as exc:  # noqa: BLE001 -- the next trigger tries again
                 if not is_commit_conflict(exc):
-                    logger.warning("Lance key-index refresh failed", exc_info=True)
+                    logger.warning("Lance %s failed", what, exc_info=True)
                     result = UpkeepResult.FAILED
                     break
                 if attempt == KEY_INDEX_ATTEMPTS:
                     logger.info(
-                        "Lance key-index refresh: still conflicted after %d "
+                        "Lance %s: still conflicted after %d "
                         "attempts; the next trigger tries again",
+                        what,
                         KEY_INDEX_ATTEMPTS,
                     )
                     result = UpkeepResult.CONFLICT
@@ -1082,18 +1109,103 @@ def key_index_refresh(
         try:
             db.release_claim(key, owner)
         except Exception:  # noqa: BLE001 -- the claim lapses on its own
-            logger.warning(
-                "Lance key-index refresh: claim release failed", exc_info=True
-            )
+            logger.warning("Lance %s: claim release failed", what, exc_info=True)
     seconds = timer() - started
-    count_key_index_refresh(result, seconds)
+    count(result, seconds)
     logger.info(
-        "Lance key-index refresh %s: rows_indexed=%d seconds=%.1f",
+        "Lance %s %s: rows_indexed=%d seconds=%.1f",
+        what,
         result.value,
         indexed,
         seconds,
     )
     return result
+
+
+# --- list-index update after a large in-place payload update (ADR-047 §11) --
+
+# An in-place payload patch of one of these columns takes every fragment it
+# touched out of its LABEL_LIST index (Deck card #2937); small steps rewrite
+# rows instead (LANCE_PAYLOAD_REWRITE_MAX_ROWS). ``file_path`` stays with the
+# upkeep (Q-6 A).
+LIST_INDEX_COLUMNS: tuple[str, ...] = ("acl_principals", "folder_ancestors")
+
+
+def count_list_index_update(result: UpkeepResult, seconds: float | None) -> None:
+    from nextcloud_mcp_server.observability.metrics import (  # noqa: PLC0415
+        vector_store_list_index_update_seconds,
+        vector_store_list_index_update_total,
+    )
+
+    vector_store_list_index_update_total.labels(
+        store=STORE_LABEL, result=result.value
+    ).inc()
+    if seconds is not None:
+        vector_store_list_index_update_seconds.labels(store=STORE_LABEL).observe(
+            seconds
+        )
+
+
+def list_index_names(ds: Any, columns: Iterable[str]) -> list[str]:
+    """The names of the single-column indexes on ``columns``, by column."""
+    wanted = set(columns)
+    return [
+        str(index.name)
+        for index in ds.describe_indices()
+        if len(list(index.field_names or [])) == 1
+        and list(index.field_names)[0] in wanted
+    ]
+
+
+def update_list_indexes(store: Any, columns: Iterable[str]) -> int:
+    """One named ``optimize_indices(num_indices_to_merge=MERGE_ALL_SEGMENTS)``
+    over the list indexes of ``columns``; returns the rows the least current
+    of them indexes afterwards (0 when there is none)."""
+    names = list_index_names(store._ds(), columns)
+    if not names:
+        return 0
+    store._ds().optimize.optimize_indices(
+        index_names=names, num_indices_to_merge=MERGE_ALL_SEGMENTS
+    )
+    after = [
+        int(i.num_rows_indexed or 0)
+        for i in store._ds().describe_indices()
+        if str(i.name) in names
+    ]
+    return min(after) if after else 0
+
+
+def list_index_update(
+    store: Any,
+    db: MaintenanceDB,
+    key: str,
+    columns: Iterable[str],
+    *,
+    owner: str | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    timer: Callable[[], float] = time.monotonic,
+) -> UpkeepResult:
+    """The list-index update under the table's claim, with the rules of the
+    key-index refresh; never raises, never fails a write."""
+    cols = tuple(columns)
+    return _claimed_index_update(
+        "list-index update",
+        lambda: update_list_indexes(store, cols),
+        count_list_index_update,
+        db,
+        key,
+        owner=owner,
+        sleep=sleep,
+        timer=timer,
+    )
+
+
+def request_list_index_update(columns: Iterable[str]) -> None:
+    """The store's hook after an in-place payload update of a list column:
+    asks the runner, if any, for one list-index update."""
+    runner = _runner
+    if runner is not None:
+        runner.request_list_index(columns)
 
 
 class _BuildLost(Exception):
@@ -1230,11 +1342,15 @@ def upkeep(
     hold: Hold | None = None,
     compact: bool = True,
     build_vector: bool = False,
+    trigger: str | None = None,
 ) -> UpkeepResult:
     """One upkeep under the table's claim (owner ``upkeep:…``); never raises.
 
     ``compact`` runs the compaction and index update; ``build_vector`` then
     builds the missing vector index (``upkeep_vector_build``), never held.
+    ``trigger`` names what started it in the result line (``threshold``,
+    ``settled`` or ``build``); by default ``threshold``, or ``build``
+    without ``compact``.
 
     A held claim gives ``SKIPPED``; a step that still conflicts after its
     repeats gives ``CONFLICT``; any other error ``FAILED``. Records no
@@ -1303,7 +1419,8 @@ def upkeep(
     count_upkeep(result)
     logger.info(
         "Lance upkeep %s: fragments=%s->%s rows_compacted=%d "
-        "unindexed_rows=%s->%s gate_wait_seconds=%.1f hold_seconds=%s seconds=%.1f",
+        "unindexed_rows=%s->%s gate_wait_seconds=%.1f hold_seconds=%s seconds=%.1f "
+        "trigger=%s",
         result.value,
         before.fragments if before else "?",
         after.fragments if after else "?",
@@ -1313,6 +1430,7 @@ def upkeep(
         gate_seconds,
         "-" if stats.seconds is None else f"{stats.seconds:.1f}",
         timer() - started,
+        trigger or ("threshold" if compact else "build"),
     )
     return result
 
@@ -1372,6 +1490,8 @@ class UpkeepRunner:
     table state at most once per ``CHECK_SECONDS`` and starts an upkeep when
     ``should_start``, or when the table needs its vector index built
     (``build_wanted``, at once); a request while an upkeep runs is dropped.
+    Each request also records its commit time for the settled trigger
+    (``_settled_step``), which needs no pending request.
 
     ``parse_gate``: this process parses PDFs, so the upkeep runs under the
     parse gate (and can give ``busy``). Off, the gate is never touched.
@@ -1387,6 +1507,7 @@ class UpkeepRunner:
         clock: Callable[[], float] = time.monotonic,
         run: Callable[..., UpkeepResult] | None = None,
         refresh: Callable[..., UpkeepResult] | None = None,
+        list_update: Callable[..., UpkeepResult] | None = None,
         parse_gate: bool = True,
     ) -> None:
         self.parse_gate = parse_gate
@@ -1406,14 +1527,45 @@ class UpkeepRunner:
         )
         self.key_requested = False
         self.last_key_check: float | None = None
+        self.run_list_update = list_update or (
+            lambda store, columns, **kw: list_index_update(
+                store, db, key, columns, **kw
+            )
+        )
+        # Columns whose list index an in-place payload update invalidated;
+        # several requests before the update starts lead to one update.
+        self.list_requested: set[str] = set()
+        # Set after an update that did not finish (or found no store): the
+        # next attempt waits ``KEY_INDEX_CHECK_SECONDS``.
+        self.last_list_attempt: float | None = None
+        # The store's writer thread adds to it; the runner reads it.
+        self.list_lock = threading.Lock()
         self.parse_slots = int(settings.document_parse_process_slots)
         self.busy_streak = 0
         self.requested = False
         self.running = False
         self.last_check: float | None = None
         self.last_start: float | None = None
+        # Whether the last upkeep step's run did the full index update (a
+        # compaction run that finished), not only a vector build.
+        self.upkeep_indexed = False
+        # The settled trigger (ADR-047 §11): armed by a commit since the last
+        # compaction start, it starts one upkeep once this process's commits
+        # have been quiet for ``settle`` seconds and the table still misses
+        # ``settled_rows`` rows in its indexes. Off when either is 0 or the
+        # interval is 0.
+        self.settle = settings.lance_upkeep_settle_seconds()
+        self.settled_rows = settings.lance_upkeep_settled_unindexed_rows_value()
+        self.settle_armed = False
+        self.last_commit: float | None = None
+        self.last_settled: float | None = None
 
     def request(self) -> None:
+        # Recorded also while a run is in progress: a commit during a run
+        # arms the next settled check, counted from that commit.
+        if self.interval > 0 and self.settle > 0 and self.settled_rows > 0:
+            self.last_commit = self.clock()
+            self.settle_armed = True
         if self.running:
             return  # requests while an upkeep or a refresh runs are dropped
         if self.interval > 0:
@@ -1421,15 +1573,87 @@ class UpkeepRunner:
         if self.key_index_rows > 0:
             self.key_requested = True
 
+    def request_list_index(self, columns: Iterable[str]) -> None:
+        """An in-place payload update invalidated these list indexes. Kept
+        while a run is in progress: that run may have read the index before
+        this change committed."""
+        wanted = {c for c in columns if c in LIST_INDEX_COLUMNS}
+        if wanted:
+            with self.list_lock:
+                self.list_requested |= wanted
+
     async def step(self) -> UpkeepResult | None:
-        """The upkeep's check, then the key-index refresh's check; the result
-        of what ran, or None. The upkeep goes first: its index update also
-        covers the write-path indexes, so a refresh request is then dropped."""
+        """The upkeep's check, then the key-index refresh's check, then the
+        list-index update; the result of what ran, or None. One at a time.
+        The upkeep goes first: when its run did the full index update, that
+        also covers the write-path and list indexes, so those requests are
+        then dropped. A build-only run or one that did not finish keeps them."""
+        with self.list_lock:
+            pending = set(self.list_requested)
         result = await self._upkeep_step()
         if result is not None:
-            self.key_requested = False
+            if self.upkeep_indexed:
+                self.key_requested = False
+                with self.list_lock:
+                    self.list_requested -= pending
             return result
-        return await self._key_index_step()
+        result = await self._key_index_step()
+        if result is not None:
+            return result
+        return await self._list_index_step()
+
+    async def _list_index_step(self) -> UpkeepResult | None:
+        """One named update of the list indexes a large in-place payload
+        update invalidated (ADR-047 §11). Independent of the upkeep's
+        interval, as the key-index refresh."""
+        import anyio  # noqa: PLC0415
+        import anyio.to_thread  # noqa: PLC0415
+
+        if self.running:
+            return None
+        now = self.clock()
+        if (
+            self.last_list_attempt is not None
+            and now - self.last_list_attempt < KEY_INDEX_CHECK_SECONDS
+        ):
+            return None  # the last attempt did not finish: wait before a retry
+        with self.list_lock:
+            columns = tuple(sorted(self.list_requested))
+            self.list_requested.clear()
+        if not columns:
+            return None
+        store = self.open_store()
+        if store is None:
+            self._list_retry(columns, now)
+            return None
+        owner = UPKEEP_OWNER_PREFIX + uuid.uuid4().hex
+        self.running = True
+        try:
+            result = await anyio.to_thread.run_sync(
+                lambda: self.run_list_update(store, columns, owner=owner),
+                abandon_on_cancel=True,
+            )
+        except anyio.get_cancelled_exc_class():
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(
+                    self._release, owner, abandon_on_cancel=True
+                )
+            raise
+        finally:
+            self.running = False
+        if result is UpkeepResult.DONE:
+            self.last_list_attempt = None
+        else:
+            # Skipped, conflicted or failed: the columns go back and the
+            # update is tried again after ``KEY_INDEX_CHECK_SECONDS``, unless
+            # an upkeep's full index update covers them first.
+            self._list_retry(columns, now)
+        return result
+
+    def _list_retry(self, columns: Iterable[str], now: float) -> None:
+        with self.list_lock:
+            self.list_requested |= set(columns)
+        self.last_list_attempt = now
 
     async def _key_index_step(self) -> UpkeepResult | None:
         """At most every ``KEY_INDEX_CHECK_SECONDS``: a refresh once the ``id``
@@ -1474,6 +1698,49 @@ class UpkeepRunner:
             self.key_requested = False  # requests during the run are dropped
 
     async def _upkeep_step(self) -> UpkeepResult | None:
+        """The threshold check, then the settled check; the upkeep's result
+        or None. Sets ``upkeep_indexed`` when the run did the full index
+        update."""
+        self.upkeep_indexed = False
+        result = await self._threshold_step()
+        if result is None:
+            result = await self._settled_step()
+        return result
+
+    async def _settled_step(self) -> UpkeepResult | None:
+        """Once this process's commits have been quiet for ``settle``: one
+        table-state read, and an upkeep when it still misses ``settled_rows``
+        rows in its indexes. Not held by a threshold upkeep's interval, but
+        two settled upkeeps are at least the interval apart: a held-back run
+        stays armed and reads the state again once the interval has passed."""
+        import anyio.to_thread  # noqa: PLC0415
+
+        # No need to check the settings here: ``request()`` arms the trigger
+        # only when the interval, ``settle`` and ``settled_rows`` are all > 0.
+        if not self.settle_armed or self.running or self.last_commit is None:
+            return None
+        now = self.clock()
+        if now - self.last_commit < self.settle:
+            return None  # not quiet yet: one clock comparison
+        if self.last_settled is not None and now - self.last_settled < self.interval:
+            return None  # held back by the interval: stays armed
+        store = self.open_store()
+        if store is None:
+            return None
+        state = await anyio.to_thread.run_sync(lambda: table_state(store._ds()))
+        export_table_state(state)
+        if state.unindexed_rows < self.settled_rows:
+            self.settle_armed = False  # not worth it: until the next commit
+            return None
+        build = self.build_wanted(state)
+        if build:
+            build = await anyio.to_thread.run_sync(self._build_not_blocked, store)
+        self.last_settled = now
+        return await self._start(
+            store, now, compact=True, build=build, trigger="settled"
+        )
+
+    async def _threshold_step(self) -> UpkeepResult | None:
         """One check, when requested and due; the upkeep's result or None."""
         import anyio.to_thread  # noqa: PLC0415
 
@@ -1504,19 +1771,54 @@ class UpkeepRunner:
         )
         if not due and not build:
             return None
-        if due:
+        return await self._start(store, now, compact=due, build=build)
+
+    async def _start(
+        self,
+        store: Any,
+        now: float,
+        *,
+        compact: bool,
+        build: bool,
+        trigger: str | None = None,
+    ) -> UpkeepResult:
+        """Runs one upkeep through ``_gated``. A compaction start sets
+        ``last_start`` and disarms the settled trigger: only a commit after
+        this start, or a compaction run that does not finish, arms it again."""
+        if compact:
             self.last_start = now
+            self.settle_armed = False
         self.running = True
         try:
-            result = await self._gated(store, compact=due, build_vector=build)
+            result = await self._gated(
+                store, compact=compact, build_vector=build, trigger=trigger
+            )
         finally:
             self.running = False
             self.requested = False  # requests during the run are dropped
+        # A build-only run (``compact=False``) calls no ``optimize_indices``.
+        self.upkeep_indexed = compact and result is UpkeepResult.DONE
+        if compact and result is not UpkeepResult.DONE and self._settled_on():
+            # Gated, claimed elsewhere, conflicted or failed, threshold or
+            # settled: at the end of an import no commit follows to arm it
+            # again, so it stays armed (a settled retry waits for the
+            # interval since the last settled start).
+            self.settle_armed = True
         if result is UpkeepResult.BUSY:
             self.busy_streak += 1
         elif result is not UpkeepResult.FAILED:
             self.busy_streak = 0
         return result
+
+    def _settled_on(self) -> bool:
+        """The settled trigger is on: the interval, ``settle`` and
+        ``settled_rows`` are all > 0, and a commit has been recorded."""
+        return (
+            self.interval > 0
+            and self.settle > 0
+            and self.settled_rows > 0
+            and self.last_commit is not None
+        )
 
     def build_wanted(self, state: TableState) -> bool:
         """The vector index is missing above the threshold and the upkeep may
@@ -1559,7 +1861,12 @@ class UpkeepRunner:
             return False
 
     async def _gated(
-        self, store: Any, *, compact: bool = True, build_vector: bool = False
+        self,
+        store: Any,
+        *,
+        compact: bool = True,
+        build_vector: bool = False,
+        trigger: str | None = None,
     ) -> UpkeepResult:
         """The upkeep under the parse gate (with ``parse_gate``); the claim is
         taken inside it.
@@ -1585,6 +1892,8 @@ class UpkeepRunner:
                 kwargs["compact"] = False
             if build_vector:
                 kwargs["build_vector"] = True
+            if trigger is not None:
+                kwargs["trigger"] = trigger
             try:
                 return await anyio.to_thread.run_sync(
                     lambda: self.run_upkeep(store, **kwargs),
@@ -1811,13 +2120,17 @@ async def export_metric(
 
     db = MaintenanceDB(get_database_url())
     key = table_key(location_of(settings))
+    # An abandoned read keeps its slot until its thread ends, so hung reads must
+    # not use up anyio's shared thread limiter. Two slots: one stuck thread does
+    # not stop the export.
+    limiter = anyio.CapacityLimiter(2)
     while True:
         try:
             with anyio.fail_after(timeout):
                 # abandon_on_cancel: the timeout (and shutdown) do not wait
                 # for a database read that hangs in its thread.
                 await anyio.to_thread.run_sync(
-                    refresh_metric, db, key, abandon_on_cancel=True
+                    refresh_metric, db, key, abandon_on_cancel=True, limiter=limiter
                 )
         except Exception:  # noqa: BLE001 -- a slow database never blocks
             logger.debug("Lance maintenance metric refresh failed", exc_info=True)
@@ -1833,12 +2146,21 @@ def schedules_here(settings: Settings, *, worker: bool) -> bool:
 
 
 def default_io_buffer_here(settings: Settings, *, worker: bool) -> None:
-    """The 256 MiB I/O buffer default in the process that runs the upkeep.
+    """The 256 MiB I/O buffer default in the process that runs the upkeep,
+    and in the API server when it runs the vector sync scans (their payload
+    steps, ADR-047 §11), also with ``INGEST_QUEUE=postgres``.
 
     Called at process start, before anything opens a Lance table. Elsewhere
-    (and with a Qdrant backend) the variable is left alone.
+    (ingest workers that run no scan, and a Qdrant backend) the variable is
+    left alone. ``LANCE_IO_THREADS`` is never set here: Lance reads it on
+    every call, so it would also slow this process's searches.
     """
-    if not schedules_here(settings, worker=worker):
+    scans_here = (
+        not worker
+        and settings.vector_backend == "lance"
+        and bool(getattr(settings, "vector_sync_enabled", False))
+    )
+    if not (scans_here or schedules_here(settings, worker=worker)):
         return
     import os  # noqa: PLC0415
 

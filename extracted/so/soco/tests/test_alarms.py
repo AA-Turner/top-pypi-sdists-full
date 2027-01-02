@@ -1,10 +1,11 @@
 """Tests for the alarms module."""
 
-from datetime import time
-from unittest.mock import MagicMock, patch, PropertyMock
+from datetime import datetime, time, timedelta
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 from requests.exceptions import ConnectionError as RequestsConnectionError
+
 from soco.alarms import Alarm, Alarms, is_valid_recurrence, remove_alarm_by_id
 from soco.core import _ArgsSingleton
 from soco.exceptions import SoCoException
@@ -126,7 +127,8 @@ def test_alarms_skipped_reuse_object_on_update(moco):
         '<Alarm ID="14" StartTime="07:00:00" Duration="02:00:00" Recurrence="DAILY" '
         'Enabled="1" RoomUUID="{}" ProgramURI="x-rincon-buzzer:0" '
         'ProgramMetaData="" PlayMode="SHUFFLE_NOREPEAT" Volume="25" '
-        'IncludeLinkedZones="0"/>'.format(missing_uuid) + "</Alarms>",
+        'IncludeLinkedZones="0"/>'.format(missing_uuid)
+        + "</Alarms>",
     }
     mock_present_zone = MagicMock()
     mock_present_zone.uid = "RINCON_test"
@@ -251,6 +253,16 @@ def test_save_raises_when_zone_is_none(moco):
     alarm._alarm_id = None  # pylint: disable=protected-access
     with pytest.raises(SoCoException, match="zone is not set"):
         alarm.save()
+
+
+def test_next_alarm_datetime_includes_from_datetime():
+    alarm = Alarm(MagicMock(), start_time=time(7, 0))
+    start = datetime(2026, 1, 5, 7, 0)
+
+    assert alarm.get_next_alarm_datetime(start) == start
+    assert alarm.get_next_alarm_datetime(
+        start + timedelta(seconds=1)
+    ) == start + timedelta(days=1)
 
 
 def _alarm_list(version, alarm_id, room_uuid):

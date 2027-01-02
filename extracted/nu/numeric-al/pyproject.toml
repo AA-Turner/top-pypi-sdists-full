@@ -8,14 +8,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "numeric-al"
-version = "2026.12.16"
-description = "NumericAL — a generic, header-only numerical library: tensors, Einstein summation and dense linear algebra without BLAS"
+version = "2027.1.0"
+description = "NumericAL — a generic, header-only numerical library: tensors, Einstein summation, dense and sparse linear algebra without BLAS"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "René Chenard", email = "rene.chenard.1@ulaval.ca" }]
-keywords = ["tensor", "einsum", "linear-algebra", "numerical", "blas", "lapack", "gemm", "eigenvalues", "svd", "dlpack", "array-interface"]
+keywords = ["tensor", "einsum", "linear-algebra", "numerical", "blas", "lapack", "gemm", "eigenvalues", "svd", "sparse", "dlpack", "array-interface"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -45,10 +45,11 @@ Issues = "https://github.com/RECHE23/NumericAL/issues"
 # python/src; the headers it compiles against under include/ (root).
 [tool.setuptools]
 package-dir = { "" = "python" }
-packages = ["numerical"]
+packages = ["numerical", "numerical.sparse"]
 
 [tool.setuptools.package-data]
 numerical = ["*.so", "*.pyd", "py.typed", "*.pyi", "lib/*.so"]
+"numerical.sparse" = ["*.pyi"]
 
 # One abi3 wheel per platform (cp311 → works on CPython 3.11+), and one per free-threaded CPython (3.14t, 3.15t), which
 # has no stable ABI.
@@ -65,3 +66,7 @@ test-command = [
 
 [tool.cibuildwheel.macos]
 environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
+
+# NumPy 2.6 has no 32-bit Windows wheel: the tests take the last version that has one, rather than build NumPy.
+[tool.cibuildwheel.windows]
+environment = { PIP_ONLY_BINARY = "numpy" }

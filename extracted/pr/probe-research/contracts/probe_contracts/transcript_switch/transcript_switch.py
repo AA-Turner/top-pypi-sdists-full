@@ -7,7 +7,8 @@ from ..compat import StrEnum
 
 
 class TranscriptState(StrEnum):
-    """One agent's (or the machine's) session transcripts. `off` is a choice, never a fault."""
+    """One agent's (or the machine's) session transcripts. `off`: signed out,
+    uninstalled, Runs only, or switched off by an older CLI until this computer's Probe updates; never a fault."""
 
     ON = "on"
     OFF = "off"
@@ -19,8 +20,8 @@ class TranscriptState(StrEnum):
 
 
 class SwitchedBy(StrEnum):
-    """Who turned transcripts off: a person at a terminal, a coding agent (no terminal), an old desktop app
-    (`app`, still readable on stored rows)."""
+    """Who turned transcripts off, on the rows and markers older CLIs wrote (nothing turns only that off any more): a
+    person at a terminal, a coding agent, an old desktop app (`app`)."""
 
     PERSON = "person"
     AGENT = "agent"

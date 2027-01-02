@@ -29,7 +29,7 @@ __lazy_modules__ = (
 
 from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Final, Generic, Protocol, TypeVar
+from typing import TYPE_CHECKING, Final, Generic, Protocol
 
 from ._compat import override
 from ._search import decide, incompat_index, propagate
@@ -38,7 +38,7 @@ from ._search.partial_solution import PartialSolution
 from ._search.solution import build_solution_data
 from .errors import ResolutionLimitError
 from .ranges import Range
-from .root import ROOT
+from .root import ROOT, RootPackage
 from .types import (
     Incompatibility,
     IncompatibilityCause,
@@ -54,7 +54,7 @@ from .types import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Hashable, Iterator
+    from collections.abc import Generator, Hashable
 
     from ._search.partial_solution import Assignment
     from .types import DecisionPriority
@@ -62,6 +62,7 @@ if TYPE_CHECKING:
 __all__ = [
     "DEFAULT_MAX_ITERATIONS",
     "BaseProvider",
+    "Reschedule",
     "Resolver",
     "ResolverObserver",
     "ResolverProvider",
@@ -71,13 +72,25 @@ __all__ = [
 
 DEFAULT_MAX_ITERATIONS = 200_000
 
+
+class Reschedule(Generic[PackageType]):
+    """Ask an asynchronous solve to rank the pending packages again."""
+
+    __slots__ = ("changed",)
+
+    def __init__(self, changed: Iterable[PackageType] = ()) -> None:
+        """Refresh the current package and any other keys in ``changed``."""
+        self.changed = changed
+
+
 _Ranges = Mapping[PackageType, RangeProtocol[VersionType]]
 _Requirements = (
     _Ranges[PackageType, VersionType]
     | Sequence[RootRequirement[PackageType, VersionType]]
 )
 _Prepare = Callable[
-    [PackageType, RangeProtocol[VersionType]], Awaitable[Iterable[PackageType] | None]
+    [PackageType, RangeProtocol[VersionType]],
+    Awaitable[Iterable[PackageType] | Reschedule[PackageType] | None],
 ]
 
 
@@ -438,7 +451,6 @@ _STAT_FIELDS: Final = (
     "package_conflict_counts",
     "package_culprit_counts",
 )
-_StatsKey = TypeVar("_StatsKey", bound="Hashable")
 
 
 class ResolverStats(Generic[PackageType]):
@@ -505,9 +517,7 @@ class ResolverStats(Generic[PackageType]):
         self.package_conflict_counts = package_conflict_counts
         self.package_culprit_counts = package_culprit_counts
 
-    def accumulate_into(
-        self: ResolverStats[_StatsKey], total: ResolverStats[Hashable]
-    ) -> None:
+    def accumulate_into(self, total: ResolverStats[Hashable]) -> None:
         """Add this resolve's counters to a total that can mix package key types."""
         total.rounds += self.rounds
         total.decisions += self.decisions
@@ -659,7 +669,7 @@ class Resolver(Generic[PackageType, VersionType]):
         observer: ResolverObserver[PackageType, VersionType] | None = None,
         max_iterations: int = DEFAULT_MAX_ITERATIONS,
         range_type: type[RangeFactory[VersionType]] = Range,
-        root_version: Any = 1,
+        root_version: Hashable = 1,
         format_range: Callable[[RangeProtocol[VersionType]], str] = str,
         *,
         availability_generation: Callable[[], int] | None = None,
@@ -737,17 +747,16 @@ class Resolver(Generic[PackageType, VersionType]):
         self.term_range_by_id: dict[int, RangeProtocol[VersionType]] = {}
         self.term_range_keepalive: list[RangeProtocol[VersionType]] = []
 
-        # Root clauses include the virtual package and its own version type.
-        self.incompatibilities: list[Incompatibility[Any, Any]] = []
-        self.package_to_incompatibilities: defaultdict[object, list[int]] = defaultdict(
-            list
-        )
+        self.incompatibilities: list[Incompatibility[PackageType, VersionType]] = []
+        self.package_to_incompatibilities = defaultdict[
+            PackageType | RootPackage, list[int]
+        ](list)
 
         # Per clause, the trail entry whose package contradicted one of its
         # terms, that entry's trail index, and the contradiction epoch it was
         # read in.  Unit propagation skips the clause while the entry stands.
         self.clause_contradicted_by: list[
-            tuple[Assignment[object, Hashable], int, int] | None
+            tuple[Assignment[PackageType, VersionType], int, int] | None
         ] = []
         self.unchecked_provider_clauses: deque[int] = deque()
 
@@ -763,7 +772,7 @@ class Resolver(Generic[PackageType, VersionType]):
             _RecordedDependencies[PackageType, VersionType],
         ] = {}
 
-        self.solution: PartialSolution[Any, Any] = PartialSolution(
+        self.solution: PartialSolution[PackageType, VersionType] = PartialSolution(
             range_type=range_type
         )
         self.stats: ResolverStats[PackageType] = ResolverStats()
@@ -901,19 +910,37 @@ class Resolver(Generic[PackageType, VersionType]):
 
         If the wait changed the priority of other packages, return their
         keys so the next decision scan can refresh them. Otherwise return
-        ``None``. The selected package and its allowed range stay fixed.
+        ``None``. Both answers commit to the selected package and range.
+
+        Return :class:`Reschedule` to skip this choice and refresh its priority.
+        The next round can pick the same package again. Each attempt counts
+        toward ``max_iterations``, even when no version was chosen.
 
         Preparation may repeat after a backjump. Keep dependency answers stable
         throughout the search. Exceptions and cancellation propagate to the
         caller. Use a separate resolver for each concurrent solve.
         """
-        for package, allowed in self._decisions(requirements, constraints):
+        decisions = self._decisions(requirements, constraints)
+        reschedule: bool | None = None
+        while True:
+            try:
+                package, allowed = decisions.send(reschedule)
+            except StopIteration:
+                break
+
             # Another solve would reset the decisions suspended at this await.
             self._preparing = True
             try:
                 changed = await prepare(package, allowed)
-                if changed is not None:
-                    self.solution.mark_for_rescan(changed)
+                reschedule = None
+                if changed is None:
+                    continue
+
+                if isinstance(changed, Reschedule):
+                    reschedule = True
+                    self.solution.mark_for_rescan((package,))
+                    changed = changed.changed
+                self.solution.mark_for_rescan(changed)
             finally:
                 self._preparing = False
 
@@ -923,7 +950,7 @@ class Resolver(Generic[PackageType, VersionType]):
         self,
         requirements: _Requirements[PackageType, VersionType],
         constraints: _Ranges[PackageType, VersionType] | None,
-    ) -> Iterator[tuple[PackageType, RangeProtocol[VersionType]]]:
+    ) -> Generator[tuple[PackageType, RangeProtocol[VersionType]], bool | None, None]:
         """Pause before each version choice, retaining the search across waits."""
         if self._preparing:
             message = "Use a separate resolver while another solve awaits preparation"
@@ -943,7 +970,7 @@ class Resolver(Generic[PackageType, VersionType]):
         restart_threshold = self._RESTART_THRESHOLD
         restarts_remaining = self._MAX_RESTARTS
 
-        changed_package: object = ROOT
+        changed_package: PackageType | RootPackage = ROOT
 
         for _ in self.iter_rounds():
             self.stats.rounds += 1
@@ -990,7 +1017,10 @@ class Resolver(Generic[PackageType, VersionType]):
                 return
 
             allowed = decide.prepare_choice(self, next_package, hinted_provider)
-            yield next_package, allowed
+            reschedule = yield next_package, allowed
+            if reschedule is True:
+                continue
+
             changed_package = self._decide_next(next_package, allowed)
 
         exceeded_message = f"Resolution exceeded {self.max_iterations} iterations"
@@ -1201,10 +1231,10 @@ class Resolver(Generic[PackageType, VersionType]):
 
     def _handle_conflict(
         self,
-        conflicting_incompatibility: Incompatibility[Any, Any],
+        conflicting_incompatibility: Incompatibility[PackageType, VersionType],
         restart_threshold: int,
         restarts_remaining: int,
-    ) -> tuple[object, int, int]:
+    ) -> tuple[PackageType | RootPackage, int, int]:
         """Run conflict resolution, targeted backtrack, and restart phases."""
         from ._search import conflict  # noqa: PLC0415 - only needed for backtracking.
 
@@ -1214,7 +1244,7 @@ class Resolver(Generic[PackageType, VersionType]):
         self.observer.on_conflict(conflicting_incompatibility)
         learned = conflict.conflict_resolution(self, conflicting_incompatibility)
         # Re-propagate from the learned clause's first package.
-        changed_package: object = learned.terms[0].package
+        changed_package: PackageType | RootPackage = learned.terms[0].package
 
         triggering = conflict.maybe_targeted_backtrack(self)
         if triggering is not None:
@@ -1376,20 +1406,21 @@ class Resolver(Generic[PackageType, VersionType]):
         self, requirements: Sequence[RootRequirement[PackageType, VersionType]]
     ) -> None:
         """Decide the virtual root and record each requirement as its dependency."""
-        root_range = self.solution.decide(ROOT, self.root_version)
+        root_package, root_range = self.solution.decide_root(self.root_version)
         self.stats.decisions += 1
 
         for idx, root in enumerate(requirements):
             term_range = self.as_term_range(root.constraint)
-            root_clause: Incompatibility[object, Any] = Incompatibility(
+            root_clause: Incompatibility[PackageType, VersionType] = Incompatibility(
                 [
-                    Term(ROOT, root_range, positive=True),
+                    Term(root_package, root_range, positive=True),
                     Term(root.package, term_range, positive=False),
                 ],
                 cause=IncompatibilityCause.ROOT,
                 origin=root.origin,
             )
             incompat_index.append_incompatibility(self, root_clause)
+
             # First mention fixes the tiebreak, so naming a package twice
             # does not push its decision later.
             self.root_package_order.setdefault(root.package, (0, idx, ""))

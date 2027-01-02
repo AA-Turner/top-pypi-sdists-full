@@ -667,9 +667,18 @@ inline std::size_t get_size(const any_tensor& v)
     return count_of(v);
 }
 
-inline std::string get_dtype(const any_tensor& v)
+// The dtypes a Tensor answers, in dtype_names' order: strings with the attributes of NumPy's (numerical.DType), a tuple the package
+// gives once at its import.
+inline PyObject* dtype_objects = nullptr;
+PyObject* module_set_dtype_objects(PyObject* /*self*/, PyObject* objects); // in products.cpp
+PyObject* module_dtype_base(PyObject* /*self*/, PyObject* /*unused*/);     // in products.cpp
+
+inline PyObject* get_dtype(const any_tensor& v)
 {
-    return dtype_name(v);
+    if (dtype_objects == nullptr) {
+        return PyUnicode_FromString(dtype_name(v));
+    }
+    return Py_XNewRef(PyTuple_GetItem(dtype_objects, static_cast<Py_ssize_t>(v.index())));
 }
 
 inline PyObject* get_array_interface(const any_tensor& v)
@@ -2364,6 +2373,55 @@ any_tensor do_eigvalsh(const numerical::tensor<T>& a, bool upper)
 // axis as NumPy does.
 any_tensor fft_axis(const any_tensor& v, std::size_t n, std::size_t axis, int norm, bool inverse); // in fft.cpp
 
+// The sparse matrices of numerical.sparse, by compressed rows.
+PyObject* module_from_bytes(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_splu(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_splu_solve(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_spilu(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_dia_times(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_dia_product(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_csr_from_dia(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_dia_from_csr(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_csr_blocks(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_bsr_from_csr(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_csr_from_bsr(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_bsr_times(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_solve_sparse_triangular(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_csr_from_coo(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_csr_from_arrays(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_csr_transposed(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_csr_times(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_csr_product(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_csr_combined(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_csr_selected(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_csr_sampled(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_csr_extremes(PyObject* self, PyObject* args); // in sparse.cpp
+PyObject* module_csr_dense(PyObject* self, PyObject* args); // in sparse.cpp
+
+// The adaptive quadratures of scipy.integrate.quad (QUADPACK's qagse, qagie, qagpe): (result, abserr, neval, ier, last,
+// alist, blist, rlist, elist, iord, pts, level, ndin).
+using quadrature_tuple = std::tuple<double, double, int, int, int, std::vector<double>, std::vector<double>, std::vector<double>,
+                                    std::vector<double>, std::vector<int>, std::vector<double>, std::vector<int>, std::vector<int>>;
+quadrature_tuple quadrature_qagse(PyObject* f, double a, double b, PyObject* args, double epsabs, double epsrel, int limit,
+                                  bool fused); // in integrate.cpp
+quadrature_tuple quadrature_qagie(PyObject* f, double bound, int inf, PyObject* args, double epsabs, double epsrel, int limit,
+                                  bool fused); // in integrate.cpp
+quadrature_tuple quadrature_qagpe(PyObject* f, double a, double b, PyObject* points, PyObject* args, double epsabs, double epsrel,
+                                  int limit, bool fused); // in integrate.cpp
+quadrature_tuple quadrature_qawce(PyObject* f, double a, double b, double c, PyObject* args, double epsabs, double epsrel, int limit,
+                                  bool fused); // in integrate.cpp
+quadrature_tuple quadrature_qawse(PyObject* f, double a, double b, double alpha, double beta, int integr, PyObject* args, double epsabs,
+                                  double epsrel, int limit, bool fused); // in integrate.cpp
+// qawoe's (result, abserr, neval, ier, last, alist, blist, rlist, elist, iord, nnlog, momcom, chebmo) and qawfe's
+// (result, abserr, neval, ier, lst, rslst, erlst, ierlst).
+using oscillatory_tuple = std::tuple<double, double, int, int, int, std::vector<double>, std::vector<double>, std::vector<double>,
+                                     std::vector<double>, std::vector<int>, std::vector<int>, int, std::vector<double>>;
+using fourier_tuple     = std::tuple<double, double, int, int, int, std::vector<double>, std::vector<double>, std::vector<int>>;
+oscillatory_tuple quadrature_qawoe(PyObject* f, double a, double b, double omega, int integr, PyObject* args, double epsabs, double epsrel,
+                                   int limit, int maxp1, int icall, int momcom, PyObject* chebmo, bool fused); // in integrate.cpp
+fourier_tuple     quadrature_qawfe(PyObject* f, double a, double omega, int integr, PyObject* args, double epsabs, int limlst, int limit,
+                                   int maxp1, bool fused); // in integrate.cpp
+
 // _fftshift(a, axes, inverse) -> Tensor: numpy.fft.fftshift (or ifftshift) along each of axes (from 0), in one copy.
 PyObject* module_fftshift(PyObject* /*self*/, PyObject* args); // in fft.cpp
 
@@ -2449,6 +2507,14 @@ std::tuple<any_tensor, any_tensor, any_tensor, any_tensor, any_tensor, any_tenso
                                                                                       PyObject* select); // in eigen.cpp
 any_tensor solve_toeplitz(const any_tensor& c, const any_tensor& r, const any_tensor& b);              // in linalg.cpp
 any_tensor solve_circulant(const any_tensor& c, const any_tensor& b, bool least_squares, double tol);     // in linalg.cpp
+any_tensor ppoly_call(const any_tensor& c, const any_tensor& x, const any_tensor& points, int nu, int extrapolate, bool fused); // in interpolate.cpp
+any_tensor ppoly_derivative(const any_tensor& c, const any_tensor& x, int nu, bool fused);                                       // in interpolate.cpp
+any_tensor ppoly_integrate(const any_tensor& c, const any_tensor& x, double a, double b, int extrapolate, bool fused);            // in interpolate.cpp
+any_tensor cubic_hermite(const any_tensor& x, const any_tensor& y, const any_tensor& dydx);                              // in interpolate.cpp
+any_tensor cubic_spline(const any_tensor& x, const any_tensor& y, int start, const any_tensor& start_value, int end,
+                        const any_tensor& end_value);                                                                   // in interpolate.cpp
+any_tensor pchip(const any_tensor& x, const any_tensor& y);                                                             // in interpolate.cpp
+any_tensor akima(const any_tensor& x, const any_tensor& y, bool modified);                                              // in interpolate.cpp
 
 // expm(a) -> Tensor, as scipy.linalg.expm (a stack's matrices each).
 any_tensor expm(const any_tensor& v); // in linalg.cpp

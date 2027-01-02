@@ -9,7 +9,8 @@ from .. import domain
 from ..domain import require
 from ..domain.values import finite_number
 from .commercial import minor_digits, pricing_schedule, resolved, site_offset, verified_schedule
-from .settlement import MissingRate, year_one_minor
+from .diagnostics import _useful_energy_kwh
+from .settlement import MissingRate, has_native_self_consumption, year_one_minor
 
 
 def _exact(number):
@@ -93,8 +94,10 @@ def _project_irr(flows, warnings):
 
 
 def _lcoe(receipt, capital, annual, pricing, scale):
-    grid = next((s for s in receipt.readback.series if s.variable == "E_Grid"), None)
-    if grid is None or (energy := fsum(grid.samples)) <= 0:
+    channels = ("E_Grid", "EDirUse", "EBatDis", "CL_InvB", "E_User", "EFrGrid", "E_Miss")
+    totals = {s.variable: fsum(s.samples) for s in receipt.readback.series if s.variable in channels}
+    energy = _useful_energy_kwh(totals)
+    if energy is None or energy <= 0:
         return None
     discount = 1 + _exact(pricing.discount_rate)
     decline = 1 - _exact(pricing.degradation)
@@ -148,6 +151,25 @@ def _investment(result: _Estimate, pricing, dc_kwp, scale):
     return capital, annual
 
 
+def _settlement_mode(receipt, pricing, load, warnings):
+    wants_self_use = (pricing.mode in ("self_use", "self_consumption") or pricing.import_rate is not None
+                      or pricing.demand_rate_per_kw is not None
+                      or any(p.import_rate is not None for p in pricing.periods))
+    if has_native_self_consumption(receipt):
+        if wants_self_use:
+            return True, None, False
+        warnings.append("原生光储/自用仿真已计入厂内自发自用，当前 mode=export 且未提供 import_rate，仅按余电上网 E_Grid 计费；"
+                        "如需计入自用节省电费，请提供 import_rate 或设置 mode=self_use。")
+        return False, None, True
+    if load is None and (pricing.demand_rate_per_kw is not None or pricing.mode in ("self_use", "self_consumption")):
+        warnings.append("缺少自用或需量计费所需的负荷曲线 load")
+        return None
+    if load is not None and not wants_self_use:
+        warnings.append("全额上网按售电价计算，未使用负荷曲线")
+        return False, None, False
+    return False, load, False
+
+
 def calculate_economics(
     receipt: domain.NativeReceipt,
     pricing: domain.PricingSpec,
@@ -163,18 +185,21 @@ def calculate_economics(
         if capital is not None:
             result.lcoe = _lcoe(receipt, capital, annual, pricing, scale)
             if result.lcoe is None:
-                result.warnings.append("缺少正的净并网电量，无法计算 LCOE")
-        if load is None and (pricing.demand_rate_per_kw is not None or pricing.mode in ("self_use", "self_consumption")):
-            result.warnings.append("缺少自用或需量计费所需的负荷曲线 load")
+                local = any(s.variable in ("EDirUse", "EBatDis", "E_User") for s in receipt.readback.series)
+                basis = "有效发电量" if local else "净并网电量"
+                result.warnings.append(f"缺少正的{basis}，无法计算 LCOE")
+        mode = _settlement_mode(receipt, pricing, load, result.warnings)
+        if mode is None:
             return asdict(result)
-        if (load is not None and pricing.mode == "export" and pricing.import_rate is None
-                and pricing.demand_rate_per_kw is None and all(p.import_rate is None for p in pricing.periods)):
-            load = None
-            result.warnings.append("全额上网按售电价计算，未使用负荷曲线")
+        use_native, effective_load, export_only_native = mode
         offset = site_offset(receipt.execution.model.spec.ledger)
-        result.assumptions.update(utc_offset_minutes=offset, self_consumption=load is not None)
+        result.assumptions.update(utc_offset_minutes=offset, self_consumption=use_native or effective_load is not None)
+        if use_native:
+            result.assumptions["native_self_consumption"] = True
+        if export_only_native:
+            result.assumptions["export_only_on_native_self_use"] = True
         schedule = pricing_schedule(pricing, offset)
-        revenue = Fraction(year_one_minor(receipt, schedule, load))
+        revenue = Fraction(year_one_minor(receipt, schedule, effective_load, native_self_use=use_native))
         result.year1_revenue = _round_minor(revenue) / scale
         if annual is not None:
             result.year1_net_cashflow = _round_minor(revenue - annual) / scale

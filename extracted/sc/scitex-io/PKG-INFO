@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: scitex-io
-Version: 0.16.10
+Version: 0.19.2
 Summary: Universal scientific data I/O with plugin registry
 Project-URL: Homepage, https://github.com/scitex-ai/scitex-io
 Project-URL: Documentation, https://scitex-io.readthedocs.io/
@@ -9,7 +9,7 @@ Project-URL: Issues, https://github.com/scitex-ai/scitex-io/issues
 Author-email: Yusuke Watanabe <noreply@scitex.ai>
 License-Expression: AGPL-3.0-only
 License-File: LICENSE
-Keywords: csv,hdf5,io,numpy,pandas,plugin,registry,scientific-data,zarr>=3
+Keywords: csv,hdf5,io,numpy,pandas,plugin,registry,scientific-data,zarr
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Science/Research
 Classifier: Operating System :: OS Independent
@@ -37,6 +37,7 @@ Requires-Dist: build>=1.0; extra == 'all'
 Requires-Dist: catboost; extra == 'all'
 Requires-Dist: fastmcp>=2.0; extra == 'all'
 Requires-Dist: figrecipe>=0.28; extra == 'all'
+Requires-Dist: h5netcdf; extra == 'all'
 Requires-Dist: h5py; extra == 'all'
 Requires-Dist: hatchling; extra == 'all'
 Requires-Dist: html2text; extra == 'all'
@@ -72,15 +73,17 @@ Requires-Dist: scipy; extra == 'all'
 Requires-Dist: scitex-clew>=0.21.0; extra == 'all'
 Requires-Dist: scitex-db>=0.1.11; extra == 'all'
 Requires-Dist: scitex-dev>=0.62.7; extra == 'all'
+Requires-Dist: scitex-sdk>=0.5.0; extra == 'all'
 Requires-Dist: scitex-stats>=1.6.0; extra == 'all'
 Requires-Dist: sphinx-autodoc-typehints>=1.25; extra == 'all'
 Requires-Dist: sphinx-copybutton>=0.5; extra == 'all'
 Requires-Dist: sphinx-rtd-theme>=2.0; extra == 'all'
 Requires-Dist: sphinx>=7.0; extra == 'all'
 Requires-Dist: torch; extra == 'all'
+Requires-Dist: xarray; extra == 'all'
 Requires-Dist: xlrd>=2.0; extra == 'all'
 Requires-Dist: xlwt>=1.3; extra == 'all'
-Requires-Dist: zarr>=3; extra == 'all'
+Requires-Dist: zarr>=3.1; extra == 'all'
 Provides-Extra: db
 Requires-Dist: scitex-db>=0.1.11; extra == 'db'
 Provides-Extra: dev
@@ -88,6 +91,7 @@ Requires-Dist: build>=1.0; extra == 'dev'
 Requires-Dist: catboost; extra == 'dev'
 Requires-Dist: fastmcp>=2.0; extra == 'dev'
 Requires-Dist: figrecipe>=0.28; extra == 'dev'
+Requires-Dist: h5netcdf; extra == 'dev'
 Requires-Dist: h5py; extra == 'dev'
 Requires-Dist: hatchling; extra == 'dev'
 Requires-Dist: html2text; extra == 'dev'
@@ -122,11 +126,13 @@ Requires-Dist: scipy; extra == 'dev'
 Requires-Dist: scitex-clew>=0.21.0; extra == 'dev'
 Requires-Dist: scitex-db>=0.1.11; extra == 'dev'
 Requires-Dist: scitex-dev>=0.62.7; extra == 'dev'
+Requires-Dist: scitex-sdk>=0.5.0; extra == 'dev'
 Requires-Dist: scitex-stats>=1.6.0; extra == 'dev'
 Requires-Dist: torch; extra == 'dev'
+Requires-Dist: xarray; extra == 'dev'
 Requires-Dist: xlrd>=2.0; extra == 'dev'
 Requires-Dist: xlwt>=1.3; extra == 'dev'
-Requires-Dist: zarr>=3; extra == 'dev'
+Requires-Dist: zarr>=3.1; extra == 'dev'
 Provides-Extra: docs
 Requires-Dist: myst-parser>=2.0; extra == 'docs'
 Requires-Dist: sphinx-autodoc-typehints>=1.25; extra == 'docs'
@@ -135,12 +141,23 @@ Requires-Dist: sphinx-rtd-theme>=2.0; extra == 'docs'
 Requires-Dist: sphinx>=7.0; extra == 'docs'
 Provides-Extra: figrecipe
 Requires-Dist: figrecipe>=0.28; extra == 'figrecipe'
+Provides-Extra: formats
+Requires-Dist: h5py; extra == 'formats'
+Requires-Dist: openpyxl; extra == 'formats'
+Requires-Dist: pillow; extra == 'formats'
+Requires-Dist: pymatreader; extra == 'formats'
+Requires-Dist: scipy; extra == 'formats'
 Provides-Extra: markdown
 Requires-Dist: html2text; extra == 'markdown'
 Provides-Extra: mcp
 Requires-Dist: fastmcp>=2.0; extra == 'mcp'
 Provides-Extra: mne
 Requires-Dist: mne; extra == 'mne'
+Provides-Extra: netcdf
+Requires-Dist: h5netcdf; extra == 'netcdf'
+Requires-Dist: h5py; extra == 'netcdf'
+Requires-Dist: scipy; extra == 'netcdf'
+Requires-Dist: xarray; extra == 'netcdf'
 Provides-Extra: optuna
 Requires-Dist: optuna; extra == 'optuna'
 Provides-Extra: scientific
@@ -148,7 +165,10 @@ Requires-Dist: h5py; extra == 'scientific'
 Requires-Dist: matplotlib; extra == 'scientific'
 Requires-Dist: numcodecs; extra == 'scientific'
 Requires-Dist: scipy; extra == 'scientific'
-Requires-Dist: zarr>=3; extra == 'scientific'
+Requires-Dist: zarr>=3.1; extra == 'scientific'
+Provides-Extra: server
+Requires-Dist: pdfplumber; extra == 'server'
+Requires-Dist: scitex-sdk>=0.5.0; extra == 'server'
 Provides-Extra: stats
 Requires-Dist: scitex-stats>=1.6.0; extra == 'stats'
 Description-Content-Type: text/markdown
@@ -183,7 +203,8 @@ Description-Content-Type: text/markdown
 
 > **Please update:** 0.1.0 to 0.16.3 can lose earlier data; 0.16.4 still can when several threads
 > or programs save the same file or `.zarr` store; 0.2.12 to 0.16.5 can with `symlink_to=`.
-> Use 0.16.6 or later.
+> Up to 0.16.9, an `.h5` save on a full disk can make Python crash at the next one.
+> Use 0.16.10 or later.
 >
 > Added to a `.bib` or `.csv` file, or saved a picture as `.PNG` or `.JPG` in capital letters?
 > Look for the earlier data in a backup or in git.
@@ -248,10 +269,10 @@ See the [runnable ZIP example](https://github.com/scitex-ai/scitex-io/blob/devel
 |----------|-----------|
 | Spreadsheet | `.csv`, `.tsv`, `.xlsx`, `.xls`, `.xlsm`, `.xlsb` |
 | Columnar | `.parquet`, `.feather` |
-| Scientific | `.npy`, `.npz`, `.mat`, `.hdf5`, `.h5`, `.zarr` |
+| Scientific | `.npy`, `.npz`, `.mat`, `.hdf5`, `.h5`, `.zarr`, `.nc` (load only, with `scitex-io[netcdf]`) |
 | Serialization | `.pkl`, `.pickle`, `.pkl.gz`, `.joblib` |
 | ML/DL | `.pth`, `.pt`, `.cbm` |
-| Config | `.json`, `.yaml`, `.yml`, `.xml` |
+| Config | `.json`, `.jsonl`, `.yaml`, `.yml`, `.xml` |
 | Database | `.db` (SQLite3) |
 | Documents | `.txt`, `.md`, `.pdf`, `.docx`, `.tex`, `.log` |
 | Code | `.py`, `.sh`, `.css`, `.js` |
@@ -291,7 +312,19 @@ python -m pip install scitex-io
 ```
 
 Python 3.11 or later is required. The base package covers the Quick Start.
+For Excel (`.xlsx`), MATLAB, HDF5, and images, install
+`python -m pip install "scitex-io[formats]"`.
+The [five-format example](https://github.com/scitex-ai/scitex-io/blob/main/examples/load_wine_formats.py) uses the
+[UCI Wine Quality dataset](https://doi.org/10.24432/C56S3T) (CC BY 4.0).
+Download its ZIP, then run this from the repository root with a new output directory.
+
+```bash
+python examples/load_wine_formats.py wine+quality.zip incoming
+```
+
 Use `python -m pip install "scitex-io[mcp]"` for the MCP server.
+The `scitex-io[server]` extra lets a SciTeX host read PDF tables.
+This extra installs scitex-sdk, which is licensed under AGPL-3.0.
 The `scitex-io[all]` extra also installs optional format, development, and
 documentation dependencies.
 

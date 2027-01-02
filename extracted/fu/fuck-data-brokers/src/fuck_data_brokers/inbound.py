@@ -20,7 +20,7 @@ import urllib.parse
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
-from . import addresses, clock, cloudmail, errors, formcheck, mailapi, mailsettings, mailsort, outbound, person, prompts, registry, replies
+from . import addresses, advocacy, clock, cloudmail, errors, formcheck, mailapi, mailsettings, mailsort, outbound, person, prompts, registry, replies
 from .shapes import Broker, Profile, Request, State
 
 
@@ -124,6 +124,57 @@ def named_request(state: State, sent: dict[str, Request], text: str) -> str:
 
 def platform(sender: str) -> bool:
     return any(under(addresses.plain_domain(sender), base) for base in PLATFORMS)
+
+
+# SimpleLogin passes a broker's answer on from an address of its own (a reverse alias), made for one alias and one writer. It
+# drops the headers the mail came with and writes its own, so what these say is SimpleLogin's word and not the writer's.
+SIMPLELOGIN = 'simplelogin.co'
+SIMPLELOGIN_REFUSAL = re.compile(r'Email cannot be sent to (\S+) from your alias (\S+)', re.I)
+# What it adds to a mail that failed its sender checks: before the subject, which a mailbox setting can replace, and in the text.
+SIMPLELOGIN_WARNINGS = ('[possible phishing attempt]', 'failed anti-phishing checks when it was received by simplelogin')
+
+
+def wrote(request: Request, message: Message, sender: str) -> str:
+    """Who wrote a mail: its sender, or for one SimpleLogin passed on, whoever wrote to the alias. Anyone who was given the
+    alias can write to it, so the relay's own address never counts as the broker's. The address made for the one the letter
+    went to is that one's; for any other, SimpleLogin names the writer in a header unless the person switched that off."""
+    relay = request.get('relay') or {}
+    if relay and sender == relay['reverse']:
+        return str(relay['to'])
+    if addresses.plain_domain(sender) not in {SIMPLELOGIN, addresses.plain_domain(relay.get('reverse'))} - {''}:
+        return sender
+    kinds, names = message.get_all('X-SimpleLogin-Type') or [], message.get_all('X-SimpleLogin-Original-From') or []
+    if len(kinds) != 1 or len(names) != 1 or str(kinds[0]).strip().lower() != 'forward':
+        return sender
+    # "Name <address>", or the address alone. The name is the writer's own and may hold a comma or another address.
+    return str(names[0]).strip().lower().rpartition('<')[2].rstrip('>').strip()
+
+
+def relay_doubts(message: Message, sender: str, author: str, full: str) -> bool:
+    """Whether a mail SimpleLogin passed on seems not to come from its writer: SimpleLogin says so, or a line about the writer
+    does that it left in from before. The writer can add such a line too, so a good one proves nothing. Your provider's lines
+    name SimpleLogin only: some providers write several."""
+    if str(message['Subject'] or '').strip().lower().startswith(SIMPLELOGIN_WARNINGS[0]) or SIMPLELOGIN_WARNINGS[1] in ' '.join(full.split()):
+        return True
+    relay = {SIMPLELOGIN} | registry.domains({'email': sender})
+    for line in (message.get_all('Authentication-Results') or [])[1:]:
+        named = re.findall(r'\b(?:header\.(?:from|d|i)|smtp\.mailfrom)="?([^\s;"]+)', str(line).lower())
+        if {domain for value in named for domain in registry.domains({'email': 'x@' + value.rpartition('@')[2].strip('.<>')})} - relay and line_fails(line, author):
+            return True
+    return False
+
+
+def simplelogin_refusal(state: State, sent: dict[str, Request], sender: str, subject: object) -> str:
+    """The open request whose letter SimpleLogin says it could not deliver: the one that went to this address from this
+    alias. '' when none or several did."""
+    notice = SIMPLELOGIN_REFUSAL.fullmatch(str(subject or '').strip())
+    if sender != 'noreply@simplelogin.io' or not notice:
+        return ''
+    to, alias = notice[1].lower(), notice[2].lower()
+    aliases = state.get('simplelogin_aliases') or {}
+    found = [ref for ref, request in sent.items() if request['state'] not in CLOSED and (state['brokers'][request['broker']].get('email') or '').lower() == to
+             and alias in ((request.get('relay') or {}).get('alias'), (aliases.get(request['broker']) or {}).get('email'))]
+    return found[0] if len(found) == 1 else ''
 
 
 # Replies it changed nothing for and that only the person can judge. A scheduled run may print to nobody, a run
@@ -239,11 +290,16 @@ def fails_sender_checks(message: Message) -> bool:
     lines below it. A pass is for the domain it names: without a DMARC pass, one given only for other domains says
     nothing about the sender's. No such line, or one that names no domain, leaves the mail as it was read before."""
     lines = message.get_all('Authentication-Results') or []
-    top = ' '.join(str(lines[0]).lower().split()) if lines else ''
+    return bool(lines) and line_fails(lines[0], addresses.sender(message['From']))
+
+
+def line_fails(line: object, sender: str) -> bool:
+    """Whether one such line says that a mail does not come from this address."""
+    top = ' '.join(str(line).lower().split())
     if re.search(r'\bdmarc=fail\b', top) or re.search(r'\bspf=(?:fail|softfail)\b', top) and not re.search(r'\bdkim=pass\b', top):
         return True
     # Outlook writes bestguesspass for a domain that publishes no DMARC record but would have passed.
-    others, home = passed_for(top), registry.domains({'email': addresses.sender(message['From'])})
+    others, home = passed_for(top), registry.domains({'email': sender})
     return bool(others and home) and not re.search(r'\bdmarc=(?:bestguess)?pass\b', top) and not any(registry.domains({'email': 'x@' + domain}) & home for domain in others)
 
 
@@ -359,11 +415,32 @@ def yours(profile: Profile, mine: set[str], sender: str) -> bool:
     return sender in mine or bool(profile.get('alias_domain')) and sender.endswith('@' + profile['alias_domain'])
 
 
+def without_styling(page: str) -> str:
+    """An HTML mail without its style sheets, scripts and comments. They are no words of the broker's: one long style sheet
+    filled what is read of a reply before its first sentence, and a rule for a whole notice found code around it (issue 199).
+    Read in one pass, as a mail program does, so a tag inside a comment opens nothing. A block that is never closed stays,
+    and nothing said after it is lost; where one is opened twice, only the part from the second is taken out."""
+    pieces, at, inside, start = [], 0, '', 0
+    for found in re.finditer(r'<!--(?:-?>)?|--!?>|<(/?)(style|script)(?![\w-])[^<>]*>?', page, re.I):
+        kind, ends = (found[2] or '').lower(), bool(found[1])
+        if not inside:
+            if kind and not ends and not found[0].endswith('/>'):
+                inside, start = kind, found.start()
+            elif found[0] == '<!--':
+                inside, start = 'comment', found.start()
+        elif inside == kind and not ends:
+            start = found.start()
+        elif inside == kind or inside == 'comment' and found[0].endswith(('-->', '--!>')):
+            pieces += [page[at:start], '<br>']
+            at, inside = found.end(), ''
+    return ''.join(pieces) + page[at:]
+
+
 def message_text(message: EmailMessage) -> str:
     """A mail as the reply rules read it: its subject, then its words, decoded and without HTML tags."""
     part = message.get_body(('plain', 'html'))
     body = part.get_content() if part else ''
-    return str(message['Subject'] or '') + '\n' + (html.unescape(re.sub(r'<[^<>]+>', ' ', body)) if part and part.get_content_subtype() == 'html' else body)[:replies.READ_LIMIT]
+    return str(message['Subject'] or '') + '\n' + (html.unescape(re.sub(r'<[^<>]+>', ' ', without_styling(body))) if part and part.get_content_subtype() == 'html' else body)[:replies.READ_LIMIT]
 
 
 def saved_sender(path: Path) -> str:
@@ -419,6 +496,9 @@ def read_message(state: State, profile: Profile, sent: dict[str, Request], mine:
     if not ref:
         return None
     broker = state['brokers'][sent[ref]['broker']]
+    refused = simplelogin_refusal(state, sent, sender, message['Subject']) == ref
+    author = wrote(sent[ref], message, sender)
+    bounce = bounce or refused or author.split('@')[0] in DAEMONS
     # A bounce counts only if it names the address the letter goes to now, wherever it was found: a letter sent
     # again to a corrected address has not bounced. A server still trying ("Action: delayed") has not given up.
     if bounce and (broker.get('email') or '\0').lower() not in full:
@@ -427,10 +507,11 @@ def read_message(state: State, profile: Profile, sent: dict[str, Request], mine:
     actions = re.findall(r'^action:\s*([a-z]+)', full, re.M)
     if bounce and actions and 'failed' not in actions:
         return {'ref': ref, 'broker': broker['name'], 'kind': 'delayed', 'answer': None, 'meaning': 'Your mail server has not delivered the letter yet and is still trying. Nothing changed; if it gives up, that bounce will be read.'}
-    forged = fails_sender_checks(message)
-    if bounce and not believed_bounce(profile, sent[ref], broker, sender, full, forged):
+    doubted = author != sender and relay_doubts(message, sender, author, full)
+    forged = fails_sender_checks(message) or doubted
+    if bounce and not (refused and not forged or believed_bounce(profile, sent[ref], broker, author, full, forged)):
         return {'ref': ref, 'broker': broker['name'], 'kind': 'unconfirmed', 'reads_as': replies.classify(text), 'subject': addresses.printable(message['Subject'])[:200], 'answer': None,
-                'meaning': 'This says your letter bounced, but it came from ' + (sender or 'an unknown address') + ', which is neither your own mail provider nor the broker, '
+                'meaning': 'This says your letter bounced, but it came from ' + (author or 'an unknown address') + ', which is neither your own mail provider nor the broker, '
                            'and it does not carry the ID your letter went out with. Anyone can put "mailer-daemon" in front of their own domain, so I changed nothing. '
                            'If your letter really did not arrive, paste this with "reply".'}
     # A mail names the request by its reference, or by answering the ID its letter went out with. That is read here, off
@@ -449,10 +530,10 @@ def read_message(state: State, profile: Profile, sent: dict[str, Request], mine:
                            'Read it yourself; if it answers your request, paste it with "reply".'}
     if how == 'domain' and ref not in full and not threaded and not by_number and not (bounce and carries_sent_id(sent[ref], full)):
         return {'ref': ref, 'broker': broker['name'], 'kind': 'unconfirmed', 'reads_as': replies.classify(text), 'subject': addresses.printable(message['Subject'])[:200], 'answer': None,
-                'meaning': 'Mail came from ' + sender + ', the broker\'s own domain, but it does not name your request, so I changed nothing: it could be about something else, such as an account you hold with them. Read it yourself; if it answers your request, paste it with "reply".'}
+                'meaning': 'Mail came from ' + author + ', the broker\'s own domain, but it does not name your request, so I changed nothing: it could be about something else, such as an account you hold with them. Read it yourself; if it answers your request, paste it with "reply".'}
     if forged and not bounce:
         return {'ref': ref, 'broker': broker['name'], 'kind': 'unconfirmed', 'reads_as': replies.classify(text), 'subject': addresses.printable(message['Subject'])[:200], 'answer': None,
-                'meaning': 'Mail that says it is from ' + (sender or 'an unknown address') + ' did not pass your mail provider\'s checks that it really comes from that domain, so I changed nothing. '
+                'meaning': 'Mail that says it is from ' + (author or 'an unknown address') + ' did not pass ' + ('SimpleLogin' if doubted else 'your mail provider') + '\'s checks that it really comes from that domain, so I changed nothing. '
                            'Read it yourself; if you are sure it is theirs, paste it with "reply".'}
     reads = replies.classify(text, state.get('learned', ())) if bounce else ''
     if bounce and reads != 'bounced':
@@ -466,9 +547,9 @@ def read_message(state: State, profile: Profile, sent: dict[str, Request], mine:
     # letter, not which company is writing, since a letter that is passed on takes its ID along. So a platform that does
     # either is read, and any other address is listed for you to read. One that goes by the company's number must also name
     # the company: a platform writes for many from one address.
-    theirs = writes_for(broker, sender) or platform(sender) and (ref in full or threaded or by_number and named_request(
+    theirs = writes_for(broker, author) or platform(author) and (ref in full or threaded or by_number and named_request(
         state, {ref: sent[ref]}, str(message['From']) + '\n' + str(message['Subject']) + '\n' + body[:3000]) == ref)
-    if bounce or addresses.plain_domain(sender) and theirs:
+    if bounce or addresses.plain_domain(author) and theirs:
         if not act:
             kind = replies.reply_kind(state, ref, text, automatic=automatic)
             item = {'ref': ref, 'broker': broker['name'], 'kind': kind, 'answer': None}
@@ -479,7 +560,7 @@ def read_message(state: State, profile: Profile, sent: dict[str, Request], mine:
         if found['kind'] == 'refused' and not (found['answer'] or {}).get('draft'):
             found['leave'] = True  # no answer is waiting to go out, so the next move is the person's
         return found
-    return {'ref': ref, 'broker': broker['name'], 'kind': 'stranger', 'answer': None, 'meaning': 'A reply came from ' + (sender or 'an unknown address') + ', which is not the broker\'s own address, so I changed nothing. Read it yourself; if it is theirs, paste it with "reply".'}
+    return {'ref': ref, 'broker': broker['name'], 'kind': 'stranger', 'answer': None, 'meaning': 'A reply came from ' + (author or 'an unknown address') + ', which is not the broker\'s own address, so I changed nothing. Read it yourself; if it is theirs, paste it with "reply".'}
 
 
 def hang_up(box: imaplib.IMAP4) -> None:
@@ -785,12 +866,14 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
     went out with, or carries in its subject a number the same address gave this request before and your provider vouches
     for that address (see numbered), or is a bounce that names the address the letter goes to now and says the letter failed. Mail from
     the broker's domain that does not name the request, such as a receipt from a company you are also a customer of, and
-    mail from any other address that answers a letter's Message-ID, is listed for you to read and changes nothing."""
+    mail from any other address that answers a letter's Message-ID, is listed for you to read and changes nothing. Mail that
+    SimpleLogin passed on is judged by the address that wrote to the alias, never by SimpleLogin's own (see wrote)."""
     profile, out, seen = person.need_profile(state), [], set(state.get('read', []))
     mine = {address.lower() for address in person.own_emails(profile)}
     sent = {ref: r for ref, r in state['requests'].items() if r['sent_at'] and r['state'] != 'draft'}
     domains, sites = {}, {}  # open requests by their broker's mail domain, and by the other domains it writes from
     by_message_id = {}
+    relayed: dict[str, list[str]] = {}  # and by the address SimpleLogin made for it
     provider = {address.split('@')[-1] for address in mine}
     for ref, request in sent.items():
         if request['state'] not in CLOSED:
@@ -798,6 +881,8 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
             for domain in own_domains(broker):
                 if domain not in provider:
                     (domains if domain == addresses.email_domain(broker.get('email')) else sites).setdefault(domain, []).append(ref)
+            if request.get('relay'):
+                relayed.setdefault(request['relay']['reverse'], []).append(ref)
         for ident in request.get('sent_ids') or ():
             clean = str(ident or '').strip().strip('<>').strip().lower()
             if clean:
@@ -808,10 +893,19 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
     filed, filed_into = 0, sorting['parent']
     sort_notes: list[str] = [mailsort.env_problem()] if mailsort.env_problem() else []
 
+    outreach = state.get('advocacy', {})
+
     def match_header(sender, subject, ident, arrived, thread='', keep_seen=False):
         sender = addresses.sender(sender)
         if ((ident or '').strip() in seen and not keep_seen) or yours(profile, mine, sender):
             return None
+        if outreach and subject and 'adv-' in str(subject).lower():
+            # Keep even an old match out of broker handling on a shared mail domain.
+            note_text = advocacy.notice(outreach, str(subject), mailsort.digest(ident or (sender, subject, arrived)), arrived or clock.now())
+            if note_text is not None:
+                if note_text and report is not None:
+                    report.setdefault('advocacy', []).append(note_text)
+                return None
         ref = next((r for r in re.findall(r'req-[0-9a-f]{8}', str(subject).lower()) if r in sent), None)
         if ref:
             return ref, 'subject', None
@@ -821,10 +915,14 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
         ref = numbered(sent, sender, subject)  # the number alone proves nothing: read_message checks the rest
         if ref:
             return ref, 'number', None
+        ref = simplelogin_refusal(state, sent, sender, subject)
+        if ref:
+            return ref, 'bounce', None
         sender_domain = addresses.plain_domain(sender)
         # The broker that takes its mail at the domain comes before one that only names it as a site.
-        refs = next(filter(None, (list(dict.fromkeys(r for base, matching in known.items() if under(sender_domain, base)
-                                                     for r in matching if not arrived or arrived >= sent[r]['sent_at'] - clock.DAY)) for known in (domains, sites))), [])
+        recent = {r for r in sent if not arrived or arrived >= sent[r]['sent_at'] - clock.DAY}
+        refs = next(filter(None, (list(dict.fromkeys(r for base, matching in known.items() if under(sender_domain, base) for r in matching if r in recent))
+                                  for known in (domains, sites))), [r for r in relayed.get(sender, []) if r in recent])
         if sender.split('@')[0] in DAEMONS:
             return None, 'bounce', refs[0] if len(refs) == 1 else None
         if len(refs) == 1:
@@ -932,11 +1030,11 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
             remember(handle, key, memory.put(key, mark, ident, found, raw), inside)
 
     finished = False
-    first = min((r['sent_at'] for r in sent.values()), default=0)
+    first = min([r['sent_at'] for r in sent.values()] + [letter['created'] for letter in outreach.values() if advocacy.waiting(letter)], default=0)
     later: list[Any] = []  # mail read before, looked at again for sorting once the new replies are safe
     try:
         if settings.get('transport') in cloudmail.PROVIDERS:
-            if sent:
+            if first:
                 client = cloudmail.connect(settings, interactive)
                 if not sorting['enabled']:
                     for sender, subject, ident, arrived, thread, download, _provider_id in client.messages(first - clock.DAY):
@@ -1025,7 +1123,7 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                 # One search for everything since the first letter went out, and three header lines of each; the matching is
                 # done here. Two requests to the server however many letters are out, and a message read before is not
                 # downloaded again. Nothing that came before a letter is an answer to it.
-                status, found_ids = box.search(None, 'SINCE', imap_day(first)) if sent else ('OK', [b''])
+                status, found_ids = box.search(None, 'SINCE', imap_day(first)) if first else ('OK', [b''])
                 numbers = (found_ids[0] or b'').split() if status == 'OK' and found_ids else []
                 if memory and status != 'OK':
                     memory.whole = False

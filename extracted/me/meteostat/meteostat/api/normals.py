@@ -4,13 +4,15 @@ Climate Normals
 Access climate normals data for one or multiple weather stations.
 """
 
+from math import ceil
 from typing import List, Optional
 
 import pandas as pd
 
 from meteostat.enumerations import Parameter, Provider, Granularity
 from meteostat.core.aggregation import reshape_aggregated
-from meteostat.core.normals import PERIODS, find_latest
+from meteostat.core.providers import provider_service
+from meteostat.core.normals import EXTREMES, PERIODS, find_latest
 from meteostat.api.monthly import DEFAULT_PARAMETERS, monthly
 from meteostat.api.timeseries import TimeSeries
 from meteostat.typing import Station
@@ -19,13 +21,17 @@ from meteostat.utils.data import aggregate_sources_by
 from meteostat.utils.parsers import parse_year
 
 
+# Missing years which are always allowed by default, for short periods
+MIN_MISSING = 3
+
+
 def normals(
     station: str | Station | Point | List[str | Station | Point] | pd.DataFrame,
     start: Optional[int] = None,
     end: Optional[int] = None,
     parameters: Optional[List[Parameter]] = None,
     providers: Optional[List[Provider]] = None,
-    max_missing: int = 3,
+    max_missing: Optional[int] = None,
     model: Optional[bool] = None,
 ) -> TimeSeries:
     """
@@ -53,11 +59,13 @@ def normals(
         List of data providers to use for the query. Defaults to the monthly provider.
     max_missing : int, optional
         Maximum number of years without a value for a calendar month and parameter
-        allowed when calculating the mean. Defaults to 3.
+        allowed when calculating the mean. Defaults to a fifth of the years (6 of
+        30), but at least 3.
     model : bool, optional
         Include model, forecast and reanalysis data (e.g. DWD MOSMIX, ERA5),
         whether it comes from a provider directly or from Meteostat's
-        merged data. Defaults to ``config.include_model_data``.
+        merged data. It's only used for parameters without enough
+        observations in the period. Defaults to ``config.include_model_data``.
 
     Returns
     -------
@@ -70,7 +78,9 @@ def normals(
     if providers is None:
         providers = [Provider.MONTHLY]
 
-    def calculate(start: int, end: int) -> TimeSeries:
+    def calculate(
+        start: int, end: int, max_missing: Optional[int] = max_missing
+    ) -> TimeSeries:
         ts = monthly(
             station,
             parse_year(start),
@@ -79,11 +89,26 @@ def normals(
             providers=providers,
             model=model,
         )
-        return _aggregate(ts, start, end, parameters, max_missing)
+        allowed = (
+            max(MIN_MISSING, (end - start + 1) // 5)
+            if max_missing is None
+            else max_missing
+        )
+        return _aggregate(ts, start, end, parameters, allowed)
 
     default_start, default_end = PERIODS[0]
     if start is None and end is None:
-        latest = find_latest(calculate, parameters)
+        latest = find_latest(
+            calculate,
+            parameters,
+            # More missing years lead to later periods, but not at the cost of
+            # temperature or precipitation
+            strict=(
+                (lambda start, end: calculate(start, end, MIN_MISSING))
+                if max_missing is None
+                else None
+            ),
+        )
         if latest is not None:
             return latest
 
@@ -91,6 +116,43 @@ def normals(
         default_start if start is None else start,
         default_end if end is None else end,
     )
+
+
+def _prefer_observations(
+    df: pd.DataFrame, years: int, max_missing: int
+) -> pd.DataFrame:
+    """
+    Remove the model data of each station and parameter with enough observations
+
+    There are enough if no calendar month lacks more than ``max_missing`` or a
+    fifth of the years. Otherwise, all data is kept, for all months alike.
+    Absolute extremes keep all data: they aren't averages, and a month with only
+    a few hours of model data may have a record.
+    """
+    df = df.copy()
+    required = max(years - max_missing, ceil(0.8 * years))
+    for source in [col for col in df.columns if col.endswith("_source")]:
+        col = source.removesuffix("_source")
+        if col in EXTREMES:
+            continue
+        model = provider_service.model_mask(pd.Index(df[source].fillna("")))
+        if not model.any():
+            continue
+        months = (
+            df[col]
+            .mask(model)
+            .groupby([df.index.get_level_values("station"), df["month"]])
+        ).count()
+        enough = (
+            months.unstack(fill_value=0)
+            .reindex(columns=range(1, 13), fill_value=0)
+            .ge(required)
+            .all(axis=1)
+        )
+        stations = df.index.get_level_values("station")
+        drop = model & stations.isin(enough.index[enough])
+        df.loc[drop, [col, source]] = None
+    return df
 
 
 def _aggregate(
@@ -117,6 +179,8 @@ def _aggregate(
 
         # Extract month from time index
         df["month"] = df.index.get_level_values("time").month
+
+        df = _prefer_observations(df, end - start + 1, max_missing)
 
         # Aggregate the monthly values of each station and calendar month
         # with vectorized groupby reductions (and a single pass for the

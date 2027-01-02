@@ -50,8 +50,8 @@ from .gcs_session import (
 __all__ = [
     "BlobSession",
     "BoundedFileSource",
-    "FileObjectData",
     "FileListingEntry",
+    "FileObjectData",
     "FileReadOverLimit",
     "FileReadResult",
     "FileReadWithinLimit",

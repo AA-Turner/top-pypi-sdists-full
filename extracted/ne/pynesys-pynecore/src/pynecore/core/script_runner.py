@@ -1378,7 +1378,7 @@ class ScriptRunner:
                  '_restart_settle_waited',
                  '_broker_stop_settle_s', 'broker_stop_settled', '_broker_stop_settle_ran',
                  '_broker_store_ctx', '_log_ohlcv', '_price_decimals',
-                 '_config_dir', '_symbol_map', '_script_timeframe',
+                 '_config_dir', '_events_dir', '_symbol_map', '_script_timeframe',
                  '_chart_bar_window',
                  'broker_balance', '_sim_logged_open_ids', '_inputs', '_settings', '_live',
                  '_live_history_trades', '_history_as_of', '_live_clock', '_profiler')
@@ -1410,6 +1410,7 @@ class ScriptRunner:
                  chart_data_path: Path | None = None,
                  chart_bar_window: 'ChartBarWindow | None' = None,
                  config_dir: Path | None = None,
+                 events_dir: Path | None = None,
                  profile_path: Path | None = None):
         """
         Initialize the script runner
@@ -1521,6 +1522,10 @@ class ScriptRunner:
                                      teardown stops the broker event stream. ``0`` skips
                                      the wait. The outcome is
                                      :attr:`~ScriptRunner.broker_stop_settled`.
+        :param events_dir: Directory of the corporate event files ``request.dividends()``,
+                           ``request.splits()`` and ``request.earnings()`` read
+                           (:mod:`~pynecore.core.corporate_events`). ``None`` takes it from
+                           the ``PYNE_EVENTS_DIR`` environment variable
         :param profile_path: Profile the run and write the per-line profile here (see
                              :mod:`pynecore.core.profiler`). Backtests only.
         :raises MissingFileError: If the script file does not exist
@@ -1561,6 +1566,7 @@ class ScriptRunner:
         # A missing/malformed file yields an empty map (never crashes a run).
         from .symbol_map import SymbolMap
         self._config_dir: Path | None = config_dir
+        self._events_dir: Path | None = events_dir
         self._symbol_map: SymbolMap = SymbolMap.load(config_dir)
         # Expose the global map + running provider name on the chart provider
         # so its ``resolve_symbol`` can fall back to the global map (gated on a
@@ -2577,11 +2583,11 @@ class ScriptRunner:
                 )
         self._sim_logged_open_ids = current_ids
 
-    def _process_deferred_margin_call(self, position) -> None:
+    def _process_margin_call_at_close(self, position) -> None:
         """Simulator-only. The exchange handles margin in broker mode, so
-        any deferred margin handling is a no-op there."""
+        the margin check at the close is a no-op there."""
         if self._order_sync_engine is None:
-            position.process_deferred_margin_call()
+            position.process_margin_call_at_close()
 
     # noinspection PyProtectedMember
     @property
@@ -3222,15 +3228,16 @@ class ScriptRunner:
         :return: Iterator over the per-bar results, in the runner's own (reused) containers
         """
         from .. import lib
-        from ..lib import _parse_timezone, barstate, string
+        from ..lib import _parse_timezone, barstate, request, string
         from pynecore.core import instance_state
         from . import script
 
         if not _probe and self._needs_calc_bars_probe():
             self._probe_calc_bars()
 
-        # Run-scoped like the rest of the lib state: ``_reset_lib_vars`` clears both at the end
+        # Run-scoped like the rest of the lib state: ``_reset_lib_vars`` clears them at the end
         lib._is_live = self._live
+        request._use_events_of(self._events_dir)
         lib._strategy_suppressed = (self._live and not self._live_history_trades) or _probe
 
         is_strat = self.script.script_type == script_type.strategy
@@ -3425,7 +3432,6 @@ class ScriptRunner:
         # ``security_data``. Replaced below inside the ``if sec_contexts``
         # branch with a provider that also reads sec ResultBlocks.
         from .currency import CurrencyRateProvider
-        from ..lib import request
         _legacy_file_paths: dict[str, str | Path] = {}
         for _key, _val in self._security_data.items():
             if isinstance(_val, (str, Path)):
@@ -3496,7 +3502,7 @@ class ScriptRunner:
 
                 from .security import (
                     setup_security_states, create_chart_protocol,
-                    inject_protocol, cleanup_shared_memory, Lookahead,
+                    inject_protocol, cleanup_shared_memory, Lookahead, LiveBarGrid,
                     load_htf_bar_opens, load_ltf_first_ms, watch_security_child,
                     batch_eligible, plan_historical_batch,
                     dev_batch_eligible, prepare_developing_batch, dev_skip_active,
@@ -4057,12 +4063,15 @@ class ScriptRunner:
                             # ahead of the chart.
                             _chart_ring_capacity = sec_state.batch_capacity
                             _chart_ring_arena = sec_state.batch_arena
-                    elif sec_state.is_ltf:
+                    else:
+                        sec_state.live_grid = LiveBarGrid.of(
+                            data_source.syminfo or self._sec_syminfos.get(sid),
+                            str(sec_state.timeframe), self.tz)
                         # Live streaming LTF: no static first bar to load, so the
                         # subprocess pulls intrabars from its own streamer and
                         # ``__sec_signal__`` drives the LTF-window path for every
                         # round (warmup replay and live alike).
-                        sec_state.ltf_live_stream = True
+                        sec_state.ltf_live_stream = sec_state.is_ltf
                     prepared = (data_source, _chart_ring_capacity, _chart_ring_arena,
                                 sec_state.dev_batch_spec)
                     _sec_prepared[sid] = prepared
@@ -4148,7 +4157,7 @@ class ScriptRunner:
                         # have re-pinned ``timenow`` since. Kept out of ``args``
                         # because that tuple describes the CONTEXT, and its tail
                         # is what identifies a planned developing batch.
-                        kwargs={'run_env': child_run_env(), 'resolved_configs': resolved_configs,
+                        kwargs={'run_env': child_run_env(self._events_dir), 'resolved_configs': resolved_configs,
                                 'profile_conn': _profile_conn,
                                 'failure_conn': _failure_write_conn},
                         daemon=True,
@@ -4259,8 +4268,6 @@ class ScriptRunner:
                         chart_seconds = tf_module._in_seconds(current_chart_tf)
                         plain_ltf = 0 < sec_seconds < chart_seconds
                     sec_state.plain_ltf = plain_ltf
-                    sec_state.plain_ltf_span_ms = (
-                        sec_seconds * 1000 if plain_ltf else 0)  # noqa - bound above when plain_ltf
                     if same_tf or plain_ltf:
                         sec_state.resampler = None
                     elif sec_state.resampler is None:
@@ -4304,17 +4311,6 @@ class ScriptRunner:
                          sec_state.session_opening_hours,
                          sec_state.session_corrections) = (
                             resolve_session_anchor(si, resolved_tf, self.tz))
-                    if plain_ltf and sec_state.chart_resampler is None:
-                        # Single-period civil D/W/M chart: the LTF target needs
-                        # the chart bar's civil period end (setup only attaches
-                        # this for static ``is_ltf`` contexts).
-                        from ..lib import timeframe as tf_module
-                        from .resampler import Resampler
-                        chart_mod, chart_mult = tf_module._process_tf(current_chart_tf)
-                        if chart_mod in ('D', 'W', 'M') and chart_mult == 1:
-                            sec_state.chart_resampler = (
-                                Resampler.get_resampler(current_chart_tf))
-                            sec_state.chart_dwm_modifier = chart_mod
                     # Now that the real symbol/timeframe are known, decide
                     # whether the live HTF transport applies. ``setup_security_states``
                     # built the aggregator under the assumption ``sym is None``
@@ -5097,7 +5093,7 @@ class ScriptRunner:
                         and not lib._strategy_suppressed):
                     sim_position.settle_immediate_closes()
 
-                # Process deferred margin calls. The bar-close margin check judges
+                # Process the margin calls at the close. The check judges
                 # the position the bar's price walk left behind, so it runs before
                 # the on-close fills: a position opened AT the close is first
                 # checked at the next bar's open. MEASURED (BINANCE:BTCUSDT 30m,
@@ -5105,7 +5101,7 @@ class ScriptRunner:
                 # 4.56 USD over its margin is trimmed by 0.00016 at the next open,
                 # never on its own fill bar.
                 if is_strat and position and not lib._strategy_suppressed:
-                    self._process_deferred_margin_call(position)
+                    self._process_margin_call_at_close(position)
 
                 # Pine `process_orders_on_close=true` — extra fill attempt at the bar
                 # close for current-bar orders, before the next bar's open arrives.
@@ -5630,7 +5626,7 @@ class ScriptRunner:
                                 cast('SimPosition', position).settle_immediate_closes()
 
                         if is_strat and position:
-                            self._process_deferred_margin_call(position)
+                            self._process_margin_call_at_close(position)
 
                         # Pine ``process_orders_on_close=true``: the orders this close
                         # placed get a fill attempt at the close, as on a historical bar.
@@ -6080,10 +6076,10 @@ class ScriptRunner:
             if position:
                 position.settle_immediate_closes()
 
-            # Process deferred margin calls (after script runs, before the on-close
+            # Process the margin calls at the close (after script runs, before the on-close
             # fills: a position opened at the close is first checked at the next open)
             if position:
-                position.process_deferred_margin_call()
+                position.process_margin_call_at_close()
 
             # Pine `process_orders_on_close=true` — extra fill attempt at the bar
             # close for current-bar orders, after any COOF re-run has already filled

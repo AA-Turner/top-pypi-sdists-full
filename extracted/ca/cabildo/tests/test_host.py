@@ -406,3 +406,17 @@ def test_stop_ends_an_idle_host(tmp_path, monkeypatch):
     assert host_client.stop_host() == 0
     thread.join(5)
     assert not thread.is_alive()
+
+
+def test_render_gives_the_text_rows_of_terminal_output() -> None:
+    data = (
+        b"\x1b[2J\x1b[1;1H\x1b[1mTrust this folder?\x1b[0m\r\n"
+        b"\x1b[3;3H\x1b[38;5;2m\xe2\x9d\xaf\x1b[0m No, exit\r\n"
+        b"\x1b]0;a title\x07   Yes, I trust this folder"
+    )
+
+    assert host_client.render(data) == [
+        "Trust this folder?",
+        "  ❯ No, exit",
+        "   Yes, I trust this folder",
+    ]

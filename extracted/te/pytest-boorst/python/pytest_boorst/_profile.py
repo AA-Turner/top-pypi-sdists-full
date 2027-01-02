@@ -22,7 +22,7 @@ def _batch_function():
     if (
         pytest.__version__.split(".", 1)[0] not in {"7", "8", "9"}
         or sys.implementation.name != "cpython"
-        or not (3, 10) <= sys.version_info[:2] <= (3, 14)
+        or not (3, 10) <= sys.version_info[:2] <= (3, 15)
         or sysconfig.get_config_var("Py_GIL_DISABLED")
     ):
         return None, "unsupported runtime"

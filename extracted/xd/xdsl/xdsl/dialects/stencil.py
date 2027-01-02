@@ -534,7 +534,7 @@ class ApplyOp(IRDLOperation):
         ApplyMemoryEffect(),
     )
 
-    irdl_options = (AttrSizedOperandSegments(as_property=True),)
+    irdl_options = (AttrSizedOperandSegments(),)
 
     def print(self, printer: Printer):
         def print_assign_argument(args: tuple[BlockArgument, SSAValue, Attribute]):

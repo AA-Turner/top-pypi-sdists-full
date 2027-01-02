@@ -1,9 +1,10 @@
 from collections.abc import Iterator
 from io import BytesIO
-from typing import NotRequired, Self, TypedDict, override
+from typing import Self, override
 
 from boto3.session import Session
 from mypy_boto3_s3.service_resource import Bucket
+from mypy_boto3_s3.type_defs import ListObjectsV2RequestTypeDef
 
 from pkgs.filesystem_utils.file_type_utils import (
     FileObjectData,
@@ -22,14 +23,6 @@ from .bounded_file_source import (
 )
 from .directory_prefix import add_trailing_slash
 from .filesystem_session import FileSystemSession
-
-
-class _ListObjectsV2Parameters(TypedDict):
-    Bucket: str
-    Prefix: str
-    Delimiter: str
-    MaxKeys: int
-    ContinuationToken: NotRequired[str]
 
 
 class S3Session(FileSystemSession, BoundedFileSource):
@@ -112,7 +105,7 @@ class S3Session(FileSystemSession, BoundedFileSource):
         prefix = add_trailing_slash(prefix=directory.filepath)
         continuation_token: str | None = None
         while True:
-            request_parameters: _ListObjectsV2Parameters = {
+            request_parameters: ListObjectsV2RequestTypeDef = {
                 "Bucket": self.bucket.name,
                 "Prefix": prefix,
                 "Delimiter": "/",

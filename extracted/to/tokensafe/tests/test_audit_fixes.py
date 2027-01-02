@@ -1198,6 +1198,15 @@ class TestReleaseVersionConsistency(unittest.TestCase):
         self.assertEqual(mod.parse_release_args(["--resume"]), ("patch", None, True, False))
         self.assertEqual(mod.parse_release_args(["--otp=123456", "2.5.2", "--no-bump", "--skip-cloud"]), ("2.5.2", "123456", True, True))
         self.assertEqual(mod.parse_release_args(["minor", "--otp", "654321"]), ("minor", "654321", False, False))
+        for args in (["--dry-run"], ["patch", "minor"]):
+            with self.assertRaises(SystemExit):
+                mod.parse_release_args(args)
+        with unittest.mock.patch.object(mod, "run_release") as run, \
+             unittest.mock.patch.object(sys, "argv", ["release.py", "release", "--help"]), \
+             unittest.mock.patch("builtins.print"), self.assertRaises(SystemExit) as stop:
+            mod.main()
+        run.assert_not_called()
+        self.assertEqual(stop.exception.code, 0)
         notes = mod.generate_release_notes(mod.get_current_version())
         self.assertNotIn("chore(release): bump version", notes)
 
@@ -1289,7 +1298,7 @@ class TestContextBudgetHUD(unittest.TestCase):
         transcript = os.path.join(self._tmp, "model-io-session.jsonl")
         with open(transcript, "w", encoding="utf-8") as tf:
             tf.write(json.dumps({
-                "model": {"modelId": "claude-x"},
+                "model": {"modelId": "claude-sonnet-4-5"},
                 "response": {
                     "usage": {"inputTokens": 170000, "cacheReadTokens": 160000, "outputTokens": 100},
                     "text": "ok",
@@ -1301,7 +1310,7 @@ class TestContextBudgetHUD(unittest.TestCase):
             "invocationNum": 5,
             "transcriptPath": transcript
         })
-        env = {**os.environ, "AGY_MODEL": "claude-x"}
+        env = {**os.environ, "AGY_MODEL": "claude-sonnet-4-5"}
 
         res1 = subprocess.run(
             [sys.executable, os.path.join(PROJECT_ROOT, "hooks", "pre_invocation.py")],
@@ -1321,13 +1330,13 @@ class TestContextBudgetHUD(unittest.TestCase):
         transcript = os.path.join(self._tmp, "model-io-session.jsonl")
         with open(transcript, "w", encoding="utf-8") as tf:
             tf.write(json.dumps({
-                "model": {"modelId": "claude-x"},
+                "model": {"modelId": "claude-sonnet-4-5"},
                 "response": {
                     "usage": {"inputTokens": 170000, "cacheReadTokens": 160000, "outputTokens": 100},
                     "text": "ok",
                 },
             }) + "\n")
-        env = {**os.environ, "AGY_MODEL": "claude-x"}
+        env = {**os.environ, "AGY_MODEL": "claude-sonnet-4-5"}
 
         def run(prompt):
             payload = json.dumps({

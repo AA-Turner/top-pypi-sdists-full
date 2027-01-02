@@ -316,3 +316,30 @@ def test_the_start_limit_is_logged_once_an_hour(
     for minute in range(59):
         sup.tick(1000.0 + minute * 60)
     assert len([m for m in fake.logs if "times in an hour" in m]) == 1
+
+
+def test_two_starts_with_no_hook_stop_the_keep_loop_for_that_role(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from cabildo import life_log
+
+    fake, sup = make(monkeypatch, tmp_path)
+    conn = store.connect()
+    for n in range(roles_keep.FAILED_STARTS):
+        with life_log.decided_by("daemon", f"no hook in 10 min, role pm in {tmp_path}"):
+            life_log.record(
+                conn,
+                conversation=f"x{n}",
+                life_id=n,
+                was="starting",
+                now="start_failed",
+                action="fail_start",
+                at=1000.0 - 10 * n,
+            )
+    conn.commit()
+    conn.close()
+
+    sup.tick(1500.0)
+
+    assert [s["env"]["CABILDO_ROLE"] for s in fake.started] == ["dev"]  # pm is blocked, dev goes
+    assert any("pm not started" in m and "no hook" in m for m in fake.logs)

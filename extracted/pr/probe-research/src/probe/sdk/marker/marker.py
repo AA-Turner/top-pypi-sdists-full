@@ -128,11 +128,9 @@ _GLYPH_WIDTH = 2  # the dot plus its trailing space
 #: The segment's fields, joined: `● <state words> | <title> | <note>` (Richard 2026-11-07; no `Probe |` prefix, 11-08).
 STATUS_DIVIDER = " | "
 
-#: The one note a line carries, most serious first. Problems only, plus `transcripts off`, which is why a daemon chat
-#: records nothing. Failure lines carry the status alone, never a command (Richard 2026-11-07).
+#: The one note a line carries, most serious first. Problems only. Failure lines carry the status alone, never a command (Richard 2026-11-07).
 NOTE_TRANSCRIPT_NOT_RECORDED = "session transcript not recorded"
 NOTE_DAEMON_NOT_RECORDING = "daemon not recording"
-NOTE_TRANSCRIPTS_OFF = "transcripts off"
 NOTE_STATUS_UNAVAILABLE = "Probe status unavailable"
 NOTE_SERVICE_DOWN = "Probe service down"
 NOTE_SIGNED_OUT = "signed out of Probe"
@@ -140,8 +138,8 @@ NOTE_SIGNED_OUT = "signed out of Probe"
 NOTE_SIGN_IN_HERE = "Probe: sign in on this computer"
 NOTE_NOTHING_FILED = "nothing filed yet"  # the notice's, when the chat has filed nothing
 
-#: The capture reason for transcripts turned off on purpose (`capture_state.TURNED_OFF_REASON`).
-_CHOSEN_OFF_REASON = "turned off"
+#: The capture reason of a stop somebody made (`capture_state.TURNED_OFF_REASON`): Runs only, a sign-out.
+_STOPPED_REASON = "turned off"
 _MAX_LOWERED_CHARS = 24
 
 #: Room for a title when a note shares the line: the length of Richard's example title (`BIRD SFT Fine Tuning`).

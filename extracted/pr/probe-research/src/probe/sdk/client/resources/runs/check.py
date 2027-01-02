@@ -12,6 +12,7 @@ from .....generated.code_state import (
     list_files_left_out,
 )
 from .....generated.held_outputs import ALLOW_FILE, MISSING_OUTPUTS, PENDING_OUTPUTS
+from .....generated.run_totals import NO_TOTAL_STEPS, is_total_missing
 from ....artifact.kinds import KIND_LABEL_KEY
 from .allow_file import RunRecords, fetch_held_list, find_newest
 
@@ -55,7 +56,7 @@ class RunCheckMixin:
 
         ``advisories`` reports gaps that are surfaced but never flip the verdict:
         judgment calls a human makes on purpose (no ``notes``, no recorded
-        ``inputs_decision``) and legacy gaps (a run captured before capture-core
+        ``inputs_decision``, no ``total_steps`` past step 0) and legacy gaps (a run captured before capture-core
         has no ``launch`` block at all; a launch block that recorded its own
         capture errors). ``missing`` remains the only input to ``state`` -- a
         launch block that EXISTS but is missing a slot (process/runtime/
@@ -155,6 +156,8 @@ class RunCheckMixin:
             for a in artifacts
         ):
             advisories.append("notes")
+        if is_total_missing(run):
+            advisories.append(NO_TOTAL_STEPS)
 
         # I15d: data the server accepted and has not stored yet, or refused once it stored it.
         ingest = _read_run_ingest(self, run_id)

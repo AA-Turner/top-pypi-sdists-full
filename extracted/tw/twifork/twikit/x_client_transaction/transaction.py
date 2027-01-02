@@ -1,5 +1,6 @@
 import re
 import bs4
+import json
 import math
 import time
 import random
@@ -7,7 +8,7 @@ import base64
 import asyncio
 import hashlib
 from typing import Union, List
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 from functools import reduce
 from ..constants import DOMAIN
 from ..errors import AccountLocked, ClientTransactionError, InvalidSession
@@ -35,10 +36,16 @@ X_WEB_SIGNER_IMPORT_REGEX = re.compile(
     r"""import\([`"'](\.{1,2}/[\w./-]+\.js)[`"']\)\.then\(\(?\w+\)?=>\w+\.default\(\)""")
 TRANSACTION_HEADER = "x-client-transaction-id"
 FRAME_ID_REGEX = re.compile(r"loading-x-anim-\d+")
-# entry script URL -> indices. The signer only changes when the build does,
-# and the build changes the entry URL, so this never goes stale; it spares
-# the ~3 MB of chunks the lookup walks through on every reset().
-_x_web_indices_cache: dict[str, tuple[int, list[int]]] = {}
+RESTRICTED_MESSAGE = (
+    "x.com redirected to /account/access instead of serving the app, so the "
+    "X-Client-Transaction-Id handshake cannot be performed. The account is "
+    f"restricted - open https://{DOMAIN}/account/access in a browser to see "
+    "whether it is locked or suspended."
+)
+# (entry script URL, import map) -> indices. The map decides which chunks the
+# entry really loads, so it is part of the key; the cache spares the ~3 MB of
+# chunks the lookup walks through on every reset().
+_x_web_indices_cache: dict[tuple[str, str], tuple[int, list[int]]] = {}
 
 
 class ClientTransaction:
@@ -144,23 +151,31 @@ class ClientTransaction:
 
         Expired or missing cookies get a full logged-out page (~45 KB) with
         status 200, which get_indices() reports as InvalidSession. An error
-        status with an (almost) empty body is a different failure - the
-        request itself was turned away - and must not send users off to
-        re-export cookies that are fine.
+        status is a different failure - the request itself was turned away -
+        and must not send users off to re-export cookies that are fine,
+        however long the page that comes with it is.
         """
+        # A restricted account is redirected to /account/access, and that page
+        # is itself refused with a Cloudflare 403 - so where the fetch ended
+        # up has to be looked at before the status.
+        try:
+            url = urlparse(str(response.url))
+        except (AttributeError, RuntimeError):
+            url = None
+        if (url is not None and url.path.rstrip('/') == '/account/access'
+                and url.hostname in (DOMAIN, f'www.{DOMAIN}')
+                and not self.logged_out):
+            raise AccountLocked(RESTRICTED_MESSAGE)
         status = getattr(response, 'status_code', None)
         body = getattr(response, 'content', b'') or b''
-        if status is None or status < 400 or len(body) >= 1024:
-            return
-        if b'/account/access' in body:
-            # Leave the locked-account redirect to get_indices().
+        if status is None or status < 400:
             return
         raise ClientTransactionError(
             f"x.com refused the home page fetch (HTTP {status}, "
             f"{len(body)} bytes), so the X-Client-Transaction-Id handshake "
             "cannot be performed. This is not the logged-out page expired "
             "cookies get, so refreshing them will not help: the request was "
-            "rejected before any page was served - check the proxy / network "
+            "rejected before the app was served - check the proxy / network "
             "path, and the headers if you call the handshake yourself."
         )
 
@@ -176,7 +191,12 @@ class ClientTransaction:
             # rejected; that is reported as InvalidSession below.
             if entry_url and (self.logged_out
                               or 'entry-client-logged-out-' not in entry_url):
-                return await self.get_x_web_indices(entry_url, session, headers)
+                import_map = response.find('script', type='importmap')
+                # str(): the bs4 string would keep the whole page alive as a
+                # cache key.
+                return await self.get_x_web_indices(
+                    entry_url, session, headers,
+                    str(import_map.string) if import_map else '{}')
             if self.logged_out:
                 raise ClientTransactionError(
                     "x.com served neither the webpack app nor a recognisable "
@@ -195,13 +215,7 @@ class ClientTransaction:
                 # it says which one this is, so the message must not promise
                 # that unlocking will help.
                 if "/account/access" in response_str:
-                    raise AccountLocked(
-                        "x.com redirected to /account/access instead of "
-                        "serving the app, so the X-Client-Transaction-Id "
-                        "handshake cannot be performed. The account is "
-                        f"restricted - open https://{DOMAIN}/account/access "
-                        "in a browser to see whether it is locked or suspended."
-                    )
+                    raise AccountLocked(RESTRICTED_MESSAGE)
                 raise InvalidSession(
                     "x.com returned the logged-out page shell "
                     f"({len(response_str)} bytes, not the logged-in app), so the "
@@ -240,26 +254,43 @@ class ClientTransaction:
         fallback = X_WEB_ENTRY_FALLBACK_REGEX.search(response_str)
         return fallback.group(0) if fallback else None
 
-    async def get_x_web_indices(self, entry_url, session, headers):
+    async def get_x_web_indices(self, entry_url, session, headers, import_map):
         """
         Read the key byte indices for the x-web app: entry script -> the
         chunk that sets the x-client-transaction-id header -> the signer it
         lazy-loads.
         """
-        cached = _x_web_indices_cache.get(entry_url)
+        cache_key = (entry_url, import_map)
+        cached = _x_web_indices_cache.get(cache_key)
         if cached is not None:
             return cached[0], list(cached[1])
 
+        try:
+            imports = json.loads(import_map).get('imports') or {}
+        except ValueError:
+            # Browsers ignore a map they cannot parse as well.
+            imports = {}
+        refused = []
+
+        def resolve(base, path):
+            # Chunks import each other under names that may only exist in the
+            # page's import map; requested directly those answer 404.
+            url = urljoin(base, path)
+            return imports.get(url, url)
+
         async def get(url):
-            return (await session.request(
-                method="GET", url=url, headers=headers)).text
+            response = await session.request(
+                method="GET", url=url, headers=headers)
+            if response.status_code != 200:
+                refused.append(f"{url} (HTTP {response.status_code})")
+            return response.text
 
         def indices_of(text):
             return [int(m.group(1)) for m in INDICES_REGEX.finditer(text)]
 
         entry = await get(entry_url)
         chunks = [entry_url] + [
-            urljoin(entry_url, path) for path in
+            resolve(entry_url, path) for path in
             dict.fromkeys(X_WEB_STATIC_IMPORT_REGEX.findall(entry))]
         indices = None
         for chunk_url in chunks:
@@ -267,18 +298,20 @@ class ClientTransaction:
             if TRANSACTION_HEADER not in text:
                 continue
             for signer_path in X_WEB_SIGNER_IMPORT_REGEX.findall(text):
-                found = indices_of(await get(urljoin(chunk_url, signer_path)))
+                found = indices_of(await get(resolve(chunk_url, signer_path)))
                 if len(found) >= 2:
                     indices = found
                     break
             if indices is not None:
                 break
         if indices is None:
+            reason = (f"could not fetch {', '.join(refused)}" if refused
+                      else "the x-web app layout changed")
             raise ClientTransactionError(
                 f"Couldn't find the X-Client-Transaction-Id signer behind "
-                f"{entry_url} (the x-web app layout changed)."
+                f"{entry_url} ({reason})."
             )
-        _x_web_indices_cache[entry_url] = (indices[0], indices[1:])
+        _x_web_indices_cache[cache_key] = (indices[0], indices[1:])
         return indices[0], indices[1:]
 
     def validate_response(self, response: bs4.BeautifulSoup):

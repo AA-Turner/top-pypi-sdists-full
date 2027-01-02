@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: smartthings-local
-Version: 0.1.32
+Version: 0.1.33
 Summary: Local CoAP-over-DTLS (OCF) transport + polling layer for Samsung SmartThings appliances
 Project-URL: Homepage, https://github.com/QuiteYellow/SmartThings-Local
 Project-URL: Repository, https://github.com/QuiteYellow/SmartThings-Local
@@ -604,6 +604,7 @@ callers can keep catching the built-in types used by earlier releases:
 | `ProbeError` | `probe` | `ConnectionError` |
 | `SessionError` | `session` | `ConnectionError` |
 | `AuthenticationError` | `authentication` | `ConnectionError` |
+| `CertificateRejectedError` | `certificate_rejected` | `ConnectionError` |
 | `PeerInitiatedHandshakeError` | `peer_initiated_handshake` | `ConnectionError` |
 | `HandshakeRefusedError` | `handshake_refused` | `ConnectionError` |
 | `AuthorizationError` | `authorization` | `PermissionError` |

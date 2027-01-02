@@ -7,6 +7,7 @@ import pytest
 from izulu import root
 from tests import errors
 
+
 TS = dtm.datetime.now(dtm.UTC)
 
 
@@ -20,7 +21,10 @@ TS = dtm.datetime.now(dtm.UTC)
         ),
         (
             errors.DerivedError(
-                name="John", surname="Brown", note="...", box={}
+                name="John",
+                surname="Brown",
+                note="...",
+                box={},
             ),
             dict(name="John", surname="Brown", note="...", box={}),
         ),

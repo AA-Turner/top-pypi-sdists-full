@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from nab._cli.definition.model import Scope
+from nab.config import registry
 from nab.config.discovery import (
     SourceRoots,
     discover_layers,
@@ -17,6 +18,7 @@ from nab.config.ladder import (
     Layer,
     Origin,
     RejectedLayer,
+    Settings,
     SourceKind,
     build_cli_layer,
     build_cli_overrides,
@@ -551,7 +553,7 @@ class TestTomlSources:
         # A standalone nab.toml has no other parser, so a typo'd top-level
         # key must fail here rather than be silently dropped.
         path = write_toml(tmp_path / "nab.toml", 'resolutionn = "lowest"\n')
-        with pytest.raises(SourceConfigError, match="resolutionn.*not a valid"):
+        with pytest.raises(SourceConfigError, match=r"resolutionn.*not a valid"):
             discover_layers(SourceRoots(user_toml=path))
 
     def test_unknown_key_in_pyproject_errors(self, tmp_path: Path) -> None:
@@ -562,7 +564,7 @@ class TestTomlSources:
             tmp_path / "pyproject.toml",
             '[tool.nab]\nresolutionn = "lowest"\n',
         )
-        with pytest.raises(SourceConfigError, match="resolutionn.*not a valid"):
+        with pytest.raises(SourceConfigError, match=r"resolutionn.*not a valid"):
             discover_layers(SourceRoots(project_dir=path.parent, pyproject=path))
 
     def test_unknown_key_in_pyproject_recorded_when_collecting(
@@ -684,7 +686,7 @@ class TestDiscoverAndMissing:
         pyproject = write_project_with_settings(tmp_path)
         with (
             deny_access(pyproject),
-            pytest.raises(SourceConfigError, match="cannot read .*Permission denied"),
+            pytest.raises(SourceConfigError, match=r"cannot read .*Permission denied"),
         ):
             discover_layers(SourceRoots(project_dir=tmp_path))
 
@@ -1002,6 +1004,30 @@ class TestReproducibilityNotice:
 
 class TestRegistryShape:
     """The registry invariants used by the conformance checks."""
+
+    def test_named_options_return_their_own_entries(self, tmp_path: Path) -> None:
+        effective = resolve_layers(
+            SourceRoots(project_dir=tmp_path),
+            cli={"format": "uv", "max-concurrency": 3},
+        )
+        settings = Settings(effective)
+
+        for option in OPTIONS:
+            name = option.name.replace("-", "_").upper()
+            assert settings[getattr(registry, name)] is effective[option.name]
+
+        assert settings[registry.FORMAT].value == "uv"
+        assert settings[registry.MAX_CONCURRENCY].value == 3
+        assert settings[registry.DEFAULT_GROUPS].value == ()
+
+    def test_misplaced_entry_cannot_supply_a_different_option(
+        self, tmp_path: Path
+    ) -> None:
+        effective = resolve_layers(SourceRoots(project_dir=tmp_path))
+        settings = Settings({"offline": effective["max-concurrency"]})
+
+        with pytest.raises(ValueError, match="offline"):
+            _ = settings[registry.OFFLINE]
 
     def test_keys_unique(self) -> None:
         keys = [spec.key for spec in OPTIONS]

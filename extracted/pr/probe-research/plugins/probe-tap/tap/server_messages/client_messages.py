@@ -12,12 +12,15 @@ from enum import Enum
 
 __all__ = [
     "Action",
+    "AnswerReasonState",
     "Audience",
-    "ClientMessage",
     "ClientMessageList",
+    "ClientMessageOut",
     "ClientRefusalBody",
     "MAX_TEXT_LENGTH",
     "MessageCode",
+    "NoticeDelivery",
+    "NoticeState",
     "Severity",
 ]
 
@@ -72,9 +75,33 @@ class MessageCode(_StrEnum):
     ANNOUNCEMENT = "announcement"
 
 
+class NoticeDelivery(_StrEnum):
+    """How a staff message reaches people."""
+
+    SHOWN = "shown"
+    UNTIL_READ = "until_read"
+
+
+class NoticeState(_StrEnum):
+    """Where a staff message is in its time."""
+
+    SCHEDULED = "scheduled"
+    RUNNING = "running"
+    ENDED = "ended"
+
+
+class AnswerReasonState(_StrEnum):
+    """What can be said of why an agent answered an `until_read` message as it did."""
+
+    GIVEN = "given"
+    NONE = "none"
+    ERASED = "erased"
+    UNREADABLE = "unreadable"
+
+
 @dataclass(frozen=True, kw_only=True)
-class ClientMessage:
-    """One message from the server: a stable id, the code clients key on, and the sentence to show.
+class ClientMessageOut:
+    """One message as a client is sent it: a stable id, the code clients key on, and the sentence to show.
 
     `message_id` names the message (several share a `code`: every minimum-version check answers
     `client_too_old`); `text` is the server's current sentence: one Probe set for now, or the default.
@@ -113,4 +140,4 @@ class ClientMessageList:
     """
 
     set_revision: str | None = None
-    messages: list[ClientMessage]
+    messages: list[ClientMessageOut]

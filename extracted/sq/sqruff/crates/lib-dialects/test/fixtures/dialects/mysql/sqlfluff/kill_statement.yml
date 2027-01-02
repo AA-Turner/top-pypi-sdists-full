@@ -1,0 +1,72 @@
+file:
+- statement:
+  - kill_statement:
+    - keyword: KILL
+    - expression:
+      - numeric_literal: '5'
+- statement_terminator: ;
+- statement:
+  - kill_statement:
+    - keyword: KILL
+    - keyword: CONNECTION
+    - expression:
+      - numeric_literal: '5'
+- statement_terminator: ;
+- statement:
+  - kill_statement:
+    - keyword: KILL
+    - keyword: QUERY
+    - expression:
+      - numeric_literal: '5'
+- statement_terminator: ;
+- statement:
+  - kill_statement:
+    - keyword: kill
+    - keyword: connection
+    - expression:
+      - numeric_literal: '5'
+- statement_terminator: ;
+- statement:
+  - kill_statement:
+    - keyword: KILL
+    - keyword: CONNECTION
+    - expression:
+      - variable: '@thread_id'
+- statement_terminator: ;
+- statement:
+  - kill_statement:
+    - keyword: KILL
+    - expression:
+      - function:
+        - function_name:
+          - function_name_identifier: CONNECTION_ID
+        - function_contents:
+          - bracketed:
+            - start_bracket: (
+            - end_bracket: )
+- statement_terminator: ;
+- statement:
+  - kill_statement:
+    - keyword: KILL
+    - keyword: QUERY
+    - expression:
+      - function:
+        - function_name:
+          - function_name_identifier: CONNECTION_ID
+        - function_contents:
+          - bracketed:
+            - start_bracket: (
+            - end_bracket: )
+- statement_terminator: ;
+- statement:
+  - kill_statement:
+    - keyword: KILL
+    - expression:
+      - bracketed:
+        - start_bracket: (
+        - expression:
+          - numeric_literal: '1'
+          - binary_operator: +
+          - numeric_literal: '2'
+        - end_bracket: )
+- statement_terminator: ;

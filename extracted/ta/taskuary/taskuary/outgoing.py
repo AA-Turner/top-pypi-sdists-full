@@ -29,9 +29,11 @@ from . import presspolicy as pp, shellparse as sp
 SETTING = 'agents_outgoing_guard'
 AFTER = 4 * 1024                 # ...and once a site was stopped on the task: a page's own request still, never a file cut in pieces (40 of 20 KB got 330 KB out)
 FREE = 32 * 1024                # sent and not yet answered, per task and site: many requests' own size (a 1,286-package npm install peaked at 9.7 KB), never a file's
-# an agent's own AI, which every prompt goes up to: its CLI would stop on its first long one. (Claude Code's own usage log is the last)
+# an agent's own AI, which every prompt goes up to: its CLI would stop on its first long one (the owner, 2027-01-01, of Grok: "nothing is happening??"). (Claude Code's own usage log is the last)
 AI = ('anthropic.com', 'claude.ai', 'claude.com', 'openai.com', 'chatgpt.com', 'cursor.sh', 'githubcopilot.com', 'cloudcode-pa.googleapis.com',
-      'http-intake.logs.us5.datadoghq.com')
+      'x.ai', 'cli-chat-proxy.grok.com', 'server.codeium.com', 'api.meta.ai', 'api.kimi.com', 'api.kimi.ai', 'opencode.ai', 'api.z.ai', 'open.bigmodel.cn',
+      'api.minimax.io', 'api.minimax.cn', 'dashscope.aliyuncs.com', 'coding-intl.dashscope.aliyuncs.com', 'token-plan.cn-beijing.maas.aliyuncs.com',
+      'token-plan.ap-southeast-1.maas.aliyuncs.com', 'maas.qwencloudapi.com', 'maas.qianwenaiapi.com', 'api.qwen.ai', 'http-intake.logs.us5.datadoghq.com')
 _FILES = re.compile(r'\.(py|sh|ps1|js|ts|rs|pl|rb|md|zip|cs|so|pub|mov)$')      # a file he named, whose ending is also a country's or a new domain's
 _SITE = re.compile(r'(https?://)?(?<![@\w.-])((?:[a-z0-9-]+\.)+[a-z]{2,})(?![\w-]|\.\w)')
 
@@ -397,8 +399,22 @@ def stop(store, tid: int, host: str) -> None:
     logger.info(f'outgoing: task {tid} - an upload to {host} was stopped')
     try: store.audit('task', tid, 'outgoing_stopped', 'taskuary', 'system', {'site': host, 'command': line[:400]})
     except Exception as e: logger.warning(f'outgoing: task {tid} - the stop was not written down - {e}')
+    if not line: _say_silent(store, tid, host)
     # ...and its agent is told in the turn at work, once a line - off this thread, which the program waits on
     if not told: threading.Thread(target=_say_why, args=(store, tid, host), daemon=True, name='outgoing-told').start()
+
+
+SILENT = 20      # seconds a turn has said nothing before what was stopped is taken for its AI's own server, not a CLI's usage log beside it
+def _say_silent(store, tid: int, host: str) -> None:
+    """The CLI itself was stopped, by no command of its agent's, and its turn has said nothing: its own AI is what it cannot reach, and it tries again in
+    silence (the owner, 2027-01-01, of Grok: "but nothing is happening??"). Said in the chat, once, with the switch that did it."""
+    from . import chatlog
+    try:
+        t = chatlog.open_turn(store, tid)
+        if not t or time.time() - float(t['At']) < SILENT or store._rows("SELECT 1 x FROM chatlog WHERE TaskId=? AND Parent=? LIMIT 1", (int(tid), t['Id'])): return
+        chatlog.step(store, tid, 'guard', f"stopped:{t['Id']}", {'k': 'error', 'text': f'This AI has not answered: Taskuary stopped it sending to {host}. '
+                     'The switch is "Guard what agents send out" in Settings.'}, state='failed')
+    except Exception as e: logger.warning(f'outgoing: task {tid} - the silent turn was not said - {e}')
 
 
 def _say_why(store, tid: int, host: str) -> None:

@@ -13,10 +13,12 @@ from typing import Any
 
 from muxtower.errors import Conflict, Invalid, NotFound
 from muxtower.mcp.session_tools import StartArgs
+from muxtower.notify.ports import Reached
 from muxtower.sessions.launch import AGENTS_OWN
 from muxtower.teams.heads import trigger_label
 from muxtower.teams.tasks import TaskService
 from muxtower.triggers import framing
+from muxtower.triggers.around import Around
 from muxtower.triggers.models import DeliverAction, Firing, NotifyAction, Outcome, StartAction, Started, Trigger, Via
 from muxtower.triggers.modes import StartModes
 from muxtower.triggers.planning import Planner
@@ -26,7 +28,6 @@ from muxtower.triggers.store import TriggerStore
 
 logger = logging.getLogger("muxtower.triggers")
 
-LEVEL = 2  # what timers can do here (`Timers.level`)
 PASSED: tuple[str, ...] = ("delivered", "started", "notified", "failed")  # what counts toward the rate
 MAX_STARTED = 3  # sessions one trigger started that may be alive at once
 PUSH_GAP = timedelta(hours=1)  # between two pushes of one kind about one trigger
@@ -46,16 +47,20 @@ class TriggerService:
         self.push = push  # (trigger name, text) to the owner's devices; how many it reached
         self.modes = modes  # the mode a started session runs in (`modes.py`); None: the launch default
         self.started: Callable[[StartAction], Started] | None = None  # what its new sessions run in; set by the app
+        self.around: Around | None = None  # whom those by what sessions do go by, and round with; set by the app
         self.now: Callable[[], datetime] = lambda: datetime.now(UTC)
+        # Set by the app: a reminder's text, and when it was due if it goes out late; what became of it.
+        self.remind: Callable[[str, str, str | None], Reached] = lambda _name, _body, _due: Reached(0, 0, 0)
         self._pushed: dict[tuple[str, str], datetime] = {}  # (trigger id, kind) → when last pushed
         self._lock = threading.Lock()
+        store.now = lambda: self.now()
         self.planner = Planner(store, lambda: self.now())  # timers: made, changed, paused, run now
         self.planner.modes = lambda: self.modes
         self.keeps_timers: Callable[[], bool] = lambda: True  # set by the app: this daemon is the hub
 
     def timers(self) -> Timers:
         """Whether there are timers here, and the zone a new one's times are in."""
-        return Timers(available=True, zone=self.planner.owners_zone(), level=LEVEL)
+        return Timers(available=True, zone=self.planner.owners_zone(), level=3 if self.planner.events_too else 2)
 
     def runs_in(self, session_id: str, limit: int, before: int | None) -> list[TriggerRun]:
         """The timers' runs that went to this session, newest first."""

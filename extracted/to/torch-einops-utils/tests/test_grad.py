@@ -3,6 +3,10 @@ from torch import nn
 
 from torch_einops_utils import (
     Frozen,
+    directed_clamp,
+    directed_sigmoid,
+    directed_straight_through,
+    directed_tanh,
     frozen_grad,
     mask_grad,
     per_sample_grad,
@@ -357,3 +361,120 @@ def test_mask_grad_controls_parameter_updates():
 
     expected = -0.1 * mask.to(param.dtype)
     assert torch.allclose(param, expected)
+
+def test_directed_clamp_escapes_without_drifting():
+    # [below, at_lo, interior, at_hi, above]
+    x = torch.tensor([-2.0, -1.0, 0.2, 1.0, 2.0], requires_grad = True)
+    y = directed_clamp(x, -1., 1.)
+    assert torch.allclose(y, torch.tensor([-1.0, -1.0, 0.2, 1.0, 1.0]))
+
+    # positive grad_output (SGD decreases x): interior & upper-saturated pass, lower-saturated blocked
+    y.sum().backward()
+    assert torch.allclose(x.grad, torch.tensor([0., 0., 1., 1., 1.]))
+
+    # negative grad_output (SGD increases x): interior & lower-saturated pass, upper-saturated blocked
+    x.grad = None
+    (-directed_clamp(x, -1., 1.)).sum().backward()
+    assert torch.allclose(x.grad, torch.tensor([-1., -1., -1., 0., 0.]))
+
+    # one-sided bounds (directed relu & upper-only) and no-op
+    x.grad = None
+    directed_clamp(x, 0.).sum().backward()
+    assert torch.allclose(x.grad, torch.tensor([0., 0., 1., 1., 1.]))
+
+    x.grad = None
+    (-directed_clamp(x, 0.)).sum().backward()
+    assert torch.allclose(x.grad, torch.tensor([-1., -1., -1., -1., -1.]))
+
+    x.grad = None
+    (-directed_clamp(x, hi = 0.)).sum().backward()
+    assert torch.allclose(x.grad, torch.tensor([-1., -1., 0., 0., 0.]))
+
+    assert directed_clamp(x) is x
+
+def test_directed_clamp_eps_leak_and_dtypes():
+    # float32 open-interval rounding safety across sign regimes
+    for lo, hi in ((0., 1.), (-1., 1.), (1., 2.), (-2., -1.)):
+        x = torch.tensor([lo - 5., hi + 5.], dtype = torch.float32)
+        y = directed_clamp(x, lo, hi, eps = 1e-10)
+        assert (y > lo).all() and (y < hi).all()
+
+    # mixed per-dim eps (0 stays closed, > 0 insets strictly) and oversized eps collapses to midpoint
+    x_mix = torch.tensor([[-5., -5.], [5., 5.]])
+    y_mix = directed_clamp(x_mix, 0., 1., eps = torch.tensor([0., 1e-4]))
+    assert torch.allclose(y_mix[:, 0], torch.tensor([0., 1.]))
+    assert torch.allclose(y_mix[:, 1], torch.tensor([1e-4, 1. - 1e-4]))
+    assert torch.allclose(directed_clamp(x_mix, 0., 1., eps = 0.8), torch.full_like(x_mix, 0.5))
+
+    # leak & degenerate lo == hi
+    x = torch.tensor([-2., 0., 2.], requires_grad = True)
+    directed_clamp(x, -1., 1., leak = 0.05).sum().backward()
+    assert torch.allclose(x.grad, torch.tensor([0.05, 1.0, 1.0]))
+
+    x_pt = torch.tensor([0.5], requires_grad = True)
+    directed_clamp(x_pt, 0.5, 0.5).sum().backward()
+    assert x_pt.grad.item() == 0.
+
+    # half precision preservation
+    for dtype in (torch.float16, torch.bfloat16, torch.float64):
+        xd = torch.tensor([-2., 0.5, 2.], dtype = dtype, requires_grad = True)
+        yd = directed_clamp(xd, 0., 1., eps = 1e-3, leak = 0.1)
+        assert yd.dtype == dtype
+        yd.sum().backward()
+        assert xd.grad.dtype == dtype and torch.isfinite(xd.grad).all()
+
+def test_directed_straight_through():
+    src = torch.tensor([0.2, 0.5, 1.5], requires_grad = True)
+    tgt = torch.tensor([0.8, 0.5, 1.0], requires_grad = True)
+
+    out = directed_straight_through(src, tgt)
+    assert torch.allclose(out, tgt)
+
+    # positive grad (SGD decreases src): src=0.2 < tgt=0.8 blocked, interior passes, src=1.5 > tgt=1.0 escapes
+    out.sum().backward()
+    assert torch.allclose(src.grad, torch.tensor([0., 1., 1.]))
+    assert tgt.grad is None
+
+    # negative grad (SGD increases src): src=0.2 < tgt=0.8 escapes, interior passes, src=1.5 > tgt=1.0 leaks
+    src.grad = None
+    (-directed_straight_through(src, tgt, leak = 0.1)).sum().backward()
+    assert torch.allclose(src.grad, torch.tensor([-1.0, -1.0, -0.1]))
+
+def test_directed_tanh_and_sigmoid():
+    # directed_tanh: forward exact, saturated escape floored at leak, push keeps vanishing sech^2
+    x = torch.tensor([-10., 0., 10.], requires_grad = True)
+    y = directed_tanh(x, leak = 0.05)
+    assert torch.allclose(y, x.tanh())
+
+    y.sum().backward()
+    assert abs(x.grad[2].item() - 0.05) < 1e-6
+    assert abs(x.grad[1].item() - 1.0) < 1e-6
+    assert x.grad[0].item() < 1e-6
+
+    x.grad = None
+    (-directed_tanh(x, leak = 0.05)).sum().backward()
+    assert abs(x.grad[0].item() + 0.05) < 1e-6
+    assert abs(x.grad[2].item()) < 1e-6
+
+    # leak = 0 matches standard tanh everywhere
+    xr = torch.randn(8, requires_grad = True)
+    xr2 = xr.detach().clone().requires_grad_()
+    w = torch.randn(8)
+    (directed_tanh(xr, leak = 0.) * w).sum().backward()
+    (xr2.tanh() * w).sum().backward()
+    assert torch.allclose(xr.grad, xr2.grad)
+
+    # directed_sigmoid: forward exact, saturated escape floored at leak, push keeps vanishing y(1-y)
+    xs = torch.tensor([-20., 0., 20.], requires_grad = True)
+    ys = directed_sigmoid(xs, leak = 0.05)
+    assert torch.allclose(ys, xs.sigmoid())
+
+    ys.sum().backward()
+    assert abs(xs.grad[2].item() - 0.05) < 1e-6
+    assert abs(xs.grad[1].item() - 0.25) < 1e-6
+    assert xs.grad[0].item() < 1e-6
+
+    xs.grad = None
+    (-directed_sigmoid(xs, leak = 0.05)).sum().backward()
+    assert abs(xs.grad[0].item() + 0.05) < 1e-6
+    assert abs(xs.grad[2].item()) < 1e-6

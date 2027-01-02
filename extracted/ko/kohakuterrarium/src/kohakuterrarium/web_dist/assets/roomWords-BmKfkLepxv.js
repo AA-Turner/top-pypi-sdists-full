@@ -1,1 +1,0 @@
-import{ca as e}from"./session-B6866GRXBy.js";import{Di as t}from"./pages-DNyYMqi1EV.js";import{Sp as n}from"./startup-DcNGvWDAFr.js";function r(){let r=n();return n=>e(n,(e,n)=>t(r.locale,e,n))}export{r as useLine};

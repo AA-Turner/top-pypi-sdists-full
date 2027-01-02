@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: herbie-data
-Version: 2026.12.0
+Version: 2027.1.0
 Summary: Download numerical weather prediction GRIB2 model data.
 Project-URL: Homepage, https://github.com/blaylockbk/Herbie
 Project-URL: Documentation, https://herbie.readthedocs.io/
@@ -11,7 +11,7 @@ Author-email: "Brian K. Blaylock" <blaylockbk@gmail.com>
 Maintainer-email: "Brian K. Blaylock" <blaylockbk@gmail.com>
 License: MIT License
         
-        Copyright (c) 2019-2026 Brian K. Blaylock
+        Copyright (c) 2019-2027 Brian K. Blaylock
         
         Permission is hereby granted, free of charge, to any person obtaining a copy
         of this software and associated documentation files (the "Software"), to deal
@@ -59,17 +59,25 @@ Requires-Dist: eccodes>=2.49.0; extra == 'cfgrib'
 Requires-Dist: eccodeslib>=2.48.0.26; (sys_platform != 'win32') and extra == 'cfgrib'
 Provides-Extra: extras
 Requires-Dist: cartopy>=0.25.0; extra == 'extras'
+Requires-Dist: cmcrameri>=1.9; extra == 'extras'
+Requires-Dist: geopolars>=0.1.0; extra == 'extras'
 Requires-Dist: matplotlib>=3.10.0; extra == 'extras'
 Requires-Dist: metpy>=1.7.1; extra == 'extras'
 Requires-Dist: narwhals>=1.17.1; extra == 'extras'
+Requires-Dist: narwhals>=2.0.0; extra == 'extras'
 Requires-Dist: scikit-learn>=1.8.0; extra == 'extras'
 Requires-Dist: seaborn>=0.13.2; extra == 'extras'
 Provides-Extra: gribberish
 Requires-Dist: gribberish[xarray]>=1.13.0; (python_version >= '3.12') and extra == 'gribberish'
 Provides-Extra: metpy
 Requires-Dist: metpy>=1.7.1; extra == 'metpy'
+Provides-Extra: netcdf
+Requires-Dist: h5netcdf>=1.6.0; extra == 'netcdf'
+Requires-Dist: h5py>=3.12.0; extra == 'netcdf'
 Provides-Extra: plot
 Requires-Dist: cartopy>=0.25.0; extra == 'plot'
+Requires-Dist: cmcrameri>=1.9; extra == 'plot'
+Requires-Dist: geopolars>=0.1.0; extra == 'plot'
 Requires-Dist: matplotlib>=3.10.0; extra == 'plot'
 Requires-Dist: metpy>=1.7.1; extra == 'plot'
 Requires-Dist: narwhals>=1.17.1; extra == 'plot'
@@ -77,6 +85,7 @@ Requires-Dist: seaborn>=0.13.2; extra == 'plot'
 Provides-Extra: pygrib
 Requires-Dist: pygrib>=2.1.8; extra == 'pygrib'
 Provides-Extra: scikit-learn
+Requires-Dist: narwhals>=2.0.0; extra == 'scikit-learn'
 Requires-Dist: scikit-learn>=1.8.0; extra == 'scikit-learn'
 Provides-Extra: v2
 Requires-Dist: polars>=2.2.0; extra == 'v2'
@@ -87,6 +96,8 @@ Requires-Dist: cartopy>=0.25.0; extra == 'vscode'
 Requires-Dist: cmcrameri>=1.9; extra == 'vscode'
 Requires-Dist: cmocean>=4.0.3; extra == 'vscode'
 Requires-Dist: cmweather>=0.3.2; extra == 'vscode'
+Requires-Dist: h5netcdf>=1.6.0; (python_version < '3.15') and extra == 'vscode'
+Requires-Dist: h5py>=3.12.0; (python_version < '3.15') and extra == 'vscode'
 Requires-Dist: matplotlib>=3.10.0; extra == 'vscode'
 Requires-Dist: metpy>=1.7.1; extra == 'vscode'
 Requires-Dist: polars>=2.2.0; extra == 'vscode'
@@ -96,6 +107,7 @@ Requires-Dist: ruff>=0.9; extra == 'vscode'
 Provides-Extra: zarr
 Requires-Dist: aiohttp>=3.13.5; extra == 'zarr'
 Requires-Dist: dask>=2026.3.0; extra == 'zarr'
+Requires-Dist: dynamical-catalog>=1.1.1; (python_version >= '3.12') and extra == 'zarr'
 Requires-Dist: fsspec>=2026.3.0; extra == 'zarr'
 Requires-Dist: s3fs>=2026.3.0; extra == 'zarr'
 Requires-Dist: zarr>=3.1.6; extra == 'zarr'
@@ -142,7 +154,7 @@ See also the [DeepWiki](https://deepwiki.com/blaylockbk/Herbie) generated docs.
 
 > ### 🧪 The Herbie v2 API is available as a preview
 >
-> It has a class for each of 77 models and observation products, faster downloads, and many files at once. Try it next to your v1 code, which keeps working:
+> It has a class for each of 80+ models and observation products, faster downloads, and many files at once. Try it next to your v1 code, which keeps working:
 >
 > ```bash
 > pip install "herbie-data[v2,cfgrib]"
@@ -166,7 +178,7 @@ See also the [DeepWiki](https://deepwiki.com/blaylockbk/Herbie) generated docs.
 Herbie is a Python package that makes downloading and working with numerical weather prediction (NWP) model data simple and fast. Whether you're a researcher, meteorologist, data scientist, or weather enthusiast, Herbie provides easy access to forecast data from NOAA, ECMWF, and other sources.
 
 **Key Features:**
-- 🌐 **Access 15+ weather models** - HRRR, GFS, RAP, GEFS, ECMWF, and more
+- 🌐 **Access 80+ weather models and observation products** - HRRR, GFS, RAP, GEFS, ECMWF, and more
 - ⚡ **Smart downloads** - Get full GRIB2 files or subset by variable to save time and bandwidth
 - 🔄 **Multiple data sources** - Automatically searches different archive (AWS, Google Cloud, NOMADS, Azure)
 - 📊 **Built-in data reading** - Load data directly into xarray for analysis
@@ -428,7 +440,7 @@ We welcome contributions! Here's how you can help:
 - 🧪 Test latest releases
 - 💻 Submit pull requests
 
-Read the [Contributing Guide](https://herbie.readthedocs.io/en/stable/user_guide/housekeeping/disclaimer.html) for more details.
+Read the [Contributing Guide](https://github.com/blaylockbk/Herbie/blob/main/CONTRIBUTING.md) for more details.
 
 ---
 

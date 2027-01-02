@@ -109,7 +109,8 @@ class LearnScope(str, Enum):
     """Scope for learning data visibility.
     
     PRIVATE: Learning data is private to this user/agent (default, safest)
-    SHARED: Learning data is shared with all agents
+    SHARED: Learning data is shared with all agents, and by all users of a store_path or database.
+            The default folder still has a place for each user
     """
     PRIVATE = "private"   # Private to this user/agent
     SHARED = "shared"     # Shared with all agents
@@ -192,7 +193,7 @@ class LearnConfig:
     # Storage backend configuration
     backend: Union[str, LearnBackend] = LearnBackend.FILE  # Storage backend
     db_url: Optional[str] = None  # Database connection URL (for non-file backends)
-    store_path: Optional[str] = None  # Custom storage path (for file backend)
+    store_path: Optional[str] = None  # Custom folder, for the file backend and a SQLite file without db_url
     
     # Retention / lifecycle governance (0 = unbounded; backward-compatible default)
     max_entries: int = 0      # Per-store cap; least-used/oldest archived beyond it
@@ -1365,20 +1366,14 @@ class ToolConfig:
     
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "ToolConfig":
-        """Create ToolConfig from dictionary."""
-        return cls(
-            timeout=data.get("timeout"),
-            retry_policy=data.get("retry_policy"),
-            parallel=data.get("parallel"),
-            output_limit=data.get("output_limit", DEFAULT_TOOL_OUTPUT_LIMIT),
-            output_max_lines=data.get("output_max_lines"),
-            output_direction=data.get("output_direction", "both"),
-            enable_artifacts=data.get("enable_artifacts", False),
-            artifact_retention_days=data.get("artifact_retention_days", 7),
-            artifact_store=data.get("artifact_store"),
-            redact_secrets=data.get("redact_secrets", True),
-            allow_global_tools=data.get("allow_global_tools", False),
-        )
+        """Create ToolConfig from dictionary; an unknown key raises TypeError."""
+        valid = list(cls.__dataclass_fields__)
+        unknown = [key for key in data if key not in valid]
+        if unknown:
+            raise TypeError(
+                f"Unknown keys for tool_config: {unknown}. Valid keys: {valid}."
+            )
+        return cls(**data)
 
 
 @dataclass

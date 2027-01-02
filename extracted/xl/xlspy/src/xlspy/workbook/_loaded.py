@@ -43,6 +43,7 @@ from ..formula.sheets import rename_sheet_references
 from ..formulas import ArrayFormula, DataTableFormula, Formula
 from ..ignored_errors import ignored_errors_xml, snapshot as ignored_errors_snapshot
 from ._drawings import check_removals, remove_drawing_objects, save_chart_edits
+from ._external_links import check_external_link_edits, save_external_link_edits
 from ..pivot_reader import pivots_in_package, table_names_in_package
 from .._slicer_cleanup import prune_slicers, staged_adapter
 from ._pivot_edit import (
@@ -1392,6 +1393,7 @@ def save_loaded(workbook: Workbook, filename: Any) -> None:
         check_object_rewrites(sheet)
     check_pivot_edits(workbook)
     check_slicer_edits(workbook)
+    check_external_link_edits(workbook)
     handle = PackageHandle(updater)
     _flush_styles(workbook, handle)
     if getattr(workbook, "_loaded_workbook_meta", None) != _workbook_meta_signature(workbook):
@@ -1415,6 +1417,7 @@ def save_loaded(workbook: Workbook, filename: Any) -> None:
     _save_loaded_sheets(workbook, updater, handle, added)
     save_pivot_edits(workbook, updater)
     save_slicer_edits(workbook, updater)
+    save_external_link_edits(workbook, updater)
 
     desired_order = [sheet._original_title for sheet in workbook._sheets]
     state_changed = any(

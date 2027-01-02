@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: meridian-sync
-Version: 0.46.9
+Version: 0.46.12
 Classifier: Development Status :: 3 - Alpha
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Rust

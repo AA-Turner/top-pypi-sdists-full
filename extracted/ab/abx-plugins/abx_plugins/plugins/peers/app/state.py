@@ -6,11 +6,14 @@ import time
 from itertools import chain
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from django.apps import apps
 from django.conf import settings
 from django.core.cache import caches
+from django.urls import reverse
+
+from .bookmarks import TITLES
 
 try:
     VERSION = "v" + version("archivebox")
@@ -86,7 +89,7 @@ def removable(peer, defaults):
     # Disabling a built-in source returns it to Available. Only user-added
     # connections have credentials or settings that can be removed.
     return (
-        peer.adapter in ("kiwix", "browsertrix", "linkwarden")
+        peer.adapter in ("kiwix", "browsertrix", *TITLES)
         and peer.pk.hex not in defaults
     ) or bittorrent.custom(peer)
 
@@ -104,14 +107,15 @@ def peer_type(peer, trackers):
         "bittorrent": "BitTorrent",
         "browsertrix": "Browsertrix",
         "kiwix": "Kiwix",
-        "linkwarden": "Linkwarden",
+        **TITLES,
     }.get(peer.adapter, "Web archive")
 
 
-def listing(data, trackers, defaults):
+def listing(data, trackers, defaults, *, editable):
     from . import adapters, bittorrent, kiwix
     from .archivebox import message
     from .discovery import reachable
+    from .publish import capability, public_only
     from .models import Peer
 
     cache = caches["progress"]
@@ -142,7 +146,7 @@ def listing(data, trackers, defaults):
                 "ghostarchive": "Archive search",
                 "kiwix": "Full-text search",
                 "browsertrix": "Page and URL search",
-                "linkwarden": "Bookmark search",
+                **dict.fromkeys(TITLES, "Bookmark search"),
             }.get(peer.adapter, "Info hash lookup")
             if peer.adapter in trackers or (
                 peer.adapter == "bittorrent"
@@ -163,6 +167,58 @@ def listing(data, trackers, defaults):
                 if peer.adapter in trackers
                 else "",
             )
+            if peer.status == "connected" and peer.adapter in (
+                *TITLES,
+                "browsertrix",
+                "kiwix",
+                "bittorrent",
+                *trackers,
+            ):
+                target = capability(peer, trackers)
+                rows[key].update(publish=target, publicOnly=public_only(peer.adapter))
+                # Only administrators editing a connection need the exact
+                # endpoint. The encrypted credential never leaves the server.
+                if editable:
+                    row = rows[key]
+                    url = peer.addresses[0]
+                    row.update(
+                        url=url,
+                        host=urlsplit(url).netloc,
+                        hasToken=bool(peer.api_key),
+                        revision=peer.modified_at.isoformat(),
+                    )
+                    if peer.adapter == "bittorrent":
+                        row["feed"] = peer.catalog_url
+                    elif peer.adapter in trackers:
+                        row["trackers"] = trackers[peer.adapter].urls
+                    elif peer.adapter == "kiwix":
+                        base, _, book = url.partition("/content/")
+                        row.update(url=base, collection=unquote(book))
+                    elif peer.adapter == "browsertrix":
+                        row.update(
+                            url=url.partition("/collections/")[0],
+                            collection=url.rsplit("/", 1)[-1],
+                            importWacz=peer.import_wacz,
+                            syncTags=peer.sync_tags,
+                        )
+                    elif peer.adapter in TITLES and "/public/" not in url:
+                        base, _, number = url.partition("/collections/")
+                        row.update(
+                            url=base,
+                            collection=number,
+                            importBookmarks=peer.import_after is not None,
+                            syncTags=peer.sync_tags,
+                        )
+                if editable and target and peer.folder_id:
+                    rows[key].update(message(data, peer, editable=editable)["offer"])
+                    rows[key]["includeFiles"] = peer.include_files
+                    result = cache.get("publish:" + key)
+                    if result and result.get("digest"):
+                        result["magnet"] = reverse(
+                            "peers-torrent",
+                            args=(peer.pk, result["digest"]),
+                        )
+                    rows[key]["delivery"] = result
             continue
         source = rows.get(key, {}).get("source", 2)
         row = dict(
@@ -174,7 +230,7 @@ def listing(data, trackers, defaults):
             remote=cache.get("offer:" + key),
         )
         if peer.status != "incoming":
-            row.update(message(data, peer)["offer"])
+            row.update(message(data, peer, editable=editable)["offer"])
         if peer.status == "connected":
             # Only an explicit measurement can establish that every route failed.
             times = cache.get("latency:" + key)

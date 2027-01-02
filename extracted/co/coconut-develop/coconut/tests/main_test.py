@@ -2245,6 +2245,44 @@ def no_match(num: int, plain: Plain, unknown: Any) -> int:
         viewed.upper()
     return ""  # ERR
 
+# what view patterns' functions return
+def parsed(text: str) -> int? = int(text) if text else None
+def viewed_arg((len) -> size) -> int:
+    reveal_type(size)  # TYPE int
+    return size
+def viewed_names(text: str, nums: int[]) -> int:
+    match text:
+        case (parsed) -> num:
+            reveal_type(num)  # TYPE None | int
+        case _:
+            1 + ""  # ERR
+    match nums:
+        case [_, (str) -> shown]:
+            reveal_type(shown)  # TYPE str
+            return shown  # ERR
+    (str.split) -> [word, *_] = text
+    reveal_type(word)  # TYPE str
+    return 1 + ""  # ERR
+
+# a name for what matched any of several alternatives
+union Option:
+    data Flag(name: str)
+    data Setting(name: str, value: str)
+    data Argument(value: str)
+def alternatives(option: Option, num: int | str | None) -> int:
+    match option:
+        case Flag(_) | Setting(_, _) as named:
+            reveal_type(named)  # TYPE Flag | Setting
+            return len(named.name)
+        case Argument(_) and argument:
+            reveal_type(argument)  # TYPE Argument
+    match num:
+        case (int() or None) as i:
+            reveal_type(i)  # TYPE None | int
+        case s:
+            return len(s)
+    return 0
+
 # other scopes see just what the patterns bind too
 def captured(tree: Tree[int]) -> Callable[[], str]:
     match tree:
@@ -3581,6 +3619,103 @@ def bad_box_down(b: Box[int]) -> Box[bool] = b  # ERR
 def bad_handler_up(h: Handler[bool]) -> Handler[int] = h  # ERR
 '''
 
+# (with enough variants that MyPy would never finish if it compared the fields of each one with those of all of the others)
+large_unions_snip = '''
+union Doc[T]:
+    data Leaf(x: T)
+    data Leaf2(x: T, name: str)
+{doc_variants}    with:
+        def chain[U](self, func: T -> Doc[U]) -> Doc[U] = bind(self, func)
+        def transform[U](self, func: T -> U) -> Doc[U] = bind(self, x => Leaf(func(x)))
+def bind[T, U](doc: Doc[T], func: T -> Doc[U]) -> Doc[U]:
+    match doc:
+        case Leaf(x):
+            return func(x)
+        case _:
+            return Many0(())
+def all_of[T](doc: Doc[T]) -> Doc[T]:
+    match doc:
+        case Leaf(x):
+            return Leaf(x)
+        case Leaf2(x, name):
+            return Leaf2(x, name)
+{doc_cases}case def leaves:
+    type(doc: Doc[int]) -> int
+    case(Leaf(x)) = x
+    case(Leaf2(_, name)) = name  # ERR
+    case(Same0(Leaf(x))) = x
+    case(Same0(doc)) = leaves(doc)
+    case(Pair0((doc, x))) = leaves(doc) + x
+    case(Many0(docs)) = sum(map(leaves, docs))
+    case(Func0(func)) = func("a") |> leaves  # ERR
+    case(Two0(left, right)) = leaves(left) + right  # ERR
+    case(_) = 0
+def unhandled(doc: Doc[int]) -> int:  # ERR
+    match doc:  # ERR
+        case Leaf(x):
+            return x
+        case Same0(Leaf(x)):
+            return x
+nested: Doc[int] = Two0(Same0(Same1(Two1(Leaf(1), Same0(Leaf(2))))), Two0(Leaf(3), Same1(Leaf(4))))
+nested_err: Doc[int] = Two0(Same0(Same1(Two1(Leaf(1), Same0(Leaf("a"))))), Leaf(3))  # ERR
+def chained(a: Doc[int], b: Doc[str], c: Doc[int]) -> Doc[str] =
+    a.chain(x => b.chain(y => c.chain(z => b.transform(_ => y + str(x + z)))))
+def chained_err(a: Doc[int], b: Doc[str], c: Doc[int]) -> Doc[str] =
+    a.chain(x => b.chain(y => c.chain(z => a)))  # ERR
+union Expr:
+    data Num(n: int)
+    data Name(name: str)
+{expr_variants}case def value:
+    type(expr: Expr) -> int
+    case(Num(n)) = n
+    case(Name(name)) = name  # ERR
+{expr_cases}def fields(two: Two0[int], many: Many0[int], add: Add0) -> Doc[int]:
+    left, right = two
+    add.left.nope  # ERR
+    many.docs[0].nope  # ERR
+    left.nope  # ERR
+    return left
+'''.format(
+    doc_variants="".join(
+        """
+    data Same{i}(doc: Doc[T])
+    data Many{i}(docs: tuple[Doc[T], ...])
+    data Pair{i}(pair: (Doc[T]; T))
+    data Func{i}(func: T -> Doc[T])
+    data Two{i}(left: Doc[T], right: Doc[T])
+""".format(i=i)[1:] for i in range(4)
+    ),
+    doc_cases="".join(
+        """
+        case Same{i}(doc):
+            return Same{i}(doc)
+        case Many{i}(docs):
+            return Many{i}(docs)
+        case Pair{i}(pair):
+            return Pair{i}(pair)
+        case Func{i}(func):
+            return Func{i}(func)
+        case Two{i}(left, right):
+            return Two{i}(left, right)
+""".format(i=i)[1:] for i in range(4)
+    ),
+    expr_variants="".join(
+        """
+    data Add{i}(left: Expr, right: Expr)
+    data Neg{i}(expr: Expr)
+    data Call{i}(name: str, args: tuple[Expr, ...])
+""".format(i=i)[1:] for i in range(6)
+    ),
+    expr_cases="".join(
+        """
+    case(Add{i}(Num(n), Num(m))) = n + m
+    case(Add{i}(left, right)) = value(left) + value(right)
+    case(Neg{i}(expr)) = -value(expr)
+    case(Call{i}(_, args)) = sum(map(value, args))
+""".format(i=i)[1:] for i in range(6)
+    ),
+)
+
 # (FIRST is replaced with the type that Pyright looks at before any of the unions, since what it makes of them can depend on that;
 #  this is just for Pyright, since to MyPy, the type parameters of anything that inherits from a tuple of them are invariant, as for
 #  any generic NamedTuple, which is because of what it thinks of tuple.__lt__ and NamedTuple._replace)
@@ -4080,6 +4215,18 @@ case def not_by_other_class_err:
     case(Box(val=_), _) = 1
     case(x, _) = x.val  # ERR
 data Named(name: Optional[str], n: int)
+# (names next to what an infix check or view pattern checks, or that one checks, keep their types if what they're in says what those are)
+def is_even(n: int) -> bool = n % 2 == 0
+def is_text(x: str) -> bool = bool(x)
+def is_no_text(x: Optional[str]) -> bool = not x
+case def beside_checks:
+    type(xs: Sequence[int], x: (int; str), w: List[Named]) -> int
+    case([n `is_even`, *_], _, _) = n.missing  # ERR
+    case(_, (n, s `is_text`), _) = n if n else s  # ERR
+    case(_, (_, s) and (n `is_even`, _), _) = s  # ERR
+    case(_, _, [Named(name, n `is_even`), *_]) = n.missing  # ERR
+    case(_, _, [Named(name `is_no_text`, _), *_]) = name.missing
+    case(_, _, _) = 0
 case def by_named_field:
     type(x: Named) -> int
     case(x if x.name is None) = x.n
@@ -5046,6 +5193,8 @@ async def main() -> None:
 
 composition_snip = '''
 import typing
+import decimal
+from fractions import Fraction
 def show(x: int) -> str = str(x)
 def inc(x: int) -> int = x + 1
 def shout(x: str) -> str = x + "!"
@@ -5058,6 +5207,7 @@ class Num:
     def __init__(self, x: int):
         self.x = x
     def plus(self, y: int) -> int = self.x + y
+    def to[T](self, cls: type[T], default: T? = None) -> T = cls()
 class FromAny(typing.Any):
     def __init__(self, x: int, y: int): ...
 
@@ -5092,6 +5242,15 @@ f23 = (
 )
 f24 = max ..> show ..> inc  # ERR
 f25 = 5 ..> inc  # ERR
+# (classes as a method's arguments don't keep type checkers from seeing what the method returns)
+f26 = Num ..> .to(str) ..> inc  # PYRIGHT
+f27 = Num ..> .to(Num) ..> .no_such_method()  # PYRIGHT
+f28 = Num ..> .to(Fraction) ..> shout  # PYRIGHT
+f29 = Num ..> .to(decimal.Decimal) ..> shout  # PYRIGHT
+f30 = Num ..> .plus(str)  # ERR
+f31 = safe_call$(inc) ..> .expect_error(ValueError) ..> .no_such_method()  # PYRIGHT
+f32 = show ..> .upper() ..> inc  # PYRIGHT
+f33 = Num ..> (n => n.plus(1)) ..> shout  # PYRIGHT
 
 # functions that do
 g1: int -> str = inc ..> inc ..> show ..> shout
@@ -5115,6 +5274,21 @@ g16: int -> int? = inc ..> find ..?> inc ..> ident
 g17: int -> FromAny = FromAny$(?, 1)  # (a class that inherits from an unknown one could be anything)
 g18: int -> str = FromAny$(?, 1) ..> str ..> shout
 g12("a")  # ERR
+g19: int -> int = Num ..> .to(str) ..> shout ..> len ..> Num ..> .to(Num, default=Num(1)) ..> .plus(1)
+g20: int -> int = Num ..> .to(Fraction) ..> .numerator
+g21 = safe_call$(inc) ..> .expect_error(ValueError, KeyError) ..> .result_or(None)
+# what's known about a variable isn't known in a lambda, so type checkers don't see one that uses it
+def in_loop(y: int?, xs: int[]) -> list[int]:
+    found: list[int] = []
+    while y is not None:
+        found += xs |> map$(Num ..> .plus(y)) |> list
+        y = y - 1 if y > 0 else None
+    return found
+class InClass:
+    Inner = str
+    shouted = Num ..> .to(Inner) ..> shout
+    match int(Limit) in 1:
+        over = Num ..> .plus(Limit) ..> inc
 '''
 
 data_ops_snip = '''
@@ -7554,6 +7728,7 @@ print(blocking_pkg.x, blocking_pkg.mod.x)
                 assert_output=mypy_snip_err,
                 check_errors=False,
                 check_type_errors=False,
+                expect_retcode=1,
             )
 
         def test_sys_mypy_snip(self):
@@ -7562,6 +7737,7 @@ print(blocking_pkg.x, blocking_pkg.mod.x)
                 assert_output=mypy_snip_err,
                 check_errors=False,
                 check_type_errors=False,
+                expect_retcode=1,
             )
 
         def test_no_wrap_mypy_snip(self):
@@ -7570,6 +7746,7 @@ print(blocking_pkg.x, blocking_pkg.mod.x)
                 assert_output=mypy_snip_err,
                 check_errors=False,
                 check_type_errors=False,
+                expect_retcode=1,
             )
 
         def test_mypy_match_bindings(self):
@@ -8459,6 +8636,11 @@ print('{"generalDiagnostics": ["no threads"]}')
                         write(src_dir, "watch_test_pkg/unrelated.coco", "z: str = 1\n")
                         watch.wait_for("a saved file's errors", lambda: "unrelated.coco:1: error:" in watch.read_log()[seen[0]:])
                         assert "Checked" not in watch.read_log()[seen[0]:], watch.read_log()
+                        # what imports something that's deleted is checked again
+                        seen = [len(watch.read_log())]
+                        os.remove(os.path.join(src_dir, "watch_test_pkg", "middle.coco"))
+                        errors, checked = get_output(1)
+                        assert sorted(errors) == ["uses.coco:1", "watch_test_other.coco:1"], (errors, watch.read_log())
 
                         watch.stop(retcode=1)
             finally:
@@ -8702,6 +8884,34 @@ print('{"generalDiagnostics": ["no threads"]}')
                         assert error_lines == expected_errors, (target_args, checker_args, error_lines, expected_errors, output)
             finally:
                 shutil.rmtree(lazy_lists_dir)
+
+        def test_mypy_large_unions(self):
+            import threading
+            import time
+            timeout = 180  # seconds
+            large_unions_dir = tempfile.mkdtemp()
+            try:
+                large_unions_coco = os.path.join(large_unions_dir, "large_unions_test.coco")
+                with open(large_unions_coco, "w") as large_unions_file:
+                    large_unions_file.write(large_unions_snip)
+                expected_errors = set(i + 1 for i, line in enumerate(large_unions_snip.splitlines()) if "# ERR" in line)
+                for target_args in ([], ["--target", "sys"]):
+                    killer = threading.Timer(timeout, kill_children)
+                    start_time = time.time()
+                    killer.start()
+                    try:
+                        stdout, stderr, retcode = call_output(
+                            ["coconut", large_unions_coco, "--force", "--no-cache"] + target_args + ["--mypy", "--cache-dir", os.path.join(large_unions_dir, ".mypy_cache")],
+                            color=False,
+                        )
+                    finally:
+                        killer.cancel()
+                    assert time.time() - start_time < timeout, (target_args, "timed out")
+                    output = "".join(stdout + stderr)
+                    error_lines = set(int(ln) for ln in re.findall(r"large_unions_test\.coco:([0-9]+): error:", output))
+                    assert error_lines == expected_errors, (target_args, error_lines, expected_errors, output)
+            finally:
+                shutil.rmtree(large_unions_dir)
 
         def test_class_kwargs_type_checks(self):
             class_kwargs_dir = tempfile.mkdtemp()
@@ -9223,6 +9433,10 @@ from .missing import *
                     source_file.write(code)
             retcode, stdout, stderr = run(["coconut", "a.coco", "--display", "--no-write", "--no-cache"])
             assert retcode == 0 and "\\u2192 \xe9'" in stdout, (retcode, stdout[-1000:], stderr)
+            # (and --display shows the compiled code whether or not it has changed)
+            for _ in range(2):
+                retcode, stdout, stderr = run(["coconut", "a.coco", "--display", "--quiet", "--no-cache"])
+                assert retcode == 0 and "\\u2192 \xe9'" in stdout and not stderr, (retcode, stdout[-1000:], stderr)
             retcode, stdout, stderr = run(["coconut", "--ai-docs"])
             assert retcode == 0 and stdout and not stderr, (retcode, stderr)
             retcode, stdout, stderr = run(["coconut", "bad.coco", "--no-write", "--no-cache"])
@@ -9353,6 +9567,16 @@ from .missing import *
                     assert not os.path.exists(os.path.join(run_dir, "out", "own.py")), os.listdir(run_dir)
         finally:
             shutil.rmtree(run_dir)
+
+    def test_run_folder_output(self):
+        # running a folder compiles and shows its __main__ only once
+        with using_temp_files({"app/__main__.coco": "import mod\nprint(mod.x)\n", "app/mod.coco": "x = 'ran'\n"}) as temp_dir:
+            for args, expected_start in (([], "Compil"), ([], "Left unchanged"), (["--force"], "Compil")):
+                stdout, stderr, retcode = call_output(["coconut", "app", "--run"] + args, cwd=temp_dir, color=False)
+                lines = "".join(stdout).splitlines()
+                assert retcode == 0 and lines.pop() == "ran", (stdout, stderr)
+                assert len(lines) == (2 if expected_start == "Left unchanged" else 4), (lines, stderr)
+                assert all(line.startswith(expected_start) for line in lines), (lines, stderr)
 
     def test_run_warnings(self):
         sources = {
@@ -10732,17 +10956,101 @@ if __name__ == "__main__":
                 replace_file(new_coco + ".tmp", new_coco)
                 watch.wait_for("the file to be fine again", lambda: "Left unchanged" in watch.read_log())
 
-                # (what it was compiled to is still there)
+                call_python([new_py], assert_output="NEW", convert_to_import=False)
+
+                # what a file that's deleted or renamed was compiled to is deleted
                 os.remove(new_coco)
-                watch.wait_for("a warning about a deleted file", lambda: "was compiled from watched_new.coco, which doesn't exist" in watch.read_log())
+                watch.wait_for("what a deleted file was compiled to to be deleted", lambda: not os.path.exists(new_py))
+                watch.wait_for("a message about it", lambda: re.search(r"Deleted +\S*watched_new\.py \(since watched_new\.coco", watch.read_log()))
+                os.rename(main_coco, os.path.join(src_dir, "renamed.coco"))
+                watch.wait_for("what a renamed file was compiled to to be deleted", lambda: not os.path.exists(main_py))
+                watch.wait_for("a renamed file to be compiled", lambda: compiled(os.path.join(dest_dir, "renamed.py"), "third"))
 
                 watch.stop(retcode=1)
 
-            call_python([main_py], assert_output="THIRD", convert_to_import=False)
-            call_python([new_py], assert_output="NEW", convert_to_import=False)
+            assert compiled(sub_py, "sub")
+            assert os.path.exists(os.path.join(dest_dir, "__coconut__.py"))
+            call_python([os.path.join(dest_dir, "renamed.py")], assert_output="THIRD", convert_to_import=False)
         finally:
             # (on Windows, what --watch had started can still be using it for a moment after it's killed)
             retry_if_in_use(lambda: shutil.rmtree(watch_dir))
+
+    def test_watch_deletes_only_compiled(self):
+        # --watch only deletes what it's certain was compiled from a file that's gone
+        with using_temp_files({
+            "src/gone.coco": "x = 1\n",
+            "src/changed.coco": "x = 1\n",
+            "src/two.coco": "x = 1\n",
+            "src/two.coc": "x = 1\n",
+            "src/too.coco": "x = 1\n",
+            "src/too.coc": "x = 1\n",
+            "src/saved.coco": "x = 1\n",
+            "src/sub/first.coco": "x = 1\n",
+            "src/sub/second.coco": "x = 1\n",
+            "src/sub/in_python.py": "x = 1\n",
+            "src/old.coco": "x = 1\n",
+            "src/edited.coco": "x = 1\n",
+            "src/untouched.coco": "x = 1\nx == 1\n",
+            "src/pkg/__init__.coco": "",
+            "src/pkg/edited.coco": "x = 1\n",
+            "src/pkg/untouched.coco": "x = 1\n",
+        }) as temp_dir:
+            src_dir = os.path.join(temp_dir, "src")
+
+            def compiled_files():
+                return sorted(
+                    os.path.relpath(os.path.join(dirpath, name), src_dir).replace(os.sep, "/")
+                    for dirpath, _, names in os.walk(src_dir) for name in names
+                    if name.endswith(".py") and name != "__coconut__.py"
+                )
+
+            # (with what was already gone before it started, which it can only warn about)
+            call_coconut([src_dir])
+            os.remove(os.path.join(src_dir, "old.coco"))
+            # (what two files get compiled to is from whichever of them was last, which could be either)
+            for name, source_name in (("two.py", "two.coco"), ("too.py", "too.coc")):
+                with univ_open(os.path.join(src_dir, name), "r") as compiled:
+                    compiled_code = compiled.read()
+                compiled_code, num_subs = re.subn(r"(?<=compiled from )\w+\.coco?(?= )", source_name, compiled_code)
+                assert num_subs == 1, compiled_code
+                with univ_open(os.path.join(src_dir, name), "w") as compiled:
+                    compiled.write(compiled_code)
+            # (an edited file that still has the line with its hash looks like it's up to date)
+            for name in ("edited.py", "pkg/edited.py"):
+                edited_path = os.path.join(src_dir, *name.split("/"))
+                with univ_open(edited_path, "r") as edited:
+                    edited_code = edited.read()
+                assert "__coconut_hash__" in edited_code and edited_code.count("x = 1") == 1, edited_code
+                with univ_open(edited_path, "w") as edited:
+                    edited.write(edited_code.replace("x = 1", "x = 2"))
+            with running_watch([src_dir], os.path.join(temp_dir, "watch.log")) as watch:
+                with univ_open(os.path.join(src_dir, "changed.py"), "a") as changed:
+                    changed.write("y = 2\n")
+                for name in ("changed.coco", "edited.coco", "pkg/edited.coco"):
+                    os.remove(os.path.join(src_dir, *name.split("/")))
+                for name in ("two.coc", "too.coc"):
+                    os.remove(os.path.join(src_dir, name))
+                # (as an editor that saves by deleting the file first does)
+                os.remove(os.path.join(src_dir, "saved.coco"))
+                with univ_open(os.path.join(src_dir, "saved.coco"), "w") as saved:
+                    saved.write("x = 1\n")
+                watch.wait_for("a warning about the changed files", lambda: all(
+                    os.path.join("src", *name.split("/")) in watch.read_log().split("Watching ")[-1]
+                    for name in ("changed.py", "edited.py", "pkg/edited.py")
+                ))
+                assert compiled_files() == [
+                    "changed.py", "edited.py", "gone.py", "old.py", "pkg/__init__.py", "pkg/edited.py", "pkg/untouched.py", "saved.py",
+                    "sub/first.py", "sub/in_python.py", "sub/second.py", "too.py", "two.py", "untouched.py",
+                ]
+                assert "Deleted" not in watch.read_log(), watch.read_log()
+                for name in ("gone.coco", "two.coco", "too.coco", "sub/first.coco", "sub/second.coco", "untouched.coco", "pkg/untouched.coco"):
+                    os.remove(os.path.join(src_dir, *name.split("/")))
+                watch.wait_for("what's gone to be deleted", lambda: len(re.findall("^Deleted ", watch.read_log(), re.M)) == 7)
+                assert compiled_files() == ["changed.py", "edited.py", "old.py", "pkg/__init__.py", "pkg/edited.py", "saved.py", "sub/in_python.py"]
+                # (compiling it again to check whether it was edited doesn't show anything)
+                assert "does nothing" not in watch.read_log(), watch.read_log()
+                assert watch.read_log().count("old.py, which was compiled from old.coco") == 1, watch.read_log()
+                watch.stop()
 
     if PY37:
         def test_kill_watch(self):
@@ -11639,6 +11947,7 @@ if __name__ == "__main__":
             shutil.rmtree(format_dir)
 
     def test_project_config(self):
+        from coconut.exceptions import CoconutException
         from coconut.project_config import parse_table, _fallback_parse_table, find_project_config, load_project_config
         toml_text = (
             '[project]\nname = "pkg"\n\n'
@@ -11648,7 +11957,30 @@ if __name__ == "__main__":
         expected = {"target": "3.10", "pure": True, "no-tco": False}
         assert parse_table(toml_text, ("tool", "coconut")) == expected
         assert _fallback_parse_table(toml_text, ("tool", "coconut"), "<test>") == expected
+        # (without a TOML library, an array of tables ends the table before it too)
+        assert _fallback_parse_table(toml_text + "\n[[tool.mypy.overrides]]  # comment\nmodule = ['a']\n", ("tool", "coconut"), "<test>") == expected
         assert parse_table("[project]\n", ("tool", "coconut")) == {}
+        for table_toml, expected_table in [
+            ("tool.coconut.strict = true", {"strict": True}),
+            ('tool.coconut = {strict = true, target = "3.1, 0"}  # comment', {"strict": True, "target": "3.1, 0"}),
+            ("[tool]\ncoconut.strict = true\ncoconut.line-length = 80\n[tool.other]\npure = true", {"strict": True, "line-length": 80}),
+            ("[tool]\ncoconut = { strict = false }", {"strict": False}),
+            ("[tool . \"coconut\"]\n'strict' = true", {"strict": True}),
+            ("tool.other.x = [1,\n2]\n\"tool\".coconut.pure = true", {"pure": True}),
+            ("tool.coconut = {}", {}),
+            ("tool = {other = {x = [1]}}", {}),
+            ("[project]\ntool.coconut.strict = true", {}),
+            ('x = """\ntool.coconut.strict = true\n"""', {}),
+        ]:
+            assert parse_table(table_toml, ("tool", "coconut")) == expected_table, table_toml
+            assert _fallback_parse_table(table_toml, ("tool", "coconut"), "<test>") == expected_table, table_toml
+        for bad_toml in ("tool.coconut.strict = maybe", "tool.coconut = {strict = [1]}", "[tool]\ncoconut = 1", "[tool.coconut]\nstrict"):
+            try:
+                _fallback_parse_table(bad_toml, ("tool", "coconut"), "<test>")
+            except CoconutException as err:
+                assert "could not parse line in [tool.coconut]" in str(err), err
+            else:
+                assert False, bad_toml
 
         proj_dir = tempfile.mkdtemp()
         try:
@@ -11679,7 +12011,6 @@ if __name__ == "__main__":
             bad_line_length_config = os.path.join(proj_dir, "bad_line_length.toml")
             with univ_open(bad_line_length_config, "w") as config_file:
                 config_file.write('[tool.coconut]\nline-length = "100"\n')
-            from coconut.exceptions import CoconutException
             try:
                 load_project_config(bad_line_length_config)
             except CoconutException as err:

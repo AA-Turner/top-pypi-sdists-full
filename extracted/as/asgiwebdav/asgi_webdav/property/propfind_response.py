@@ -13,6 +13,7 @@ from logging import getLogger
 from xml.sax.saxutils import escape
 
 from asgi_webdav.constants import (
+    DAV_SYMLINK_RESOURCETYPE_NS,
     DAVCreationDatePrecision,
     DAVLockObj,
     format_davtime_http_date,
@@ -206,9 +207,15 @@ def _render_basic_property(parts: list[str], key: str, value: str | int) -> None
         parts.append(f"<D:{key}>{escape(value)}</D:{key}>")
 
 
-def _render_resourcetype(parts: list[str], is_collection: bool) -> None:
+def _render_resourcetype(
+    parts: list[str], is_collection: bool, is_symlink: bool = False
+) -> None:
     if is_collection:
         parts.append("<D:resourcetype><D:collection/></D:resourcetype>")
+    elif is_symlink:
+        parts.append(
+            f'<D:resourcetype><A:symlink xmlns:A="{DAV_SYMLINK_RESOURCETYPE_NS}"/></D:resourcetype>'
+        )
     else:
         parts.append("<D:resourcetype/>")
 
@@ -282,7 +289,9 @@ def _render_legacy_propfind_multistatus(
                 parts.append(f"<D:{k}>{escape(v)}</D:{k}>")
 
         if basic_keys is None or "resourcetype" in basic_keys:
-            _render_resourcetype(parts, dav_property.is_collection)
+            _render_resourcetype(
+                parts, dav_property.is_collection, dav_property.is_symlink
+            )
 
         for (ns, key), value in dav_property.extra_data.items():
             name = _extra_element_name(ns_map, ns, key)
@@ -337,7 +346,7 @@ def _render_propfind_options_entry(
             _render_basic_property(
                 parts, key, _basic_property_value(key, basic_data, precision)
             )
-        _render_resourcetype(parts, dav_property.is_collection)
+        _render_resourcetype(parts, dav_property.is_collection, dav_property.is_symlink)
         for (ns, key), value in dav_property.extra_data.items():
             name = _extra_element_name(ns_map, ns, key)
             if name is None:
@@ -361,7 +370,9 @@ def _render_propfind_options_entry(
                     parts, key, _basic_property_value(key, basic_data, precision)
                 )
         if "resourcetype" in options.basic_keys:
-            _render_resourcetype(parts, dav_property.is_collection)
+            _render_resourcetype(
+                parts, dav_property.is_collection, dav_property.is_symlink
+            )
         for identity in options.extra_keys:
             extra_value = dav_property.extra_data.get(identity)
             if extra_value is None:

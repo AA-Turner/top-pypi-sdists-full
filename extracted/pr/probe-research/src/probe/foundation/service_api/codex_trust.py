@@ -4,6 +4,59 @@ Stdlib only: the service's start path and the harness both read it."""
 from __future__ import annotations
 
 import enum
+import json
+import os
+from pathlib import Path
+
+#: In a marketplace's folder of Codex's plugin cache: old plugin versions an update holds while it swaps
+#: (`codex/open_swap`), and which ones the person switched off while an add switches them on (`codex/switched_off`).
+#: Left behind, that update was killed.
+HELD_DIRNAME = ".probe-held"
+#: In Probe's state folder: the Codex plugin update that waits (`codex/live.PluginWait`).
+WAIT_RECORD_NAME = "codex-plugin-wait.json"
+#: Where releases before the files in HELD_DIRNAME kept the plugins to switch off again (`codex/switched_off`).
+OLD_SWITCHED_OFF_NAME = "codex-switched-off.json"
+#: In Probe's state folder: every Codex home that ever had a HELD_DIRNAME, one JSON string per line.
+HELD_HOMES_NAME = "codex-held-homes"
+
+
+def save_held_home(state_dir: Path, home: Path) -> None:
+    """Before anything is held in the Codex at `home`: only one terminal may name it (`CODEX_HOME`), and the service
+    must find it if that is killed. Raises OSError."""
+    if home in load_held_homes(state_dir):
+        return
+    state_dir.mkdir(parents=True, exist_ok=True)
+    with open(state_dir / HELD_HOMES_NAME, "a", encoding="utf-8") as handle:
+        handle.write(f"\n{json.dumps(str(home))}\n")  # on a line of its own, after one a kill cut short too
+
+
+def load_held_homes(state_dir: Path) -> list[Path]:
+    """Every home `save_held_home` saved. Never raises."""
+    try:
+        lines = (state_dir / HELD_HOMES_NAME).read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return []
+    homes = []
+    for line in filter(None, lines):
+        try:
+            home = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(home, str) and home:
+            homes.append(Path(home))
+    return homes
+
+
+def is_maybe_there(path: "str | os.PathLike[str]") -> bool:
+    """Is something at `path`, a link itself included? Yes too when that cannot be told: only what is surely gone
+    leaves nothing to finish."""
+    try:
+        os.lstat(path)
+        return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
 
 
 class Trust:

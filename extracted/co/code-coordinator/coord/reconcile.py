@@ -413,15 +413,16 @@ def machine_unreachable_minutes(
     gone idle longer than :data:`HOST_UNREACHABLE_STREAK_IDLE_SECONDS`
     (#4303).
 
-    That idle check matters because :func:`record_machine_unreachable` is
-    only ever called from a poll of a `running` row — once
-    :func:`_reconcile_host_unreachable` reaps that row to ``lost``, nothing
-    polls this machine again until something new dispatches there, so a
-    stale streak's ``since`` can otherwise sit frozen at the ORIGINAL
-    outage's start time long after the host has genuinely recovered. A
-    single transient `/assign` failure at dispatch time (unrelated to this
-    machine's own health) must not be read against that frozen, hours-old
-    ``since`` as if the outage were still ongoing.
+    That idle check matters because a poll of a `running` row is not the
+    ONLY thing that can refresh this streak: :func:`reconcile_late_agent_reports`
+    (#4555) also re-polls a machine whose only rows are `lost`
+    host-unreachable guesses, for as long as one of them is still inside
+    its own correction window, specifically so an ONGOING outage keeps
+    this streak alive past the reap. Once that window lapses too (or for
+    a transient `/assign`-time failure unrelated to this machine's own
+    health), nothing refreshes it further, and this idle check is what
+    stops a stale streak's ``since`` from being read as if the outage were
+    still happening long after the host has genuinely recovered.
     """
     entry = _load_machine_unreachable_raw().get(machine_name)
     if not isinstance(entry, dict):
@@ -902,16 +903,12 @@ def reconcile_completed_assignments(
         # drive's die message, and `coord log <aid>` 404s because no log
         # file was ever created to begin with, so this was the ONLY
         # surviving copy of the diagnostic.
-        _agent_error = entry.get("error")
-        _reap_stamped_reason = (
-            entry.get("usage_limit_reason")
-            or entry.get("api_error_reason")
-            or entry.get("push_failure_reason")
-            or entry.get("spend_ceiling_reason")
-            or entry.get("truncation_reason")
-            or entry.get("runtime_ceiling_reason")
-            or entry.get("host_sleep_reason")
+        from coord.failure_class import (  # noqa: PLC0415
+            reap_stamped_failure_reason,
         )
+
+        _agent_error = entry.get("error")
+        _reap_stamped_reason = reap_stamped_failure_reason(entry)
         _failure_reason = _reap_stamped_reason or _agent_error
         # #4018 review: every `AgentAssignment.error` string (see the block
         # above) is written by the agent's own code describing the agent's
@@ -1220,12 +1217,105 @@ def _reconcile_no_agent_record(
     )
 
 
+def _agent_reports_active(status: dict, assignment_id: str) -> bool:
+    """True when *status*'s ``active`` list still names *assignment_id* (#4555).
+
+    Fails closed on a malformed payload (``active`` missing or not a list):
+    returns ``False`` rather than guessing, the same posture
+    :func:`agent_has_no_record` takes for the opposite question.
+    """
+    active = status.get("active") if isinstance(status, dict) else None
+    if not isinstance(active, list):
+        return False
+    return any(isinstance(e, dict) and e.get("id") == assignment_id for e in active)
+
+
+def _resume_blocked_row_for_assignment(a: Assignment, aid: str) -> bool:
+    """#4555: resume a ``blocked`` drive-queue row whose own ``last_reason``
+    cites *aid* by name — the row gave up specifically because this
+    assignment looked terminal, and :func:`_restore_lost_row_to_running`
+    has just proven that reading false.
+
+    Text-keyed on *aid* deliberately, not on any broader "was this row
+    blocked by a host-unreachable guess" inference: this never
+    second-guesses a block for any OTHER cause (a permanent refusal, a
+    genuine fix-round ceiling earned by a DIFFERENT leg), only the one
+    whose own recorded evidence was just corrected.
+    ``coord.drive_queue._reconcile_blocked`` already owns re-examining a
+    ``blocked`` row's merge-gate cause on every tick; it deliberately never
+    revisits a *permanent* block (#3454) because such a block is never
+    wrong about the WORK. This is narrower and additive: the one case a
+    permanent block CAN be wrong about is the WORKER it was told died.
+
+    Returns whether a row was actually resumed (``False`` when there is no
+    queue entry for this issue, it isn't ``blocked``, or its reason never
+    named this assignment).
+    """
+    if a.type not in WORK_LIKE_TYPES or not a.repo_name or not a.issue_number:
+        return False
+    from coord.state import (  # noqa: PLC0415
+        get_drive_queue_entry,
+        update_drive_queue_entry,
+    )
+
+    entry = get_drive_queue_entry(a.repo_name, a.issue_number)
+    if not entry or entry.get("state") != "blocked":
+        return False
+    if aid not in str(entry.get("last_reason") or ""):
+        return False
+    update_drive_queue_entry(
+        a.repo_name,
+        a.issue_number,
+        state="waiting",
+        # Attempt budget reset, same as every other standing resume
+        # (`coord.drive_queue`'s own `facts.landed` resume included) —
+        # this block was never this row's own failure to begin with, so
+        # it must not sit one failure away from re-blocking the moment it
+        # resumes.
+        attempts=0,
+        last_reason=(
+            f"resumed (#4555) — {aid} was corrected back to `running`; the "
+            "prior block's own cited evidence (that assignment going "
+            "terminal) no longer holds"
+        ),
+    )
+    return True
+
+
+def _restore_lost_row_to_running(a: Assignment, aid: str, restore_running_fn) -> dict:
+    """#4555: flip a ``lost`` host-unreachable GUESS back to ``running`` —
+    the agent's own ``/status`` still lists *aid* as active, so the worker
+    never died; only the board's earlier reap of it did.
+
+    Also resumes any ``blocked`` drive-queue row this specific guess
+    blocked (:func:`_resume_blocked_row_for_assignment`) — see this
+    module's #4555 docstring section for why that is safe.
+    """
+    restore_running_fn(assignment_id=aid, branch=a.branch)
+    resumed = _resume_blocked_row_for_assignment(a, aid)
+    return {
+        "assignment_id": aid,
+        "issue_number": a.issue_number,
+        "repo": a.repo_name,
+        "type": a.type,
+        "from_status": a.status,
+        "to_status": "running",
+        "reason": (
+            "corrected a stale host-unreachable `lost` guess (#4555) — the "
+            "agent's own /status still lists this assignment as active; "
+            "the worker never died, only the board's reap of it was wrong"
+        ),
+        "resumed_drive_queue_row": resumed,
+    }
+
+
 def reconcile_late_agent_reports(
     config: Config,
     *,
     board: Board | None = None,
     agent_status_fn=_query_agent,
     update_state_fn=None,
+    restore_running_fn=None,
     now: float | None = None,
 ) -> list[dict]:
     """#2547: let a late-arriving, authoritative agent completion correct a
@@ -1298,7 +1388,52 @@ def reconcile_late_agent_reports(
        a row a human already reset).
 
     Kept passive per this module's #1616 contract, same as its sibling: it
-    writes state through ``update_state_fn`` and dispatches nothing.
+    writes state through ``update_state_fn`` and dispatches nothing — except
+    for the #4555 ``active`` case immediately below, which is a correction,
+    not a dispatch.
+
+    **#4555 — the worker never died; only the board's ``lost`` guess did.**
+    The #4303 correction above only fires once the agent's *completed*
+    history carries a real verdict for the assignment, which requires the
+    worker to have actually exited. The macmini incident
+    (quadraui#4130) was the other shape: the host went unreachable, its
+    `running` row was guessed `lost`, and when the agent answered again its
+    `/status` still listed the assignment **active** — the worker had never
+    stopped. There is no weaker-evidence guess to out-rank here; an agent
+    reporting a live subprocess for this id is the strongest evidence this
+    module ever sees, stronger even than a `completed` entry (which only
+    proves the worker finished at SOME point, not that it is still going).
+    So this corrects straight back to ``running`` (via *restore_running_fn*,
+    never ``update_state_fn`` — the row is not going terminal, it is
+    un-terminalling) and also resumes any ``blocked`` drive-queue row whose
+    own recorded ``last_reason`` cites this exact assignment id (see
+    :func:`_resume_blocked_row_for_assignment`) — the row gave up BECAUSE
+    this assignment looked dead, and that evidence just collapsed.
+
+    **#4555 — the OTHER shape: the host is still down, not yet recovered.**
+    A failed poll of a machine whose only rows here are ``lost``
+    host-unreachable guesses now also calls :func:`record_machine_unreachable`
+    for that machine (once per tick, deduped like the successful-poll
+    ``cleared_machines`` case above) — the board's own ``lost`` reap is
+    exactly what stops the ONLY other caller of that function
+    (:func:`reconcile_completed_assignments`, which only ever polls a
+    `running` row) from ever touching this machine again. Without this,
+    :func:`machine_unreachable_minutes` goes idle
+    (:data:`HOST_UNREACHABLE_STREAK_IDLE_SECONDS` after the reap poll
+    itself) and `_unreachable_machine_busy`
+    (:mod:`coord.commands.release`) silently reads a still-dead host as
+    idle for the rest of the very outage it exists to catch — the exact
+    macmini/quadraui#4130 incident shape. Bounded the same way the
+    correction above is: only while a ``lost`` row for that machine is
+    still inside :data:`_LATE_REPORT_CORRECTION_WINDOW_SECONDS` of its own
+    ``finished_at``.
+
+    Deliberately scoped to the #4303 ``lost`` guess only, never the
+    no-record guess above: `_reconcile_no_agent_record` already performed
+    its OWN positive disproof against the ``active`` list at guess time, so
+    finding the id active again here would describe a different, far
+    stranger race (the agent's state file reappearing with old data) this
+    pass has no evidence to resolve safely.
 
     Returns one dict per corrected assignment (empty when nothing changed).
     """
@@ -1306,6 +1441,11 @@ def reconcile_late_agent_reports(
         from coord.issue_store import _update_local_state  # noqa: PLC0415
 
         update_state_fn = _update_local_state
+
+    if restore_running_fn is None:
+        from coord.issue_store import _restore_running_local_state  # noqa: PLC0415
+
+        restore_running_fn = _restore_running_local_state
 
     if board is None:
         from coord.state import build_board  # noqa: PLC0415
@@ -1325,6 +1465,9 @@ def reconcile_late_agent_reports(
     # host has recovered and clear its unreachable streak. Deduped per
     # machine, same cache discipline as `status_by_host` keyed by host.
     cleared_machines: set[str] = set()
+    # #4555: the complementary dedup for a FAILED poll — see the
+    # `record_machine_unreachable` call below.
+    confirmed_unreachable_machines: set[str] = set()
 
     for a in board.completed:
         aid = a.assignment_id
@@ -1349,6 +1492,26 @@ def reconcile_late_agent_reports(
             status_by_host[host] = agent_status_fn(host)
         status = status_by_host[host]
         if not status:
+            # #4555: refresh the #4303 unreachable streak even once a row
+            # has already been reaped to `lost` — without this,
+            # `machine_unreachable_minutes` goes idle
+            # (`HOST_UNREACHABLE_STREAK_IDLE_SECONDS` after the LAST poll
+            # that fed it, which is the reap poll itself) the instant the
+            # reap happens, and `_unreachable_machine_busy`
+            # (`coord.commands.release`) silently starts reading a still
+            # -dead host as idle for the remainder of the same outage —
+            # the exact macmini/quadraui#4130 incident shape: the board
+            # said `lost` and a dry-run plan said "would roll". Scoped to
+            # a HOST_UNREACHABLE guess only, same as the restore arm
+            # below: a `_NO_AGENT_RECORD_GUESS_MARKER` row was never fed
+            # by a `/status` poll failure in the first place, so there is
+            # no streak of its kind to keep alive here.
+            if (
+                HOST_UNREACHABLE_REASON_MARKER in reason
+                and a.machine_name not in confirmed_unreachable_machines
+            ):
+                record_machine_unreachable(a.machine_name, now=now)
+                confirmed_unreachable_machines.add(a.machine_name)
             continue  # agent unreachable → leave the guess, retry next tick
 
         if a.machine_name not in cleared_machines:
@@ -1360,6 +1523,16 @@ def reconcile_late_agent_reports(
             None,
         )
         if entry is None:
+            # #4555: a `lost` guess is weaker evidence than the agent's own
+            # `active` list (see this function's #4555 docstring section) —
+            # scoped to that ONE guess, never `_NO_AGENT_RECORD_GUESS_MARKER`
+            # rows, which already disproved `active` at guess time.
+            if HOST_UNREACHABLE_REASON_MARKER in reason and _agent_reports_active(
+                status, aid
+            ):
+                corrected.append(
+                    _restore_lost_row_to_running(a, aid, restore_running_fn)
+                )
             continue  # still no record — nothing to correct with yet
 
         terminal = _AGENT_TERMINAL_STATUS.get(effective_agent_status(entry))
@@ -1859,6 +2032,20 @@ def propagate_smoke_terminal_failure(
     same #1590 environmental-vs-work split already used for the work/review
     stages, applied here for the first time to the Test stage:
 
+    * **worktree collision** (#4536/#4537: `classify_failure` reports
+      `KIND_WORKTREE_COLLISION` — a SIBLING assignment still holds this
+      branch's worktree, per the agent's own #3670/#3912 refusal) — checked
+      BEFORE every other classification below, including a caller-supplied
+      *environmental* override: a scheduling fault, not a provider outage
+      or a work defect, so it is cleared unconditionally and does not
+      spend `ENVIRONMENTAL_SMOKE_RETRY_BUDGET` (or any other budget) at
+      all. The holder's assignment id and the moment the wait started ride
+      along in `test_reason`
+      (:func:`coord.smoke.worktree_collision_smoke_reason`) so
+      :func:`coord.smoke.dispatch_pending_smoke`'s own
+      `_worktree_collision_holder_outstanding` gate defers re-dispatch
+      until the board shows that holder terminal, or a bounded wait
+      expires — never indefinitely, and never requiring an operator.
     * **environmental** (usage limit, an API 5xx, a network drop) — the
       provider's fault, not the work's. Clears ``test_state`` back to
       ``NULL`` (not ``"failed"``) so the daemon's normal
@@ -1954,6 +2141,7 @@ def propagate_smoke_terminal_failure(
         environmental_smoke_tally_reset,
         mute_smoke_legs,
         mute_smoke_tally,
+        worktree_collision_smoke_reason,
     )
     from coord.state import (  # noqa: PLC0415
         load_assignment_test_reason,
@@ -1996,6 +2184,34 @@ def propagate_smoke_terminal_failure(
             return
 
     classification = classify_failure(failure_reason=failure_reason)
+
+    # #4537: a worktree-collision refusal (#4536's `KIND_WORKTREE_
+    # COLLISION` — the agent's own #3670/#3912 "a sibling assignment still
+    # holds this branch's worktree" refusal) is checked FIRST, before any
+    # caller-supplied *environmental* override below, for the same reason
+    # `coord.drive`'s `_decide_worktree_collision` (#4538) checks it before
+    # its own `classify_failure` call: this is a scheduling fault, not a
+    # provider outage or a work defect, and it must spend NEITHER the
+    # `KIND_WORK` "failed" bucket NOR the generic environmental-retry
+    # budget a few lines down — `ENVIRONMENTAL_SMOKE_RETRY_BUDGET` is
+    # shared across every other environmental cause (a usage limit, an API
+    # 5xx), and incident 1 (claude-coordinator#4513) is exactly what
+    # spending it here looks like: three collision refusals misread as
+    # silent #1605 deaths burned the whole budget and parked the row.
+    # Cleared unconditionally instead, every time, carrying the holder's id
+    # and the moment the wait started so `coord.smoke.dispatch_pending_
+    # smoke`'s own `_worktree_collision_holder_outstanding` gate can defer
+    # re-dispatch until that holder goes terminal (or the bounded wait
+    # expires) — no operator action, no budget spent.
+    if classification.is_worktree_collision:
+        holder = classification.holder or "<unknown>"
+        record_test_verdict(
+            assignment_id=parent_assignment_id,
+            test_state=None,
+            test_reason=worktree_collision_smoke_reason(holder, now=time.time()),
+        )
+        return
+
     if environmental is None:
         is_environmental = classification.is_environmental
         cause = classification.reason
@@ -4348,6 +4564,109 @@ def _head_unmoved_verdict(
     return (live_sha == dispatched_sha), live_sha
 
 
+def _live_mergeable_for_entry(entry: "mq.QueuedMerge") -> bool | None:
+    """GitHub's current mergeability verdict for *entry*'s PR (#4563), in
+    the same ``bool | None`` vocabulary
+    :func:`coord.github_ops.check_pr_mergeable` returns. Best-effort: no
+    PR known, or the live read itself failing, both return ``None`` —
+    "unknown" is never manufactured into a confirmed reading.
+    """
+    if not entry.repo_github or not entry.pr_number:
+        return None
+    try:
+        from coord import github_ops  # noqa: PLC0415
+
+        return github_ops.check_pr_mergeable(entry.repo_github, entry.pr_number)
+    except Exception:  # noqa: BLE001 — best-effort, never block on this
+        return None
+
+
+def _conflict_fix_noop_streak(
+    board: Board | None,
+    entry: "mq.QueuedMerge",
+    parent_assignment_id: str,
+    fix_assignment_id: str,
+    *,
+    head_unmoved: bool,
+    mergeable: bool | None,
+) -> int:
+    """#4563: how many CONSECUTIVE conflict-fix legs — counting the
+    just-finished one named by *fix_assignment_id* first — have been a
+    no-op (:func:`coord.drive_queue.conflict_fix_leg_was_noop`) for this
+    entry.
+
+    Derived fresh every call from *board*'s own completed-assignment
+    history, re-checking each PRIOR leg's own head-unmoved verdict via
+    :func:`_head_unmoved_verdict` (the SAME function the just-finished
+    leg was itself checked with) — never a separately persisted counter.
+    One question, one answer: a persisted column would be a second place
+    this fact could drift from what a fresh GitHub read says. Walking
+    stops the moment either the ceiling is confirmed reached (no need to
+    keep counting past the point every caller treats identically) or a
+    leg that actually moved the branch (or met a real conflict) is found
+    — that leg was progress, so nothing before it is part of THIS streak.
+    """
+    from coord.drive_queue import (
+        CONFLICT_FIX_NOOP_STREAK_CEILING,
+        conflict_fix_leg_was_noop,
+    )
+
+    if not conflict_fix_leg_was_noop(head_unmoved=head_unmoved, mergeable=mergeable):
+        return 0
+    streak = 1
+    if board is None:
+        return streak
+
+    priors = sorted(
+        (
+            a for a in board.completed
+            if a.type == "conflict-fix"
+            and a.review_of_assignment_id == parent_assignment_id
+            and a.assignment_id != fix_assignment_id
+            and a.assignment_id is not None
+        ),
+        key=lambda a: a.finished_at or 0,
+        reverse=True,
+    )
+    for prior in priors:
+        if streak >= CONFLICT_FIX_NOOP_STREAK_CEILING:
+            break
+        prior_unmoved, _ = _head_unmoved_verdict(entry, prior.assignment_id or "")
+        if not conflict_fix_leg_was_noop(
+            head_unmoved=prior_unmoved, mergeable=mergeable,
+        ):
+            break
+        streak += 1
+    return streak
+
+
+def _ci_red_for_entry(entry: "mq.QueuedMerge", config: Config | None) -> bool:
+    """Best-effort live CI-red read for *entry*'s PR (#4563) — used only
+    to choose between a ci-fix dispatch and an escalation once the
+    conflict-fix no-op streak reaches the ceiling. Any failure to build a
+    CI backend or read checks (no *config*, no PR known, the read itself
+    raising) reads as "not red" — the same fail-toward-"nothing to act on
+    yet" posture the rest of this no-op streak machinery takes, since the
+    caller's fallback (escalate) still surfaces the stuck entry to a
+    human either way.
+    """
+    if config is None or not entry.repo_github or not entry.pr_number:
+        return False
+    try:
+        from coord.ci_store import build_ci_store  # noqa: PLC0415
+        from coord.entry_truth import _live_ci_state  # noqa: PLC0415
+
+        ci_store = build_ci_store(
+            config.ci_store.type,
+            host=config.ci_store.host,
+            token_env=config.ci_store.token_env,
+        )
+        state, probed = _live_ci_state(ci_store, entry.repo_github, entry.pr_number)
+    except Exception:  # noqa: BLE001 — best-effort, never block on this
+        return False
+    return probed and state == "red"
+
+
 def _ended_waiting_on_a_backgrounded_step(
     *,
     log_path: str | None,
@@ -4578,6 +4897,21 @@ def on_conflict_fix_done(
     them: whether the branch moved is answered only by
     :func:`_head_unmoved_verdict`, and omitting both simply loses the
     explanation.
+
+    #4563: a ``head_unmoved`` completion is also checked against
+    :func:`coord.drive_queue.conflict_fix_leg_was_noop` — head unmoved AND
+    GitHub's live mergeable reading confirms no content conflict — and,
+    via :func:`_conflict_fix_noop_streak` (re-derived fresh from *board*'s
+    own completed-assignment history every call, never a persisted
+    counter), fed to :func:`coord.drive_queue.
+    next_action_for_conflict_fix_noop_streak`. Below
+    :data:`~coord.drive_queue.CONFLICT_FIX_NOOP_STREAK_CEILING` this is
+    exactly the pre-#4563 ordinary redispatch above. At or past it, a red
+    CI reading (:func:`_ci_red_for_entry`) dispatches a ci-fix worker
+    instead of relaunching a conflict-fix that has already proven twice it
+    finds nothing to resolve; otherwise the entry escalates once (naming
+    the leg, never re-escalating the identical streak on a later tick —
+    see :func:`coord.drive_queue.is_conflict_fix_noop_escalated_reason`).
     """
     from coord import merge_queue as mq  # noqa: PLC0415
 
@@ -4656,73 +4990,169 @@ def on_conflict_fix_done(
                         "step it had backgrounded, which a headless session "
                         "never returns from"
                     )
-                fix = _try_ordinary_escalation_after_head_unmoved(
-                    entry,
-                    board=board,
-                    config=config,
-                    machine_name=machine_name,
-                    fix_assignment_id=fix_assignment_id,
-                    head_unmoved_sha=head_unmoved_sha,
+                # #4563: a head-unmoved leg is ALSO the no-op shape this
+                # issue exists for — but only when GitHub's mergeable
+                # reading confirms there was never a content conflict in
+                # the first place (see `conflict_fix_leg_was_noop`). Once
+                # that's confirmed across `CONFLICT_FIX_NOOP_STREAK_CEILING`
+                # consecutive legs, relaunching the identical leg type a
+                # third time is exactly the quadraui#4103 loop — route to a
+                # ci-fix (if CI is actually red) or an escalation instead.
+                # Below the ceiling — or when `mergeable` isn't confirmed
+                # `True` — this degrades to the pre-#4563 ordinary
+                # redispatch exactly.
+                from coord.drive_queue import (  # noqa: PLC0415
+                    CONFLICT_FIX_ACTION_CI_FIX,
+                    CONFLICT_FIX_ACTION_ESCALATE,
+                    CONFLICT_FIX_ACTION_NONE,
+                    CONFLICT_FIX_NOOP_STREAK_CEILING,
+                    conflict_fix_noop_escalation_reason,
+                    is_conflict_fix_noop_escalated_reason,
+                    next_action_for_conflict_fix_noop_streak,
                 )
-                if fix is not None:
-                    # Stay in CONFLICT, not HUMAN_REQUIRED — the redispatched
-                    # worker is now in flight.
-                    entry.state = mq.CONFLICT
-                    entry.error = (
-                        f"{existing_error}; {detail}; redispatched an "
-                        f"ordinary conflict-fix (assignment "
-                        f"{fix.assignment_id}) on {fix.machine_name}."
+
+                noop_mergeable = _live_mergeable_for_entry(entry)
+                noop_streak = _conflict_fix_noop_streak(
+                    board, entry, parent_assignment_id, fix_assignment_id,
+                    head_unmoved=head_unmoved, mergeable=noop_mergeable,
+                )
+                # Only worth a live CI read once the streak actually
+                # reaches the ceiling — below it the action is always
+                # CONFLICT_FIX regardless of `ci_red`.
+                noop_ci_red = (
+                    _ci_red_for_entry(entry, config)
+                    if noop_streak >= CONFLICT_FIX_NOOP_STREAK_CEILING
+                    else False
+                )
+                noop_action = next_action_for_conflict_fix_noop_streak(
+                    noop_streak,
+                    ci_red=noop_ci_red,
+                    already_escalated=is_conflict_fix_noop_escalated_reason(
+                        entry.error,
+                    ),
+                )
+
+                if noop_action == CONFLICT_FIX_ACTION_CI_FIX:
+                    from coord.ci_fix import dispatch_ci_fix  # noqa: PLC0415
+
+                    ci_fix = (
+                        dispatch_ci_fix(entry, board, config)
+                        if board is not None and config is not None
+                        else None
                     )
-                else:
-                    # No capable machine, already active, or the retry cap
-                    # was already consumed by a genuinely different failed
-                    # prior attempt — fall through to HUMAN_REQUIRED, but
-                    # with text that says what actually happened (a missing
-                    # push), not "a conflict-fix worker gave up on a real
-                    # conflict". Deliberately avoids every phrase in
-                    # `_NON_MERGEABILITY_HUMAN_REQUIRED_SIGNALS` so
-                    # `reconcile_conflict_entries` keeps re-testing this
-                    # latch against live mergeability instead of treating
-                    # it as permanently non-mergeable.
+                    if ci_fix is not None:
+                        # Stay in CONFLICT — a ci-fix worker is now in
+                        # flight to fix the REAL problem (red CI), not
+                        # another conflict-fix that already proved twice
+                        # there is nothing for it to resolve.
+                        entry.state = mq.CONFLICT
+                        entry.error = (
+                            f"{existing_error}; {detail}; {noop_streak} "
+                            "consecutive conflict-fix legs found nothing "
+                            "to resolve and CI is red — dispatched a "
+                            f"ci-fix worker (assignment "
+                            f"{ci_fix.assignment_id}) on "
+                            f"{ci_fix.machine_name} instead."
+                        )
+                    else:
+                        entry.state = mq.HUMAN_REQUIRED
+                        entry.last_attempt = time.time()
+                        entry.error = (
+                            f"{existing_error}; {detail}; {noop_streak} "
+                            "consecutive conflict-fix legs found nothing "
+                            "to resolve and CI is red, but a ci-fix worker "
+                            "could not be dispatched (no capable machine, "
+                            "or the fix-round ceiling is already spent) — "
+                            "manual resolution required."
+                        )
+                        failed_entry = entry
+                elif noop_action == CONFLICT_FIX_ACTION_ESCALATE:
                     entry.state = mq.HUMAN_REQUIRED
-                    # #4476: stamp every HUMAN_REQUIRED transition's attempt
-                    # time so `coord gates` never reports "latched time
-                    # unknown" for it.
                     entry.last_attempt = time.time()
                     entry.error = (
-                        f"{existing_error}; {detail}, and a fresh "
-                        "automated conflict-fix could not be dispatched "
-                        "(no capable machine, or one already active) — "
-                        "push the fix by hand, or re-run `coord merge` "
-                        "once a machine is free. "
-                        # #3902: record exactly WHICH leg produced this park
-                        # so a later periodic redispatch
-                        # (`coord.board_doctor_permissions.
-                        # sweep_redispatch_head_unmoved_conflict_fix`) can
-                        # exclude this one row from the retry-cap walk by id
-                        # rather than guessing "the latest done conflict-fix
-                        # for this entry" — see
-                        # `mq.head_unmoved_fix_assignment_id`.
-                        f"[{mq.HEAD_UNMOVED_FIX_ASSIGNMENT_MARKER_PREFIX}"
-                        f"{fix_assignment_id}]"
+                        f"{existing_error}; {detail}; "
+                        + conflict_fix_noop_escalation_reason([fix_assignment_id])
                     )
                     failed_entry = entry
-                    # The leg that produced this latch exited ZERO, not
-                    # non-zero — the default comment headline/body
-                    # (`_post_human_required_comment_raw`) claims "attempted
-                    # to rebase ... and exited non-zero", which would be
-                    # false here. Override both with text that matches
-                    # what actually happened.
                     failed_entry_headline = (
-                        "Conflict-fix worker completed, but nothing was "
-                        "pushed"
+                        "Repeated no-op conflict-fix legs — needs a human "
+                        "decision"
                     )
-                    failed_entry_exit_description = (
-                        f"completed `{entry.branch}` → `{entry.target_branch}` "
-                        "cleanly (exit status 0), but the branch head never "
-                        f"moved (still `{head_unmoved_sha}`) — the push "
-                        "appears to be missing, or GitHub rejected it"
+                    failed_entry_exit_description = detail
+                elif noop_action == CONFLICT_FIX_ACTION_NONE:
+                    # Already escalated once for this same streak — park
+                    # without re-posting the same alert every tick.
+                    entry.state = mq.HUMAN_REQUIRED
+                    entry.last_attempt = time.time()
+                    entry.error = f"{existing_error}; {detail}."
+                else:
+                    fix = _try_ordinary_escalation_after_head_unmoved(
+                        entry,
+                        board=board,
+                        config=config,
+                        machine_name=machine_name,
+                        fix_assignment_id=fix_assignment_id,
+                        head_unmoved_sha=head_unmoved_sha,
                     )
+                    if fix is not None:
+                        # Stay in CONFLICT, not HUMAN_REQUIRED — the redispatched
+                        # worker is now in flight.
+                        entry.state = mq.CONFLICT
+                        entry.error = (
+                            f"{existing_error}; {detail}; redispatched an "
+                            f"ordinary conflict-fix (assignment "
+                            f"{fix.assignment_id}) on {fix.machine_name}."
+                        )
+                    else:
+                        # No capable machine, already active, or the retry cap
+                        # was already consumed by a genuinely different failed
+                        # prior attempt — fall through to HUMAN_REQUIRED, but
+                        # with text that says what actually happened (a missing
+                        # push), not "a conflict-fix worker gave up on a real
+                        # conflict". Deliberately avoids every phrase in
+                        # `_NON_MERGEABILITY_HUMAN_REQUIRED_SIGNALS` so
+                        # `reconcile_conflict_entries` keeps re-testing this
+                        # latch against live mergeability instead of treating
+                        # it as permanently non-mergeable.
+                        entry.state = mq.HUMAN_REQUIRED
+                        # #4476: stamp every HUMAN_REQUIRED transition's attempt
+                        # time so `coord gates` never reports "latched time
+                        # unknown" for it.
+                        entry.last_attempt = time.time()
+                        entry.error = (
+                            f"{existing_error}; {detail}, and a fresh "
+                            "automated conflict-fix could not be dispatched "
+                            "(no capable machine, or one already active) — "
+                            "push the fix by hand, or re-run `coord merge` "
+                            "once a machine is free. "
+                            # #3902: record exactly WHICH leg produced this park
+                            # so a later periodic redispatch
+                            # (`coord.board_doctor_permissions.
+                            # sweep_redispatch_head_unmoved_conflict_fix`) can
+                            # exclude this one row from the retry-cap walk by id
+                            # rather than guessing "the latest done conflict-fix
+                            # for this entry" — see
+                            # `mq.head_unmoved_fix_assignment_id`.
+                            f"[{mq.HEAD_UNMOVED_FIX_ASSIGNMENT_MARKER_PREFIX}"
+                            f"{fix_assignment_id}]"
+                        )
+                        failed_entry = entry
+                        # The leg that produced this latch exited ZERO, not
+                        # non-zero — the default comment headline/body
+                        # (`_post_human_required_comment_raw`) claims "attempted
+                        # to rebase ... and exited non-zero", which would be
+                        # false here. Override both with text that matches
+                        # what actually happened.
+                        failed_entry_headline = (
+                            "Conflict-fix worker completed, but nothing was "
+                            "pushed"
+                        )
+                        failed_entry_exit_description = (
+                            f"completed `{entry.branch}` → `{entry.target_branch}` "
+                            "cleanly (exit status 0), but the branch head never "
+                            f"moved (still `{head_unmoved_sha}`) — the push "
+                            "appears to be missing, or GitHub rejected it"
+                        )
             elif usage_limit_reason:
                 entry.state = mq.HUMAN_REQUIRED
                 # #4476: stamp every HUMAN_REQUIRED transition's attempt

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: rdp-kit-server
-Version: 20270101.5
+Version: 20270102.2
 Summary: One command to install, check and remove the rdp-release-kit FreeRDP shadow server on Windows, Linux and macOS
 Project-URL: Homepage, https://github.com/congzhangzh/rdp-kit-server
 Project-URL: Issues, https://github.com/congzhangzh/rdp-kit-server/issues

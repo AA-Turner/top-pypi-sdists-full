@@ -4,7 +4,7 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 use verifier::{E, QUERY_GRINDING_BITS, VerifierError, WhirConfig, keccak_hash};
 
 use crate::{
-    Commitment, Committed, DIGEST_BYTES, Digest, EXT_BYTES, LeanPcsClaim, MAX_VARIABLES, Replay, ShakePath, VERSION,
+    Commitment, DIGEST_BYTES, Digest, EXT_BYTES, LeanPcsClaim, MAX_VARIABLES, Replay, ShakePath, VERSION, claim_len,
     commit, config, open, replay, shake256_320, verify, verify_with,
 };
 
@@ -192,42 +192,41 @@ fn malformed_opening_proofs_never_verify_nor_panic() {
     }
 }
 
-/// Levels that grind other bits than their shape's open and verify with those bits, and not with the shape's.
+/// At `2^18` only level 1 grinds (9 bits; level 0 is in the unique-decoding regime). Grinding 2 bits there instead,
+/// the nonce fails the shape's 9-bit check. Grinding at every level (`1, 2, 3` bits), the opening proof verifies with
+/// those bits; with the shape's, level 0's nonces are read as its rounds' scalars and the next root is read where it
+/// is not.
 #[test]
 fn an_opening_proof_grinds_the_bits_of_its_levels() {
-    let mut rng = StdRng::seed_from_u64(11);
-    let mut committed = commit(words(16, &mut rng));
-    for (index, bits) in committed.config.fold_grinding_bits.iter_mut().enumerate() {
-        *bits = 1 + index as u32;
+    let shape = config(18).unwrap();
+    assert_eq!(shape.fold_grinding_bits, [0, 9, 0], "the shape's grinds at 2^18");
+    for (bits, refusal) in [
+        (vec![0, 2, 0], VerifierError::GrindingNonce),
+        (vec![1, 2, 3], VerifierError::MerkleRootMismatch),
+    ] {
+        let mut rng = StdRng::seed_from_u64(11);
+        let mut committed = commit(words(18, &mut rng));
+        committed.config.fold_grinding_bits = bits.clone();
+        let mut config = config(18).unwrap();
+        config.fold_grinding_bits = bits.clone();
+        let (claim, proof) = open(committed, &point(18, &mut rng));
+        assert_eq!(verify_with(&claim, &config, &proof), Ok(()), "{bits:?}");
+        assert_eq!(verify_with(&claim, &shape, &proof), Err(refusal), "{bits:?}");
     }
-    let shape = config(16).unwrap();
-    let mut config = config(16).unwrap();
-    config.fold_grinding_bits = committed.config.fold_grinding_bits.clone();
-    let (claim, proof) = open(committed, &point(16, &mut rng));
-    assert_eq!(verify_with(&claim, &config, &proof), Ok(()));
-    assert_eq!(verify_with(&claim, &shape, &proof), Err(VerifierError::GrindingNonce));
 }
 
-/// A changed out-of-domain value or stored word leaves the oracle as it was. The final sumcheck rejects the opening
+/// A stored word changed after the commitment leaves the oracle as it was. The final sumcheck rejects the opening
 /// proof.
 #[test]
 fn a_false_opening_proof_fails_the_final_check() {
-    type Change = fn(&mut Committed);
-    let changes: [(&str, Change); 2] = [
-        ("a false OOD value", |committed| committed.commitment.ood += E::ONE),
-        ("a changed word", |committed| committed.words[5] ^= 1),
-    ];
-    for (name, change) in changes {
-        let mut rng = StdRng::seed_from_u64(7);
-        let mut committed = commit(words(17, &mut rng));
-        change(&mut committed);
-        let (claim, proof) = open(committed, &point(17, &mut rng));
-        assert_eq!(
-            verify_with(&claim, &config(17).unwrap(), &proof),
-            Err(VerifierError::WhirTerminal),
-            "{name}"
-        );
-    }
+    let mut rng = StdRng::seed_from_u64(7);
+    let mut committed = commit(words(17, &mut rng));
+    committed.words[5] ^= 1;
+    let (claim, proof) = open(committed, &point(17, &mut rng));
+    assert_eq!(
+        verify_with(&claim, &config(17).unwrap(), &proof),
+        Err(VerifierError::WhirTerminal)
+    );
 }
 
 /// The Keccak-256 digest of `bytes`, in hexadecimal.
@@ -244,21 +243,20 @@ fn claim() -> LeanPcsClaim {
     LeanPcsClaim {
         commitment: Commitment {
             root: Digest([7; DIGEST_BYTES]),
-            ood: E::new(2, 3, 0),
         },
         point: (0..16).map(|i| E::new(i, 0, i)).collect(),
         value: E::new(value_limb(0), value_limb(1), value_limb(2)),
     }
 }
 
-/// `version || n || root || ood || point || value`, an element `sum_b c_b y^b` the big-endian bytes of
+/// `version || n || root || point || value`, an element `sum_b c_b y^b` the big-endian bytes of
 /// `sum_b c_b 2^(64 b)`.
 #[test]
 fn the_claim_bytes_follow_the_layout() {
     let claim = claim();
     let bytes = claim.encode();
     let value = [value_limb(0), value_limb(1), value_limb(2)];
-    let limbs = [[2, 3, 0]].into_iter().chain((0..16).map(|i| [i, 0, i])).chain([value]);
+    let limbs = (0..16).map(|i| [i, 0, i]).chain([value]);
     let mut expected = [&[VERSION, 16][..], &[7; DIGEST_BYTES]].concat();
     expected.extend(
         limbs
@@ -266,6 +264,7 @@ fn the_claim_bytes_follow_the_layout() {
             .flatten(),
     );
     assert_eq!(bytes, expected);
+    assert_eq!(bytes.len(), claim_len(16));
     assert_eq!(LeanPcsClaim::decode(&bytes), Some(claim));
 }
 
@@ -275,7 +274,7 @@ fn a_malformed_claim_does_not_decode() {
     let head = 2 + DIGEST_BYTES;
     let with = |n: usize| {
         let mut bytes = [&[VERSION, n as u8][..], &bytes[2..head + EXT_BYTES]].concat();
-        bytes.resize(head + EXT_BYTES * (n + 2), 0);
+        bytes.resize(claim_len(n), 0);
         bytes
     };
     let mut version = bytes.clone();
@@ -302,8 +301,11 @@ fn digests(n: usize) -> [String; 3] {
     let (claim, proof) = open(committed, &point(n, &mut rng));
     assert_eq!(claim.commitment, public);
     assert!(verify(&claim, &proof));
-    let commitment = [&claim.commitment.root.0[..], &claim.commitment.ood.to_bytes()].concat();
-    [keccak_hex(&commitment), keccak_hex(&claim.encode()), keccak_hex(&proof)]
+    [
+        keccak_hex(&claim.commitment.root.0),
+        keccak_hex(&claim.encode()),
+        keccak_hex(&proof),
+    ]
 }
 
 /// `(n, [commitment, claim, proof])`.
@@ -312,48 +314,48 @@ type Reference = (usize, [&'static str; 3]);
 #[rustfmt::skip]
 const PINNED: [Reference; 5] = [
     (16, [
-        "e4c1cc14a6f13935edc56a3b6c19590710befd01f0a95d87fc1043726d24feda",
-        "bcc1c1bf6927bf77b0405cb69d5633e6252261a649cb006f5d424a7ee9e229ec",
-        "2e173126698ce89647dca6bd5fb1320e019955edffaf9fed5d09a5fa3a5616a1",
+        "87e0ab78609ea564990cacaa989fa6a47e5ed1e2033bfc7fb348010617e3b14a",
+        "19428bd3e892eab665fbd345ad9e5e7932a98f0603abb8a43506cd44cce40ab1",
+        "614b59f2f03ba84b3e1f8060d6075c95b6deceb74fe173c271cb63654c3505f4",
     ]),
     (17, [
-        "05a44a7a92e9fabc2a1ded368e254451fb1812c4300352a3903721d836c95d72",
-        "55644e4381f83017fa473ef7b58182ef863bfe5d17c46e061c90d8fee65f289c",
-        "f7388eb05efa45b311e71c2df5abaa71f631b2f5bc03bc07c53626ffd9817837",
+        "464dc3aad2e8ba75b1369d0b8be450c0da65e9c4ffaac09269556149d564637a",
+        "ccff0f9095bd7428301214dad6297bc242f07f23253385a53085a5fee1bd6abc",
+        "fc64360167152c7bd21262e34c9fb5ec60e5497a3a237a7febf651f12617251f",
     ]),
     (18, [
-        "f07eab0f83f8bd2dd0d01bcadce35dec67d1beaeeb368284e97dfdea021304aa",
-        "e525949f0a09e942dfdd08103a0323431894f51303b450f4fdaf209f648dbfb3",
-        "aa11336fe7533ee7c24171d29b9fbe762fbb36249a593fcadc8ca0ce0e90161f",
+        "0b3e03bdd839d1457d30b2e65c2ba75a0f9eb31bb51af68ebe29bec9b8d2aba2",
+        "de9a497dca1196320a40d25383371c2decba03207e738d3a229eb3b43b493bf3",
+        "fa16d4eaaf7658437ff489e0259f3b8bf3dc33e59464849c13b3a5c8f2eb0202",
     ]),
     (19, [
-        "3e9c8f1c0b475c2ee4cc6faca92d737d4ff7fa5dbf5b5a98913528c077ca367e",
-        "cd5b69840a9a2def2775e3358932697b88d4dd91547f849bd95c90f9ba65ddec",
-        "68e0409200f2d13764343d72372c9cf6e9246d0cc938ea2ec1604086011cafe5",
+        "cb7fc511235a58e69dbeac81064f1e38863faf9a559ecf0e84750d1c2454794a",
+        "dca70add1886d25f458e52d74fe27ea138d5d31b2d3d91f30e6192deea6bdb29",
+        "1553b1d3b2b81f94658e33501633b245490356430be06560e7e6b3ab328b65b5",
     ]),
     (20, [
-        "a0005622067eb00ecacb91a5b95dfb82fc48a21f1471eb501474eabe2e3d7365",
-        "2828f526c3186808277ece01e2a471430f19b709ffb1f3da139968b39a0a1c3a",
-        "fcde132f4a32f2ff3e86ec742b8547d679de5ed113e38fe4788696df552b650d",
+        "4b684432e6fffa500101d8a39023ffa23b5ffdb31c13e54d9dc6f5cb3408c199",
+        "32adb610ae508dca9255ffefe31e5c72ec854e96bf026c05385c938c84d142fc",
+        "5e4fd39235588f5ee7b79f5eb932dde01336c9a9b8306b0e161cbf47f07133a6",
     ]),
 ];
 
 #[rustfmt::skip]
 const PINNED_LARGE: [Reference; 3] = [
     (24, [
-        "97d2c3e367ad9baf80498587f72a9fa5114a37a74c2d5a14f55cfc2daa9f2fd7",
-        "a4914d679b40729f7e31708a4058afe3328f7f710b23a827d75b2f1b16ef9bc0",
-        "db94a18154701e7cc6ae9a042dca7773cdeac376b2db0a8458983500e0cc7186",
+        "f8105ebd6aeab29b2e3f5a7842dda1c9f1c466542cb0a692826ae2c922941359",
+        "d54db49a00bcb24515b04f8184046e4a866c99d925e501771c4705afde7e10cb",
+        "776a060a0c58c9c930c4417698060397d1fe51eec6026006c9fa15dd85c63f1f",
     ]),
     (26, [
-        "9b0aa321fa14ebe1639bb0b4c5ed74038886ca822bab27f9a40133675d8cd009",
-        "f04b1d7a5c004e8bf716968f298cc50a7a5130a61715f1150645b2ade01cb312",
-        "472956e8b3ff597cb3794f5b1d364fc2212be4f8c74940d25f776461907e06f7",
+        "e00d377d3b304e93eda27e0b0aecd37991ae9fef8fa684ad19c5ab6d6b47dfe0",
+        "1860255a7e0a673aa7797c95cdea9e1933af47a9b5a879a1c577df675db3032d",
+        "69d5d6d1767569f2fab8673bf80fdcc524d3effa3df761384ef91cc06f14c01e",
     ]),
     (28, [
-        "3a63aa961fb1bb1d29ca5d114dfaaa8f0f14482bc872a6bfd55d49c0ca891cea",
-        "1c9391bf71576a15a129ef0cd8125917d576d3e7f0a8822f09c6f6e9185f9d31",
-        "bc4d7cf15f7c300f67608b51720b9f11c1695b7cf46a4a8e77d0314588661750",
+        "2c2664e02eae53650bf7445cd75f82decd3efa4804d00f68db151d14bb22d9dd",
+        "d05f65188fa63a053917cd7de55eb5e0d84e98021f5d42a88f979847ba11ed2f",
+        "a84db335db9c25278bab7271930c6af00718dc80364af6c37e44ea81fd087cc7",
     ]),
 ];
 

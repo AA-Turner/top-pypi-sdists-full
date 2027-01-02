@@ -84,7 +84,7 @@ def create_session() -> None:
         # Dize `konsol.log`'a verilmez: KEKIK_LOG_DIR açıksa günlük dosyasına düşerdi. Bölünmeden tek satır basılır, olduğu gibi kopyalanır.
         line = Text.assemble(("STRING_SESSION", f"bold {CYAN}"), (" : ", COMMENT), (f'"{client.session.save()}"', GREEN))
         konsol.print("\n", line, "\n", sep="", soft_wrap=True)
-        konsol.log("Satırı AYAR.yml'nin Telegram bölümüne yazın; hesaba tam erişim verir, paylaşmayın", level="uyari")
+        konsol.log("Satırı AYAR.yml'nin Telegram bölümüne yaz; hesaba tam erişim verir, paylaşma", level="uyari")
     finally:
         client.disconnect()
 
@@ -100,7 +100,7 @@ def main() -> int:
 
         return 130
     except errors.FloodWaitError as error:
-        reason = f"Çok deneme yapıldı, {error.seconds} saniye sonra yeniden deneyin"
+        reason = f"Çok deneme yapıldı, {error.seconds} saniye sonra yeniden dene"
     except (errors.RPCError, OSError, ValueError, yaml.YAMLError) as error:
         reason = REASONS.get(type(error)) or f"{type(error).__name__}: {error}"
 

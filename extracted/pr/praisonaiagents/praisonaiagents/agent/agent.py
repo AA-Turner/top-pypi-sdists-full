@@ -14,7 +14,7 @@ import inspect
 import uuid
 
 # Decomposed agent functionality - real implementations in mixin files
-from .chat_mixin import ChatMixin, _TurnCancelToken, _deadline_scope, _loop_window_scope, _turn_context
+from .chat_mixin import ChatMixin, _TurnCancelToken, _append_knowledge_errors_notice, _deadline_scope, _loop_window_scope, _turn_context
 from .execution_mixin import ExecutionMixin
 from .memory_mixin import MemoryMixin, _memory_write_metadata
 from .async_memory_mixin import AsyncMemoryMixin
@@ -34,7 +34,7 @@ from .message_steering import SteeringMixin
 from .skill_review import SkillReviewMixin
 from .turn_model import TurnModelMixin
 from ..goal.loop import GoalLoopMixin
-from ..llm.model_providers import DEFAULT_MODEL, names_own_route, own_provider_model_name
+from ..llm.model_providers import DEFAULT_MODEL, qualify_model_for_route
 
 # Module-level logger for thread safety errors and debugging
 logger = get_logger(__name__)
@@ -116,8 +116,124 @@ class _AgentAnswerModel:
         return self._agent._extract_llm_response_content(response) or ""
 
 
+from .memory_mixin import (
+    _ACTIVE_RUN_STEP,
+    _record_active_run_step_messages,
+    _record_active_run_step_replacement,
+)
+
+
+class _RunHistoryStep:
+    """Thread-safe per-step handle stored in ``_ACTIVE_RUN_STEP``."""
+
+    __slots__ = ("_tracker", "_seen")
+
+    def __init__(self, tracker: "_RunHistoryTracker") -> None:
+        self._tracker = tracker
+        self._seen: set = set()
+
+    def record(self, key: int, messages: Any) -> None:
+        self._tracker._add(key, messages, seen_keys=self._seen)
+
+    def record_replacement(self, key: int, old_ids: Any, new_messages: Any) -> None:
+        self._tracker._record_replacement(key, old_ids, new_messages, seen_keys=self._seen)
+
+    def saw(self, key: int) -> bool:
+        with self._tracker._lock:
+            return key in self._seen
+
+
+class _RunHistoryTracker:
+    """Per-step recorder yielded by ``_run_histories`` when a caller scopes its own tasks."""
+
+    def __init__(self, prior_ids: Optional[Dict[int, set]] = None) -> None:
+        self._lock = threading.Lock()
+        self._recorded: Dict[int, List[Dict[str, Any]]] = {}
+        self._prior_ids: Dict[int, set] = prior_ids if prior_ids is not None else {}
+
+    def _add(
+        self,
+        key: int,
+        messages: Any,
+        *,
+        seen_keys: Optional[set] = None,
+    ) -> None:
+        if not messages and seen_keys is None:
+            return
+        with self._lock:
+            if seen_keys is not None:
+                seen_keys.add(key)
+            if not messages:
+                return
+            bucket = self._recorded.setdefault(key, [])
+            seen = {id(m) for m in bucket}
+            for m in messages:
+                mid = id(m)
+                if mid not in seen:
+                    seen.add(mid)
+                    bucket.append(m)
+
+    def _record_replacement(
+        self,
+        key: int,
+        old_ids: Any,
+        new_messages: Any,
+        *,
+        seen_keys: Optional[set] = None,
+    ) -> None:
+        old_set = old_ids if isinstance(old_ids, (set, frozenset)) else set(old_ids)
+        dropped = old_set - {id(m) for m in new_messages}
+        created = [m for m in new_messages if id(m) not in old_set]
+        with self._lock:
+            if seen_keys is not None:
+                seen_keys.add(key)
+            if not dropped or not created:
+                return
+            owned = self._prior_ids.get(key, set()) | {
+                id(m) for m in self._recorded.get(key, ())
+            }
+            if not (dropped <= owned):
+                return
+            bucket = self._recorded.setdefault(key, [])
+            seen = {id(m) for m in bucket}
+            for m in created:
+                mid = id(m)
+                if mid not in seen:
+                    seen.add(mid)
+                    bucket.append(m)
+
+    def messages_for(self, key: int) -> List[Dict[str, Any]]:
+        with self._lock:
+            return list(self._recorded.get(key, ()))
+
+    @contextlib.contextmanager
+    def step(self, agent: Any):
+        """Attribute only messages added during this managed task call to the run."""
+        is_agent = isinstance(agent, Agent) and isinstance(agent.chat_history, list)
+        if is_agent:
+            with agent._history_lock.lock():
+                known = list(agent.chat_history)
+        else:
+            known = []
+        step_handle = _RunHistoryStep(self)
+        token = _ACTIVE_RUN_STEP.set(step_handle)
+        try:
+            yield
+        finally:
+            _ACTIVE_RUN_STEP.reset(token)
+            if is_agent and not step_handle.saw(id(agent)):
+                with agent._history_lock.lock():
+                    history = list(agent.chat_history)
+                known_ids = {id(m) for m in known}
+                start = max((i + 1 for i, m in enumerate(history) if id(m) in known_ids), default=0)
+                if known and not start:
+                    start = len(history)
+                diff = [m for m in history[start:] if id(m) not in known_ids]
+                self._add(id(agent), diff)
+
+
 @contextlib.contextmanager
-def _run_histories(find_agents, runs, fresh=True):
+def _run_histories(find_agents, runs, fresh=True, *, per_step=False):
     """Start a run of a team or workflow without the messages of its earlier runs.
 
     ``runs`` belongs to the team or workflow. It holds, for each agent, the messages
@@ -125,6 +241,10 @@ def _run_histories(find_agents, runs, fresh=True):
     removed then: a message that anything else put in the history stays.
     With ``fresh=False`` (a resumed run) the agents still see them. An agent with a
     session, a database or a memory keeps its history.
+
+    When ``per_step=True``, yields a :class:`_RunHistoryTracker` and attributes
+    only messages recorded inside ``tracker.step(agent)`` to the run, so direct
+    ``agent.chat()`` calls interleaved between tasks are never swept in.
     """
     lasting = ("_session_id", "_owner_session_id", "_db", "auto_save", "_memory_instance")
 
@@ -147,13 +267,36 @@ def _run_histories(find_agents, runs, fresh=True):
                 state.value = history = [message for message in history if id(message) not in own]
                 added = []
             before[key] = (added, list(history))  # the list keeps these ids in use
+    if per_step:
+        prior_ids = {k: {id(m) for m in added} for k, (added, _) in before.items()}
+        tracker = _RunHistoryTracker(prior_ids=prior_ids)
+    else:
+        tracker = None
     try:
-        yield
+        yield tracker
     finally:
         # Look again: the run may have created the agent of a task.
         for key, agent in agents().items():
             # A history of an inner scope ends with that scope.
             if agent._history_lock is not agent._history_state_for(None):
+                continue
+            if tracker is not None:
+                added = before[key][0] if key in before else []
+                recorded = tracker.messages_for(key)
+                if not added and not recorded:
+                    if key in before:
+                        runs[key] = (agent, [])
+                    continue
+                with agent._history_lock.lock():
+                    live_ids = {id(m) for m in agent.chat_history}
+                combined = []
+                seen = set()
+                for m in (*added, *recorded):
+                    mid = id(m)
+                    if mid in live_ids and mid not in seen:
+                        seen.add(mid)
+                        combined.append(m)
+                runs[key] = (agent, combined)
                 continue
             if key in before:
                 added, known = before[key]
@@ -161,7 +304,9 @@ def _run_histories(find_agents, runs, fresh=True):
                 added, known = [], []
             else:  # given to a task during the run: what it already had stays
                 continue
-            history, known_ids = agent.chat_history, {id(message) for message in known}
+            with agent._history_lock.lock():
+                history = list(agent.chat_history)
+            known_ids = {id(message) for message in known}
             # What compaction wrote in place of older messages stands before the last
             # of them that is still there. Only what follows that one is the run's own.
             start = max((i + 1 for i, m in enumerate(history) if id(m) in known_ids), default=0)
@@ -378,6 +523,24 @@ _COMPLETION_PATTERNS = (
 _LOCAL_ENDPOINT_DEFAULT_MODEL_WARNED = False
 
 
+def _attach_knowledge_errors(agent: Any, result: Any, errors: Any = None) -> Any:
+    """Attach ingestion failures to a retrieval result when any occurred.
+
+    Callers whose retrieval also generates a response pass a snapshot taken
+    before generation, so a concurrent ingestion retry cannot clear the
+    failures that were missing from the context.
+    """
+    if errors is None:
+        errors = getattr(agent, "_knowledge_errors", None)
+    if (
+        result is not None
+        and errors
+        and isinstance(getattr(result, "metadata", None), dict)
+    ):
+        result.metadata = {**result.metadata, "knowledge_errors": dict(errors)}
+    return result
+
+
 class Agent(TurnModelMixin, GoalLoopMixin, SteeringMixin, SandboxMixin, SkillReviewMixin, UnifiedExecutionMixin, ToolExecutionMixin, ChatHandlerMixin, SessionManagerMixin, ChatMixin, ExecutionMixin, MemoryMixin, AsyncMemoryMixin):
     # Class-level counter for generating unique display names for nameless agents
     _agent_counter = 0
@@ -386,6 +549,8 @@ class Agent(TurnModelMixin, GoalLoopMixin, SteeringMixin, SandboxMixin, SkillRev
     # After a failed listing of the knowledge store: when to try again (monotonic).
     # One turn asks up to three times, and concurrent turns wait for each other.
     _knowledge_retry_at = 0.0
+    _knowledge_errors: Optional[Dict[str, str]] = None
+    _knowledge_completed_sources: Optional[set] = None
     _KNOWLEDGE_RETRY_SECONDS = 5.0
     _agent_counter_lock = threading.Lock()
     # Class-level cache for environment variables (avoid repeated os.environ.get)
@@ -581,11 +746,19 @@ class Agent(TurnModelMixin, GoalLoopMixin, SteeringMixin, SandboxMixin, SkillRev
             self._wire_deferred_history_callback()
             return self._llm_instance
         if self._llm_init_params:
+            params = dict(self._llm_init_params)
+            model_name = params.get("model")
+            if isinstance(model_name, str) and "/" in model_name:
+                from ..llm.provider_registry import resolve_adapted_llm_provider
+                adapted = resolve_adapted_llm_provider(model_name, params)
+                if adapted is not None:
+                    self._llm_instance = adapted
+                    self._wire_deferred_history_callback()
+                    return self._llm_instance
             try:
                 from ..llm.llm import LLM
                 # The manager stays off _llm_init_params: _fallback_llm_for()
                 # reuses them, and a profile's model would override the fallback's.
-                params = dict(self._llm_init_params)
                 failover_manager = getattr(self, "_failover_manager", None)
                 if failover_manager is not None:
                     params["failover_manager"] = failover_manager
@@ -1879,8 +2052,9 @@ class Agent(TurnModelMixin, GoalLoopMixin, SteeringMixin, SandboxMixin, SkillRev
         else:
             # OPENAI_MODEL_NAME and PRAISONAI_MODEL may hold a bare Claude or Gemini name.
             # With an endpoint given here, the name goes to that server as it is.
-            model_name = llm or (Agent._get_default_model() if base_url or auth
-                                 else own_provider_model_name(Agent._get_default_model()))
+            model_name = llm or qualify_model_for_route(
+                Agent._get_default_model(), base_url=base_url, auth=auth
+            )
             # Pointing at a non-OpenAI endpoint without naming a model leaves the
             # OpenAI default in place, so the endpoint is asked for a model it
             # has never heard of -- Ollama answers 404 "model 'gpt-4o-mini' not
@@ -1948,9 +2122,12 @@ class Agent(TurnModelMixin, GoalLoopMixin, SteeringMixin, SandboxMixin, SkillRev
         # Store fallback models for resilience (defensive copy to avoid external mutations)
         self.fallback_models = list(fallback_models) if fallback_models else []
         # An endpoint or sign-in of the agent's own serves bare names as they are.
-        own_route = getattr(self, "_llm_init_params", None) or {}
-        if not (base_url or auth or names_own_route(own_route)):
-            self.fallback_models = [own_provider_model_name(m) for m in self.fallback_models]
+        if self.fallback_models:
+            own_route = getattr(self, "_llm_init_params", None)
+            self.fallback_models = [
+                qualify_model_for_route(m, base_url=base_url, auth=auth, settings=own_route)
+                for m in self.fallback_models
+            ]
         
         # tools= / toolsets= -> the tool list (names resolved, toolsets merged).
         self.tools = resolve_agent_tools(
@@ -1960,34 +2137,8 @@ class Agent(TurnModelMixin, GoalLoopMixin, SteeringMixin, SandboxMixin, SkillRev
         self._explicit_empty_tools = isinstance(tools, (list, tuple)) and not self.tools
 
         # Inject default tools for autonomy mode (after self.tools is initialized)
-        # ONLY inject if caller didn't provide tools - avoid duplicates with CLI/wrapper tools
-        if self.autonomy_enabled and hasattr(self, '_autonomy_config_obj'):
-            config = self._autonomy_config_obj
-            if config.default_tools is not None:
-                # User provided custom default tools via AutonomyConfig
-                self.tools.extend(config.default_tools)
-            elif not self.tools and not self._explicit_empty_tools:
-                # Only inject AUTONOMY_PROFILE if no tools were provided by caller
-                # This prevents duplicates when CLI/wrapper already provides tools
-                try:
-                    from ..tools.profiles import AUTONOMY_PROFILE
-                    from .. import tools as tools_module
-                    resolved_tools = []
-                    for tool_name in AUTONOMY_PROFILE.tools:
-                        try:
-                            tool = getattr(tools_module, tool_name)
-                            if tool is not None:
-                                resolved_tools.append(tool)
-                        except AttributeError:
-                            pass  # Tool not available, skip
-                    self.tools.extend(resolved_tools)
-                except ImportError:
-                    # Fallback to ast-grep tools if profiles not available
-                    try:
-                        from ..tools.ast_grep_tool import get_ast_grep_tools
-                        self.tools.extend(get_ast_grep_tools())
-                    except ImportError:
-                        pass  # No default tools available
+        if self.autonomy_enabled:
+            self._apply_autonomy_default_tools()
 
         # Merge tools contributed by enabled PluginType.TOOL plugins so a plugin's
         # get_tools() output is actually callable by this agent. Existing tools win
@@ -2140,8 +2291,11 @@ Your Role: {self.role}
         self._rules_config = None if isinstance(rules, bool) else rules
         self._rules_enabled = rules is not False
         
-        # Handle web_search fallback: inject DuckDuckGo tool for unsupported models
-        if web_search and not self._model_supports_web_search():
+        # Handle web_search fallback: inject a search tool whenever native web
+        # search will not run (either the model lacks native support, or this
+        # route stays on the built-in client which cannot send hosted tools,
+        # e.g. custom OPENAI_BASE_URL or LiteLLM unavailable).
+        if web_search and (not self._using_custom_llm or not self._model_supports_web_search()):
             tool_names = [getattr(t, '__name__', str(t)) for t in self.tools]
             # The preset's provider picks the tool (X-01). Only Tavily has a
             # built-in tool besides DuckDuckGo; anything else keeps DuckDuckGo
@@ -2338,6 +2492,8 @@ Your Role: {self.role}
             self._knowledge_processed = True  # No knowledge to process
             self._rag_instance = None
         else:
+            self._knowledge_errors = {}
+            self._knowledge_completed_sources = set()
             # Check if knowledge is a Knowledge instance (shared knowledge)
             if hasattr(knowledge, 'search') and hasattr(knowledge, 'add'):
                 # It's a Knowledge instance - use directly
@@ -3079,6 +3235,7 @@ Your Role: {self.role}
             owned = _active_turn_owned.get()
             if owned is not None:
                 owned.extend(messages)
+            _record_active_run_step_messages(self, messages)
     
     def _replace_chat_history(
         self, new_history: List[Dict[str, Any]], *, previous_history=None, require_current_prefix=False
@@ -3115,6 +3272,7 @@ Your Role: {self.role}
                         break
             history[:] = new_history
             self._auto_save_last_index = cursor
+            _record_active_run_step_replacement(self, old.keys(), new_history)
 
     @property
     def _cache_lock(self):
@@ -3968,7 +4126,7 @@ Your Role: {self.role}
                 self._file_snapshot._enable_history()
             except Exception as e:
                 logger.debug(f"FileSnapshot init failed (git may not be available): {e}")
-        
+
         # Wire ObservabilityHooks when observe=True (G-UNUSED-2 fix)
         if config.observe:
             from ..escalation.observability import ObservabilityHooks
@@ -3978,6 +4136,47 @@ Your Role: {self.role}
         
         # Wire level → approval bridge (G3 fix)
         self._bridge_autonomy_level(config.level)
+
+        # Apply default tools when autonomy is enabled post-construction
+        # (e.g. AgentTeam propagation or _create_agent_from_config).
+        if hasattr(self, "tools"):
+            self._apply_autonomy_default_tools()
+
+    def _apply_autonomy_default_tools(self) -> None:
+        """Inject autonomy default_tools / AUTONOMY_PROFILE into ``self.tools`` (idempotent)."""
+        if not self.autonomy_enabled or not hasattr(self, "_autonomy_config_obj"):
+            return
+        if not isinstance(getattr(self, "tools", None), list):
+            return
+        config = self._autonomy_config_obj
+        if config.default_tools is not None:
+            existing = {id(tool) for tool in self.tools}
+            for tool in config.default_tools:
+                if id(tool) not in existing:
+                    self.tools.append(tool)
+                    existing.add(id(tool))
+        elif not self.tools and not getattr(self, "_explicit_empty_tools", False):
+            # Only inject AUTONOMY_PROFILE if no tools were provided by caller
+            # This prevents duplicates when CLI/wrapper already provides tools
+            try:
+                from ..tools.profiles import AUTONOMY_PROFILE
+                from .. import tools as tools_module
+                resolved_tools = []
+                for tool_name in AUTONOMY_PROFILE.tools:
+                    try:
+                        tool = getattr(tools_module, tool_name)
+                        if tool is not None:
+                            resolved_tools.append(tool)
+                    except AttributeError:
+                        pass  # Tool not available, skip
+                self.tools.extend(resolved_tools)
+            except ImportError:
+                # Fallback to ast-grep tools if profiles not available
+                try:
+                    from ..tools.ast_grep_tool import get_ast_grep_tools
+                    self.tools.extend(get_ast_grep_tools())
+                except ImportError:
+                    pass  # No default tools available
     
     # ================================================================
     # Filesystem tracking convenience methods (powered by FileSnapshot)
@@ -4249,16 +4448,28 @@ Your Role: {self.role}
         """Bridge autonomy level to per-agent approval backend (G3/G-BRIDGE-1 fix).
         
         Sets a flag so the approval backend setup (later in __init__) can
-        configure per-agent approval based on autonomy level.
+        configure per-agent approval based on autonomy level. When invoked
+        post-construction (e.g. via ``AgentTeam(autonomy="full_auto")`` or
+        ``_create_agent_from_config``), wires ``AutoApproveBackend`` immediately
+        unless an explicit ``approval=`` was configured on the agent.
         Does NOT use global env var — ensures multi-agent isolation.
         
         Args:
             level: Autonomy level string (suggest, auto_edit, full_auto)
         """
         # Store the requested autonomy level for the approval setup to use.
-        # The actual _approval_backend is configured later in __init__
-        # (after _init_autonomy), so we set a flag here.
+        # During __init__, _approval_config is not set yet (assigned later),
+        # so the block below only fires for post-construction _init_autonomy().
         self._autonomy_level_for_approval = level
+        existing = getattr(self, "_approval_backend", None)
+        if (
+            level == "full_auto"
+            and hasattr(self, "_approval_config")
+            and (self._approval_config is False or self._approval_config is None)
+            and (existing is None or getattr(existing, "attached_by_default", False) is True)
+        ):
+            from ..approval.backends import AutoApproveBackend
+            self._approval_backend = AutoApproveBackend()
     
     def run_autonomous(
         self,
@@ -4585,16 +4796,97 @@ Your Role: {self.role}
                 # Derive a REAL success signal instead of the old hard-coded True
                 # (which made the failure-streak detector impossible to fire).
                 iteration_success = not self._response_indicates_failure(response_str)
+                response_hash = hash(response_str)
                 self._record_action(
                     "chat",
-                    {"response_hash": hash(response_str[:500])},
-                    response_str[:200],
+                    {"response_hash": response_hash},
+                    str(response_hash),
                     iteration_success,
                 )
                 
-                # Check doom loop AFTER recording action so detector sees
-                # the current iteration's fingerprint (repositioned from top
-                # of loop for correct detection timing).
+                async def _record_step_progress():
+                    # Record for action history
+                    actions_taken.append({
+                        "iteration": iterations,
+                        "response": response_str[:500],
+                    })
+                    # Observability logging via ObservabilityHooks (G-UNUSED-2 fix)
+                    obs = getattr(self, '_observability_hooks', None)
+                    if obs is not None:
+                        from ..escalation.observability import EventType as _EvtType
+                        obs.increment_step()
+                        obs.emit(_EvtType.STEP_END, {
+                            "iteration": iterations,
+                            "stage": stage,
+                            "response_len": len(response_str),
+                            "agent_name": getattr(self, 'name', None),
+                        })
+                    elif self.autonomy_config.get("observe"):
+                        get_logger(__name__).info(
+                            f"[autonomy-async] iteration={iterations} stage={stage} "
+                            f"response_len={len(response_str)}"
+                        )
+                    # Auto-save session after each async iteration (memory integration).
+                    # Offloaded to a worker thread so the synchronous FileLock/JSON
+                    # write never stalls the shared event loop (mirrors the goal-
+                    # completion-judge offload below).
+                    await asyncio.to_thread(self._auto_save_session)
+
+                # ─────────────────────────────────────────────────────────────
+                # GOAL COMPLETION JUDGE (opt-in) & PROMISE DETECTION (#9099):
+                # Evaluate authoritative completion signals BEFORE _is_doom_loop()
+                # so a valid turn-N completion is never discarded as a doom loop.
+                # Non-completing ("continue") turns still flow into doom-loop
+                # checks below.
+                # ─────────────────────────────────────────────────────────────
+                _goal_gate = await self._goal_gate_async(response_str)
+                if _goal_gate is not None:
+                    _outcome, _reason = _goal_gate
+                    if _outcome == "done":
+                        await _record_step_progress()
+                        return AutonomyResult(
+                            success=True, output=response_str,
+                            completion_reason="goal_met", iterations=iterations,
+                            stage=stage, actions=actions_taken,
+                            duration_seconds=time_module.time() - start_time,
+                            started_at=started_at,
+                        )
+                    if _outcome == "budget_paused":
+                        await _record_step_progress()
+                        return AutonomyResult(
+                            success=False, output=response_str,
+                            completion_reason="budget_paused",
+                            iterations=iterations, stage=stage,
+                            actions=actions_taken,
+                            duration_seconds=time_module.time() - start_time,
+                            started_at=started_at,
+                        )
+
+                # Completion promise: when configured, it is the only success signal
+                # (heuristic exits below are skipped in promise mode). Blocking
+                # verification hooks must still pass before finalising.
+                _promise_gate_feedback = None
+                if _goal_gate is None and effective_promise:
+                    promise_tag = f"<promise>{effective_promise}</promise>"
+                    if promise_tag in response_str:
+                        _promise_gate_feedback = await self._verification_gate_async(response_str, iterations)
+                        if _promise_gate_feedback is None:
+                            await _record_step_progress()
+                            await _emit_complete("promise")
+                            return AutonomyResult(
+                                success=True,
+                                output=response_str,
+                                completion_reason="promise",
+                                iterations=iterations,
+                                stage=stage,
+                                actions=actions_taken,
+                                duration_seconds=time_module.time() - start_time,
+                                started_at=started_at,
+                            )
+
+                # Check doom loop AFTER recording action and evaluating
+                # authoritative completion signals so detector sees the current
+                # iteration's fingerprint without discarding a completed turn.
                 if self._is_doom_loop():
                     recovery = self._get_doom_recovery()
                     await execute_callback('autonomy_doom_loop', iteration=iterations, recovery_action=recovery)
@@ -4643,61 +4935,9 @@ Your Role: {self.role}
                             started_at=started_at,
                         )
                 
-                # Record for action history
-                actions_taken.append({
-                    "iteration": iterations,
-                    "response": response_str[:500],
-                })
-                
-                # Observability logging via ObservabilityHooks (G-UNUSED-2 fix)
-                obs = getattr(self, '_observability_hooks', None)
-                if obs is not None:
-                    from ..escalation.observability import EventType as _EvtType
-                    obs.increment_step()
-                    obs.emit(_EvtType.STEP_END, {
-                        "iteration": iterations,
-                        "stage": stage,
-                        "response_len": len(response_str),
-                        "agent_name": getattr(self, 'name', None),
-                    })
-                elif self.autonomy_config.get("observe"):
-                    get_logger(__name__).info(
-                        f"[autonomy-async] iteration={iterations} stage={stage} "
-                        f"response_len={len(response_str)}"
-                    )
-                
-                # Auto-save session after each async iteration (memory integration).
-                # Offloaded to a worker thread so the synchronous FileLock/JSON
-                # write never stalls the shared event loop (mirrors the goal-
-                # completion-judge offload below).
-                await asyncio.to_thread(self._auto_save_session)
+                await _record_step_progress()
 
-                # ─────────────────────────────────────────────────────────────
-                # GOAL COMPLETION JUDGE (opt-in): independent acceptance-criteria
-                # gate. No-op when no goal loop is active (behaviour unchanged).
-                # Offloaded to a worker thread (blocking judge LLM call / hooks)
-                # so it never stalls the shared event loop.
-                # ─────────────────────────────────────────────────────────────
-                _goal_gate = await self._goal_gate_async(response_str)
                 if _goal_gate is not None:
-                    _outcome, _reason = _goal_gate
-                    if _outcome == "done":
-                        return AutonomyResult(
-                            success=True, output=response_str,
-                            completion_reason="goal_met", iterations=iterations,
-                            stage=stage, actions=actions_taken,
-                            duration_seconds=time_module.time() - start_time,
-                            started_at=started_at,
-                        )
-                    if _outcome == "budget_paused":
-                        return AutonomyResult(
-                            success=False, output=response_str,
-                            completion_reason="budget_paused",
-                            iterations=iterations, stage=stage,
-                            actions=actions_taken,
-                            duration_seconds=time_module.time() - start_time,
-                            started_at=started_at,
-                        )
                     prompt = self._goal_continuation_prompt(self._goal_state)
                     await asyncio.sleep(0)
                     continue
@@ -4706,7 +4946,11 @@ Your Role: {self.role}
                 # VERIFICATION GATE (opt-in): blocking hooks must pass before a
                 # success signal below can finalise the run. No-op when unset.
                 # ─────────────────────────────────────────────────────────────
-                _gate_feedback = await self._verification_gate_async(response_str, iterations)
+                _gate_feedback = (
+                    _promise_gate_feedback
+                    if _promise_gate_feedback is not None
+                    else await self._verification_gate_async(response_str, iterations)
+                )
                 if _gate_feedback is not None:
                     prompt = _gate_feedback
                     await asyncio.sleep(0)
@@ -4739,25 +4983,10 @@ Your Role: {self.role}
                     if idx < len(stage_order) - 1:
                         stage = stage_order[idx + 1]
                         await execute_callback('autonomy_stage_change', from_stage=stage_order[idx], to_stage=stage)
+                        obs = getattr(self, '_observability_hooks', None)
                         if obs is not None:
+                            from ..escalation.observability import EventType as _EvtType
                             obs.emit(_EvtType.STAGE_ESCALATE, {"from": stage_order[idx], "to": stage})
-                
-                # Completion promise: when configured, it is the only success signal
-                # (heuristic exits above/below are skipped in promise mode)
-                if effective_promise:
-                    promise_tag = f"<promise>{effective_promise}</promise>"
-                    if promise_tag in response_str:
-                        await _emit_complete("promise")
-                        return AutonomyResult(
-                            success=True,
-                            output=response_str,
-                            completion_reason="promise",
-                            iterations=iterations,
-                            stage=stage,
-                            actions=actions_taken,
-                            duration_seconds=time_module.time() - start_time,
-                            started_at=started_at,
-                        )
                 
                 # Check for keyword-based completion signals (word-boundary, G-COMPLETION-1 fix)
                 if not effective_promise and self._is_completion_signal(response_str):
@@ -5893,34 +6122,58 @@ Your Role: {self.role}
             # Initialize Knowledge with config from retrieval_config
             from praisonaiagents.knowledge import Knowledge
             from praisonaiagents.knowledge.indexing import partition_entries, partition_key
-            
-            knowledge_config = None
-            if self._retrieval_config is not None:
-                knowledge_config = self._retrieval_config.to_knowledge_config()
-            
-            self.knowledge = Knowledge(knowledge_config)
-            self._rag_instance = None  # An earlier attempt's RAG reads the store of that attempt
-            
-            # Reads keep using the scope the sources were stored under, even if
-            # user_id is assigned later (AgentTeam and the gateway do that).
-            self._knowledge_partition = {
-                "user_id": self.user_id or _DEFAULT_USER_ID,
-                "agent_id": self._knowledge_agent_id or partition_key(self.name, self._knowledge_sources),
-            }
-            # This agent's per-instance id keeps working as a filter on its store.
-            self.knowledge._agent_partitions = {self.agent_id: self._knowledge_partition}
 
-            # Process all knowledge sources
+            if self.knowledge is None or self._knowledge_partition is None:
+                knowledge = self.knowledge
+                if knowledge is None:
+                    knowledge_config = None
+                    if self._retrieval_config is not None:
+                        knowledge_config = self._retrieval_config.to_knowledge_config()
+                    knowledge = Knowledge(knowledge_config)
+
+                # Publish the store only after its partition is initialized: a
+                # failure in partition_key() must not leave a store with no scope,
+                # and concurrent readers must not observe self.knowledge before
+                # its partition metadata is in place.
+                partition = {
+                    "user_id": self.user_id or _DEFAULT_USER_ID,
+                    "agent_id": self._knowledge_agent_id or partition_key(self.name, self._knowledge_sources),
+                }
+                # This agent's per-instance id keeps working as a filter on its store.
+                knowledge._agent_partitions = {self.agent_id: partition}
+                # Reads keep using the scope the sources were stored under, even if
+                # user_id is assigned later (AgentTeam and the gateway do that).
+                self._knowledge_partition = partition
+                self._rag_instance = None  # An earlier attempt's RAG reads the store of that attempt
+                self.knowledge = knowledge
+
             stored = partition_entries(
                 self.knowledge, self._knowledge_partition, self._knowledge_agent_id or self.agent_id)
             if stored is None:
                 # Storing now could duplicate every source; a later use tries again
                 self._knowledge_retry_at = time.monotonic() + self._KNOWLEDGE_RETRY_SECONDS
                 return
+            completed = set(self._knowledge_completed_sources or ())
+            failed: Dict[str, str] = {}
+            seen: set = set()
             for source in self._knowledge_sources:
-                self._process_knowledge(source, stored)
-            
-            self._knowledge_processed = True
+                label = self._knowledge_source_label(source)
+                if label in completed or label in seen:
+                    continue  # Already ingested or already tried in this attempt.
+                seen.add(label)
+                error = self._process_knowledge(source, stored)
+                if error:
+                    failed[label] = error
+                else:
+                    completed.add(label)
+            self._knowledge_completed_sources = completed
+            self._knowledge_errors = failed
+            if failed:
+                # Already-stored sources are skipped; a later turn retries the rest.
+                self._knowledge_retry_at = (
+                    time.monotonic() + self._KNOWLEDGE_RETRY_SECONDS
+                )
+            self._knowledge_processed = not failed
     
     @property
     def retrieval_config(self) -> Optional[Any]:
@@ -6086,7 +6339,7 @@ Your Role: {self.role}
         
         kwargs = _knowledge_call(self, kwargs)
         
-        return rag.retrieve(query, **kwargs)
+        return _attach_knowledge_errors(self, rag.retrieve(query, **kwargs))
     
     def query(self, question: str, **kwargs) -> "RAGResult":
         """
@@ -6121,8 +6374,8 @@ Your Role: {self.role}
             raise ImportError("RAG module not available. Install with: pip install 'praisonaiagents[knowledge]'")
         
         kwargs = _knowledge_call(self, kwargs)
-        
-        return rag.query(question, **kwargs)
+        errors = dict(getattr(self, "_knowledge_errors", None) or {})
+        return _attach_knowledge_errors(self, rag.query(question, **kwargs), errors)
     
     def rag_query(self, question: str, **kwargs) -> "RAGResult":
         """
@@ -6157,8 +6410,8 @@ Your Role: {self.role}
         
         # Pass agent context
         kwargs = _knowledge_call(self, kwargs)
-        
-        return rag.query(question, **kwargs)
+        errors = dict(getattr(self, "_knowledge_errors", None) or {})
+        return _attach_knowledge_errors(self, rag.query(question, **kwargs), errors)
     
     def chat_with_context(
         self,
@@ -6194,8 +6447,12 @@ Your Role: {self.role}
             context_pack = rag.retrieve("What are the key findings?")
             response = agent.chat_with_context("What are the key findings?", context_pack)
         """
+        # Pre-retrieved context skips _add_knowledge_context(); carry its bounded
+        # failure notice so the model knows when a source was not loaded.
+        errors = (getattr(context, "metadata", None) or {}).get("knowledge_errors")
+        context_text = _append_knowledge_errors_notice(context.context, errors)
         # The context gets the same input check as the message, by itself.
-        allowed, text, error = self._validate_input_with_guardrail(context.context)
+        allowed, text, error = self._validate_input_with_guardrail(context_text)
         if not allowed:
             logger.warning("Agent %s: context blocked by guardrail: %s", self.name, error)
             self._last_guardrail_error = error
@@ -6217,23 +6474,39 @@ Your Role: {self.role}
         
         return response
     
+    @staticmethod
+    def _knowledge_source_label(source) -> str:
+        """Bounded, hashable label for a knowledge source in errors and notices."""
+        if isinstance(source, os.PathLike):
+            source = os.fspath(source)
+        text = source if isinstance(source, str) else repr(source)
+        if isinstance(source, str) and len(text) <= 120 and "\n" not in text:
+            return text  # Keep whitespace: "doc.md" and " doc.md" are distinct.
+        import hashlib
+        digest = hashlib.sha256(text.encode(errors="surrogatepass")).hexdigest()[:8]
+        kind = "raw text" if isinstance(source, str) else type(source).__name__
+        return f"{kind} ({digest})"
+
     def _process_knowledge(self, knowledge_item, stored):
         """Process and store knowledge from a file path, URL, or string.
 
         ``stored`` holds the partition's entries, so unchanged sources are skipped.
+        Returns None on success or ``"Type: message"`` on failure so the caller
+        can report and retry the source instead of answering without it.
         """
         try:
             from praisonaiagents.knowledge.indexing import index_source
-            if os.path.exists(knowledge_item):
-                # It's a file path
-                index_source(self.knowledge, knowledge_item, self._knowledge_partition, stored)
-            elif knowledge_item.startswith("http://") or knowledge_item.startswith("https://"):
+            is_pathlike = isinstance(knowledge_item, os.PathLike)
+            item = os.fspath(knowledge_item) if is_pathlike else knowledge_item
+            if is_pathlike and not os.path.exists(item):
+                raise FileNotFoundError(f"Knowledge file not found: {item}")
+            if isinstance(item, str) and item.startswith(("http://", "https://")):
                 # It's a URL. URL knowledge ingestion is not yet implemented in the
                 # core SDK, so warn instead of silently dropping the source. Log only
                 # the scheme+host to avoid leaking any credentials or signed tokens
                 # embedded in the userinfo or query string.
                 from urllib.parse import urlsplit
-                _parts = urlsplit(knowledge_item)
+                _parts = urlsplit(item)
                 _safe_url = f"{_parts.scheme}://{_parts.hostname or ''}"
                 logger.warning(
                     f"Knowledge source '{_safe_url}...' is a URL; URL knowledge "
@@ -6242,10 +6515,29 @@ Your Role: {self.role}
                     "file path, instead."
                 )
             else:
-                # It's a string content
-                index_source(self.knowledge, knowledge_item, self._knowledge_partition, stored)
+                if isinstance(item, str) and not os.path.exists(item):
+                    from praisonaiagents.knowledge.knowledge import SUPPORTED_EXTENSIONS
+                    name = item.strip()
+                    looks_like_path = (
+                        "://" not in name
+                        and len(name.split()) == 1
+                        and name.lower().endswith((*SUPPORTED_EXTENSIONS, "/", os.sep))
+                    )
+                    if looks_like_path:
+                        raise FileNotFoundError(f"File not found: {item}")
+                failure = index_source(
+                    self.knowledge, item, self._knowledge_partition, stored
+                )
+                if failure:
+                    return f"IngestionError: {failure}"
         except Exception as e:
             logger.error(f"Error processing knowledge item: {knowledge_item}, error: {e}")
+            return f"{type(e).__name__}: {e}"
+        return None
+
+    def _with_knowledge_errors(self, result):
+        """Attach ingestion failures to a retrieval result when any occurred."""
+        return _attach_knowledge_errors(self, result)
 
     @staticmethod
     def _is_interactive_session() -> bool:
@@ -6591,6 +6883,8 @@ Your Role: {self.role}
         else:
             return False, None, guardrail_result.error
 
+    _DEFAULT_VALIDATE_WITH_GUARDRAIL = _validate_with_guardrail
+
     def _guardrail_retry_feedback(self, error):
         """The correction turn handed back to the model after a rejection.
 
@@ -6784,6 +7078,14 @@ Your Role: {self.role}
 
         See ``_apply_guardrail_with_retry`` for the ``messages`` contract.
         """
+        if not self._guardrail_fn and self.max_guardrail_retries >= 0:
+            validate = self._validate_with_guardrail
+            if getattr(validate, "__func__", None) is Agent._DEFAULT_VALIDATE_WITH_GUARDRAIL:
+                success, result, _ = validate(response_text)
+                if success:
+                    logger.info(f"Agent {self.name}: Guardrail validation passed")
+                    return result
+
         from ..llm._helpers import _capture_tool_turns, _tool_turns_for_response
         from .retry_utils import interruptible_sleep
         from .tool_execution import _active_turn_cancel

@@ -3,8 +3,8 @@
 Unless it is turned off, ``OpenAIClient.sync_client``/``async_client`` return a
 :class:`FastOpenAIClient` over the registered :class:`LLMTransportProtocol`
 (the built-in ``_fast_transport`` unless another one is registered).
-Eligible non-streaming ``chat.completions.create`` and ``responses.create``
-calls go through the transport; every other call goes to a real openai client built on first use.
+Eligible ``chat.completions.create`` and ``responses.create`` calls
+(streaming and non-streaming) go through the transport; every other call goes to a real openai client built on first use.
 The flag and the registered transport are re-read on every call.
 Eligibility is decided before any byte is sent, and a request the transport
 started is never re-sent through the SDK. Errors, retry rules and printed
@@ -33,7 +33,7 @@ import time
 
 from .._logging import get_logger
 from ..utils.turn_limit import left_behind
-from ._fast_views import FastView, parse_completion, parse_response, to_sdk
+from ._fast_views import FastView, parse_chunk, parse_completion, parse_response, parse_response_event, to_sdk
 from .error_classifier import _is_billing_response
 from .protocols import LLMTransportError
 
@@ -350,8 +350,46 @@ def _env_reason(transport):
 
 
 def _wire(value):
-    """``value`` as plain JSON (views become their JSON); raise ``_Ineligible`` otherwise."""
-    if value is None or isinstance(value, (str, bool, int)):
+    """``value`` as plain JSON (views become their JSON); raise ``_Ineligible`` otherwise.
+
+    Copy-on-write: plain ``dict``/``list`` trees are validated in place and returned
+    unchanged unless a nested ``FastView`` or ``tuple`` requires replacement.
+    """
+    t = type(value)
+    if value is None or t is str or t is int or t is bool:
+        return value
+    if t is dict:
+        out = None
+        for k, v in value.items():
+            if type(k) is not str and not isinstance(k, str):
+                raise _Ineligible("dict")
+            v2 = _wire(v)
+            if out is not None:
+                out[k] = v2
+            elif v2 is not v:
+                out = dict(value)
+                out[k] = v2
+        return value if out is None else out
+    if t is list:
+        out = None
+        for i, v in enumerate(value):
+            v2 = _wire(v)
+            if out is not None:
+                out[i] = v2
+            elif v2 is not v:
+                out = list(value)
+                out[i] = v2
+        return value if out is None else out
+    if t is float:
+        if math.isfinite(value):
+            return value
+        raise _Ineligible("float")
+    if t is tuple:
+        return [_wire(v) for v in value]
+    if isinstance(value, FastView):
+        value._flush()  # in-place list edits (e.g. tool_calls.clear()) must be sent
+        return _wire(value._raw)
+    if isinstance(value, (str, bool, int)):
         return value
     if isinstance(value, float):
         if math.isfinite(value):
@@ -361,9 +399,6 @@ def _wire(value):
             return {k: _wire(v) for k, v in value.items()}
     elif isinstance(value, (list, tuple)):
         return [_wire(v) for v in value]
-    elif isinstance(value, FastView):
-        value._flush()  # in-place list edits (e.g. tool_calls.clear()) must be sent
-        return _wire(value._raw)
     raise _Ineligible(type(value).__name__)
 
 
@@ -477,20 +512,21 @@ _sleep = time.sleep  # tests replace this, not time.sleep for the whole process
 class _Endpoint:
     """One ``create`` call this path can send."""
 
-    __slots__ = ("path", "fields", "required", "parse", "sdk_resource", "sdk_module")
+    __slots__ = ("path", "fields", "required", "parse", "parse_event", "sdk_resource", "sdk_module")
 
-    def __init__(self, path, fields, required, parse, sdk_resource, sdk_module):
+    def __init__(self, path, fields, required, parse, parse_event, sdk_resource, sdk_module):
         self.path = path
         self.fields = fields
         self.required = frozenset(required)
         self.parse = parse  # decoded JSON -> what the SDK's create returns
+        self.parse_event = parse_event  # decoded SSE JSON -> what the SDK's stream yields
         self.sdk_resource = sdk_resource  # SDK client -> the resource holding ``create``
         self.sdk_module = sdk_module  # the module that defines that resource; a key of _PATCH_POINTS
 
 
-_CHAT = _Endpoint("chat/completions", _CHAT_FIELDS, ("model", "messages"), parse_completion,
+_CHAT = _Endpoint("chat/completions", _CHAT_FIELDS, ("model", "messages"), parse_completion, parse_chunk,
                   lambda client: client.chat.completions, "openai.resources.chat.completions")
-_RESPONSES = _Endpoint("responses", _RESPONSES_FIELDS, ("model", "input"), parse_response,
+_RESPONSES = _Endpoint("responses", _RESPONSES_FIELDS, ("model", "input"), parse_response, parse_response_event,
                        lambda client: client.responses, "openai.resources.responses.responses")
 
 
@@ -630,7 +666,7 @@ class _FastClientBase:
         if not endpoint.required <= kwargs.keys():
             raise _Ineligible("missing args")
         stream = kwargs.get("stream")
-        if stream and (endpoint is not _CHAT or not hasattr(transport, self._opens_stream)):
+        if stream and not hasattr(transport, self._opens_stream):
             raise _Ineligible("stream")
         options = dict(self._options)
         body = dict(kwargs)
@@ -693,12 +729,12 @@ class _FastClientBase:
         raise tools.status_error(response) from None
 
 
-def _sync_outcome(url, answer):
+def _sync_outcome(url, answer, parse_event=parse_chunk):
     """A streamed answer as ``_step`` takes it: the stream for a 2xx, else the whole error body."""
     status, headers, body = answer
     if 200 <= status < 300:
         from ._fast_stream import FastStream
-        return status, headers, FastStream(url, status, headers, body)
+        return status, headers, FastStream(url, status, headers, body, parse=parse_event)
     parts = []
     try:
         while True:
@@ -710,11 +746,11 @@ def _sync_outcome(url, answer):
         body.close()
 
 
-async def _async_outcome(url, answer):
+async def _async_outcome(url, answer, parse_event=parse_chunk):
     status, headers, body = answer
     if 200 <= status < 300:
         from ._fast_stream import AsyncFastStream
-        return status, headers, AsyncFastStream(url, status, headers, body)
+        return status, headers, AsyncFastStream(url, status, headers, body, parse=parse_event)
     parts = []
     try:
         while True:
@@ -759,7 +795,8 @@ class FastOpenAIClient(_FastClientBase):
         for attempt in range(max_retries + 1):
             try:
                 if stream:
-                    outcome = _sync_outcome(url, transport.open_stream("POST", url, headers, data, timeout))
+                    outcome = _sync_outcome(url, transport.open_stream("POST", url, headers, data, timeout),
+                                            endpoint.parse_event)
                 else:
                     outcome = transport.send("POST", url, headers, data, timeout)
             except Exception as err:  # noqa: BLE001 - mapped to the SDK's error by _step
@@ -805,8 +842,9 @@ class AsyncFastOpenAIClient(_FastClientBase):
         for attempt in range(max_retries + 1):
             try:
                 if stream:
-                    outcome = await _async_outcome(url, await transport.aopen_stream(
-                        "POST", url, headers, data, timeout))
+                    outcome = await _async_outcome(
+                        url, await transport.aopen_stream("POST", url, headers, data, timeout),
+                        endpoint.parse_event)
                 else:
                     outcome = await transport.asend("POST", url, headers, data, timeout)
             except Exception as err:  # noqa: BLE001 - mapped to the SDK's error by _step

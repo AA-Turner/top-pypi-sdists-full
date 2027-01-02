@@ -156,7 +156,9 @@ class Memory(MemoryCoreMixin):
         self._init_legacy_compatibility()
         
         # Initialize learning manager if configured
-        self._learn_manager = None  # Lazy-loaded LearnManager
+        self._learn_managers: Dict[Any, Any] = {}  # Lazy-loaded LearnManager of each user, last used last
+        self._learn_lock = threading.Lock()
+        self._learn_backend = None  # One for all of them: it holds the connections
         self._learn_config = self.cfg.get("learn", None)  # Learn configuration
 
     def _configure_dependency_logging(self):
@@ -2207,7 +2209,9 @@ class Memory(MemoryCoreMixin):
         # If using mem0, pass all parameters directly
         if self.use_mem0 and hasattr(self, "mem0_client"):
             scope = {"user_id": user_id, "agent_id": agent_id, "run_id": run_id}
-            return self._mem0_search(query, limit, scope, rerank=rerank, **kwargs)
+            metadata_filter = kwargs.pop("metadata_filter", None)  # Mem0 does not know it
+            found = self._mem0_search(query, self._fetch_limit(limit, metadata_filter), scope, rerank=rerank, **kwargs)
+            return self._apply_metadata_filter(found, metadata_filter)[:limit]
         
         # For MongoDB or local memory, use specific search methods
         if user_id:
@@ -2573,50 +2577,50 @@ class Memory(MemoryCoreMixin):
 
         try:
             import importlib.util
-            litellm_available = importlib.util.find_spec("litellm") is not None
-            openai_available = importlib.util.find_spec("openai") is not None
+            from ..llm.model_providers import is_direct_openai_model
 
-            # Resolve the endpoint ABOVE the branch. It used to be read only
-            # inside `elif openai_available:`, which never runs: litellm ships in
-            # both the `llm` and `memory` extras, so `litellm_available` is
-            # always true and a base_url supplied through config was silently
-            # discarded -- the request went to OpenAI regardless.
+            model_name = default_auxiliary_model(llm)
+            messages = [{
+                "role": "user",
+                "content": custom_prompt or default_prompt,
+            }]
+
+            # Resolve endpoint and credentials from config first so custom
+            # endpoints and keys reach whichever client sends the request.
             _cfg = getattr(self, "cfg", None) or {}
             _cfg_inner = _cfg.get("config") if isinstance(_cfg.get("config"), dict) else {}
-            _configured_base_url = _cfg.get("base_url") or _cfg_inner.get("base_url")
-            _configured_base_url = (_configured_base_url
-                                    or os.getenv("OPENAI_BASE_URL")
-                                    or os.getenv("OPENAI_API_BASE"))
+            _explicit_base_url = _cfg.get("base_url") or _cfg_inner.get("base_url")
+            _configured_base_url = (
+                _explicit_base_url
+                or os.getenv("OPENAI_BASE_URL")
+                or os.getenv("OPENAI_API_BASE")
+            )
+            _explicit_api_key = _cfg.get("api_key") or _cfg_inner.get("api_key")
+            _configured_api_key = (
+                _explicit_api_key
+                or os.getenv("OPENAI_API_KEY")
+                or ("local" if _configured_base_url else None)
+            )
 
-            # Resolve the credential from config first. A custom endpoint that
-            # requires a key was previously sent only OPENAI_API_KEY or the
-            # literal "local", so an api_key supplied through config was dropped
-            # and the endpoint rejected the request.
-            _configured_api_key = (_cfg.get("api_key")
-                                   or _cfg_inner.get("api_key")
-                                   or os.getenv("OPENAI_API_KEY")
-                                   or "local")
+            use_direct_openai = is_direct_openai_model(model_name)
+            litellm_available = (
+                not use_direct_openai
+                and importlib.util.find_spec("litellm") is not None
+            )
 
             if litellm_available:
-                # Use LiteLLM for consistency with the rest of the codebase
                 import litellm
-                
-                # Convert model name if it's in litellm format
-                model_name = default_auxiliary_model(llm)
 
                 _endpoint_kwargs = {}
                 if _configured_base_url:
                     # litellm spells the endpoint `api_base`, not `base_url`.
                     _endpoint_kwargs["api_base"] = _configured_base_url
-                    _endpoint_kwargs["api_key"] = _configured_api_key
+                    _endpoint_kwargs["api_key"] = _configured_api_key or "local"
 
                 from ..llm.model_capabilities import is_gpt6_luna_model, is_reasoning_model
                 _call_kwargs = {
                     "model": model_name,
-                    "messages": [{
-                        "role": "user", 
-                        "content": custom_prompt or default_prompt
-                    }],
+                    "messages": messages,
                     "response_format": {"type": "json_object"},
                     **_endpoint_kwargs,
                 }
@@ -2629,36 +2633,26 @@ class Memory(MemoryCoreMixin):
                 elif not is_reasoning_model(model_name):
                     _call_kwargs["temperature"] = 0.3
                 response = litellm.completion(**_call_kwargs)
-            elif openai_available:
-                # Fallback to OpenAI client
-                from openai import OpenAI
-                # Pass the endpoint explicitly. A bare OpenAI() happens to work
-                # when OPENAI_BASE_URL is exported, but silently ignores a
-                # base_url supplied through config -- which is the shape the rest
-                # of the memory layer uses.
-                _client_kwargs = {}
-                _base_url = _configured_base_url
-                if _base_url:
-                    _client_kwargs["base_url"] = _base_url
-                    # Local servers reject an empty key; any non-empty value works.
-                    # Prefer a config-supplied key so a secured endpoint is reached.
-                    _client_kwargs["api_key"] = _configured_api_key
-                client = OpenAI(**_client_kwargs)
-                
-                from ..llm.openai_client import _normalize_chat_params
-                _aux_model = default_auxiliary_model(llm)
-                _req_kwargs = _normalize_chat_params(
-                    {
-                        "model": _aux_model,
-                        "messages": [{
-                            "role": "user", 
-                            "content": custom_prompt or default_prompt
-                        }],
-                        "response_format": {"type": "json_object"},
-                        "temperature": 0.3,
-                    }
+            elif use_direct_openai or importlib.util.find_spec("openai") is not None:
+                from ..llm.openai_client import OpenAIClient, get_openai_client
+
+                _private_client = bool(_explicit_base_url or _explicit_api_key)
+                client = (
+                    OpenAIClient(api_key=_configured_api_key, base_url=_configured_base_url)
+                    if _private_client
+                    else get_openai_client()
                 )
-                response = client.chat.completions.create(**_req_kwargs)
+                try:
+                    response = client.create_completion(
+                        messages=messages,
+                        model=model_name,
+                        temperature=0.3,
+                        stream=False,
+                        response_format={"type": "json_object"},
+                    )
+                finally:
+                    if _private_client:
+                        client.close()
             else:
                 logger.error("Neither litellm nor openai available for quality calculation")
                 return {
@@ -2820,16 +2814,14 @@ class Memory(MemoryCoreMixin):
         """
         Get the LearnManager for continuous learning capabilities.
         
-        Returns None if learn is not enabled in config.
+        Returns None if learn is not enabled in config. In a gateway turn it is
+        the one of the person the turn belongs to.
         
         Usage:
             memory = Memory({"learn": True})
             memory.learn.capture_persona("User prefers concise responses")
             memory.learn.capture_insight("User works in data science")
         """
-        if self._learn_manager is not None:
-            return self._learn_manager
-        
         if self._learn_config is None or self._learn_config is False:
             return None
         
@@ -2845,9 +2837,17 @@ class Memory(MemoryCoreMixin):
         else:
             return None
         
-        user_id = self.cfg.get("user_id", "default")
-        self._learn_manager = LearnManager(config=config, user_id=user_id)
-        return self._learn_manager
+        user_id = self._default_user_id or None
+        with self._learn_lock:
+            manager = self._learn_managers.pop(user_id, None) or LearnManager(
+                config=config, user_id=user_id, backend=self._learn_backend)
+            self._learn_backend = manager._backend
+            self._learn_managers[user_id] = manager
+            # A gateway may serve any number of people; what awaits approval is only in memory.
+            for other in list(self._learn_managers)[:-64]:
+                if not self._learn_managers[other].pending_learnings:
+                    del self._learn_managers[other]
+        return manager
     
     def get_learn_context(self) -> str:
         """

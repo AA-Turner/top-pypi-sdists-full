@@ -13,6 +13,7 @@ from typing import Any
 from muxtower.errors import Conflict, NotFound
 from muxtower.infra.db import Database
 from muxtower.sessions.models import TriggerAsk
+from muxtower.triggers.causes import carry
 from muxtower.triggers.models import (
     Approval,
     ApprovalState,
@@ -24,9 +25,11 @@ from muxtower.triggers.models import (
     TriggerPatch,
     TriggerSpec,
 )
+from muxtower.triggers.nets import Nets
 from muxtower.triggers.plan_store import Place, PlanRow, PlanStore
 from muxtower.triggers.plans import PausedBy, RunState, TriggerRun
 from muxtower.triggers.run_store import RunStore
+from muxtower.triggers.session_events import SessionEvents
 
 SHOWN_FIRINGS = 50  # per trigger, in its log
 KEPT_FIRINGS = 500  # per trigger, in the table (the audit log keeps them all)
@@ -72,10 +75,40 @@ def _parsed(name: str, spec: dict[str, Any]) -> TriggerSpec:
     return found
 
 
+def _renamed(action: dict[str, Any], old: str, new: str) -> bool:
+    """A kept action of project `old`, changed in place to `new`; whether it was one."""
+    if action.get("kind") == "deliver" and "@" in action.get("to", ""):
+        role, project = action["to"].rsplit("@", 1)
+        if " ".join(project.split()).lower() != old.lower():
+            return False
+        action["to"] = f"{role}@{new}"
+        return True
+    if action.get("kind") == "start" and action.get("project") == old:
+        action["project"] = new
+        return True
+    return False
+
+
+def _watching(plan: PlanRow | None, was: str, now: str, project: bool) -> PlanRow | None:
+    """Its plan with that session, or project, under its new name; None: it goes by none of that name."""
+    if plan is None or not isinstance(plan.when, SessionEvents):
+        return None
+    events = plan.when
+    if project:
+        if events.project is None or " ".join(events.project.split()).lower() != was.lower():
+            return None
+        return replace(plan, when=SessionEvents(project=now, on=events.on))
+    if was not in events.sessions:
+        return None
+    return replace(plan, when=SessionEvents(sessions=[now if s == was else s for s in events.sessions], on=events.on))
+
+
 class TriggerStore:
     def __init__(self, db: Database) -> None:
         self.db = db
         self.plans, self.runs = PlanStore(db), RunStore(db)  # timers' (migration 076)
+        self.nets = Nets(db)
+        self.now: Callable[[], datetime] = _now  # set by the service
         self.changed: Callable[[], object] | None = None  # set by the app: a trigger was made, changed or decided
         self._asks: dict[str, list[TriggerAsk]] | None = None  # by the session that made them; None: read again
         self._asks_gen = 0  # raised by each change: an answer read across one is not kept
@@ -130,7 +163,20 @@ class TriggerStore:
             needs = "failures"
         if plan is not None and not enabled and plan.paused_by is PausedBy.MODE:
             needs = "mode"
+        if plan is not None and not enabled and plan.paused_by is PausedBy.ROUNDS:
+            needs = "rounds"
+        if plan is not None and not enabled and plan.paused_by is PausedBy.AWAY:
+            needs = "away"
+        by_events = plan is not None and isinstance(plan.when, SessionEvents)
+        slowed = None
+        if by_events and plan is not None and plan.ended is None and enabled:
+            held = plan.hold_back or row["origin_session"] is not None  # as `holds_back`
+            slowed = self.nets.shown(row["id"], self.now()) if held else None
+        if plan is not None and row["origin_session"] is not None:
+            plan = replace(plan, hold_back=True)
         return Trigger(
+            runs_24h=self.nets.today(row["id"], self.now()) if by_events else None,
+            slowed=slowed,
             needs_owner=needs,
             plan=plan.shown() if plan else None,
             paused_by=plan.paused_by if plan and not enabled else None,  # `enabled` is what counts
@@ -286,7 +332,8 @@ class TriggerStore:
                     (trigger_id,),
                 )
                 if row.when is not None and row.ended is None:
-                    self.plans.save(trigger_id, replace(row, next_at=None))  # worked out anew, from now
+                    start = _now() if isinstance(row.when, SessionEvents) else row.start  # a timer's grid stays
+                    self.plans.save(trigger_id, replace(row, next_at=None, start=start))  # worked out anew, from now
                 self.touched()
                 return self.get(trigger_id)
             if seen is not None and seen != current.content:
@@ -350,27 +397,23 @@ class TriggerStore:
     def rename_project(self, old: str, new: str) -> list[str]:
         """A project renamed (`teams/renaming.py`): a trigger delivering to `role@old` delivers to `role@new`
         (the project compared as `send_task` does, without regard to case), and one starting sessions in
-        `old` starts them in `new`. The names of the triggers changed."""
+        `old` starts them in `new`; one that goes by what its sessions do goes by those of `new`. The names of the
+        triggers changed."""
         changed: list[str] = []
-        plans = self.plans.all()
-        with self.db.connect() as conn:
+        with self.db.transaction() as conn:
+            plans = self.plans.all()
             for row in conn.execute("SELECT id, name, spec, approved_hash FROM triggers ORDER BY name").fetchall():
                 spec = json.loads(row["spec"])
                 was = _content_of(_parsed(row["name"], spec), plans.get(row["id"]))
-                action = spec.get("action") or {}
-                if action.get("kind") == "deliver" and "@" in action.get("to", ""):
-                    role, project = action["to"].rsplit("@", 1)
-                    if " ".join(project.split()).lower() != old.lower():
-                        continue
-                    action["to"] = f"{role}@{new}"
-                elif action.get("kind") == "start" and action.get("project") == old:
-                    action["project"] = new
-                else:
+                plan = _watching(plans.get(row["id"]), old, new, project=True)
+                if not _renamed(spec.get("action") or {}, old, new) and plan is None:
                     continue
+                if plan is not None:
+                    self.plans.save(row["id"], plan)
                 # The same target under its new name: what was approved stays approved.
                 kept = row["approved_hash"]
                 if kept == was:
-                    kept = _content_of(_parsed(row["name"], spec), plans.get(row["id"]))
+                    kept = _content_of(_parsed(row["name"], spec), plan or plans.get(row["id"]))
                 conn.execute(
                     "UPDATE triggers SET spec = ?, approved_hash = ?, updated_at = ? WHERE id = ?",
                     (json.dumps(spec), kept, _now().isoformat(), row["id"]),
@@ -384,11 +427,12 @@ class TriggerStore:
         """A session that goes on as another (continued in a terminal, `continuing/carry.py`; the concierge
         started again, `concierge/lifecycle.py`): the triggers its
         agent made are the new one's. Every trigger aimed at it by its id, whoever made it, delivers to the new one,
-        a timer with its open run. What was approved stays approved (a system carry, as
-        `rename_project`), what waits still waits. `typed` False: a run already typed stays with
-        the old one, whose conversation the new one does not hold. The triggers changed."""
+        a timer with its open run, and one that goes by what it does goes by the new one. What was approved stays
+        approved (a system carry, as `rename_project`), what waits still waits. `typed` False: a run already typed
+        stays with the old one, whose conversation the new one does not hold. The triggers changed."""
         moved: list[str] = []
         with self.db.transaction() as conn:
+            carry(conn, old, new, same=typed)
             plans = self.plans.all()
             rows = conn.execute(
                 "SELECT id, name, spec, origin, origin_session, approved_hash FROM triggers ORDER BY name"
@@ -399,19 +443,26 @@ class TriggerStore:
                 made_it = row["origin_session"] == old
                 timer = row["id"] in plans
                 aimed = action.get("kind") == "deliver" and action.get("to") == old
-                if not (made_it and (timer or row["origin"] == "agent")) and not aimed:
+                goes_along = (made_it and (timer or row["origin"] == "agent")) or aimed
+                plan = _watching(plans.get(row["id"]), old, new, project=False)
+                if not goes_along and plan is None:
                     continue
                 was = _content_of(_parsed(row["name"], spec), plans.get(row["id"]))
                 if aimed:
                     action["to"] = new
+                if plan is not None:
+                    self.plans.save(row["id"], plan)
                 kept = row["approved_hash"]
                 if kept == was:
-                    kept = _content_of(_parsed(row["name"], spec), plans.get(row["id"]))
+                    kept = _content_of(_parsed(row["name"], spec), plan or plans.get(row["id"]))
                 conn.execute(
                     "UPDATE triggers SET spec = ?, origin_session = ?, approved_hash = ?, updated_at = ? WHERE id = ?",
                     (json.dumps(spec), new if made_it else row["origin_session"], kept, _now().isoformat(), row["id"]),
                 )
-                self.runs.carry(row["id"], old, new, typed)
+                if plan is not None:
+                    self.runs.events.carry(old, new)
+                if goes_along:
+                    self.runs.carry(row["id"], old, new, typed)
                 moved.append(row["id"])
             along = self.runs.taken_along(old, new)
         if moved or along:

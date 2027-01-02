@@ -1,6 +1,7 @@
 //! The entry point that proves one node of an aggregation tree. The witness streams it pushes, and their order, are
-//! transcribed in Lean as `formal/Spec/Guest/Prover.lean`'s `honestPushes`, and its checks, their order and errors, and
-//! the claims it publishes as `formal/Spec/Aggregate.lean`'s `assemble`: a change here lands there too.
+//! transcribed in Lean as `formal/Spec/Guest/Prover.lean`'s `honestPushes`, and its checks, though neither their order
+//! nor their errors, and the claims it publishes as `formal/Spec/Aggregate/Prover.lean`'s `assemble`: a change here
+//! lands there too.
 
 use super::cells::{count, symbol};
 use super::child::gen_verify;
@@ -29,7 +30,7 @@ use primitives::field::F192;
 use std::sync::{Mutex, PoisonError};
 
 /// The most a node weighs.
-const NODE_BUDGET: usize = 200_000;
+pub(super) const NODE_BUDGET: usize = 800_000;
 
 /// Aggregate leanXMSS and leanSPHINCS signatures, leanPCS opening proofs, blobs and the claims of child proofs, also
 /// returning the prover's statistics (what the CLI's benchmarks report).
@@ -43,7 +44,7 @@ const NODE_BUDGET: usize = 200_000;
 /// - `output`: which covered claims the proof attests.
 /// - `log_inv_rate`: the code rate's log, in [`MIN_LOG_INV_RATE`]..=[`MAX_LOG_INV_RATE`];
 ///   higher gives smaller proof size but slower proving time.
-/// - The node weighs at most `200000`: `8200` a child, `800` a blob, `16` a raw leanXMSS claim, `100` a raw
+/// - The node weighs at most `800000`: `8200` a child, `800` a blob, `16` a raw leanXMSS claim, `100` a raw
 ///   leanSPHINCS claim, `12500` a raw leanPCS opening proof, `1` a child's claim of any list.
 ///
 /// Calls run one at a time: a second waits for the first. Of several signatures on one claim, the first in the given
@@ -118,7 +119,7 @@ pub fn aggregate(
     let raw_lean_sphincs_claims = sorted_claims(&mut raw_lean_sphincs);
     if raw_lean_pcs.len() > lean_pcs::MAX_CLAIMS_PER_STATEMENT {
         return Err(AggregateError::InvalidInput(
-            "a leanPCS statement takes at most 16 claims",
+            "a leanPCS statement takes at most 64 claims",
         ));
     }
     // `None` without claims.
@@ -143,13 +144,6 @@ pub fn aggregate(
         children,
         declare,
     )?;
-    if cover.lean_xmss.declared.is_empty()
-        && cover.lean_sphincs.declared.is_empty()
-        && cover.lean_pcs.declared.is_empty()
-        && da_root.is_none()
-    {
-        return Err(AggregateError::InvalidInput("nothing to publish"));
-    }
 
     // Nothing here verifies a child (see `AGENTS.md`): the replay reads out of its proof the summary `gen_verify`
     // builds the guest's witness from, and fails only on a proof it cannot walk, which is refused after the raw

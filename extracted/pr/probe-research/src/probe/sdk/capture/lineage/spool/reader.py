@@ -40,7 +40,7 @@ def _spool_header(spool: Path, *, last: bool = False) -> dict:
     return found
 
 
-def _spools(run_id: str, *, closing: bool = False) -> tuple[list[Path], int]:
+def _spools(directory: Path, *, closing: bool = False) -> tuple[list[Path], int]:
     """(the spools this process may read and then delete, how many it may not).
     It may take this host's, written by this process or by one that has ended.
     A live rank's or worker's spool is its own to send; another host's pids
@@ -53,7 +53,7 @@ def _spools(run_id: str, *, closing: bool = False) -> tuple[list[Path], int]:
     host, me = _host(), os.getpid()
     mine, pending = [], 0
     with internal():
-        for spool in sorted(run_dir(run_id).glob("*.jsonl")):
+        for spool in sorted(directory.glob("*.jsonl")):
             owner = _spool_owner(spool)
             if owner is None or owner[0] != host:
                 continue
@@ -91,8 +91,8 @@ def _after(seen_at: Any, cut: datetime | None) -> bool:
         return False
 
 
-def _collectable_spools(run_id: str) -> list[Path]:
-    return _spools(run_id)[0]
+def _collectable_spools(directory: Path) -> list[Path]:
+    return _spools(directory)[0]
 
 
 #: At most this many `.probeignore` rule sets are taken from one run's spools.
@@ -309,5 +309,4 @@ from probe.sdk.capture.lineage.spool.spool import (  # noqa: E402 -- pieces need
     _spool_owner,
     _get_read_key,
     internal,
-    run_dir,
 )

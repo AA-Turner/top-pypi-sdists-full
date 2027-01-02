@@ -13,13 +13,10 @@ from typing import Optional, Dict, Any, Callable
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 
 from .base import ScheduleParser, PraisonAgentExecutor
-from .shared import ScheduleTicker, backoff_delay  # noqa: F401 - backoff_delay stays importable here
+from .shared import ScheduleTicker, backoff_delay, safe_call  # noqa: F401 - backoff_delay stays importable here
 from ._base_scheduler import (
     _BaseAgentScheduler,
     _BlueprintCost,
-    build_from_blueprint,
-    build_from_recipe,
-    build_from_yaml,
 )
 
 logger = logging.getLogger(__name__)
@@ -360,6 +357,20 @@ class AgentScheduler(_BaseAgentScheduler):
                 logger.debug(f"Budget remaining: ${remaining:.4f}")
             self._stop_event.wait(interval)
     
+    def _report_delivery_outcome(
+        self, result: Any, *, run_label: str = "Scheduled run"
+    ) -> None:
+        """Deliver ``result`` and report the outcome through ``safe_call``."""
+        if self._finalize_delivery(result):
+            safe_call(self.on_success, result)
+        else:
+            logger.error(
+                "%s executed but its result could not be "
+                "delivered to the configured target",
+                run_label,
+            )
+            safe_call(self.on_failure, "scheduled result could not be delivered")
+
     def _execute_with_retry(self, max_retries: int):
         """Execute agent with retry logic and timeout."""
         # Guard here too (not just in the schedule loop) so the
@@ -431,26 +442,7 @@ class AgentScheduler(_BaseAgentScheduler):
                 # outcome into truthful accounting (Issue #4454): a run whose
                 # delivery ultimately fails is recorded ``undelivered`` and
                 # fires ``on_failure`` — it is no longer a silent success.
-                delivered_ok = self._finalize_delivery(result)
-
-                if delivered_ok:
-                    if self.on_success:
-                        try:
-                            self.on_success(result)
-                        except Exception as e:
-                            logger.error(f"Callback error in on_success: {e}")
-                else:
-                    logger.error(
-                        "Scheduled run executed but its result could not be "
-                        "delivered to the configured target"
-                    )
-                    if self.on_failure:
-                        try:
-                            self.on_failure(
-                                "scheduled result could not be delivered"
-                            )
-                        except Exception as e:
-                            logger.error(f"Callback error in on_failure: {e}")
+                self._report_delivery_outcome(result, run_label="Scheduled run")
 
                 # Update state file after successful execution
                 self._update_state_if_daemon()
@@ -478,11 +470,10 @@ class AgentScheduler(_BaseAgentScheduler):
                 self._total_cost += self._run_cost()[0]  # Failed calls are billed too
             logger.error(f"Agent execution failed after {attempts_made} attempts")
             
-            if self.on_failure:
-                try:
-                    self.on_failure(f"Failed after {attempts_made} attempts: {last_exc}")
-                except Exception as e:
-                    logger.error(f"Callback error in on_failure: {e}")
+            safe_call(
+                self.on_failure,
+                f"Failed after {attempts_made} attempts: {last_exc}",
+            )
             
             # Update state file even after failure
             self._update_state_if_daemon()
@@ -507,26 +498,7 @@ class AgentScheduler(_BaseAgentScheduler):
 
             # Fold the delivery outcome in so a one-time run is not silently
             # undelivered either (Issue #4454).
-            delivered_ok = self._finalize_delivery(result)
-
-            if delivered_ok:
-                if self.on_success:
-                    try:
-                        self.on_success(result)
-                    except Exception as e:
-                        logger.error(f"Callback error in on_success: {e}")
-            else:
-                logger.error(
-                    "One-time run executed but its result could not be "
-                    "delivered to the configured target"
-                )
-                if self.on_failure:
-                    try:
-                        self.on_failure(
-                            "scheduled result could not be delivered"
-                        )
-                    except Exception as e:
-                        logger.error(f"Callback error in on_failure: {e}")
+            self._report_delivery_outcome(result, run_label="One-time run")
 
             return result
         except Exception as e:
@@ -537,204 +509,12 @@ class AgentScheduler(_BaseAgentScheduler):
             raise
 
     @classmethod
-    def from_yaml(
-        cls,
-        yaml_path: str = "agents.yaml",
-        interval_override: Optional[str] = None,
-        max_retries_override: Optional[int] = None,
-        timeout_override: Optional[int] = None,
-        max_cost_override: Optional[float] = None,
-        on_success: Optional[Callable] = None,
-        on_failure: Optional[Callable] = None
-    ) -> 'AgentScheduler':
-        """
-        Create AgentScheduler from agents.yaml file.
-        
-        Args:
-            yaml_path: Path to agents.yaml file
-            interval_override: Override schedule interval from YAML
-            max_retries_override: Override max_retries from YAML
-            on_success: Callback function on successful execution
-            on_failure: Callback function on failed execution
-            
-        Returns:
-            Configured AgentScheduler instance
-            
-        Example:
-            scheduler = AgentScheduler.from_yaml("agents.yaml")
-            scheduler.start()
-            
-        Example agents.yaml:
-            framework: praisonai
-            
-            agents:
-              - name: "AI News Monitor"
-                role: "News Analyst"
-                instructions: "Search and summarize AI news"
-                tools:
-                  - search_tool
-            
-            task: "Search for latest AI news"
-            
-            schedule:
-              interval: "hourly"
-              max_retries: 3
-              run_immediately: true
-        """
-        return build_from_yaml(
-            cls,
-            yaml_path=yaml_path,
-            interval_override=interval_override,
-            max_retries_override=max_retries_override,
-            timeout_override=timeout_override,
-            max_cost_override=max_cost_override,
-            on_success=on_success,
-            on_failure=on_failure,
-        )
-    
-    def start_from_yaml_config(self) -> bool:
-        """
-        Start scheduler using configuration from YAML file.
-        
-        Must be called after from_yaml() class method.
-        
-        Returns:
-            True if started successfully
-        """
-        if not hasattr(self, '_yaml_schedule_config'):
-            raise ValueError("No YAML configuration found. Use from_yaml() first.")
-        
-        schedule_config = self._yaml_schedule_config
-        interval = schedule_config.get('interval', 'hourly')
-        max_retries = schedule_config.get('max_retries', 3)
-        run_immediately = schedule_config.get('run_immediately', False)
-        
-        return self.start(
-            interval,
-            max_retries,
-            run_immediately,
-            timezone=schedule_config.get('tz'),
-        )
-
+    def _recipe_executor_cls(cls):
+        return RecipeExecutorAgent
 
     @classmethod
-    def from_recipe(
-        cls,
-        recipe_name: str,
-        *,
-        input_data: Any = None,
-        config: Optional[Dict[str, Any]] = None,
-        interval_override: Optional[str] = None,
-        max_retries_override: Optional[int] = None,
-        timeout_override: Optional[int] = None,
-        max_cost_override: Optional[float] = None,
-        deliver: str = "",
-        on_success: Optional[Callable] = None,
-        on_failure: Optional[Callable] = None
-    ) -> 'AgentScheduler':
-        """
-        Create AgentScheduler from a recipe name.
-        
-        Args:
-            recipe_name: Name of the recipe to schedule
-            input_data: Input data for the recipe
-            config: Configuration overrides for the recipe
-            interval_override: Override schedule interval from recipe runtime config
-            max_retries_override: Override max_retries from recipe runtime config
-            timeout_override: Override timeout from recipe runtime config
-            max_cost_override: Override max_cost from recipe runtime config
-            on_success: Callback function on successful execution
-            on_failure: Callback function on failed execution
-            
-        Returns:
-            Configured AgentScheduler instance
-            
-        Example:
-            scheduler = AgentScheduler.from_recipe("news-monitor")
-            scheduler.start(schedule_expr="hourly")
-        """
-        return build_from_recipe(
-            cls,
-            RecipeExecutorAgent,
-            recipe_name,
-            input_data=input_data,
-            config=config,
-            interval_override=interval_override,
-            max_retries_override=max_retries_override,
-            timeout_override=timeout_override,
-            max_cost_override=max_cost_override,
-            deliver=deliver,
-            on_success=on_success,
-            on_failure=on_failure,
-        )
-
-    @classmethod
-    def from_blueprint(
-        cls,
-        blueprint_name: str,
-        *,
-        slots: Optional[Dict[str, Any]] = None,
-        deliver: str = "",
-        agent_id: str = "",
-        interval_override: Optional[str] = None,
-        max_retries_override: Optional[int] = None,
-        timeout_override: Optional[int] = None,
-        max_cost_override: Optional[float] = None,
-        on_success: Optional[Callable] = None,
-        on_failure: Optional[Callable] = None,
-    ) -> 'AgentScheduler':
-        """
-        Create AgentScheduler from a blueprint template.
-
-        Blueprints are parameterized automation templates with fillable
-        slots.  This method resolves the blueprint, fills slots, materializes
-        the prompt and schedule expression, and returns a configured
-        :class:`AgentScheduler`.
-
-        Args:
-            blueprint_name: Name of the blueprint
-                (``"morning-brief"``, ``"important-mail"``, ``"weekly-review"``,
-                or a custom blueprint).
-            slots: Parameter values to fill blueprint slots.
-            deliver: Delivery target token (overrides blueprint default).
-            agent_id: Agent ID to execute the job.
-            interval_override: Override the resolved schedule expression.
-            max_retries_override: Override max retries.
-            timeout_override: Override timeout in seconds.
-            max_cost_override: Override max cost in USD.
-            on_success: Callback for successful execution.
-            on_failure: Callback for failed execution.
-
-        Returns:
-            Configured :class:`AgentScheduler` instance.
-
-        Raises:
-            ValueError: If the blueprint is not found or required slots
-                        are missing.
-
-        Example::
-
-            scheduler = AgentScheduler.from_blueprint(
-                "morning-brief",
-                slots={"hour": 8, "weekdays": "mon-fri"},
-                deliver="telegram",
-            )
-            scheduler.start(schedule_expr=scheduler._yaml_schedule_config["interval"])
-        """
-        return build_from_blueprint(
-            cls,
-            BlueprintAgent,
-            blueprint_name,
-            slots=slots,
-            deliver=deliver,
-            agent_id=agent_id,
-            interval_override=interval_override,
-            max_retries_override=max_retries_override,
-            timeout_override=timeout_override,
-            max_cost_override=max_cost_override,
-            on_success=on_success,
-            on_failure=on_failure,
-        )
+    def _blueprint_agent_cls(cls):
+        return BlueprintAgent
 
 
 def create_agent_scheduler(

@@ -10,7 +10,10 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from .backup_manager import BackupReadError, BackupRestoreError
+from .backup_engine.errors import (
+    BackupReadError,
+    BackupRestoreError,
+)
 from .client.rest_client import (
     HomeAssistantAuthError,
     HomeAssistantConnectionError,
@@ -38,11 +41,6 @@ async def rest_get_or_none(client: Any, path: str) -> Any:
         if getattr(err, "status_code", None) == 404:
             return None
         raise
-
-
-async def rest_post(client: Any, path: str, payload: Any) -> Any:
-    """POST via the client's internal ``_request`` helper."""
-    return await client._request("POST", path, json=payload)
 
 
 async def ws_send(client: Any, message: Mapping[str, Any]) -> Any:

@@ -62,6 +62,7 @@ dev = [
     "ipykernel>=7.2.0",
     "pytest>=9.0.2",
     "pytest-cov>=7.0.0",
+    "pytest-xdist>=3.8.0",
     "ruff>=0.14.14",
     "scipy>=1.17.0",     # only needed for test writing netcdf file
     "cartopy>=0.25.0",
@@ -94,13 +95,16 @@ docs = [
 [project.optional-dependencies]
 plot = [
     "cartopy>=0.25.0",
+    "cmcrameri>=1.9",  # Colors of ``H.plot()``
+    "geopolars>=0.1.0",  # Places on maps
     "matplotlib>=3.10.0",
     "metpy>=1.7.1",
     "narwhals>=1.17.1",
     "seaborn>=0.13.2",
 ]
 metpy = ["metpy>=1.7.1"]
-scikit-learn = ["scikit-learn>=1.8.0"]
+# For ``ds.herbie.pick_points()``. Narwhals is for ``return_as="dataframe"``.
+scikit-learn = ["narwhals>=2.0.0", "scikit-learn>=1.8.0"]
 
 pygrib = ["pygrib>=2.1.8"]
 
@@ -120,9 +124,15 @@ cfgrib = [
     "eccodes>=2.49.0",
     "eccodeslib>=2.48.0.26; sys_platform != 'win32'",
 ]
+# Models with NetCDF files, such as ERA5 and those of the Met Office.
+netcdf = [
+    "h5netcdf>=1.6.0",
+    "h5py>=3.12.0",
+]
 zarr = [
     "aiohttp>=3.13.5",
     "dask>=2026.3.0",
+    "dynamical-catalog>=1.1.1; python_version >= '3.12'",
     "fsspec>=2026.3.0",
     "s3fs>=2026.3.0",
     "zarr>=3.1.6",
@@ -135,6 +145,11 @@ vscode = [
     "cmcrameri>=1.9",
     "cmocean>=4.0.3",
     "cmweather>=0.3.2",
+    # There is no wheel of h5py for Python 3.15 yet, and compiling it fails on most
+    # computers. Then nothing would start, also for models with GRIB files. The same
+    # limit is in vscode/src/uvx.ts and vscode/python/metadata.py.
+    "h5netcdf>=1.6.0; python_version < '3.15'",
+    "h5py>=3.12.0; python_version < '3.15'",
     "matplotlib>=3.10.0",
     "metpy>=1.7.1",
     "ruff>=0.9",
@@ -183,12 +198,17 @@ convention = "numpy"
 
 [tool.pytest.ini_options]
 minversion = "2.0"
-addopts = "-rsfEX -p pytester --strict-markers --verbosity=3 --cov=src/herbie -m 'not live'"
-log_level = "DEBUG"
+addopts = "-rsfEX -p pytester --strict-markers -m 'not live'"
+log_level = "WARNING"
 testpaths = ["tests"]
 xfail_strict = true
+filterwarnings = [
+    # From cfgrib, which has to change it. `pytest.warns` hides where it is from.
+    "ignore:In a future version of xarray the default value for compat:FutureWarning",
+]
 markers = [
     "live: talks to real data servers; run with `pytest -m live`",
+    "smoke: the few live tests that also run for each pull request",
 ]
 
 [tool.uv.sources]

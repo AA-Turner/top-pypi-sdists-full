@@ -35,6 +35,38 @@ def place(session: Session) -> str:
     return " · ".join(part for part in (session.machine, folder) if part)
 
 
+# Why one the owner asked to resume has not gone on, by the word on it (`sessions/resumes_told.py`): as its card says.
+STILL = {
+    "draft": "The limit is over. There is unsent text in the terminal: send or clear it, then it continues.",
+    "menu": "The limit is over. A menu is open in the terminal. Answer what it asks there, then it continues.",
+    "unseen": "The limit is over. The terminal's input box is not showing. Open the terminal to see why.",
+    "held": "The limit is over. A message of yours waits to be sent. Send it, or drop it and the session continues "
+    "by itself.",
+    "running": "The limit is over. An agent that this session started may still be running. Have a look and resume it, "
+    "or it continues once that is done.",
+    "unsent": "The limit is over. muxtower's line was typed in the terminal but not sent. Send or clear what is in the "
+    "input box.",
+    "not_known": "The limit is over. It may have continued. Open the terminal to see.",
+}
+
+
+def limits_over_text(names: list[str], computer: str, offline: bool, late: bool = False) -> tuple[str, str]:
+    """Usage limits are over and nothing went on, of sessions of one computer; `offline`: it may have, there. `late`:
+    all of them were to be resumed, and it was too long ago for that."""
+    if late and not offline:
+        if len(names) == 1:
+            return names[0], "The limit was over long ago, so it did not continue by itself."
+        return computer, f"The limit was over long ago, so {len(names)} sessions did not continue by themselves."
+    if len(names) == 1:
+        if offline:
+            return names[0], "The limit is over. Its computer is offline, so it may have continued or not."
+        return names[0], "The limit is over, and it has not continued."
+    if offline:
+        maybe = "This computer is offline, so they may have continued or not."
+        return computer, f"The limit is over for {len(names)} sessions. {maybe}"
+    return computer, f"The limit is over, and {len(names)} sessions have not continued."
+
+
 def _with_place(what: str, session: Session) -> str:
     where = place(session)
     return f"{what}\n{where}" if where else what

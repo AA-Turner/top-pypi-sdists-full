@@ -100,6 +100,7 @@ from coconut.compiler.util import (
     combine,
     has_assignment_expr,
     has_none_aware_temp_var,
+    none_aware_list_regex,
     async_or_await_regex,
     own_yield_or_await,
     find_comp_clauses,
@@ -133,6 +134,7 @@ from coconut.compiler.util import (
     CompAhead,
     DestructuringAhead,
     InStatementAhead,
+    WhereAhead,
     NamedTupleAhead,
     PythonNameAhead,
     stores_loc_item,
@@ -645,7 +647,7 @@ def left_section_func_for(op, arg):
 
 
 def attrgetter_runtime_funcs(name, args):
-    """Get the code for the attrgetter and/or methodcaller that, applied in order, implement the given attributes
+    """Get the code for the attrgetter and/or methodcaller that, applied in order, implement the given (mangled) attributes
     and then maybe method call (where args is None if nothing is called) at runtime."""
     if args is None:
         return ['_coconut.operator.attrgetter("' + name + '")']
@@ -676,18 +678,29 @@ def disallow_yield_and_await(code, loc, where, reason):
 stmt_lambda_name_regex = lazy_regex(r"\b" + reserved_prefix + r"_lambda_[0-9]+\b")
 
 
-def make_lambda(body, params=""):
+type_expr_name_regex = lazy_regex(r"\b" + reserved_prefix + r"_type_expr_[0-9]+\b")
+
+
+def make_lambda(body, params="", in_class=False):
     """Get the code for a lambda with the given compiled body that Coconut makes for code that isn't in one.
 
     The functions of the statement lambdas in the body are defaults, as they're defined outside of the lambda, which
-    couldn't see them in a class body, and could only see the ones of the last iteration in a loop."""
-    for name in OrderedDict.fromkeys(stmt_lambda_name_regex.findall(body)):
+    couldn't see them in a class body, and could only see the ones of the last iteration in a loop. So are the lists that
+    None-aware operators in the body put values in below Python 3.8 (see Compiler.none_aware_code), and, if what's defined
+    outside of the lambda is in a class body (in_class), the type expressions in the body."""
+    for name in OrderedDict.fromkeys(
+        stmt_lambda_name_regex.findall(body)
+        + none_aware_list_regex.findall(body)
+        + (type_expr_name_regex.findall(body) if in_class else []),
+    ):
         params += (", " if params else "") + name + "=" + name
     return "lambda" + (" " + params if params else "") + ": " + body
 
 
-def make_lazy_list(loc, tokens, show_code, eager_names=False, class_vars=None, unpack=False):
+def make_lazy_list(loc, tokens, show_code, in_class=False, eager_names=False, class_vars=None, unpack=False):
     """Make a lazy list, where show_code (Compiler.with_f_str_exprs) gets the code to check for what can't be in one.
+
+    If in_class, code added before the statement that it's in goes in a class body (see make_lambda).
 
     If unpack, tokens are iterables of the lazy list's items, rather than the items themselves.
 
@@ -710,7 +723,7 @@ def make_lazy_list(loc, tokens, show_code, eager_names=False, class_vars=None, u
                 if eager_names and tok in (class_vars or ())
                 else "_coconut_eager_thunk(lambda: " + tok + ("" if class_vars is None else ", _coconut.locals()") + ")"
                 if eager_names and plain_name_regex.match(tok) and tok not in keyword_vars
-                else make_lambda(tok)
+                else make_lambda(tok, in_class=in_class)
             ) for tok in tokens
         )
         shown_exprs = show_code(lambda_exprs)
@@ -736,8 +749,8 @@ def make_lazy_list(loc, tokens, show_code, eager_names=False, class_vars=None, u
         return "_coconut_lazy_list(" + items + ")"
 
 
-def make_lazy_comp(loc, comp, show_code):
-    """Make a lazy list from a comprehension (see make_lazy_list for show_code)."""
+def make_lazy_comp(loc, comp, show_code, in_class=False):
+    """Make a lazy list from a comprehension (see make_lazy_list for show_code and in_class)."""
     shown_comp = show_code(comp)
     comp_kwd = own_yield_or_await(shown_comp)
     if async_or_await_regex.search(shown_comp) or comp_kwd == "await":
@@ -755,7 +768,7 @@ def make_lazy_comp(loc, comp, show_code):
         func_var=func_var,
         elem=comp[:first_for],
         target=comp[first_for:start],
-        iterable_lambda=make_lambda(comp[start:end].strip()),
+        iterable_lambda=make_lambda(comp[start:end].strip(), in_class=in_class),
         rest=" " + comp[end:] if comp[end:] else "",
     )
 
@@ -898,8 +911,8 @@ def subscriptgroup_handle(tokens):
 
 
 def itemgetter_runtime(attr, ops_and_args, composed=False):
-    """Get the code for the object that implements an implicit itemgetter partial at runtime, where composed is
-    whether it's one of the pieces of a longer implicit partial (see implicit_partial_runtime)."""
+    """Get the code for the object that implements an implicit itemgetter partial (with its attributes mangled) at runtime,
+    where composed is whether it's one of the pieces of a longer implicit partial (see implicit_partial_runtime)."""
     # (as a piece of a longer implicit partial, even a single index is Coconut's own indexing object, whose stub is a
     #  function of anything, since the stubs of the others are overloaded for calling them directly, so a composition
     #  of one would get the type of its first overload, which only takes tuples, and that's the type that type checkers
@@ -919,18 +932,18 @@ def itemgetter_runtime(attr, ops_and_args, composed=False):
         )
 
 
-def implicit_partial_runtime(pieces):
+def implicit_partial_runtime(pieces, mangle_attr):
     """Get the code for the object that implements an implicit partial made of the given pieces (see
     implicit_partial_pieces) at runtime: operator.attrgetter, operator.methodcaller, operator.itemgetter, or one of
     Coconut's own indexing objects if there's only one piece, or else the forward composition of the pieces' attrgetters,
     methodcallers, and indexing objects, in order (all of which, unlike a lambda, can be pickled, and show what they do
-    in their repr)."""
+    in their repr). mangle_attr gets what Python calls an attribute (see Compiler.mangle_attr)."""
     funcs = []
     for piece in pieces:
         if piece[0] == "attrgetter":
-            funcs.extend(attrgetter_runtime_funcs(piece[1], piece[2]))
+            funcs.extend(attrgetter_runtime_funcs(mangle_attr(piece[1]), piece[2]))
         elif piece[0] == "itemgetter":
-            funcs.append(itemgetter_runtime(piece[1], piece[2], composed=len(pieces) > 1))
+            funcs.append(itemgetter_runtime(None if piece[1] is None else mangle_attr(piece[1]), piece[2], composed=len(pieces) > 1))
         else:
             raise CoconutInternalException("invalid implicit partial piece", piece)
     if len(funcs) == 1:
@@ -1035,15 +1048,16 @@ def partial_op_item_handle(tokens):
         raise CoconutInternalException("invalid operator function implicit partial token group", tok_grp)
 
 
-def update_section_item(tokens):
+def update_section_item(tokens, mangle_attr):
     """Get the (path, op, value) tuple that _coconut_update and _coconut_updater take for an update section,
-    where path is a tuple of steps, each either an attribute name or a one-element list of an index."""
+    where path is a tuple of steps, each either an attribute name or a one-element list of an index. mangle_attr gets what
+    Python calls an attribute (see Compiler.mangle_attr)."""
     path, op, value = tokens
     internal_assert(op == "=" or op in update_op_funcs, "invalid update section operator", op)
     steps = []
     for step in path:
         if isinstance(step, str):  # .attr
-            steps.append('"' + step + '"')
+            steps.append('"' + mangle_attr(step) + '"')
         else:  # [index] or [index, ...]
             indices = [index for index in step if index != ","]
             if len(indices) == 1 and len(step) == 1:
@@ -1053,11 +1067,6 @@ def update_section_item(tokens):
     return "(" + tuple_str_of(steps) + ', "' + op + '", ' + value + ")"
 
 
-def update_section_handle(tokens):
-    """Process update sections (.<path> <op> <value>)."""
-    return "_coconut_updater(" + update_section_item(tokens) + ")"
-
-
 def is_parenthesized(code):
     """Determine whether the given compiled code is a single parenthesized expression, as in (a, b) but not (a) + (b)."""
     return code.startswith("(") and split_at_top_level(code, "", start=1, stop_at=")")[1] == len(code) - 1
@@ -1065,7 +1074,7 @@ def is_parenthesized(code):
 
 def updater_items(code):
     """Get the code of each (path, op, value) tuple of the given compiled function, if it's exactly an update section or
-    update sections merged into one (as compiled by update_section_handle and merge_update_sections), in any number of
+    update sections merged into one (as compiled by Compiler.update_section_handle and merge_update_sections), in any number of
     parentheses, and otherwise None (since Coconut code can't refer to _coconut_updater, only those compile to it)."""
     code = strip_enclosing_parens(code)
     func_start = "_coconut_updater("
@@ -1906,7 +1915,7 @@ class Grammar(object):
         matches_section_in_backticks = Forward()
         # (.<path> <op> <value>); like operator sections, these need their own parentheses
         update_section_tokens = Forward()
-        update_section = attach(update_section_tokens, update_section_handle)
+        update_section = Forward()
         op_item = (
             # must stay in exactly this order
             partial_op_item
@@ -2003,7 +2012,8 @@ class Grammar(object):
                 )
             )
         )
-        match_arg_default = Group(
+        match_arg_default = Forward()
+        match_arg_default_ref = Group(
             # (constants are evaluated directly, but only when they're the whole default, as opposed to
             #  e.g. the 1 in x=1 + 2)
             const_atom("const") + FollowedBy(
@@ -2475,7 +2485,8 @@ class Grammar(object):
         )
 
         await_expr = Forward()
-        await_expr_ref = keyword("await").suppress() + atom_item
+        # (not in 'y = x |> await where:')
+        await_expr_ref = keyword("await").suppress() + ~WhereAhead() + atom_item
         type_expr = Forward()
         await_item = (
             # (await or type, or the colon that can come before them, is checked first since this is tried at every operand)
@@ -2565,6 +2576,8 @@ class Grammar(object):
         )
 
         # (the backticks work as the parentheses that operator functions and sections need anywhere else)
+        update_section_in_backticks = Forward()
+        update_section_in_backticks_tokens = update_section_start + test_no_infix
         infix_op <<= backtick.suppress() + (
             # (before the first backtick of a custom operator is taken for the one that closes these)
             FollowedBy(regex_item(r"[^`]*`" + custom_op_var)) + partial_op_item_in_backticks + backtick.suppress()
@@ -2573,7 +2586,7 @@ class Grammar(object):
                 # (this has the same order as op_item)
                 partial_op_item_in_backticks
                 | matches_section_in_backticks
-                | attach(update_section_start + test_no_infix, update_section_handle)
+                | update_section_in_backticks
                 | base_op_item
                 | quoted_custom_op
             ) + backtick.suppress()
@@ -2583,10 +2596,11 @@ class Grammar(object):
         infix_item_ref = (
             Group(Optional(compose_expr))
             + OneOrMore(
-                infix_op + Group(Optional(
+                # (as in 'y = x `f` where:')
+                infix_op + Group(Optional(~WhereAhead() + (
                     # lambdef must come first
                     lambdef | compose_expr
-                ))
+                )))
             )
         )
         infix_expr <<= (
@@ -2729,7 +2743,10 @@ class Grammar(object):
             expr
             # (checked first since this is tried after every comparison operand, and the keywords are rarely there)
             # (in 'match matches:', it's match that's the keyword)
-            + FollowedBy(regex_item(r"(?!(?<=\bmatch )matches[ \t\f]*(?:[:,.]|(?:and|or|if|is)\b))(?::|(?:not|matches)\b)"))
+            + FollowedBy(regex_item(
+                r"(?=:|(?:not|matches)\b)(?!(?:" + "|".join(r"(?<=\bmatch[ \t]{" + str(i) + r"})" for i in range(1, 5))
+                + r")matches[ \t\f]*(?:[:,.]|(?:and|or|if|is)\b))"
+            ))
             + ~PythonNameAhead(r":matches\b", after_colon=True)
             + addspace(Optional(keyword("not")) + keyword("matches"))
             # (where the pattern starts and ends is used to tell what's inside of it; see is_bound_by_matches_pattern_around)
@@ -2761,7 +2778,7 @@ class Grammar(object):
         # (the deprecated -> of a lambda, whose handler warns about it)
         lambda_dash_arrow = Forward()
         lambda_dash_arrow_ref = arrow.suppress()
-        unsafe_lambda_arrow = any_of(fat_arrow.suppress(), lambda_dash_arrow)
+        lambda_fat_arrow = Forward()
 
         keyword_lambdef_params = maybeparens(lparen, set_args_list, rparen)
         arrow_lambdef_params = (
@@ -2828,6 +2845,10 @@ class Grammar(object):
         stmt_lambdef_ref = trace(
             general_stmt_lambdef
             | match_stmt_lambdef
+        ) + (
+            # (where the rest of an assignment can't be parsed, as in '(def () => x = `f` y) |> g' when trying to parse the parentheses
+            #  as a section with an infix function, this would only be its target)
+            ~regex_item(r"=(?![=>])")
         ) + (
             fixto(FollowedBy(comma), ",")
             | fixto(always_match, "")
@@ -2937,17 +2958,19 @@ class Grammar(object):
         typedef_ellipsis <<= _typedef_ellipsis
         typedef_op_item <<= _typedef_op_item
 
-        _typedef_test, type_expr_typedef, _lambda_arrow = disable_inside(
+        # (in a type, -> is for the types of functions, and => has to be in brackets, since it can also be what comes after a return type)
+        typedef_without_dash_arrow, type_expr_typedef, _lambda_dash_arrow = disable_inside(
             (unsafe_typedef_test, _type_expr_typedef),
-            unsafe_lambda_arrow,
+            lambda_dash_arrow,
         )
-        typedef_test_ref = _typedef_test
+        typedef_test_ref, _lambda_fat_arrow = disable_unbracketed_inside(typedef_without_dash_arrow, fat_arrow.suppress(), "=>", "\u21d2")
+        lambda_fat_arrow <<= _lambda_fat_arrow
         # (in xonsh, a line that starts with type is a command to pass through, since type is one on Windows)
         xonsh_type_command = Forward()
         type_expr_ref = ~xonsh_type_command + TypeExprKeyword() + type_expr_typedef
         # (checked first since a lambda arrow is tried wherever a lambda could start and after the parameters of
         #  every lambda without a keyword, which are just names, and is almost never there)
-        lambda_arrow <<= FollowedBy(regex_item(r"[=-]>|[\u21d2\u2192]")) + _lambda_arrow
+        lambda_arrow <<= FollowedBy(regex_item(r"[=-]>|[\u21d2\u2192]")) + any_of(lambda_fat_arrow, _lambda_dash_arrow)
 
         alt_ternary_expr = attach(keyword("if").suppress() + test_item + keyword("then").suppress() + test_item + keyword("else").suppress() + test, alt_ternary_handle)
         # fast path for the very common case of a test that's just a name or an atom (see expr)
@@ -4496,7 +4519,7 @@ class Grammar(object):
         spaced_dot_regex = lazy_compile_regex(r"((?<![\w.])[^\W\d]\w*|[)\]}])([ \t]+\.[ \t]+)([^\W\d]\w*)", re.U)
         # '++' between two expressions, as in 'xs ++ ys'
         double_plus_regex = lazy_compile_regex(
-            r"((?<![\w.])[^\W\d]\w*|(?<![\w.])\d[\w.]*|[)\]}]|" + unwrapper + r")([ \t]*\+\+[ \t]*)(?=[\w(\[{" + strwrapper + r"])",
+            r"((?<![\w.])[^\W\d]\w*|(?<![\w.])\d[\w.]*|[)\]}]|" + unwrapper + r")([ \t\f]*\+\+[ \t\f]*)(?=[\w(\[{" + strwrapper + r"])",
             re.U,
         )
         # Haskell's operator sections '(+ 1)' and '(* 2)', which are unary '+' and unpacking into a tuple here (in
@@ -4507,14 +4530,14 @@ class Grammar(object):
             r"(?<![\w.])(?:map|filter|fmap|starmap|takewhile|dropwhile|thread_map|process_map)[ \t]*\$?[ \t]*\([ \t]*([+*][ \t]*\d[\w.]*)[ \t]*(?=[,)])",
         )
         # '<-' with spaces around it between two names, as in Haskell's '[x * 2 | x <- xs]', or before a list, which can't be negated
-        left_arrow_regex = lazy_compile_regex(r"((?<![\w.])[^\W\d]\w*)([ \t]+<-[ \t]+)([^\W\d]\w*|(?=\[))", re.U)
+        left_arrow_regex = lazy_compile_regex(r"((?<![\w.])[^\W\d]\w*)([ \t\f]+<-[ \t\f]+)([^\W\d]\w*|(?=\[))", re.U)
         # (or after the name that a statement starts with, as in 'x <- 5')
         left_arrow_assign_regex = lazy_compile_regex(r"(?:^|(?<=[;" + openindent + closeindent + r"]))[ \t]*([^\W\d]\w*)([ \t]+<-[ \t]+)(?=\S)", re.U | re.M)
         # a one-line function that starts with an assignment to a type with arguments, as in 'def f(x: T): list[T] = [x]' (these can't
         #  be what's really being assigned to, since classes don't support item assignment)
         def_with_colon_generic_regex = lazy_compile_regex(
             r"(?<![\w.])def[ \t]+([^\W\d][\w.]*)[ \t]*(?:\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\][ \t]*)?\((?:[^()\n]|\([^()\n]*\))*\)[ \t]*:[ \t]*"
-            + r"((?:list|dict|set|frozenset|tuple|type)\[(?:[^\[\]\n]|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\])*\])[ \t]*=(?!=)",
+            + r"((?:list|dict|set|frozenset|tuple|type)[ \t]*\[(?:[^\[\]\n]|\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*\])*\])[ \t]*=(?!=)",
             re.U,
         )
         # '$' with spaces around it before something other than a call's '(' or an index's '[', as in Haskell's 'f $ x'
@@ -4558,7 +4581,8 @@ class Grammar(object):
         match_expr_where_regex = lazy_compile_regex(r"where\s*:\s*(?:#|$)")
         type_ignore_regex = lazy_compile_regex(r"\btype:\s*ignore\b")
         word_regex = lazy_compile_regex(r"\w+")
-        temp_var_num_regex = lazy_compile_regex(r"\b(" + reserved_prefix + r"_\w+?)_\d+\b")
+        # (temporary variables can have dunder names; see renumber_temp_vars_proc)
+        temp_var_num_regex = lazy_compile_regex(r"\b(_?" + reserved_prefix + r"_\w*?)_\d+(?:__)?\b")
         method_kind_decorator_regex = lazy_compile_regex(r"^@\s*(staticmethod|classmethod)\b(?![.(])", options=re.M)
         # (in the source of a function definition's decorators, where the decorators after the first are indented)
         classmethod_decorator_regex = lazy_compile_regex(r"^[^\S\n]*@[^\S\n]*classmethod\b(?![.(])", options=re.M)
@@ -4576,7 +4600,7 @@ class Grammar(object):
         #  after a comma if there is one
         comma_then_marker_regex = lazy_compile_regex(r"([^\S\n]*,)?[ ]*(\w+)[ ]*")
         # the global statements that tail-recursive methods' store of themselves is declared with (see Compiler.proc_funcdef)
-        method_tre_store_regex = lazy_compile_regex(r"^[ \t]*global[ \t]+(" + reserved_prefix + r"_recursive_func_[0-9]+)\b", options=re.M)
+        method_tre_store_regex = lazy_compile_regex(r"\n[ \t]*global[ \t]+(" + reserved_prefix + r"_recursive_func_[0-9]+)\b")
         # the keywords before a typed case def's function definition (see Compiler.base_case_funcdef_handle), with the
         #  reference to its type signatures and exhaustiveness checks
         case_def_prefix_regex = lazy_compile_regex(r"((?:(?:copyclosure|recursive)[ ])*)case[ ]([0-9]+)" + re.escape(unwrapper))
@@ -4778,6 +4802,8 @@ class Grammar(object):
             - parameters_tokens
             - rparen.suppress()
         )
+        # what split_func parses for a function with an undotted name and without any brackets, comments, or line breaks in its parameters
+        simple_def_regex = lazy_compile_regex(r"def (" + base_name_regex + r")(\([^()\[\]{}#\\\n" + non_syntactic_newline + r"]*\))")
 
         # (for each parameter, any stars before it, its name, its type, its default (after an equals sign), and its type comment,
         #  which can come after the comma)

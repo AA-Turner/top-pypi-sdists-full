@@ -18,6 +18,7 @@ from typing import Any
 
 from probe.generated.enums import ExitStatus
 from probe.generated.records import CommandKind, RunType
+from probe.sdk.values.run_type import LibraryRunType
 from probe.sdk import errors
 from probe.sdk.guard import Guard
 from probe.foundation.safe_warn import safe_warn as _diagnostics
@@ -111,7 +112,7 @@ def open_run(
         kwargs.setdefault("reinit", "create_new")  # another adapter's open run stays open and bound
     # Only a run this adapter creates is born `rl`; an adopted or joined one is someone's choice to keep
     # (the server marks it `rl` on its first sample batch when nobody declared a type).
-    kwargs.setdefault("run_type", RunType.RL.value)
+    kwargs.setdefault("run_type", LibraryRunType(RunType.RL))
     run = probe.init(**{key: value for key, value in kwargs.items() if value is not None})
     OPENED_RUNS.add(str(run.id))
     if is_minted:

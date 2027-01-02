@@ -10,14 +10,21 @@ from ... import errors
 
 from ...models.error import Error
 from ...models.scheduled_workflows import ScheduledWorkflows
+from ...types import UNSET, Unset
 from typing import cast
 
 
 
 def _get_kwargs(
-    
+    *,
+    x_background_read: str | Unset = UNSET,
+
 ) -> dict[str, Any]:
-    
+    headers: dict[str, Any] = {}
+    if not isinstance(x_background_read, Unset):
+        headers["X-Background-Read"] = x_background_read
+
+
 
     
 
@@ -29,6 +36,7 @@ def _get_kwargs(
     }
 
 
+    _kwargs["headers"] = headers
     return _kwargs
 
 
@@ -73,6 +81,7 @@ def _build_response(*, client: AuthenticatedClient | Client, response: httpx2.Re
 def sync_detailed(
     *,
     client: AuthenticatedClient,
+    x_background_read: str | Unset = UNSET,
 
 ) -> Response[Error | ScheduledWorkflows]:
     """ List every scheduled workflow with its last and next run
@@ -83,7 +92,9 @@ def sync_detailed(
 
     The server collects this in the background, within each forge's request
     budget, so this request reads no repository from a forge. A GitHub App
-    installation's permissions may be asked for, to fill `runByHand`. A workflow that was deleted
+    installation's permissions may be asked for, to fill `runByHand`. A
+    read carrying `X-Background-Read` asks for none, and says a run by
+    hand is available without that check. A workflow that was deleted
     drops out on the next read. A repository with no scheduled workflow is
     not listed again until its default branch moves, or after an hour where
     the forge doesn't say which commit that is.
@@ -93,6 +104,9 @@ def sync_detailed(
 
     On Forgejo the last run is looked for among the workflow's newest 150
     runs. An older one is reported as `outOfReach`.
+
+    Args:
+        x_background_read (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -104,7 +118,8 @@ def sync_detailed(
 
 
     kwargs = _get_kwargs(
-        
+        x_background_read=x_background_read,
+
     )
 
     response = client.get_httpx_client().request(
@@ -116,6 +131,7 @@ def sync_detailed(
 def sync(
     *,
     client: AuthenticatedClient,
+    x_background_read: str | Unset = UNSET,
 
 ) -> Error | ScheduledWorkflows | None:
     """ List every scheduled workflow with its last and next run
@@ -126,7 +142,9 @@ def sync(
 
     The server collects this in the background, within each forge's request
     budget, so this request reads no repository from a forge. A GitHub App
-    installation's permissions may be asked for, to fill `runByHand`. A workflow that was deleted
+    installation's permissions may be asked for, to fill `runByHand`. A
+    read carrying `X-Background-Read` asks for none, and says a run by
+    hand is available without that check. A workflow that was deleted
     drops out on the next read. A repository with no scheduled workflow is
     not listed again until its default branch moves, or after an hour where
     the forge doesn't say which commit that is.
@@ -136,6 +154,9 @@ def sync(
 
     On Forgejo the last run is looked for among the workflow's newest 150
     runs. An older one is reported as `outOfReach`.
+
+    Args:
+        x_background_read (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -148,12 +169,14 @@ def sync(
 
     return sync_detailed(
         client=client,
+x_background_read=x_background_read,
 
     ).parsed
 
 async def asyncio_detailed(
     *,
     client: AuthenticatedClient,
+    x_background_read: str | Unset = UNSET,
 
 ) -> Response[Error | ScheduledWorkflows]:
     """ List every scheduled workflow with its last and next run
@@ -164,7 +187,9 @@ async def asyncio_detailed(
 
     The server collects this in the background, within each forge's request
     budget, so this request reads no repository from a forge. A GitHub App
-    installation's permissions may be asked for, to fill `runByHand`. A workflow that was deleted
+    installation's permissions may be asked for, to fill `runByHand`. A
+    read carrying `X-Background-Read` asks for none, and says a run by
+    hand is available without that check. A workflow that was deleted
     drops out on the next read. A repository with no scheduled workflow is
     not listed again until its default branch moves, or after an hour where
     the forge doesn't say which commit that is.
@@ -174,6 +199,9 @@ async def asyncio_detailed(
 
     On Forgejo the last run is looked for among the workflow's newest 150
     runs. An older one is reported as `outOfReach`.
+
+    Args:
+        x_background_read (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -185,7 +213,8 @@ async def asyncio_detailed(
 
 
     kwargs = _get_kwargs(
-        
+        x_background_read=x_background_read,
+
     )
 
     response = await client.get_async_httpx_client().request(
@@ -197,6 +226,7 @@ async def asyncio_detailed(
 async def asyncio(
     *,
     client: AuthenticatedClient,
+    x_background_read: str | Unset = UNSET,
 
 ) -> Error | ScheduledWorkflows | None:
     """ List every scheduled workflow with its last and next run
@@ -207,7 +237,9 @@ async def asyncio(
 
     The server collects this in the background, within each forge's request
     budget, so this request reads no repository from a forge. A GitHub App
-    installation's permissions may be asked for, to fill `runByHand`. A workflow that was deleted
+    installation's permissions may be asked for, to fill `runByHand`. A
+    read carrying `X-Background-Read` asks for none, and says a run by
+    hand is available without that check. A workflow that was deleted
     drops out on the next read. A repository with no scheduled workflow is
     not listed again until its default branch moves, or after an hour where
     the forge doesn't say which commit that is.
@@ -217,6 +249,9 @@ async def asyncio(
 
     On Forgejo the last run is looked for among the workflow's newest 150
     runs. An older one is reported as `outOfReach`.
+
+    Args:
+        x_background_read (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -229,5 +264,6 @@ async def asyncio(
 
     return (await asyncio_detailed(
         client=client,
+x_background_read=x_background_read,
 
     )).parsed

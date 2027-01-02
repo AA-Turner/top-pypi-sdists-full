@@ -30,7 +30,7 @@ import zipfile
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from pathspec import PathSpec
-from pydantic import BaseModel, ConfigDict, Field, RootModel, StrictInt, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, RootModel, StrictInt, StringConstraints
 from sarj_rule_contracts import RuleEngine, RuleSelection
 import yaml
 
@@ -53,7 +53,7 @@ from sarj_standards.libs.diagnostics import (
     ToolReport,
     TrustMode,
 )
-from sarj_standards.libs.filesystem import contained_path as _contained_path
+from sarj_standards.libs.filesystem import contained_path as _contained_path, is_link_like
 from sarj_standards.libs.json_boundary import parse_json
 from sarj_standards.libs.staged_git import staged_environment
 from sarj_standards.libs.typed_containers import is_object_list, is_object_mapping
@@ -104,6 +104,8 @@ if TYPE_CHECKING:
     from typing import BinaryIO
 
     from pydantic import JsonValue
+
+    from sarj_standards.libs.diagnostics import AnalysisReport
 
     from .policy import Policy
 
@@ -202,7 +204,7 @@ _PYTHON_TEST_PATHS: Final = PathSpec.from_lines(
 
 
 class _JsonToolReport(RootModel[dict[str, object]]):
-    pass
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
 
 _REACT_RUNTIME_PACKAGES = frozenset(
@@ -277,19 +279,17 @@ _SAFE_ENVIRONMENT_KEYS = frozenset(
 )
 
 
-class _ReactDoctorProtocolModel(BaseModel):
-    """Strictly type every React Doctor field consumed by the adapter."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="ignore", strict=True)
+class _ToolOutput(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="ignore", strict=True)
 
 
-class _ReactDoctorSourcePosition(_ReactDoctorProtocolModel):
+class _ReactDoctorSourcePosition(_ToolOutput):
     line: int = Field(ge=0)
     character: int = Field(ge=0)
     byte_offset: int = Field(alias="byteOffset", ge=0)
 
 
-class _ReactDoctorDiagnostic(_ReactDoctorProtocolModel):
+class _ReactDoctorDiagnostic(_ToolOutput):
     file_path: str = Field(alias="filePath", min_length=1)
     plugin: str = Field(min_length=1)
     rule: str = Field(min_length=1)
@@ -298,28 +298,24 @@ class _ReactDoctorDiagnostic(_ReactDoctorProtocolModel):
     line: int = Field(ge=0)
     column: int = Field(ge=0)
     source_position: _ReactDoctorSourcePosition | None = Field(default=None, alias="sourcePosition")
-    end_line: int | None = Field(default=None, alias="endLine", ge=0)
-    end_column: int | None = Field(default=None, alias="endColumn", ge=0)
+    end_line: NonNegativeInt | None = Field(  # sarj-noqa: SARJ541 -- Preserve independent upstream span coordinates.
+        default=None, alias="endLine"
+    )
+    end_column: NonNegativeInt | None = Field(default=None, alias="endColumn")
     url: str | None = None
 
 
-class _BasedPyrightPosition(BaseModel):
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="ignore", strict=True)
-
+class _BasedPyrightPosition(_ToolOutput):
     line: int = Field(ge=0)
     character: int = Field(ge=0)
 
 
-class _BasedPyrightRange(BaseModel):
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="ignore", strict=True)
-
+class _BasedPyrightRange(_ToolOutput):
     start: _BasedPyrightPosition
     end: _BasedPyrightPosition
 
 
-class _BasedPyrightDiagnostic(BaseModel):
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="ignore", strict=True)
-
+class _BasedPyrightDiagnostic(_ToolOutput):
     file: str = Field(min_length=1)
     severity: str = Field(min_length=1)
     message: str = Field(min_length=1)
@@ -327,9 +323,7 @@ class _BasedPyrightDiagnostic(BaseModel):
     range: _BasedPyrightRange | None = None
 
 
-class _BasedPyrightReport(BaseModel):
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="ignore", strict=True)
-
+class _BasedPyrightReport(_ToolOutput):
     general_diagnostics: tuple[_BasedPyrightDiagnostic, ...] = Field(alias="generalDiagnostics")
 
 
@@ -440,9 +434,7 @@ class _ShellCheckLevel(StrEnum):
     STYLE = "style"
 
 
-class _ShellCheckDiagnostic(BaseModel):
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="ignore", strict=True)
-
+class _ShellCheckDiagnostic(_ToolOutput):
     file: str = Field(min_length=1)
     line: int = Field(ge=1)
     end_line: int = Field(alias="endLine", ge=1)
@@ -453,9 +445,7 @@ class _ShellCheckDiagnostic(BaseModel):
     message: str = Field(min_length=1)
 
 
-class _ShellCheckReport(BaseModel):
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="ignore", strict=True)
-
+class _ShellCheckReport(_ToolOutput):
     comments: tuple[_ShellCheckDiagnostic, ...]
 
 
@@ -1073,6 +1063,107 @@ def _oxlint_failure(issue: ExecutionIssue, invocation: InvocationId, file_count:
         invocation_id=invocation,
         file_count=file_count,
     )
+
+
+class _PruneStatus(StrEnum):
+    SKIPPED = "skipped"
+    UNCHANGED = "unchanged"
+    FAILED = "failed"
+
+
+def prune_stale_oxlint_suppressions(
+    root: Path,
+    paths: Sequence[str] | None,
+    report: AnalysisReport,
+    *,
+    scoped: bool,
+    can_edit: Callable[[str], bool] | None = None,
+) -> tuple[Path, ...]:
+    stale_ledgers = frozenset(
+        item.location.path for item in report.iter_diagnostics() if item.rule_id == oxlint.UNUSED_SUPPRESSION
+    )
+    if not stale_ledgers or (paths is not None and not paths):
+        return ()
+    repository = root.resolve()
+    ts_paths = _prunable_typescript_paths(repository, paths)
+    if not ts_paths:
+        return ()
+    selection = oxlint.select_oxlint_commands(repository, ts_paths, label="prune")
+    environment = {**_analysis_environment(), "NODE_OPTIONS": _node_options()}
+    changed = [
+        outcome
+        for command in selection.commands
+        if isinstance(
+            outcome := _prune_oxlint_target(
+                command,
+                repository=repository,
+                stale_ledgers=stale_ledgers,
+                scoped=scoped,
+                can_edit=can_edit,
+                environment=environment,
+            ),
+            Path,
+        )
+    ]
+    return tuple(dict.fromkeys(changed))
+
+
+def _prunable_typescript_paths(repository: Path, paths: Sequence[str] | None) -> tuple[str, ...]:
+    from .policy import Policy  # ruff: ignore[import-outside-top-level] -- policy is only needed for suppression pruning.
+
+    policy = Policy.from_manifest(repository, manifest.load(repository))
+    raw = (
+        (str(repository),)
+        if paths is None
+        else tuple(path if Path(path).is_absolute() else str(repository / path) for path in paths)
+    )
+    return tuple(group_paths(policy.filter_paths(raw), policy=policy).typescript)
+
+
+def _prune_oxlint_target(
+    command: Command,
+    *,
+    repository: Path,
+    stale_ledgers: frozenset[str],
+    scoped: bool,
+    can_edit: Callable[[str], bool] | None,
+    environment: Mapping[str, str],
+) -> Path | _PruneStatus:
+    ledger = command.cwd / OXLINT_SUPPRESSIONS
+    if is_link_like(ledger) or not ledger.is_file():
+        return _PruneStatus.SKIPPED
+    resolved_ledger = ledger.resolve()
+    if not resolved_ledger.is_relative_to(repository):
+        return _PruneStatus.SKIPPED
+    relative = resolved_ledger.relative_to(repository).as_posix()
+    if relative not in stale_ledgers or (can_edit is not None and not can_edit(relative)):
+        return _PruneStatus.SKIPPED
+    try:
+        target_command = _narrow_to_suppressed_files(command) if scoped else command
+        if target_command is None:
+            return _PruneStatus.SKIPPED
+        argv = local_node_binary_argv("oxlint", target_command.argv, target_command.cwd, repository) or tuple(
+            target_command.argv
+        )
+        with _SUPPRESSIONS_LOCK:
+            result = oxlint.prune_suppressions(
+                replace(target_command, argv=argv),
+                root=repository,
+                runner=DEFAULT_EXECUTOR,
+                environment=environment,
+                preserve_unselected=scoped,
+            )
+    except OSError, TypeError, ValueError, subprocess.SubprocessError:
+        return _PruneStatus.FAILED
+    return resolved_ledger if result.changed else _PruneStatus.UNCHANGED
+
+
+def _narrow_to_suppressed_files(command: Command) -> Command | None:
+    entries = oxlint.read_suppressions(command.cwd)
+    suppressed = tuple(
+        path for path in sorted(oxlint.command_files(command)) if oxlint.suppression_key(path, command.cwd) in entries
+    )
+    return oxlint.with_command_files(command, suppressed) if suppressed else None
 
 
 def _quality_reports(
@@ -1828,7 +1919,7 @@ def _exclusion_scan_roots(root: Path, patterns: Sequence[str]) -> list[Path]:
     ]
 
 
-class _NativeReactDoctorReport(_ReactDoctorProtocolModel):
+class _NativeReactDoctorReport(_ToolOutput):
     complete: Literal[True]
     diagnostics: tuple[_ReactDoctorDiagnostic, ...]
 

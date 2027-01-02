@@ -26,7 +26,8 @@ from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, NamedTuple, NewT
 from urllib.parse import quote
 
 from packaging.version import InvalidVersion, Version
-from pydantic import AliasPath, BaseModel, Field, StringConstraints, ValidationError
+from pathspec import PathSpec
+from pydantic import AliasPath, BaseModel, Field, PositiveInt, StringConstraints, ValidationError
 from repo_standards.core.pull_request_body import missing_required_body_sections
 from repo_standards.repository import (
     load_manifest as load_repository_manifest,
@@ -49,20 +50,33 @@ from sarj_standards.libs.adoption import (
     transaction as adoption_transaction,
     typescript_migration,
     typescript_tooling,
+    upgrade as adoption_upgrade,
     uvtool as adoption_uvtool,
 )
 from sarj_standards.libs.adoption.configs import (
     BIOME_CONFIG_NAMES,
+    CONFIG_SPECS,
     LEGACY_ESLINT_CONFIG_NAMES,
     LEGACY_ESLINT_SUPPRESSIONS,
+    MOBILE_COMPANION_CONFIGS,
     OXFMT_ENTRYPOINT,
     OXLINT_ENTRYPOINT,
     OXLINT_PRESET,
     OXLINT_SUPPRESSIONS,
 )
 from sarj_standards.libs.diagnostics import baseline as diagnostic_baseline
+from sarj_standards.libs.filesystem import is_link_like
 from sarj_standards.libs.json_boundary import parse_json, parse_json_documents, parse_unique_json
-from sarj_standards.libs.linting import directive_formatter, native_byte_bridge, oxlint, oxlint_directives
+from sarj_standards.libs.linting import (
+    directive_formatter,
+    external as linting_external,
+    native_byte_bridge,
+    oxlint,
+    oxlint_directives,
+    process as linting_process,
+    runner as linting_runner,
+)
+from sarj_standards.libs.linting.policy import Policy
 from sarj_standards.libs.release import base_movement, metadata_verification, pull_approval, retirement
 from sarj_standards.libs.release.verification_process import BaseWatch
 from sarj_standards.libs.repository import ledger as rule_ledger, rule_catalog_artifact
@@ -75,6 +89,10 @@ from sarj_standards.libs.yaml_boundary import compose_yaml, mapping_items, parse
 __run_by__ = ".github/scripts/rollout-apply.sh"
 
 _FAILURE_PREVIEW_CHARS = 4_000
+_ADVISORY_DIAGNOSTIC = re.compile(
+    r"^(?:(?:[^\s:]+:\d+:\d+|[^\s:]+/[^\s:]+): (?:warning|info) \S+ .*\[[\w.-]+\]|::(?:warning|notice) .*)(?:\n|\Z)",
+    re.MULTILINE,
+)
 _PORCELAIN_PATH_OFFSET = 3
 _BINARY_PROBE_BYTES = 8_192
 
@@ -82,16 +100,21 @@ _BINARY_PROBE_BYTES = 8_192
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Sequence
 
+    from pathspec.pattern import Pattern
     from pydantic import JsonValue
 
 
+_BASELINE_PATH_WORD = "baseline"
+_EXCLUSION_PATH_WORD = "exclusion"
+_PROTECTED_PATH_WORDS = (_BASELINE_PATH_WORD, _EXCLUSION_PATH_WORD)
 _NO_DIRECTIVE_REWRITES: Mapping[str, oxlint_directives.SourcePostimage] = MappingProxyType({})
 
 DEFAULT_REGISTRY = Path(".sarj-standards-rollout.toml")
-DEFAULT_WORKFLOW_RUNNER = "ubuntu-latest"
+DEFAULT_WORKFLOW_RUNNER = "ubuntu-26.04"
 WORKFLOW_RUNNERS = frozenset(
     {
         DEFAULT_WORKFLOW_RUNNER,
+        "ubuntu-latest",
         "ubuntu-24.04",
         "blacksmith-2vcpu-ubuntu-2404",
         "blacksmith-4vcpu-ubuntu-2404",
@@ -1771,13 +1794,14 @@ def _tracked_text_blobs(
     if not selected:
         return {}
     result = runner.run(("git", "--no-replace-objects", "ls-tree", "-r", "-z", revision, "--", *selected), cwd=repo)
+    selected_paths = frozenset(selected)
     blobs: dict[str, retirement.NativePinRewrite] = {}
     for entry in (result.stdout or "").split("\0"):
         if not entry:
             continue
         metadata, relative = entry.split("\t", maxsplit=1)
         mode, kind, object_id = metadata.split()
-        if relative not in selected or mode not in {"100644", "100755"} or kind != "blob":
+        if relative not in selected_paths or mode not in {"100644", "100755"} or kind != "blob":
             continue
         try:
             contents = (
@@ -1816,14 +1840,20 @@ def reject_unsafe_diff(
         source_is_unsafe = (
             rendered not in allowed_source_paths and rendered not in allowed_paths and path.suffix in SOURCE_SUFFIXES
         )
-        baseline_is_unsafe = "baseline" in lowered and rendered not in allowed_baseline_paths
+        baseline_is_unsafe = _BASELINE_PATH_WORD in lowered and rendered not in allowed_baseline_paths
         path_is_unsafe = (
             rendered not in allowed_paths
             and rendered not in allowed_baseline_paths
             and rendered not in allowed_workflow_paths
             and rendered not in allowed_source_paths
         )
-        if workflow_is_unsafe or source_is_unsafe or baseline_is_unsafe or path_is_unsafe or "exclusion" in lowered:
+        if (
+            workflow_is_unsafe
+            or source_is_unsafe
+            or baseline_is_unsafe
+            or path_is_unsafe
+            or _EXCLUSION_PATH_WORD in lowered
+        ):
             unsafe.append(rendered)
     if unsafe:
         msg = "update touched protected paths: " + ", ".join(unsafe)
@@ -2171,6 +2201,7 @@ def managed_rollout_paths(repo: Path, workflow_paths: frozenset[str]) -> frozens
             (repo / adopted.typescript_dest / name).relative_to(repo).as_posix()
             for name in TYPESCRIPT_ROOT_ROLLOUT_NAMES
         )
+        allowed.update(_adopted_preset_paths(repo, adopted))
         if adopted.hook_manager == "lefthook" and (lefthook := adoption_hooks.lefthook_config(repo)) is not None:
             allowed.add(lefthook.relative_to(repo).as_posix())
     for root in roots:
@@ -2178,6 +2209,23 @@ def managed_rollout_paths(repo: Path, workflow_paths: frozenset[str]) -> frozens
     allowed.update({path.as_posix() for path in MISE_CONFIG_PATHS})
     allowed.add("Makefile")
     return frozenset(allowed)
+
+
+def _adopted_preset_paths(repo: Path, adopted: adoption_manifest.Manifest) -> frozenset[str]:
+    root = repo.resolve()
+    destinations = adoption_upgrade.config_destinations(root, adopted)
+    targets = {
+        destinations[spec.destination_kind] / spec.destination_name
+        for name, spec in CONFIG_SPECS.items()
+        if name in adopted.configs
+    }
+    if not {
+        *adoption_manifest.SWIFT_CONFIGS,
+        *adoption_manifest.KOTLIN_CONFIGS,
+        *adoption_manifest.MOBILE_CONFIGS,
+    }.isdisjoint(adopted.configs):
+        targets.update(root / name for _source, name in MOBILE_COMPANION_CONFIGS.values())
+    return frozenset(target.relative_to(root).as_posix() for target in targets if target.is_relative_to(root))
 
 
 def declared_workflow_tools(repo: Path) -> tuple[str, ...]:
@@ -2257,7 +2305,12 @@ def run_consumer_bootstrap(
     )
     javascript_roots = (
         *_uninstalled_primary_javascript(primary_typescript_root),
-        *secondary_javascript_roots(repo, primary_typescript_root),
+        *secondary_javascript_roots(
+            repo,
+            primary_typescript_root,
+            excluded_paths=adopted.excluded_paths,
+            doctor_excluded_paths=adopted.doctor_excluded_paths,
+        ),
     )
     if javascript_roots:
         installs.append(partial(_install_secondary_javascript, javascript_roots, tool_prefix, runner, environment))
@@ -2305,22 +2358,88 @@ def _install_secondary_javascript(
     return None
 
 
-def secondary_javascript_roots(repo: Path, primary: Path) -> tuple[Path, ...]:
+def secondary_javascript_roots(
+    repo: Path,
+    primary: Path,
+    *,
+    excluded_paths: Sequence[str] = (),
+    doctor_excluded_paths: Sequence[str] = (),
+) -> tuple[Path, ...]:
     repository = repo.resolve()
     primary_root = primary.resolve()
+    specs = tuple(
+        PathSpec.from_lines("gitignore", patterns) for patterns in (excluded_paths, doctor_excluded_paths) if patterns
+    )
     roots: list[Path] = []
     for current, directories, files in os.walk(repository):
-        directories[:] = sorted(
-            directory for directory in directories if directory not in SECONDARY_JAVASCRIPT_ROOT_EXCLUSIONS
-        )
         root = Path(current)
+        directories[:] = _searchable_javascript_directories(repository, root, directories, specs=specs)
         if root == primary_root:
             if _declares_javascript_workspace(root):
                 directories.clear()
             continue
-        if any(name in files for name, _manager in adoption_packagemanager.LOCKFILES):
-            roots.append(root)
+        lockfiles = tuple(name for name, _manager in adoption_packagemanager.LOCKFILES if name in files)
+        if not lockfiles or _javascript_root_excluded(repository, root, lockfiles, specs=specs):
+            continue
+        roots.append(root)
+        if _declares_explicit_javascript_workspace(root):
+            directories.clear()
     return tuple(sorted(roots, key=lambda path: path.relative_to(repository).as_posix()))
+
+
+def _searchable_javascript_directories(
+    repository: Path,
+    root: Path,
+    directories: Sequence[str],
+    *,
+    specs: Sequence[PathSpec[Pattern]],
+) -> list[str]:
+    kept: list[str] = []
+    for directory in sorted(directories):
+        if directory in SECONDARY_JAVASCRIPT_ROOT_EXCLUSIONS:
+            continue
+        if specs:
+            relative = (root / directory).relative_to(repository).as_posix()
+            if any(_spec_excludes_tree(spec, relative) for spec in specs):
+                continue
+        kept.append(directory)
+    return kept
+
+
+def _javascript_root_excluded(
+    repository: Path,
+    root: Path,
+    lockfiles: Sequence[str],
+    *,
+    specs: Sequence[PathSpec[Pattern]],
+) -> bool:
+    if not specs:
+        return False
+    relative = root.relative_to(repository).as_posix()
+    directory = "" if relative == "." else relative
+    return all(any(_spec_excludes_file(spec, directory, name) for spec in specs) for name in lockfiles)
+
+
+def _spec_excludes_tree(spec: PathSpec[Pattern], relative_directory: str) -> bool:
+    matched = spec.check_file(f"{relative_directory}/")
+    if matched.include is not True or matched.index is None:
+        return False
+    return not any(pattern.include is False for pattern in spec.patterns[matched.index + 1 :])
+
+
+def _spec_excludes_file(spec: PathSpec[Pattern], relative_directory: str, filename: str) -> bool:
+    candidates = [f"{relative_directory}/{filename}" if relative_directory else filename]
+    if relative_directory:
+        parts = relative_directory.split("/")
+        candidates.extend("/".join(parts[:depth]) + "/" for depth in range(1, len(parts) + 1))
+    best_index = -1
+    excluded = False
+    for candidate in candidates:
+        matched = spec.check_file(candidate)
+        if matched.include is not None and matched.index is not None and matched.index > best_index:
+            best_index = matched.index
+            excluded = matched.include
+    return excluded
 
 
 def _declares_javascript_workspace(root: Path) -> bool:
@@ -2331,6 +2450,16 @@ def _declares_javascript_workspace(root: Path) -> bool:
     except OSError, ValueError:
         return True
     return not is_object(package) or "workspaces" in package
+
+
+def _declares_explicit_javascript_workspace(root: Path) -> bool:
+    if (root / "pnpm-workspace.yaml").is_file():
+        return True
+    try:
+        package: object = parse_json((root / "package.json").read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return False
+    return is_object(package) and "workspaces" in package
 
 
 def repository_files(repo: Path, names: frozenset[str]) -> tuple[Path, ...]:
@@ -2377,11 +2506,17 @@ def process_failure_detail(error: subprocess.CalledProcessError) -> str:
 
 def _both_stream_tails(stdout: str, stderr: str) -> str:
     stdout, stderr = (stdout or "").strip(), (stderr or "").strip()
+    if len(stdout) + len(stderr) >= _FAILURE_PREVIEW_CHARS:
+        stdout, stderr = _without_advisories(stdout), _without_advisories(stderr)
     if not stdout or not stderr:
         return (stdout or stderr)[-_FAILURE_PREVIEW_CHARS:]
     room = _FAILURE_PREVIEW_CHARS - 1
     stdout_tail = stdout[-max(_FAILURE_PREVIEW_CHARS // 2, room - len(stderr)) :]
     return f"{stdout_tail}\n{stderr[-(room - len(stdout_tail)) :]}"
+
+
+def _without_advisories(output: str) -> str:
+    return _ADVISORY_DIAGNOSTIC.sub("", output).strip() or output
 
 
 def prepare_branch(
@@ -2556,7 +2691,7 @@ def _apply_one(  # ruff: ignore[too-many-locals] - one transaction binds verific
             raise RolloutError(msg)
         reviewed_next = repository_baseline.read_next(repo)
         preserved = snapshot_consumer_baselines(repo, consumer, preserve_baselines=preserve_baselines)
-        required_body_sections = _require_success(rollout_body_sections(repo))
+        body_policy = _require_success(rollout_body_policy(repo))
         preparation = prepare_branch(repo, version, base_sha, runner)
         branch = preparation.branch
         previous_react_doctor_policy = react_doctor_policy_snapshot(repo)
@@ -2665,6 +2800,26 @@ def _apply_one(  # ruff: ignore[too-many-locals] - one transaction binds verific
                     )
                 else:
                     report("leaving Oxlint directives unchanged: canonical rewrites require POSIX privacy checks")
+                report("pruning Oxlint suppressions the new release makes stale")
+                prune_stale_oxlint_suppressions(
+                    repo,
+                    candidate_runner,
+                    tool_prefix,
+                    environment=unauthenticated,
+                    version=version,
+                    allowed_paths=allowed_paths,
+                    preserved=preserved,
+                    report=report,
+                )
+                report("removing Python suppressions the new release makes stale")
+                retired_rewrites |= remove_stale_suppressions(
+                    repo,
+                    version,
+                    changed=changed_paths(repo, candidate_runner, deletions=deletions),
+                    managed_paths=allowed_paths | pin_scripts,
+                    retired_rewrites=retired_rewrites,
+                    report=report,
+                )
             assert_baseline_unchanged(baseline_path, expected_baseline)
             assert_baselines_unchanged(repository_baselines)
             report("diagnosing adoption")
@@ -2777,7 +2932,8 @@ def _apply_one(  # ruff: ignore[too-many-locals] - one transaction binds verific
         pushed_head_sha=pushed_head_sha,
         branch_paths=branch_paths,
         verification_failure=verification_failure,
-        required_body_sections=required_body_sections,
+        required_body_sections=body_policy.required_sections,
+        maximum_body_characters=body_policy.maximum_body_characters,
     )
 
 
@@ -3536,6 +3692,7 @@ def _publish_rollout_pull(
     branch_paths: tuple[str, ...],
     verification_failure: str,
     required_body_sections: tuple[str, ...] = (),
+    maximum_body_characters: int | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Outcome:
     pull = pull_request(consumer, version, runner)
@@ -3571,6 +3728,7 @@ def _publish_rollout_pull(
         branch_paths=branch_paths,
         verification_failure=verification_failure,
         required_body_sections=required_body_sections,
+        maximum_body_characters=maximum_body_characters,
     )
     title = f"{BOT_COMMIT_PREFIX}{version} [NO-TICKET]"
     if pull is None:
@@ -3680,17 +3838,46 @@ def _enable_auto_merge(consumer: Consumer, runner: CommandRunner, url: PullReque
         progress(consumer, "auto-merge was not enabled: " + verification_detail(merge))
 
 
-def rollout_body_sections(repo: Path) -> Result[tuple[str, ...], str]:
+@dataclass(frozen=True, slots=True)
+class RolloutBodyPolicy:
+    required_sections: tuple[str, ...] = ()
+    maximum_body_characters: PositiveInt | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _RolloutBodyEnvelope:
+    prefix: str
+    suffix: str
+
+
+_VERIFICATION_BLOCKED_LEAD = "Checks blocked; later checks may be unrun."
+_FAILURE_TRUNCATION_MARKER = "... (truncated; see rollout log)\n"
+
+
+def rollout_body_policy(repo: Path) -> Result[RolloutBodyPolicy, str]:
     path = repo / ".repo-standards/repository.toml"
     if not path.is_file():
-        return Success(())
+        return Success(RolloutBodyPolicy())
     try:
         pull_request = load_repository_manifest(path).pull_request
     except OSError, ValueError:
         return Failure("could not read the consumer's pull-request body policy")
     if pull_request is None or pull_request.review_policy is None:
-        return Success(())
-    return Success(pull_request.review_policy.required_body_sections)
+        return Success(RolloutBodyPolicy())
+    policy = pull_request.review_policy
+    return Success(
+        RolloutBodyPolicy(
+            required_sections=policy.required_body_sections,
+            maximum_body_characters=policy.maximum_body_characters,
+        )
+    )
+
+
+def rollout_body_sections(repo: Path) -> Result[tuple[str, ...], str]:
+    loaded = rollout_body_policy(repo)
+    if isinstance(loaded, Failure):
+        return loaded
+    return Success(loaded.value.required_sections)
 
 
 def rollout_pull_body(
@@ -3701,22 +3888,49 @@ def rollout_pull_body(
     branch_paths: tuple[str, ...],
     verification_failure: str,
     required_body_sections: tuple[str, ...] = (),
+    maximum_body_characters: int | None = None,
 ) -> str:
-    markers = f"{pr_marker(consumer, version)}\n{desired_marker(version)}\n"
+    envelope = _rollout_body_envelope(
+        consumer,
+        version,
+        pushed_head_sha=pushed_head_sha,
+        branch_paths=branch_paths,
+        has_failure=bool(verification_failure),
+        required_body_sections=required_body_sections,
+    )
     if verification_failure:
-        if (marker := controller_marker()) is not None:
-            markers += f"{marker}\n"
-        markers += f"{VERIFICATION_FAILED_MARKER}\n"
-        longest_backticks = max(
-            (match.end() - match.start() for match in re.finditer(r"`+", verification_failure)), default=0
+        evidence_budget = (
+            None
+            if maximum_body_characters is None
+            else maximum_body_characters - len(envelope.prefix) - len(envelope.suffix)
         )
-        fence = "`" * max(3, longest_backticks + 1)
-        evidence = f"Checks blocked; later checks may be unrun.\n\n{fence}text\n{verification_failure}\n{fence}"
+        evidence = _bounded_failure_evidence(verification_failure, max_chars=evidence_budget)
     elif consumer.verify:
         evidence = "Selected checks passed for tree/base."
     else:
         evidence = "No local checks configured."
-    verification = "decent 👀" if consumer.verify and not verification_failure else "poor ⚠️"
+    body = f"{envelope.prefix}{evidence}{envelope.suffix}"
+    if missing := missing_required_body_sections(body, required_body_sections):
+        msg = f"generated rollout body cannot satisfy required sections: {', '.join(missing)}"
+        raise RolloutError(msg)
+    return body
+
+
+def _rollout_body_envelope(
+    consumer: Consumer,
+    version: str,
+    *,
+    pushed_head_sha: str,
+    branch_paths: tuple[str, ...],
+    has_failure: bool,
+    required_body_sections: tuple[str, ...],
+) -> _RolloutBodyEnvelope:
+    markers = f"{pr_marker(consumer, version)}\n{desired_marker(version)}\n"
+    if has_failure:
+        if (marker := controller_marker()) is not None:
+            markers += f"{marker}\n"
+        markers += f"{VERIFICATION_FAILED_MARKER}\n"
+    verification = "decent 👀" if consumer.verify and not has_failure else "poor ⚠️"
     reading_order = "How to read this PR" in required_body_sections
     summary = "" if reading_order else f"## Summary\n\nAdopt `code-standards=={version}`.\n\n"
     purpose = f"Adopt `code-standards=={version}`." if not summary else "Sync published tooling."
@@ -3734,24 +3948,63 @@ def rollout_pull_body(
     )
     if reading_order:
         risk_sections = risk_sections[::-1]
-    body = (
+    prefix = (
         f"{markers}\n{summary}"
         f"## What & why\n\n{purpose}\n\n"
         f"## {scope_heading}\n\n{scope_order}Head: `{pushed_head_sha}`.\n\n"
         f"[{len(branch_paths)} paths](https://github.com/{consumer.repository}/commit/{pushed_head_sha}).\n\n"
         f"{''.join(risk_sections)}"
-        f"## Test evidence\n\n{evidence}\n\n"
-        "CI, approvals and product QA remain.\n\nGenerated by `make rollout`.\n\n"
+        "## Test evidence\n\n"
+    )
+    suffix = (
+        "\n\nCI, approvals and product QA remain.\n\nGenerated by `make rollout`.\n\n"
         "## Merge Risk\n\n"
         "Merge Risk: medium\nAlignment: good ✅\nImpact: medium 👀\n"
         f"Verification: {verification}\nRollback cost: low ✅\nError detection: decent 👀"
     )
     if reading_order and any(path.startswith(".github/workflows/") for path in branch_paths):
-        body += "\n\n## Promotion prerequisites\n\nNone."
-    if missing := missing_required_body_sections(body, required_body_sections):
-        msg = f"generated rollout body cannot satisfy required sections: {', '.join(missing)}"
-        raise RolloutError(msg)
-    return body
+        suffix += "\n\n## Promotion prerequisites\n\nNone."
+    return _RolloutBodyEnvelope(prefix=prefix, suffix=suffix)
+
+
+def _bounded_failure_evidence(verification_failure: str, *, max_chars: int | None) -> str:
+    full = _format_failure_evidence(verification_failure)
+    if max_chars is None or len(full) <= max_chars:
+        return full
+    normalized = verification_failure.rstrip()
+    if not normalized:
+        return _VERIFICATION_BLOCKED_LEAD
+    block_budget = max_chars - len(_VERIFICATION_BLOCKED_LEAD) - 2
+    minimum_fence = len("```text\n\n```")
+    if block_budget <= minimum_fence:
+        return _VERIFICATION_BLOCKED_LEAD
+    room = block_budget - minimum_fence
+    snippet = _tail_snippet(normalized, room)
+    while snippet:
+        candidate = _format_failure_evidence(snippet)
+        if len(candidate) <= max_chars:
+            return candidate
+        overflow = len(candidate) - max_chars
+        room -= overflow
+        if room <= 0:
+            break
+        snippet = _tail_snippet(normalized, room)
+    return _VERIFICATION_BLOCKED_LEAD
+
+
+def _tail_snippet(text: str, room: int) -> str:
+    candidate = (
+        f"{_FAILURE_TRUNCATION_MARKER}{text[-(room - len(_FAILURE_TRUNCATION_MARKER)) :]}"
+        if room > len(_FAILURE_TRUNCATION_MARKER)
+        else text[-room:]
+    )
+    return candidate if candidate.strip() else ""
+
+
+def _format_failure_evidence(snippet: str) -> str:
+    longest_backticks = max((match.end() - match.start() for match in re.finditer(r"`+", snippet)), default=0)
+    fence = "`" * max(3, longest_backticks + 1)
+    return f"{_VERIFICATION_BLOCKED_LEAD}\n\n{fence}text\n{snippet}\n{fence}"
 
 
 def _wait_for_pushed_pull_head(
@@ -4163,6 +4416,140 @@ def _expected_retirement_rewrites(
         return Success(retirement.expected_rewrites(repo, allowed_paths, target_version=version))
     except ValueError as exc:
         return Failure(str(exc))
+
+
+@dataclass(frozen=True, slots=True)
+class _OxlintPruneTarget:
+    relative: str
+    command: adoption_lifecycle.Command
+
+
+def prune_stale_oxlint_suppressions(
+    repo: Path,
+    runner: CommandRunner,
+    tool_prefix: tuple[str, ...],
+    *,
+    environment: Mapping[str, str],
+    version: str,
+    allowed_paths: frozenset[str],
+    preserved: Mapping[Path, adoption_transaction.FileSnapshot],
+    report: Callable[[str], None],
+) -> dict[str, int]:
+    if version != _controller_version:
+        report(
+            f"leaving stale Oxlint suppressions: pruning requires controller {version}; running {_controller_version}"
+        )
+        return {}
+    repository = repo.resolve()
+    try:
+        adopted = adoption_manifest.load(repository)
+        if adopted is None or adoption_lifecycle.TYPESCRIPT_CAPABILITY not in adopted.enabled_capabilities:
+            return {}
+        targets = _eligible_oxlint_prune_targets(
+            repository,
+            adopted,
+            allowed_paths=allowed_paths,
+            preserved_paths=frozenset(path.resolve() for path in preserved),
+        )
+    except (OSError, TypeError, ValueError) as exc:
+        report(f"leaving stale Oxlint suppressions: {exc}")
+        return {}
+    if not targets:
+        return {}
+    executor = _rollout_process_executor(runner, tool_prefix)
+    pruned: dict[str, int] = {}
+    for target in targets:
+        argv = linting_external.local_node_binary_argv(
+            "oxlint", target.command.argv, target.command.cwd, repository
+        ) or tuple(target.command.argv)
+        try:
+            result = oxlint.prune_suppressions(
+                replace(target.command, argv=argv),
+                root=repository,
+                runner=executor,
+                environment=environment,
+            )
+        except ConsumerBaseMovedError:
+            raise
+        except (OSError, TypeError, ValueError, subprocess.SubprocessError) as exc:
+            report(f"leaving stale Oxlint suppressions in {target.relative}: {exc}")
+            continue
+        if result.changed:
+            pruned[target.relative] = pruned.get(target.relative, 0) + result.removed
+    return pruned
+
+
+def _eligible_oxlint_prune_targets(
+    repository: Path,
+    adopted: adoption_manifest.Manifest,
+    *,
+    allowed_paths: frozenset[str],
+    preserved_paths: frozenset[Path],
+) -> tuple[_OxlintPruneTarget, ...]:
+    policy = Policy.from_manifest(repository, adopted)
+    routed = linting_runner.group_paths(policy.filter_paths((str(repository),)), policy=policy)
+    if not routed.typescript:
+        return ()
+    selection = oxlint.select_oxlint_commands(repository, routed.typescript, label="prune")
+    eligible: list[_OxlintPruneTarget] = []
+    for command in selection.commands:
+        ledger = command.cwd / OXLINT_SUPPRESSIONS
+        if is_link_like(ledger) or not ledger.is_file():
+            continue
+        resolved = ledger.resolve()
+        if not resolved.is_relative_to(repository) or resolved in preserved_paths:
+            continue
+        relative = resolved.relative_to(repository).as_posix()
+        if (
+            relative not in allowed_paths
+            or relative.startswith(".github/")
+            or any(word in relative.lower() for word in _PROTECTED_PATH_WORDS)
+        ):
+            continue
+        eligible.append(_OxlintPruneTarget(relative, command))
+    return tuple(eligible)
+
+
+def _rollout_process_executor(runner: CommandRunner, tool_prefix: tuple[str, ...]) -> linting_process.ProcessExecutor:
+    def execute(request: linting_process.ProcessRequest) -> linting_process.ProcessOutput:
+        completed = runner.run(
+            (*tool_prefix, *request.argv),
+            cwd=request.cwd,
+            env=request.environment,
+            check=False,
+        )
+        return linting_process.ProcessOutput(completed.returncode, completed.stdout, completed.stderr)
+
+    return linting_process.RequestExecutor(execute, linting_process.ProcessCapabilities())
+
+
+def remove_stale_suppressions(
+    repo: Path,
+    version: str,
+    *,
+    changed: Sequence[str],
+    managed_paths: frozenset[str],
+    retired_rewrites: Mapping[str, bytes],
+    report: Callable[[str], None],
+) -> dict[str, bytes]:
+    try:
+        unproven = {
+            path
+            for path in {*changed, *retired_rewrites}
+            if (expected := retired_rewrites.get(path)) is None or (repo / path).read_bytes() != expected
+        }
+        planned = retirement.stale_suppression_rewrites(repo, managed_paths | unproven, target_version=version)
+    except (OSError, SyntaxError, TypeError, ValueError) as exc:
+        report(f"leaving stale suppressions: {exc}")
+        return {}
+    rewrites = {
+        relative: contents
+        for relative, contents in planned.items()
+        if not relative.startswith(".github/") and not any(word in relative.lower() for word in _PROTECTED_PATH_WORDS)
+    }
+    for relative, contents in rewrites.items():
+        adoption_transaction.atomic_write_bytes(repo, repo / relative, contents)
+    return rewrites
 
 
 def _validate_rollout_retirements(repo: Path, retired_rewrites: Mapping[str, bytes]) -> Result[frozenset[str], str]:

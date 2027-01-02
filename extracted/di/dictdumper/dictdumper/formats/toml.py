@@ -16,10 +16,11 @@ below.
 import datetime
 import re
 import types
-from typing import Any, Literal, TextIO
+from typing import Any, Literal, Self, TextIO
 
 from dictdumper.dumper import _FROZENDICT, Dumper, _Writer
 from dictdumper.toolkit.json import encode_bytes
+from dictdumper.toolkit.plist import encode_none
 from dictdumper.utilities.escape import ESCAPE_DCT
 from dictdumper.utilities.spelling import spell
 from dictdumper.utilities.warnings import warn
@@ -116,6 +117,38 @@ def _in_range(match: re.Match[str] | None) -> bool:
     return fields.get('offset_hour', 0) < 24 and fields.get('offset_minute', 0) < 60
 
 
+class _Names:
+    """The names of the blocks a :class:`TOML` dumper writes, as keys, in the order written.
+
+    No :obj:`dict`, :obj:`list` or :obj:`set`, so the snapshot
+    :meth:`Dumper.__call__ <dictdumper.dumper.Dumper.__call__>` takes for each
+    block keeps it rather than copying it; :meth:`TOML.__call__` drops what a
+    failed block adds.
+
+    """
+
+    def __init__(self) -> None:
+        self._keys: dict[str, None] = {}
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._keys
+
+    def __len__(self) -> int:
+        return len(self._keys)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Names) and list(self._keys) == list(other._keys)
+
+    def add(self, key: str) -> None:
+        """Add ``key``, after the names already held."""
+        self._keys[key] = None
+
+    def trim(self, size: int) -> None:
+        """Drop the names added after the first ``size``."""
+        while len(self._keys) > size:
+            self._keys.popitem()
+
+
 class TOML(Dumper):
     """Dump TOML format file.
 
@@ -132,15 +165,35 @@ class TOML(Dumper):
     each written after the table's other keys, so it reads back after them; a
     :obj:`dict` in an array is an inline table.
 
-    TOML has no null, so a key whose value is :obj:`None` is left out, and so is
-    :obj:`None` in an array. Nor does it define a table or a key twice, so a block
-    named as an earlier one is refused, and so is one holding two keys of one
-    spelling in a table, such as ``1`` and ``'1'``. A surrogate, which no TOML
-    string holds, is written as the text of its ``\\uXXXX`` escape, warning
-    with :exc:`UnicodeWarning`, so a high surrogate directly before a low one
-    is two escapes.
+    TOML has no null, so :obj:`None` is written as the record PLIST writes,
+    ``{'type': 'NoneType', 'value': 'None'}``, as any other :obj:`dict` in its
+    place is. Nor does it define a table or a key twice, so a block named as an
+    earlier one is refused, and so is one holding two keys of one spelling in a
+    table, such as ``1`` and ``'1'``. A surrogate, which no TOML string holds,
+    is written as the text of its ``\\uXXXX`` escape, warning with
+    :exc:`UnicodeWarning`, so a high surrogate directly before a low one is two
+    escapes.
 
     .. versionadded:: 1.1.0
+
+    .. versionchanged:: 1.1.2
+
+       Warns with :exc:`UserWarning` on leaving out :obj:`None`, where it was
+       silent (:issue:`623`).
+
+    .. versionchanged:: 1.2.0
+
+       Writes :obj:`None` as a ``NoneType`` record, with no warning, where it
+       left out a key whose value is :obj:`None` and :obj:`None` in an array.
+       Such a key is spelt and checked as any other, so ``{1: None, '1': 2}``
+       raises :exc:`ValueError`, and one whose spelling raises refuses the
+       block (:issue:`626`).
+
+    .. versionremoved:: 1.2.0
+
+       ``_append_null``, the writer of :obj:`None`, which wrote nothing; a
+       subclass registering a type to it registers an encoder or another writer
+       instead (:issue:`626`).
 
     """
 
@@ -159,6 +212,12 @@ class TOML(Dumper):
 
     #: Entries this class registers, by type. :class:`frozendict` takes the
     #: :obj:`dict` writer on Python 3.15 and later, where the type is built in.
+    #:
+    #: .. versionchanged:: 1.2.0
+    #:
+    #:    Maps ``types.NoneType`` to
+    #:    :func:`~dictdumper.toolkit.plist.encode_none`, where it named
+    #:    ``_append_null`` (:issue:`626`).
     __type__ = {
         # string
         str: '_append_string',
@@ -181,8 +240,8 @@ class TOML(Dumper):
         # array
         list: '_append_array',
 
-        # left out
-        types.NoneType: '_append_null',
+        # record, as PLIST records it
+        types.NoneType: encode_none,
 
         # records, of their text and hex digits, as JSON records them
         bytes: encode_bytes,
@@ -207,6 +266,16 @@ class TOML(Dumper):
             ValueError: an earlier block has the name, as spelt, or a table in
                 the block holds two keys of one spelling
 
+        .. versionchanged:: 1.1.2
+
+           Warns on leaving out :obj:`None` (:issue:`623`).
+
+        .. versionchanged:: 1.2.0
+
+           Writes :obj:`None` as a record, with no warning, so a key whose
+           value is :obj:`None` is checked as any other: ``{1: None, '1': 2}``
+           raises :exc:`ValueError` (:issue:`626`).
+
         """
         key = _key(name)
         if key in self._names:
@@ -220,7 +289,7 @@ class TOML(Dumper):
     ##########################################################################
 
     #: Names of the blocks written, as keys.
-    _names: set[str]
+    _names: _Names
     #: Keys of the table being written, from its block's name.
     _path: list[str]
 
@@ -235,9 +304,39 @@ class TOML(Dumper):
             fname: output file name
 
         """
-        self._names = set()
+        self._names = _Names()
         self._path = []
         super().__init__(fname)
+
+    def __call__(self, value: dict[Any, Any], *, name: object = None) -> Self:
+        """Dump a new block.
+
+        Args:
+            value: content to be dumped
+            name: name of current content block
+
+        Returns:
+            The dumper itself, to support chain calling.
+
+        Notes:
+            A block that raises leaves no trace, its name included, as on
+            :meth:`Dumper.__call__ <dictdumper.dumper.Dumper.__call__>`. That
+            restores the instance attributes without copying the object that
+            holds the names written, so this drops the failed block's name from
+            it.
+
+        .. versionchanged:: 1.1.2
+
+           Takes time independent of how many blocks were dumped before it,
+           where each call took time linear in their number (:issue:`624`).
+
+        """
+        size = len(self._names)
+        try:
+            return super().__call__(value, name=name)
+        except BaseException:
+            self._names.trim(size)
+            raise
 
     ##########################################################################
     # Utilities.
@@ -279,23 +378,26 @@ class TOML(Dumper):
             self._path.pop()
 
     def _entries(self, value: dict[Any, Any]) -> list[tuple[str, Any, _Writer]]:
-        """The keys of a table, each with its value encoded and its writer, a :obj:`None` value's left out.
+        """The keys of a table, each with its value encoded and its writer.
 
         Args:
             value: content to be dumped
 
         Returns:
-            Each key kept, as written, its encoded value and its writer.
+            Each key, as written, its encoded value and its writer.
 
         Raises:
             ValueError: the table holds two keys of one spelling
+
+        .. versionchanged:: 1.2.0
+
+           Keeps a key whose value is :obj:`None`, as a record, where it left
+           the key out (:issue:`626`).
 
         """
         entries, keys = [], set()
         for item, text in value.items():
             encoded, writer = self.encode(text)
-            if writer == self._append_null:
-                continue
             key = _key(item)
             if key in keys:
                 raise ValueError(f'TOML defines a key once, and the table holds {key} already')
@@ -304,24 +406,20 @@ class TOML(Dumper):
         return entries
 
     def _items(self, value: list[Any]) -> list[tuple[Any, _Writer]]:
-        """The items of an array, each encoded, with its writer, a :obj:`None` left out.
+        """The items of an array, each encoded, with its writer.
 
         Args:
             value: content to be dumped
 
         Returns:
-            Each item kept, encoded, and its writer.
+            Each item, encoded, and its writer.
+
+        .. versionchanged:: 1.2.0
+
+           Keeps :obj:`None`, as a record, where it left it out (:issue:`626`).
 
         """
-        items = []
-        for item in value:
-            encoded, writer = self.encode(item)
-            if writer == self._append_null:
-                # NOTE: TOML has no null, so a None in an array is dropped (#221); a TypeError raised here instead
-                # would refuse the block.
-                continue
-            items.append((encoded, writer))
-        return items
+        return [self.encode(item) for item in value]
 
     def _write_array(self, items: list[tuple[Any, _Writer]], file: TextIO) -> None:
         """Write an inline array of the items :meth:`_items` gives.
@@ -427,15 +525,3 @@ class TOML(Dumper):
 
         """
         file.write(' true' if value else ' false')
-
-    def _append_null(self, value: None, file: TextIO) -> None:  # pylint: disable=unused-argument
-        """Call this function for null contents, which TOML has no form for.
-
-        A table leaves out its key, and an array the item, so this writes
-        nothing.
-
-        Args:
-            value: content to be dumped
-            file: text stream the block goes to
-
-        """

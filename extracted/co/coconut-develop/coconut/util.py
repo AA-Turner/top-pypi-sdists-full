@@ -260,6 +260,8 @@ class override(pickleable_obj):
     def __set_name__(self, obj, name):
         if not hasattr(super(obj, obj), name):
             raise RuntimeError(obj.__name__ + "." + name + " marked with @override but not overriding anything")
+        # (now that it's been checked, looking up the method itself is much faster than going through __get__ every time)
+        setattr(obj, name, self.func)
 
     def __reduce__(self):
         return (self.__class__, (self.func,))
@@ -438,6 +440,17 @@ def normalize_newlines(text):
     norm_text = text.replace(non_syntactic_newline, "\n").replace("\r", "\n")
     assert len(norm_text) == len(text), "failed to normalize newlines"
     return norm_text
+
+
+def split_lines(text, keep_newlines=False):
+    """Version of text.splitlines that only splits lines where Python (and thus Coconut's line numbers) does, and so not at
+    the other characters that str.splitlines splits lines at, such as form feeds and the separators U+2028 and U+0085."""
+    if keep_newlines:
+        return re.findall(r"[^\r\n]*(?:\r\n?|\n)|[^\r\n]+", text)
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if not lines[-1]:
+        lines.pop()
+    return lines
 
 
 def native_filename(filename):

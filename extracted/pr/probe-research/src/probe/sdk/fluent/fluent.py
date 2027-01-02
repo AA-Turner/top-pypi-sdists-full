@@ -187,7 +187,7 @@ def init(
         kept = None
         if any(name in kw for name in ATTACH_ARGUMENTS) and _get_mode(mode, client) is not Mode.DISABLED:
             kept = _settle_attach_arguments(client, _get_mode(mode, client), reinit, kw)
-        if token is not None and _get_mode(mode, client) is not Mode.DISABLED:
+        if _get_mode(mode, client) is not Mode.DISABLED:
             # An argument Probe does not take is dropped with a warning naming it; the run records (Revision 5).
             dropped = drop_unknown_arguments("probe.init", kw, _get_init_arguments())
             # Read once, before any retry: an iterator is spent by its first read (finding 5).
@@ -280,7 +280,7 @@ def init(
             except errors.BadArgument as exc:
                 # A value Probe cannot use, refused before anything was sent: dropped with a warning, init again.
                 held = {**given, "reinit": reinit}
-                if token is None or not drop_bad_argument("probe.init", held, exc):
+                if not drop_bad_argument("probe.init", held, exc):
                     raise
                 reinit = held.pop("reinit", "default")
                 given = held

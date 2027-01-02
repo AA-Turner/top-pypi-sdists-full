@@ -151,7 +151,7 @@ class AllocOp(IRDLOperation):
     dynamicSizes = var_operand_def(IndexType)
     symbolOperands = var_operand_def(IndexType)
 
-    irdl_options = (AttrSizedOperandSegments(as_property=True),)
+    irdl_options = (AttrSizedOperandSegments(),)
 
     result = result_def(MemRefType)
     asyncToken = opt_result_def(AsyncTokenType)
@@ -292,8 +292,6 @@ class DeallocOp(IRDLOperation):
     asyncDependencies = var_operand_def(AsyncTokenType)
     buffer = operand_def(MemRefType)
 
-    irdl_options = (AttrSizedOperandSegments(),)
-
     asyncToken = opt_result_def(AsyncTokenType)
 
     def __init__(
@@ -315,8 +313,6 @@ class MemcpyOp(IRDLOperation):
     asyncDependencies = var_operand_def(AsyncTokenType)
     dst = operand_def(MemRefType)
     src = operand_def(MemRefType)
-
-    irdl_options = (AttrSizedOperandSegments(),)
 
     asyncToken = opt_result_def(AsyncTokenType)
 
@@ -513,7 +509,7 @@ class LaunchOp(IRDLOperation):
     dynamicSharedMemorySize = opt_operand_def(i32)
     asyncToken = opt_result_def(AsyncTokenType)
     body = region_def()
-    irdl_options = (AttrSizedOperandSegments(as_property=True),)
+    irdl_options = (AttrSizedOperandSegments(),)
 
     def __init__(
         self,
@@ -651,7 +647,7 @@ class LaunchFuncOp(IRDLOperation):
 
     kernel = prop_def(SymbolRefAttr)
 
-    irdl_options = (AttrSizedOperandSegments(as_property=True),)
+    irdl_options = (AttrSizedOperandSegments(),)
 
     def __init__(
         self,

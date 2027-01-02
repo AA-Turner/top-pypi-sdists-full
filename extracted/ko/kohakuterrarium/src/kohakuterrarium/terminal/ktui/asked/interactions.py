@@ -122,11 +122,12 @@ class Interactions:
         self._told: Node | None = None
         self._clipped = False
         self._open: tuple[Pending, asyncio.Task] | None = None
-        # its dialog as it is drawn, and what of that follows the terminal and the queue (None:
-        # it is another dialog on the way to the answer)
+        # its dialog as it is drawn, what of that follows the terminal and the queue (None: it
+        # is another dialog on the way to the answer), and whether it takes the keys
         self._dialog: Node | None = None
         self._form: dict[str, Any] | None = None
         self._plain: str | None = None
+        self._takes_keys = False
         # the one that opened by itself after an answer
         self._followed: Pending | None = None
         # when the last answer was given here, None once something was pressed after it, and
@@ -410,12 +411,13 @@ class Interactions:
         self._clipped = not told.is_whole
         beside = [self._who(pending), self._place(pending)]
         more = told.hidden and many(told.hidden, "… {n} more line", "… {n} more lines")
-        keys = say("answer below") if opened else say(self._keys())
+        answering = opened and self._takes_keys
+        keys = say("answer below") if answering else say(self._keys())
         hints = self._hints(pending)
         below: list[str] = []
         if self.fitting.is_short:
             notes = [*beside, *hints, more or ""]
-            beside = self.fitting.beside(pending, notes, "" if opened else keys)
+            beside = self.fitting.beside(pending, notes, "" if answering else keys)
         else:
             below = [more or "", " · ".join([keys, *hints])]
         self._told_keys = self._keys()
@@ -488,7 +490,7 @@ class Interactions:
             said.append(then)
         elif not pending.waits:
             said.append(say("it goes on without the answer"))
-        if self.count > 1 and not opened:
+        if self.count > 1 and not (opened and self._takes_keys):
             said.append(say("alt+j the next one"))
         if until := pending.deadline():
             said.append(say("answer by {time}", time=until))
@@ -506,10 +508,13 @@ class Interactions:
 
     # -- answering ------------------------------------------------------
 
-    def open_current(self) -> None:
+    def open_current(self, focus: Any = None) -> None:
         """F2: the announced item's dialog; with none here, a drive that stopped, what a
-        restart cut off or what waits in other sessions."""
+        restart cut off or what waits in other sessions. ``focus``: the id of the control
+        that had the keys."""
         if self._open is not None:
+            if focus and self._dialog is not None and focus != self._dialog.id:
+                self._open_again()
             return
         elsewhere = self.shell.elsewhere
         if self.current is None and (elsewhere.items or elsewhere.here):
@@ -525,8 +530,23 @@ class Interactions:
         that ``sent`` a message."""
         now = time.monotonic()
         again, self._entered = now - self._entered < AGAIN_SECONDS, now
-        if not (sent or again) and self.current is not None and not self.shell.dialogs:
+        if sent or again or self.current is None:
+            return
+        if self._open is not None:
+            self._open_again()
+        elif not self.shell.dialogs:
             self.open_current()
+
+    def _open_again(self) -> None:
+        """A key came from below the open dialog: it was put off just before. It opens
+        anew once that is through."""
+        pending, task = self._open
+
+        def put_off(_: asyncio.Task) -> None:
+            if self.current is pending:
+                self.open_current()
+
+        task.add_done_callback(put_off)
 
     @property
     def one_in_sight(self) -> bool:
@@ -582,6 +602,7 @@ class Interactions:
         if self._open is not None:
             _, task = self._open
             self._open = self._dialog = self._followed = None
+            self._takes_keys = False
             task.cancel()
 
     async def _ask(self, pending: Pending, unseen: float = 0.0) -> None:
@@ -604,6 +625,9 @@ class Interactions:
             self._dialog = node
             self._reshape()
             self.app.on("change", node)(typed)
+            if not self._takes_keys:
+                self._takes_keys = True
+                self.redraw()
 
         def dialog_now() -> Component:
             clipped, short = self._clipped or more, self.fitting.is_short
@@ -642,14 +666,15 @@ class Interactions:
                         await self._show_parts(pending, pending.spec)
                     else:
                         self._show_all(pending)
-                elif answer == REMARK:
-                    await self._remark(pending)
-                elif answer == LEAVE_OUT:
-                    await self._leave_out(pending)
+                elif answer in (REMARK, LEAVE_OUT):
+                    ask = self._remark if answer == REMARK else self._leave_out
+                    async with self.shell.keys_held(pending.title):
+                        await ask(pending)
         finally:
             self.app.off(typed)
             if self._open is not None and self._open[1] is asyncio.current_task():
                 self._open = self._dialog = self._followed = None
+                self._takes_keys = False
         if pending not in self.items:
             return
         if answer is None or answer == LATER:

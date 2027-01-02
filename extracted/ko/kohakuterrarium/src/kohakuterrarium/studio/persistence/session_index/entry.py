@@ -32,7 +32,7 @@ from kohakuterrarium.studio.persistence.session_index.exchange import (
     primary_agent,
     saved_summary,
 )
-from kohakuterrarium.studio.persistence.teams.teams import named_by
+from kohakuterrarium.studio.persistence.teams.teams import named_by, removed_from
 from kohakuterrarium.studio.persistence.viewer.paths import normalize_session_stem
 from kohakuterrarium.studio.raising.record import WHOSE
 from kohakuterrarium.terrarium.graph.manifest import MANIFEST_KEY
@@ -75,6 +75,23 @@ def _place_in(meta: dict[str, Any]) -> Place | None:
         return parse_place(text) if text else None
     except PlaceTextError:
         return None
+
+
+def folder_in(meta: dict[str, Any]) -> str:
+    """The folder a session is listed under.
+
+    A team whose creatures all work in one folder is listed there, also when its
+    metadata name the one in which the KT of its machine was started.
+    """
+    saved = str(meta.get(PENDING_KEY) or meta.get("pwd") or "")
+    graph = meta.get(MANIFEST_KEY)
+    if meta.get(PENDING_KEY) or meta.get("config_type") != "terrarium":
+        return saved
+    members = graph.get("creatures") if isinstance(graph, dict) else None
+    folders = {
+        str(one.get("pwd") or "") for one in members or () if isinstance(one, dict)
+    }
+    return folders.pop() if len(folders) == 1 and "" not in folders else saved
 
 
 # Bump for any stored or FTS schema change; the derived sidecar is rebuilt on
@@ -201,6 +218,7 @@ SHOWN_FIELDS = (
     "kept_from",
     "merged_into",
     "team",
+    "removed_from",
     "title",
     "summary",
     "last_user",
@@ -253,6 +271,8 @@ class SessionIndexEntry:
     merged_into: str = ""
     # The sessions this one names as its team, each with its machine.
     team: dict[str, str] = field(default_factory=dict)
+    # The team that its last creature was removed from, like ``team``.
+    removed_from: dict[str, str] = field(default_factory=dict)
     migrated_from_version: int | None = None
     creatures: list[str] = field(default_factory=list)
     # The name a person gave it (``title_in_meta``), and in place of that the one KT did.
@@ -343,7 +363,7 @@ class SessionIndexEntry:
         primary = primary_agent(meta)
         successor = merged_into(meta)
         place = _place_in(meta)
-        folder = str(meta.get(PENDING_KEY) or meta.get("pwd") or "")
+        folder = folder_in(meta)
         forked_raw = meta.get("forked_children") or []
         forked_children = [
             c.get("session_id") if isinstance(c, dict) else c
@@ -378,6 +398,7 @@ class SessionIndexEntry:
             kept_from=str((fork or {}).get("kept_from") or ""),
             merged_into=normalize_session_stem(successor) if successor else "",
             team=named_by(meta),
+            removed_from=removed_from(meta),
             migrated_from_version=(
                 (migration or {}).get("source_version") if migration else None
             ),
@@ -489,6 +510,7 @@ class SessionIndexEntry:
             "kept_from",
             "merged_into",
             "team",
+            "removed_from",
             "migrated_from_version",
             "creatures",
             "title",
@@ -554,6 +576,7 @@ class SessionIndexEntry:
         d.pop("_search_rowid", None)
         d.pop("converted_from", None)
         d.pop("team", None)
+        d.pop("removed_from", None)
         d.pop("workers", None)
         d.pop("kin", None)
         d.pop("heard", None)

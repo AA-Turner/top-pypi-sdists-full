@@ -14,6 +14,7 @@ from sarj_python_lint.rule_base import (
     Severity,
 )
 from sarj_python_lint.rules._async_lifecycle import AsyncApiProof
+from sarj_python_lint.rules._eager_fanout import BroadFanoutKind, ClassFanoutCache, broad_fanout_dispatches
 from sarj_python_lint.rules._paths import is_test_path, is_test_support_path
 from sarj_python_lint.rules._resource_provenance import import_name_for_binding
 
@@ -30,8 +31,18 @@ _MESSAGE = (
     "The semaphore limits work inside each task. "
     "Bound task allocation with a fixed batch size or worker pool."
 )
+_MAPPER_MESSAGE = (
+    "Unpacking this mapped iterable creates one task per input item before gather is awaited. "
+    "The semaphore limits work inside each task. "
+    "Bound task allocation with a fixed batch size or worker pool."
+)
 _TASK_GROUP_MESSAGE = (
     "This TaskGroup schedules one task per input item before any semaphore slot is acquired. "
+    "The semaphore limits work inside each task. "
+    "Bound task allocation with a fixed batch size or worker pool."
+)
+_TASK_COLLECTION_MESSAGE = (
+    "This task collection creates one task per input item before any semaphore slot is acquired. "
     "The semaphore limits work inside each task. "
     "Bound task allocation with a fixed batch size or worker pool."
 )
@@ -103,19 +114,23 @@ class NoEagerAsyncioTaskFanout(Rule):
         autofix=AutofixPolicy.NONE,
         limitations=(
             (
-                "Recognizes a straight-line async function that constructs a local asyncio.Semaphore or "
-                "BoundedSemaphore and defines one local coroutine that enters it. It then awaits asyncio.gather in an "
-                "expression, return or local assignment, or enters an import-proven asyncio.TaskGroup block. "
-                "The semaphore has its "
-                "default size or a positive integer size known from the source."
+                "Reports an error for a straight-line async function that constructs a local asyncio.Semaphore or "
+                "BoundedSemaphore and defines one local coroutine that enters it, then awaits asyncio.gather in an "
+                "expression, return or local assignment, or enters an import-proven asyncio.TaskGroup block over a "
+                "direct Iterable or Iterator parameter."
             ),
             (
-                "Matches one starred list or generator comprehension that calls the local coroutine directly or wraps it "
-                "in asyncio.create_task, or a TaskGroup loop or comprehension that calls group.create_task on the local coroutine, "
-                "for every item of a direct Iterable or Iterator parameter. The function has no local input cap. "
-                "Caller-side bounds are outside the analysis."
+                "Reports a warning for broader eager fan-outs in methods, safe-decorated functions, or functions with "
+                "setup statements before the semaphore, including class-owned self semaphores initialized in __init__, "
+                "semaphore parameters, sibling class worker methods (direct or one-hop), multi-argument inner workers, "
+                "unpacked map/starmap gather calls, eager create_task collections awaited with wait/gather/as_completed, "
+                "filtered TaskGroup loops, and locally uncapped Sequence, Mapping, collection, awaited-fetch, or "
+                "comprehension sources."
             ),
-            "Literal batches, slices, chunk loops, guarded input, indirect scheduling, tests and generated files are excluded.",
+            (
+                "Literal batches, slices, length-checked or helper-validated inputs, chunk loops, calls with explicit "
+                "limit parameters, indirect scheduling, tests and generated files are excluded."
+            ),
         ),
         examples={
             "eager-semaphore-guarded-tasks": RuleExample(
@@ -186,26 +201,54 @@ class NoEagerAsyncioTaskFanout(Rule):
             return []
 
         proof = AsyncApiProof(context)
+        class_cache: ClassFanoutCache = {}
         diagnostics: list[Diagnostic] = []
         for function in context.nodes(ast.AsyncFunctionDef):
             found = _straight_line_fanout(function, proof)
-            if found is not None and not context.suppressions.is_suppressed(found[0].lineno, self.code):
+            if found is not None:
                 task, message = found
+                if not context.suppressions.is_suppressed(task.lineno, self.code):
+                    diagnostics.append(
+                        Diagnostic(
+                            path=context.path,
+                            line=task.lineno,
+                            col=task.col_offset + 1,
+                            code=self.code,
+                            message=message,
+                            severity=Severity.ERROR,
+                        )
+                    )
+                continue
+            for broad in broad_fanout_dispatches(function, proof, class_cache=class_cache):
+                if context.suppressions.is_suppressed(broad.task.lineno, self.code):
+                    continue
+                match broad.kind:
+                    case BroadFanoutKind.TASK_GROUP:
+                        message = _TASK_GROUP_MESSAGE
+                    case BroadFanoutKind.TASK_COLLECTION:
+                        message = _TASK_COLLECTION_MESSAGE
+                    case BroadFanoutKind.MAPPER:
+                        message = _MAPPER_MESSAGE
+                    case BroadFanoutKind.GATHER:
+                        message = _MESSAGE
                 diagnostics.append(
                     Diagnostic(
                         path=context.path,
-                        line=task.lineno,
-                        col=task.col_offset + 1,
+                        line=broad.task.lineno,
+                        col=broad.task.col_offset + 1,
                         code=self.code,
                         message=message,
-                        severity=Severity.ERROR,
+                        severity=Severity.WARNING,
                     )
                 )
         return diagnostics
 
 
 def _has_candidate_symbols(symbols: str) -> bool:
-    return "Semaphore" in symbols and ("gather" in symbols or ("TaskGroup" in symbols and "create_task" in symbols))
+    return "Semaphore" in symbols and (
+        "gather" in symbols
+        or ("create_task" in symbols and ("TaskGroup" in symbols or "wait" in symbols or "as_completed" in symbols))
+    )
 
 
 def _straight_line_fanout(function: ast.AsyncFunctionDef, proof: AsyncApiProof) -> tuple[ast.Call, str] | None:

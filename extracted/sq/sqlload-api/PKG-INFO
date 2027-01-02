@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: sqlload-api
-Version: 0.127.0
+Version: 0.129.1
 Summary: SQLLoad's Python API for describing data and HTTP requests, without the engine.
 Project-URL: Homepage, https://github.com/sqlstack-io/sqlload
 Project-URL: Issues, https://github.com/sqlstack-io/sqlload/issues

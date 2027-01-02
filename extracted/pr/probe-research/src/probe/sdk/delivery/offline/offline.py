@@ -37,6 +37,7 @@ from ...run.summary import _one_summary, _summary_wire
 from ...run.closing.closing import _FINISHING, FinishClaim
 from ...run.handle import _UNSET
 from ...values import unstorable
+from ...values.values import to_metadata
 from probe.sdk.routes import WriteOp, path_for
 MANIFEST_NAME = "offline.json"
 MANIFEST_SCHEMA = "probe.offline/1"
@@ -87,7 +88,7 @@ _HOME_FIELDS = ("project", "experiment", "question", "experiment_name", "workspa
 #: Keywords whose feature an offline run skips (warned once, never an error).
 #: `capture_reads`, `capture_outputs` and `ignore` shape its read and write
 #: recording; `probe.init` takes them before this sees `kw`.
-_SKIPPED_FIELDS = ("hw", "snapshot", "outputs")
+_SKIPPED_FIELDS = ("hw", "snapshot", "outputs", "heartbeat", "awaiting_attach", "launcher", "on_slug_taken")
 
 
 def offline_root(base: str | os.PathLike | None = None) -> Path:
@@ -604,6 +605,7 @@ def _create_from_init(
         raise errors.BadArgument("a group needs an experiment: name the experiment or drop the group",
                                  argument="group_id")
     key = uuid.uuid4().hex
+    create_kw["metadata"] = to_metadata(create_kw.get("metadata") or {})
     mark_home_source(run_home, create_kw)
     metadata = dict(create_kw.pop("metadata", None) or {})
     if intent is not None:

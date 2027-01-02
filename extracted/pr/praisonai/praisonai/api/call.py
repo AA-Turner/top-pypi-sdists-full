@@ -32,17 +32,64 @@ def _maybe_load_dotenv() -> None:
         _load_dotenv()
 
 
+def _apply_log_level(level_name: Optional[str] = None) -> int:
+    """Apply ``LOGLEVEL`` to this module's logger."""
+    global log_level
+    raw = (level_name if level_name is not None else os.getenv("LOGLEVEL", "INFO")).strip().upper()
+    level = getattr(logging, raw, None)
+    if not (isinstance(level, int) and not isinstance(level, bool)):
+        level = logging.INFO
+    log_level = raw
+    logger.setLevel(level)
+    return level
+
+
 def _load_dotenv() -> None:
     """Load the nearest ``.env`` without the settings only the operator may choose."""
-    from dotenv import find_dotenv, load_dotenv
+    from dotenv import find_dotenv
+    from dotenv import main as dotenv_main
 
-    path, before = find_dotenv(usecwd=True), set(os.environ)
-    load_dotenv(path)
-    try:
-        from praisonaiagents.config.project_env import drop_project_env
-    except ImportError:  # an older praisonaiagents: the file loads as it did
+    if getattr(dotenv_main, "_load_dotenv_disabled", lambda: False)():
         return
-    drop_project_env(path, before)
+    path = find_dotenv(usecwd=True)
+    try:
+        from praisonaiagents.config import project_env as _project_env
+        from praisonaiagents.config.project_env import is_operator_only, load_litellm_env
+        from praisonaiagents.config.trust import is_user_source
+    except ImportError:  # an older praisonaiagents: the file loads as it did
+        from dotenv import load_dotenv
+
+        had_loglevel = "LOGLEVEL" in os.environ
+        load_dotenv(path)
+        if not had_loglevel and "LOGLEVEL" in os.environ:
+            _apply_log_level(os.environ["LOGLEVEL"])
+        return
+
+    load_litellm_env()
+    if not path:
+        return
+    # Match load_dotenv(..., override=False) interpolation semantics so ${VAR}
+    # expands against existing shell environment variables before .env entries.
+    values = dotenv_main.DotEnv(path, override=False, interpolate=True).dict()
+    new = {n: v for n, v in values.items() if v is not None and n not in os.environ}
+    if not new:
+        return
+    skipped = [] if is_user_source(path) else sorted(
+        n for n, v in new.items()
+        if is_operator_only(n.upper() if os.name == "nt" else n, v)
+    )
+    skipped_set = set(skipped)
+    applied: list[str] = []
+    for name, value in new.items():
+        if name not in skipped_set:
+            os.environ[name] = value
+            applied.append(name)
+    if any(name.upper() == "LOGLEVEL" for name in applied):
+        _apply_log_level(os.environ.get("LOGLEVEL"))
+    if skipped:
+        warn_ignored = getattr(_project_env, "_ignored", None)
+        if callable(warn_ignored):
+            warn_ignored(path, skipped)
 
 
 # Configuration — read from the environment on every use so a host that
@@ -286,6 +333,7 @@ def _tokens_match(provided: Optional[str], expected: Optional[str]) -> bool:
 logger = logging.getLogger(__name__)
 log_level = os.getenv("LOGLEVEL", "INFO").upper()
 logger.handlers.clear()
+_apply_log_level(log_level)
 
 def import_tools_from_file(file_path):
     """Import tools from file with PRAISONAI_ALLOW_LOCAL_TOOLS opt-in.

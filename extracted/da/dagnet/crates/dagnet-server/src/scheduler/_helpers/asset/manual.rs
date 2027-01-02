@@ -16,6 +16,7 @@ use crate::scheduler::models::{
     AssetJobRunRequest, AssetNode, AssetRun, AssetRunHost, RequestedJob,
 };
 use dagnet_auth::access::main::decisions::authorize_person::authorize_person;
+use dagnet_auth::access::main::decisions::authorize_with_resolver::authorize_with_resolver;
 use dagnet_auth::access::models::PermissionScope;
 use dagnet_auth::credentials::main::audit::append_audit::append_audit;
 use dagnet_auth::credentials::models::AuditContext;
@@ -30,11 +31,11 @@ use dagnet_store::store::types::Row;
 use serde_json::json;
 
 /// The job `request` names, from its snapshot's newest generation, with that generation's snapshot ID and the nodes the run builds; none when no such job is published.
-pub(crate) async fn requested_job(
+async fn requested_job(
     transaction: ControlTransaction,
     request: &AssetJobRunRequest,
-    narrowed: bool,
-) -> Result<(ControlTransaction, Option<RequestedJob>), ControlError> {
+    (context, principal, default_role): (&AuditContext, Uuid, DefaultRole),
+) -> Result<(ControlTransaction, (AuditContext, RequestedJob)), ControlError> {
     let named = request
         .snapshot
         .as_deref()
@@ -49,32 +50,74 @@ pub(crate) async fn requested_job(
         None => current_job(transaction, request).await?,
     };
     let Some((snapshot_id, job, kind)) = published else {
-        return Ok((transaction, None));
+        return refuse_unknown_job(transaction, (context, principal), (request, default_role))
+            .await;
     };
     let (transaction, nodes) = asset_nodes(transaction, snapshot_id).await?;
-    let (transaction, selection) = if narrowed {
-        let (transaction, jobs) = job_nodes(transaction, snapshot_id).await?;
-        let selection = narrow(
+    let narrowed = !request.select.is_empty() || !request.exclude.is_empty();
+    let (transaction, jobs) = if narrowed || named.is_some() {
+        job_nodes(transaction, snapshot_id).await?
+    } else {
+        (transaction, JobNodes::default())
+    };
+    let selection = if narrowed {
+        narrow(
             (&nodes, &jobs),
             &job.selection,
             (&request.select.join(" "), &request.exclude.join(" ")),
         )
-        .map_err(ControlError::Invalid)?;
-        (transaction, selection)
+        .map_err(ControlError::Invalid)?
     } else {
-        (transaction, job.selection.clone())
+        job.selection.clone()
     };
+    let resolve = |selector: &str| grant_nodes((&nodes, &jobs), selector);
+    let (transaction, context) = authorize_with_resolver(
+        transaction,
+        (context, principal),
+        (
+            &PermissionScope {
+                nodes: selection.clone(),
+                ..PermissionScope::action(
+                    Action::JobRun,
+                    Some((request.location_id, &request.target)),
+                )
+            },
+            if named.is_some() {
+                Some(&resolve)
+            } else {
+                None
+            },
+        ),
+        default_role,
+    )
+    .await?;
     let resources = selected_resources(nodes, &selection);
     Ok((
         transaction,
-        Some(RequestedJob {
-            snapshot_id,
-            kind,
-            job,
-            selection,
-            resources,
-        }),
+        (
+            context,
+            RequestedJob {
+                snapshot_id,
+                kind,
+                job,
+                selection,
+                resources,
+                changes: Default::default(),
+            },
+        ),
     ))
+}
+
+/// A default role's selector may match nothing on this generation. Never fall back to default's nodes.
+pub(super) fn grant_nodes(graph: (&[AssetNode], &JobNodes), selector: &str) -> Vec<String> {
+    if selector.trim().is_empty() {
+        return Vec::new();
+    }
+    selected_nodes(graph, (selector, ""))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|node| node.key.clone())
+        .collect()
 }
 
 /// The job or group as the target's current snapshot publishes it, with that snapshot's ID.
@@ -199,7 +242,7 @@ pub(crate) async fn unsupported(
     tx: ControlTransaction,
     scope: (Uuid, &str),
     job: (Uuid, RunKind, &str),
-    mut resources: BTreeMap<String, serde_json::Value>,
+    (mut resources, strict): (BTreeMap<String, serde_json::Value>, bool),
 ) -> Result<(ControlTransaction, Option<String>), ControlError> {
     if resources.is_empty() {
         return Ok((tx, None));
@@ -209,7 +252,9 @@ pub(crate) async fn unsupported(
     if let Some(reason) = conflicts.into_values().next() {
         return Ok((tx, Some(reason)));
     }
-    resources.retain(|_, request| request.get("gpu").is_some() || request.get("extra").is_some());
+    resources.retain(|_, request| {
+        strict || request.get("gpu").is_some() || request.get("extra").is_some()
+    });
     Ok((tx, unplaceable(&resources, &readings).into_iter().next().map(|key| format!("{key} requests resources that no available worker can provide. Check sandbox worker capacity or exclude the node."))))
 }
 
@@ -348,6 +393,7 @@ pub(crate) fn decode_asset_nodes(rows: Vec<Row>) -> Result<Vec<AssetNode>, Contr
         let text = |field: &str| definition[field].as_str().map(str::to_owned);
         nodes.push(AssetNode {
             check: row["node_kind"] == CHECK_KIND,
+            cache: definition["cache"].as_bool().unwrap_or(false),
             resources: definition.get("resources").cloned(),
             depends_on: strings("depends_on"),
             tags: strings("tags"),
@@ -390,6 +436,10 @@ pub(crate) async fn queue_own(
     } = requested;
     let run = AssetRun {
         run_id: request.run_id,
+        resource_overrides: request.resource_overrides.clone(),
+        no_job_settings: request.no_job_settings,
+        reuse: request.reuse,
+        resolved_resources: requested.resources,
         location_id: request.location_id,
         target: request.target.clone(),
         snapshot_id,
@@ -473,7 +523,10 @@ pub(crate) async fn authorize_launch(
         default_role,
     )
     .await?;
-    if request.select.is_empty() && request.exclude.is_empty() {
+    if request.select.is_empty()
+        && request.exclude.is_empty()
+        && !request.resource_overrides.iter().any(|v| v.contains('@'))
+    {
         return Ok((transaction, context));
     }
     let (transaction, _) =
@@ -488,24 +541,19 @@ pub(crate) async fn authorized_job(
     (context, principal): (&AuditContext, Uuid),
     (request, default_role): (&AssetJobRunRequest, DefaultRole),
 ) -> Result<(ControlTransaction, (AuditContext, RequestedJob)), ControlError> {
-    let narrowed = !request.select.is_empty() || !request.exclude.is_empty();
-    let (transaction, published) = requested_job(transaction, request, narrowed).await?;
-    let Some(job) = published else {
-        return refuse_unknown_job(transaction, (context, principal), (request, default_role))
-            .await;
-    };
-    let (transaction, context) = authorize_person(
+    let (transaction, (context, mut job)) =
+        requested_job(transaction, request, (context, principal, default_role)).await?;
+    if request.no_job_settings {
+        job.job.settings.clear();
+    }
+    let (transaction, changes) = super::resources::resolve(
         transaction,
-        (context, principal),
-        &PermissionScope {
-            nodes: job.selection.clone(),
-            ..PermissionScope::action(
-                Action::JobRun,
-                Some((request.location_id, request.target.as_str())),
-            )
-        },
-        default_role,
+        (job.snapshot_id, job.kind, &request.job_key),
+        (&job.selection, &job.job.settings),
+        (&request.resource_overrides, request.no_job_settings),
     )
     .await?;
+    job.changes = changes.map_err(ControlError::Invalid)?;
+    job.resources = super::resources::apply(job.resources, &job.changes);
     Ok((transaction, (context, job)))
 }

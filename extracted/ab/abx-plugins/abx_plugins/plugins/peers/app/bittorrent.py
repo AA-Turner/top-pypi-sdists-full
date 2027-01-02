@@ -1,4 +1,4 @@
-"""Read-only tracker lookups. Never announce this server as a downloader."""
+"""Tracker lookups and opt-in seeding of public snapshot metadata."""
 
 import base64
 import re
@@ -96,7 +96,7 @@ def torznab_url(url, *, local):
     return base + parts.path
 
 
-def add(args, data):
+def connection(args, data):
     from .models import Peer
     from .state import hostname
 
@@ -130,20 +130,16 @@ def add(args, data):
     for label, address, feed, _ in CATALOGS:
         if feed and catalog == feed and (key or tracker != address):
             raise ValueError(f"Use {address} with {label} and leave the API key blank.")
-    _, created = Peer.objects.get_or_create(
+    return Peer(
         pk=uuid5(NAMESPACE_URL, tracker),
-        defaults=dict(
-            adapter="bittorrent",
-            name=parts.hostname,
-            addresses=[tracker],
-            catalog_url=catalog,
-            api_key=key,
-            version="",
-            status="connected",
-        ),
+        adapter="bittorrent",
+        name=parts.hostname,
+        addresses=[tracker],
+        catalog_url=catalog,
+        api_key=key,
+        version="",
+        status="connected",
     )
-    if not created:
-        raise ValueError("This tracker is already listed.")
 
 
 def info_hash(query):
@@ -519,3 +515,28 @@ def search(peer, query, *, tracker=None, display_name="", **options):
         if digest:
             result["plugin_data"] = {"magnet": magnet(address, digest)}
         yield result
+
+
+def seed(peer, target, config):
+    from pathlib import Path
+    from subprocess import Popen
+    from abx_plugins.plugins.base.utils import load_required_binary_from_config
+
+    root = Path(__file__).parents[1]
+    library = load_required_binary_from_config(
+        "webtorrent",
+        root / "config.json",
+        global_config=config,
+        install=True,
+    )
+    module = library.loaded_abspath.parent.parent / "webtorrent" / "index.js"
+    (target.parent / "info_hash.txt").unlink(missing_ok=True)
+    return Popen(
+        [
+            config.get("NODE_BINARY") or "node",
+            root / "seed.mjs",
+            module,
+            target,
+            peer.addresses[0],
+        ],
+    )

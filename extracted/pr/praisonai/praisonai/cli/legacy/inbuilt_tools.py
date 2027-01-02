@@ -22,7 +22,6 @@ def get_agents_generator():
     from praisonai.agents_generator import AgentsGenerator
     return AgentsGenerator
 
-
 def get_call_module():
     try:
         from praisonai.api import call as call_module

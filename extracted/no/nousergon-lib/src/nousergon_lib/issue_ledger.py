@@ -75,6 +75,9 @@ completed or without a reason. If the search finds more than 1,000 issues, the r
 
 With ``levels_label``, ``levels.json`` gives the demand count and first-review level of each issue with that
 label updated in the last 28 days. An issue without text has zero demands and a null level.
+``whole`` gives the reason for keeping the issue together, or null. ``written_at`` and ``landed_at`` give the UTC
+times of creation and completion, with the same close reasons as ``settled.json``. ``nousergon.issue_level`` keeps
+the latest rating per issue. The console view ``issue_level_day`` counts both events by UTC day and level.
 
 With ``deploys``, ``live.json`` follows 45 days of merges in the configured repositories. Each row's
 ``issues`` lists the issues the pull request closes as ``owner/repo#number``. Each product's ``live_since``
@@ -194,6 +197,17 @@ CREATE TABLE IF NOT EXISTS nousergon.issue_pass (
   read_to     timestamptz NOT NULL,
   finished_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS nousergon.issue_level (
+  item       text PRIMARY KEY,
+  repo       text NOT NULL,
+  number     integer NOT NULL,
+  demands    integer NOT NULL,
+  level      smallint,
+  whole      text,
+  written_at timestamptz NOT NULL,
+  landed_at  timestamptz,
+  read_to    timestamptz NOT NULL
+);
 CREATE TABLE IF NOT EXISTS nousergon.sprint (
   week text PRIMARY KEY, title text, url text, starts timestamptz, due date,
   tracks jsonb NOT NULL, items jsonb NOT NULL, ad_hoc jsonb NOT NULL,
@@ -227,12 +241,25 @@ SELECT (at AT TIME ZONE 'UTC')::date AS day, repo, coalesce(track, '') AS track,
   count(*) FILTER (WHERE to_state = 'done' AND from_state <> 'done') AS done,
   count(*) FILTER (WHERE to_state = 'dropped' AND from_state <> 'dropped') AS dropped
 FROM nousergon.issue_move GROUP BY 1, 2, 3;
+CREATE OR REPLACE VIEW {schema}.issue_level_day AS
+SELECT (at AT TIME ZONE 'UTC')::date AS day, level,
+  count(*) FILTER (WHERE NOT landed) AS written, count(*) FILTER (WHERE landed) AS landed
+FROM nousergon.issue_level
+CROSS JOIN LATERAL (VALUES (written_at, false), (landed_at, true)) AS event(at, landed)
+WHERE at IS NOT NULL GROUP BY 1, 2;
 CREATE OR REPLACE VIEW {schema}.issue_pass AS SELECT run_id, read_to, finished_at FROM nousergon.issue_pass;
 CREATE OR REPLACE VIEW {schema}.sprint AS
 SELECT week, title, url, starts, due, tracks, items, ad_hoc, retro, note, closed_at FROM nousergon.sprint;
 CREATE OR REPLACE VIEW {schema}.sprint_item AS
 SELECT s.week, s.due, i.* FROM nousergon.sprint s CROSS JOIN LATERAL jsonb_to_recordset(s.items)
   AS i(item text, title text, url text, track text, state text, added boolean, was_ad_hoc boolean, why text)"""
+SAVE_LEVEL = """INSERT INTO nousergon.issue_level
+  (item, repo, number, demands, level, whole, written_at, landed_at, read_to)
+VALUES (%(item)s, %(repo)s, %(number)s, %(demands)s, %(level)s, %(whole)s, %(written_at)s, %(landed_at)s, %(read_to)s)
+ON CONFLICT (item) DO UPDATE SET repo = excluded.repo, number = excluded.number, demands = excluded.demands,
+  level = excluded.level, whole = excluded.whole, written_at = excluded.written_at, landed_at = excluded.landed_at,
+  read_to = excluded.read_to
+WHERE nousergon.issue_level.read_to <= excluded.read_to"""
 SAVE_SPRINT = """INSERT INTO nousergon.sprint
   (week, title, url, starts, due, tracks, items, ad_hoc, retro, note, closed_at, run_id)
 VALUES (%(week)s, %(title)s, %(url)s, %(starts)s, %(due)s, %(tracks)s, %(items)s, %(ad_hoc)s,
@@ -1190,9 +1217,28 @@ def _timeline(github: GitHub, key: Key) -> list[Json]:
 
 
 def _put(events: Sequence[Json], week: str) -> int | None:
-    """Index of the last assignment, in GitHub order even for events in the same second."""
-    return next((i for i in reversed(range(len(events))) if events[i].get("event") == "milestoned"
-                 and _json(events[i].get("milestone")).get("title") == week), None)
+    """Index of the last assignment, in GitHub order even for events in the same second.
+
+    An event keeps the milestone's name of its time. So after a rename the last assignment before the removal counts, or the last of all.
+    """
+    def last(kind: str, before: int, title: str | None) -> int | None:
+        return next((i for i in reversed(range(before)) if events[i].get("event") == kind
+                     and title in (None, _json(events[i].get("milestone")).get("title"))), None)
+
+    named, removed = last("milestoned", len(events), week), last("demilestoned", len(events), week)
+    return named if named is not None else last("milestoned", len(events) if removed is None else removed, None)
+
+
+def _added(events: Sequence[Json], put: int | None, start: datetime | None) -> bool:
+    """Put on after the start. Before it, or when the timeline can't say: expected, so the score is never flattered."""
+    on = _time(events[put]["created_at"]) if put is not None else None
+    return bool(on and start and on > start)
+
+
+def _ad_hoc_marks(events: Sequence[Json]) -> list[bool]:
+    """In order, each time the ad-hoc label was put on (true) or taken off (false)."""
+    return [event.get("event") == "labeled" for event in events
+            if event.get("event") in ("labeled", "unlabeled") and _json(event.get("label")).get("name") == AD_HOC]
 
 
 def _milestones(github: GitHub, settings: Settings) -> Weeks:
@@ -1284,8 +1330,7 @@ def cycle(github: GitHub, settings: Settings, pool: ThreadPoolExecutor,
                 "state": one.cycle_state,
                 "closed_at": one.closed.astimezone(timezone.utc).isoformat() if one.closed else None,
                 "milestoned_at": on.astimezone(timezone.utc).isoformat() if on else None,
-                # Put on before the start, or when the timeline can't say: expected, so the score is never flattered.
-                "added": bool(on and start and on > start)}
+                "added": _added(events, put, start)}
 
     planned = (item for item in pool.map(row, weeks.issues.values()) if item is not None)
     return sorted(planned, key=lambda one: (str(one["starts"]), str(one["item"])), reverse=True)
@@ -1303,6 +1348,14 @@ def merged(github: GitHub, settings: Settings, now: datetime) -> list[dict[str, 
     return sorted(rows.values(), key=lambda row: str(row["merged_at"]), reverse=True)
 
 
+def _landed_at(one: Thing, item: Json) -> datetime | None:
+    if one.is_open:
+        return None
+    if item["state_reason"] is not None and not (one.completed or one.not_planned):
+        raise ValueError("unknown issue close reason")
+    return None if one.not_planned else one.closed
+
+
 def settled(github: GitHub, settings: Settings, now: datetime) -> list[dict[str, object]]:
     """Every issue closed in the eight days before ``now``, newest first."""
     until = now.replace(microsecond=0)
@@ -1316,40 +1369,45 @@ def settled(github: GitHub, settings: Settings, now: datetime) -> list[dict[str,
                 or not re.fullmatch(r"[\w.-]+/[\w.-]+", one.key.repo)
                 or one.url.lower() != f"https://github.com/{one.key.repo}/issues/{one.key.number}"):
             raise ValueError("GitHub's closed issue search returned an invalid issue")
-        if item["state_reason"] is not None and not (one.completed or one.not_planned):
-            raise ValueError("unknown issue close reason")
         rows[one.id] = {"repo": one.key.repo, "number": one.key.number, "url": one.url,
-                        "closed_at": item["closed_at"], "how": "not_planned" if one.not_planned else "completed"}
+                        "closed_at": item["closed_at"], "how": "completed" if _landed_at(one, item) else "not_planned"}
     return sorted(rows.values(), key=lambda row: str(row["closed_at"]), reverse=True)
 
 
-def levels(github: GitHub, settings: Settings, now: datetime) -> list[dict[str, object]] | None:
-    """One row per recently updated issue with the configured label."""
+def levels(github: GitHub, settings: Settings, now: datetime) -> dict[str, dict[str, object]] | None:
+    """Recently updated labelled issues by permanent id, ordered by repository and number."""
     label = settings.levels_label
     if label is None:
         return None
     since = (now - timedelta(days=28)).replace(microsecond=0)
     query = urllib.parse.quote(f'org:{settings.org} is:issue label:"{label}" updated:>={since:%Y-%m-%dT%H:%M:%SZ}')
-    rows: dict[Key, dict[str, object]] = {}
-    seen: set[str] = set()
+    rows: dict[str, dict[str, object]] = {}
+    keys: dict[Key, str] = {}
     for item in github.pages(f"/search/issues?q={query}&sort=created&per_page=100", require_count=True):
         body = item.get("body")
         if "body" not in item or (body is not None and not isinstance(body, str)):
             raise ValueError("invalid issue body")
         one = thing(item)
         key = one.key
-        if ("pull_request" in item or item["state"] not in ("open", "closed") or not one.id.strip() or one.id in seen
+        if ("pull_request" in item or item["state"] not in ("open", "closed") or not one.id.strip() or one.id in rows
                 or not isinstance(item["updated_at"], str) or one.updated.tzinfo is None or one.updated < since
+                or not isinstance(item["created_at"], str) or one.created.tzinfo is None or one.created > one.updated
+                or (not one.is_open and (one.closed is None or one.closed.tzinfo is None
+                                         or not one.created <= one.closed <= one.updated))
                 or label.casefold() not in {name.casefold() for name in one.labels}
-                or type(key.number) is not int or key.number < 1 or key in rows
+                or type(key.number) is not int or key.number < 1 or key in keys
                 or not re.fullmatch(r"[\w.-]+/[\w.-]+", key.repo) or not key.repo.startswith(settings.org.lower() + "/")
                 or one.url.lower() != f"https://github.com/{key.repo}/issues/{key.number}"):
             raise ValueError("GitHub's labelled issue search returned an invalid issue")
-        seen.add(one.id)
+        landed = _landed_at(one, item)
+        keys[key] = one.id
         count = issue_level.demands(body or "")
-        rows[key] = {"repo": key.repo, "number": key.number, "demands": count,
-                     "level": issue_level.level_for_count(count) if body and body.strip() else None}
-    return [rows[key] for key in sorted(rows)]
+        rows[one.id] = {"repo": key.repo, "number": key.number, "demands": count,
+                        "level": issue_level.level_for_count(count) if body and body.strip() else None,
+                        "whole": issue_level.whole_reason(body or ""),
+                        "written_at": one.created.astimezone(timezone.utc).isoformat(),
+                        "landed_at": landed.astimezone(timezone.utc).isoformat() if landed else None}
+    return {item: rows[item] for _, item in sorted(keys.items())}
 
 
 @dataclass(frozen=True)
@@ -1484,7 +1542,13 @@ def _sprint_items(week: str, weeks: Weeks, score: Sequence[Json], previous: Sequ
         events = weeks.timelines[name]
         put = _put(events, week)
         after = events[put + 1:] if put is not None else []
-        if name not in current:
+        before, since = _ad_hoc_marks(events[:put or 0]), _ad_hoc_marks(after)
+        one = weeks.issues.get(name)
+        if name not in current and one and one.milestone == week:  # off the plan only by its ad-hoc label
+            if before and before[-1] and all(since):  # since it was put on, it was never anything but ad hoc work
+                continue
+            row = {**row, "state": one.cycle_state, "added": _added(events, put, start)}
+        elif name not in current:
             one = weeks.issues[name]
             removed = next((_time(event.get("created_at")) for event in after if event.get("event") == "demilestoned"
                             and _json(event.get("milestone")).get("title") == week), None)
@@ -1492,11 +1556,9 @@ def _sprint_items(week: str, weeks: Weeks, score: Sequence[Json], previous: Sequ
                 continue
             later = one.milestone != week and due and one.due and one.due > due
             row = {**row, "state": "moved" if later else "left"}
-        labeled = any(event.get("event") == "labeled" and _json(event.get("label")).get("name") == AD_HOC
-                      for event in events[:put or 0])
         reasons = [match[1].strip() for event in after if event.get("event") == "commented" and _counts_as_ours(event)
                    for match in _WHY.finditer(cast("str", event.get("body") or ""))]
-        items.append({**row, "was_ad_hoc": labeled, "why": reasons[-1] if reasons else None})
+        items.append({**row, "was_ad_hoc": any(before), "why": reasons[-1] if reasons else None})
     return items
 
 
@@ -1545,8 +1607,9 @@ def sprints(github: GitHub, settings: Settings, weeks: Weeks, score: Sequence[Js
                 if focus or name in weeks.used[week]:
                     snapshot.append({**_track_fields(track, settings), "focus": focus, "by_sunday": sunday.get(name)})
         extra: dict[str, dict[str, object]] = {}
+        planned = {item["item"] for item in items}
         for name, one in sorted(weeks.issues.items()):
-            if AD_HOC in one.labels and (one.milestone == week or (not one.milestone and one.is_open and week == running)):
+            if name not in planned and AD_HOC in one.labels and (one.milestone == week or (not one.milestone and one.is_open and week == running)):
                 extra[name] = {"item": name, "title": one.title, "url": one.url, "state": one.cycle_state,
                                "opened": one.created.date().isoformat(), "begun": bool(one.milestone),
                                "verdict": None, "track": None, "why": None}
@@ -2054,6 +2117,9 @@ def measure(settings: Settings, check_id: str, console_schema: str, bucket: str,
                 for snapshot in snapshots:
                     cursor.execute(SAVE_SPRINT, {**snapshot, "run_id": run_id,
                                    **{key: json.dumps(snapshot[key]) for key in ("tracks", "items", "ad_hoc")}})
+            if rated:
+                # Lock rows in the same order even if an issue moved between overlapping reads.
+                cursor.executemany(SAVE_LEVEL, [{**rated[item], "item": item, "read_to": now} for item in sorted(rated)])
             write(cursor, made, run_id, now)
             snapshots = [_with_counts(row) for row in _sprint_rows(cursor, console_schema)]
             rows = current(cursor)
@@ -2080,7 +2146,7 @@ def measure(settings: Settings, check_id: str, console_schema: str, bucket: str,
     store_rows(check_id, landed, bucket=bucket, now=now, publish=publish, name="merged")
     store_rows(check_id, closed, bucket=bucket, now=now, publish=publish, name="settled")
     if rated is not None:
-        store_rows(check_id, rated, bucket=bucket, now=now, publish=publish, name="levels")
+        store_rows(check_id, list(rated.values()), bucket=bucket, now=now, publish=publish, name="levels")
     if running is not None:
         store_rows(check_id, running, bucket=bucket, now=now, publish=publish, name="live")
     if reviews is not None:

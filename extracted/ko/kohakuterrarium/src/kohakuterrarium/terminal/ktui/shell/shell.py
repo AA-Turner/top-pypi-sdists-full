@@ -16,7 +16,6 @@ from functools import partial
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import quote
 
 from kohakutui import App, Event
 from kohakutui.ui import Button, Card, Component, Composer, Node, Stack
@@ -88,6 +87,7 @@ from kohakuterrarium.terminal.ktui.words_of_the_engine import tell
 from kohakuterrarium.core.token_ledger import context_figures
 from kohakuterrarium.packages.installed.newer import updates_for
 from kohakuterrarium.utils.logging import get_logger
+from kohakuterrarium.utils.network.address import named
 from kohakuterrarium.utils.page_links import page_address
 from kohakuterrarium.utils.wording.answered import answered_line
 
@@ -116,6 +116,11 @@ class Entry:
 def _modes() -> list[dict]:
     """What a first character makes of the input."""
     return [{"prefix": "!", "label": say("shell command")}]
+
+
+# An answer is there before the next event, and with whoever asked after so many steps of
+# the loop at most.
+ANSWER_STEPS = 5
 
 
 class KtuiShell(ShellInput):
@@ -301,9 +306,7 @@ class KtuiShell(ShellInput):
         if not getattr(self.engine, "keeps_running", False):
             return None
         session = self.engine.session
-        return session.base_url + page_address(
-            f"session/{quote(session.session_id, safe='')}"
-        )
+        return session.base_url + page_address(f"session/{named(session.session_id)}")
 
     def sync_creatures(self) -> None:
         """Follows the focus creature's graph: creatures that joined it are attached, creatures
@@ -572,6 +575,7 @@ class KtuiShell(ShellInput):
 
     async def _consume(self) -> None:
         async for ev in self.app.aevents():
+            await self._answers_heard()
             try:
                 await self._handle(ev)
             except Exception as exc:
@@ -579,6 +583,15 @@ class KtuiShell(ShellInput):
                     "ktui event failed", kind=ev.kind, error=str(exc), exc_info=True
                 )
         self.exit()
+
+    async def _answers_heard(self) -> None:
+        """Lets whoever asked go on with an answer that came before the event handled next:
+        a dialog the user has closed is open for no key after it."""
+        count = len(self._dialogs)
+        for _ in range(ANSWER_STEPS):
+            if len(self._dialogs) < count or not count:
+                return
+            await asyncio.sleep(0)
 
     async def _handle(self, ev: Event) -> None:
         # what one key changes lands in one frame
@@ -666,7 +679,7 @@ class KtuiShell(ShellInput):
             case "answer":
                 # an open choice, such as one of setup, is what waits
                 if self.interactions.current or not self.dialogs:
-                    self.interactions.open_current()
+                    self.interactions.open_current(focus)
             case "next_approval":
                 self.interactions.next()
             case "restart_node":
@@ -733,20 +746,11 @@ class KtuiShell(ShellInput):
     @asynccontextmanager
     async def keys_held(self, title: str) -> AsyncIterator[None]:
         """Keeps what is typed between two panels of one way out of the message below."""
-        released = False
-
-        async def hold() -> None:
-            while self.app.running and not released:
-                await self.app.run_dialog_async(Card(title=title, dock="input"))
-
-        holding = asyncio.create_task(hold())
-        await asyncio.sleep(0)
+        held = self.app.overlays.add(Card(title=title, dock="input"))
         try:
             yield
         finally:
-            released = True
-            holding.cancel()
-            await asyncio.gather(holding, return_exceptions=True)
+            held.remove()
 
     async def dialog(
         self,

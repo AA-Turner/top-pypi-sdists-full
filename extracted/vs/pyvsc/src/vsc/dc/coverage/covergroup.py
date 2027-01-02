@@ -12,6 +12,7 @@ scalar values, so that boundary is stable.
 """
 import inspect
 
+from vsc.coverage import _build_exclude_bins
 from vsc.impl.coverage_registry import CoverageRegistry
 from vsc.impl.enum_info import EnumInfo
 from vsc.model.coverage_options_model import CoverageOptionsModel
@@ -125,6 +126,18 @@ class Covergroup:
                 continue
             if hasattr(src, name):
                 object.__setattr__(self, name, getattr(src, name))
+
+    # -- callbacks ---------------------------------------------------------
+
+    def add_bin_hit_callback(self, cb):
+        """Call ``cb(event)`` for each coverpoint and cross bin hit when this
+        instance is sampled. ``event`` is a ``vdc.BinHitEvent``. Coverpoints and
+        crosses have the same method, for their own bins only."""
+        self._cg_model.add_bin_hit_callback(cb)
+
+    def remove_bin_hit_callback(self, cb):
+        """Remove a callback added with :meth:`add_bin_hit_callback`."""
+        self._cg_model.remove_bin_hit_callback(cb)
 
     # -- coverage ----------------------------------------------------------
 
@@ -337,11 +350,10 @@ def _build_coverpoint_model(obj, desc):
     # ignore_bins + illegal_bins contribute their values to an exclusion set that
     # trims the normal/auto bins (SV §19.5.5/§19.5.6); they are also added as
     # dedicated ignore/illegal bin models.
-    exclude = RangelistModel()
-    _collect_exclude(exclude, desc.ignore_bins)
-    _collect_exclude(exclude, desc.illegal_bins)
-    if exclude.range_l:
-        exclude.compact()
+    for bins in (desc.ignore_bins, desc.illegal_bins):
+        for bname, spec in (bins or {}).items():
+            _require_spec(desc, bname, spec)
+    exclude = _build_exclude_bins(desc.ignore_bins, desc.illegal_bins)
 
     if desc.bins:
         # Explicit bins: each spec's build_cov_model encodes SV bin semantics.
@@ -397,21 +409,5 @@ def _build_coverpoint_model(obj, desc):
 def _require_spec(desc, bname, spec):
     if not hasattr(spec, "build_cov_model"):
         raise TypeError(
-            "coverpoint %r bin %r is not a vdc.bin/bin_array/wildcard_bin spec"
+            "coverpoint %r bin %r is not a vdc.bin/bin_array/wildcard_bin/default_bin spec"
             % (desc.name, bname))
-
-
-def _collect_exclude(exclude, bins_dict):
-    """Add the values/ranges of each ``vdc.bin`` in an ignore/illegal dict to the
-    exclusion rangelist (matches classic coverpoint.build_cov_model)."""
-    if not bins_dict:
-        return
-    for spec in bins_dict.values():
-        ranges = getattr(spec, "range_l", None)
-        if ranges is None:
-            continue
-        for r in ranges:
-            if isinstance(r, (tuple, list)):
-                exclude.add_range(r[0], r[1])
-            else:
-                exclude.add_value(r)

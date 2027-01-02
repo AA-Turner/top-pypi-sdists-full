@@ -1,14 +1,13 @@
 Metadata-Version: 2.4
 Name: json2xml
-Version: 8.0.0
+Version: 8.1.0
 Summary: Simple Python Library to convert JSON to XML
 Author-email: Vinit Kumar <mail@vinitkumar.me>
-License: Apache Software License 2.0
+License-Expression: Apache-2.0
 Project-URL: Homepage, https://github.com/vinitkumar/json2xml
 Keywords: json2xml
 Classifier: Development Status :: 6 - Mature
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Natural Language :: English
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
@@ -22,18 +21,18 @@ Description-Content-Type: text/x-rst
 License-File: LICENSE
 License-File: AUTHORS.rst
 Requires-Dist: defusedxml
-Requires-Dist: urllib3>=2.7.0
+Requires-Dist: urllib3>=2.8.0
 Provides-Extra: dev
 Requires-Dist: pytest>=8.4.1; extra == "dev"
 Requires-Dist: pytest-cov>=7.1.0; extra == "dev"
 Requires-Dist: pytest-xdist>=3.8.0; extra == "dev"
 Requires-Dist: coverage>=7.15.4; extra == "dev"
 Requires-Dist: ruff>=0.16.3; extra == "dev"
-Requires-Dist: setuptools>=80.9.0; extra == "dev"
+Requires-Dist: setuptools>=84.1.0; extra == "dev"
 Requires-Dist: pygments>=2.20.0; extra == "dev"
 Requires-Dist: xmltodict>=0.14.2; extra == "dev"
 Provides-Extra: fast
-Requires-Dist: json2xml-rs>=1.0.0; extra == "fast"
+Requires-Dist: json2xml-rs>=1.1.0; extra == "fast"
 Dynamic: license-file
 
 .. image:: ./json2xml-hero.png
@@ -57,6 +56,9 @@ json2xml
       :target: https://codecov.io/gh/vinitkumar/json2xml
 
 json2xml is a Python library and CLI for converting JSON data into XML. It is designed for teams that need predictable XML output, Python-first ergonomics, and a faster native path when conversion speed matters.
+
+.. image:: ./json2xml-cli-demo.gif
+   :alt: Terminal recording of json2xml-py converting orders.json into pretty-printed XML
 
 Documentation: https://json2xml.readthedocs.io.
 
@@ -445,7 +447,11 @@ in case any of the input(file, string or API URL) returns invalid JSON.
 Development
 ^^^^^^^^^^^
 
-This project uses modern Python development practices. Here's how to set up a development environment:
+Before filing an issue or opening a pull request, read the
+`contribution guide <https://github.com/vinitkumar/json2xml/blob/master/CONTRIBUTING.rst>`_.
+AI tools are welcome. Review your work and be ready to explain it.
+
+Use uv to set up your local environment.
 
  .. code-block:: console
 

@@ -51,6 +51,7 @@ from sarj_standards.libs.linting.terraform_inputs import (
     tflint_plugin_inputs,
 )
 from sarj_standards.libs.linting.terraform_workspace import initialized_copy
+from sarj_standards.libs.linting.text_paths import is_dockerfile_path
 from sarj_standards.libs.typed_containers import is_object_list, is_object_mapping
 from sarj_standards.libs.yaml_boundary import parse_yaml
 
@@ -64,6 +65,7 @@ if TYPE_CHECKING:
 _UNUSED_PROVIDER: Final = re.compile(r"provider '([^']+)' is declared in required_providers but not used")
 SUPPORTED: Final = frozenset({"actionlint", "hadolint", "terraform", "tflint", "compose"})
 _ACTION_FORMAT: Final = "{{json .}}"
+_RUNNERS_NOT_YET_KNOWN_TO_ACTIONLINT: Final = ("ubuntu-26.04", "ubuntu-26.04-arm")
 _QUEUE_KEY_NOT_YET_KNOWN_TO_ACTIONLINT: Final = '^unexpected key "queue" for "concurrency" section'
 _CONFIGS: Final = Path(__file__).resolve().parents[2] / "configs"
 _GOOGLE_PLUGIN: Final = re.compile(r"ruleset.google \(0\.41\.0\)")
@@ -192,16 +194,7 @@ def select_sources(root: Path, paths: tuple[str, ...]) -> SourcePaths:
             for path in inputs
             if path.suffix in {".yml", ".yaml"} and ".github/workflows/" in path.relative_to(root).as_posix()
         ),
-        dockerfiles=tuple(
-            path
-            for path in inputs
-            if not path.name.lower().endswith(".dockerignore")
-            and (
-                path.name.lower() == "dockerfile"
-                or path.name.lower().startswith("dockerfile.")
-                or path.name.lower().endswith(".dockerfile")
-            )
-        ),
+        dockerfiles=tuple(path for path in inputs if is_dockerfile_path(path)),
         terraform=tuple(path for path in inputs if path.suffix == ".tf" or path.name.endswith(".tf.json")),
         terraform_format=tuple(path for path in inputs if path.name.endswith((".tf", ".tfvars", ".tftest.hcl"))),
     )
@@ -281,7 +274,10 @@ def _actionlint_report(
         labels = _actionlint_runner_labels(root)
         with tempfile.TemporaryDirectory(prefix="sarj-actionlint-") as directory:
             config = Path(directory) / "actionlint.yaml"
-            config.write_text(json.dumps({"self-hosted-runner": {"labels": labels}}), encoding="utf-8")
+            config.write_text(
+                json.dumps({"self-hosted-runner": {"labels": [*labels, *_RUNNERS_NOT_YET_KNOWN_TO_ACTIONLINT]}}),
+                encoding="utf-8",
+            )
             return _json_tool(
                 "actionlint",
                 (
@@ -542,7 +538,8 @@ def _terraform_reports(
             else ProcessOutput(0, "", "")
         )
         changed = tuple(_contained(root, path) for path in output.stdout.splitlines() if path.strip())
-        if bool(changed) != (output.returncode != 0) or any(path not in formatting_paths for path in changed):
+        expected_paths = frozenset(formatting_paths)
+        if bool(changed) != (output.returncode != 0) or any(path not in expected_paths for path in changed):
             message = "Terraform fmt exit and selected path list disagree"
             raise NativeToolError(message)
         findings = tuple(

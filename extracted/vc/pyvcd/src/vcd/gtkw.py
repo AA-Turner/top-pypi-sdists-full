@@ -17,6 +17,7 @@ from __future__ import annotations
 import datetime
 import math
 import os
+import sys
 import time
 import warnings
 from collections.abc import Generator, Sequence
@@ -86,6 +87,8 @@ class GTKWColor(Enum):
     The `cycle` color is special and indicates the GTKWave should cycle through this
     list of colors, starting from the last selected color.
 
+    Methods taking a color also accept the name of one of these, e.g. `"yellow"`.
+
     """
 
     cycle = -1
@@ -102,6 +105,23 @@ class GTKWColor(Enum):
 
     def _cycle(self):
         return GTKWColor((self.value + 1) % 8)
+
+
+def _warn_deprecated(usage: str, replacement: str) -> None:
+    # The public methods get here through varying numbers of frames, including
+    # contextlib's for trace_bits(). Python hides a DeprecationWarning that is not
+    # attributed to the code calling into this module.
+    stacklevel = 2
+    frame = sys._getframe(1)  # pyright: ignore[reportPrivateUsage]
+    while frame.f_back and frame.f_globals.get("__name__") in (__name__, "contextlib"):
+        frame = frame.f_back
+        stacklevel += 1
+    warnings.warn(
+        f"{usage} is deprecated and will be removed in pyvcd 0.6.0. "
+        + f"Use {replacement} instead.",
+        DeprecationWarning,
+        stacklevel=stacklevel,
+    )
 
 
 class GTKWSave:
@@ -144,21 +164,14 @@ class GTKWSave:
 
     def _set_color(self, color: GTKWColor | str | int | None) -> None:
         if color is not None:
-            if not isinstance(color, GTKWColor):
-                warnings.warn(
-                    (
-                        "Using str and int for colors is deprecated. "
-                        "Use vcd.gtkw.GTKWColor instead."
-                    ),
-                    DeprecationWarning,
-                    stacklevel=2,
-                )
-                if isinstance(color, str):
-                    color = GTKWColor.__members__[color]
-                else:
-                    assert isinstance(color, int)
-                    color = GTKWColor(color)
-                assert isinstance(color, GTKWColor)
+            if isinstance(color, str):
+                if color not in GTKWColor.__members__:
+                    names = ", ".join(GTKWColor.__members__)
+                    raise ValueError(f"Invalid color ({color}), must be one of {names}")
+                color = GTKWColor[color]
+            elif not isinstance(color, GTKWColor):
+                _warn_deprecated("Using int for colors", "vcd.gtkw.GTKWColor")
+                color = GTKWColor(color)
 
             if color == GTKWColor.cycle:
                 self._color_stack[-1] = self._color_stack[-1]._cycle()  # pyright: ignore[reportPrivateUsage]
@@ -237,7 +250,7 @@ class GTKWSave:
         if mtime is None:
             assert isinstance(dump_path, str)
             mtime = os.stat(dump_path).st_mtime
-        if isinstance(mtime, float):
+        if isinstance(mtime, (int, float)) and not isinstance(mtime, bool):
             mtime = time.gmtime(mtime)
         if isinstance(mtime, time.struct_time):
             mtime_str = time.strftime(time_format, mtime)
@@ -432,7 +445,7 @@ class GTKWSave:
 
         :param str name: fully-qualified name of signal to trace.
         :param str alias: optional alias to display instead of the *name*.
-        :param GTKWColor color: optional color to use for the signal's trace.
+        :param color: optional :class:`GTKWColor`, or its name, for the signal's trace.
         :param str datafmt: the format used for data display. Must be one of 'hex',
                             'dec', 'bin', 'oct', 'ascii', 'real', or 'signed'.
         :param bool highlight: trace should be highlighted at GTKWave startup.
@@ -457,12 +470,8 @@ class GTKWSave:
         if isinstance(extraflags, GTKWFlag):
             flags |= extraflags
         else:
-            warnings.warn(
-                (
-                    "Using Optional[Sequence[str]] for extraflags is deprecated. "
-                    "Use vcd.gtkw.GTKWFlag instead."
-                ),
-                DeprecationWarning,
+            _warn_deprecated(
+                "Using Optional[Sequence[str]] for extraflags", "vcd.gtkw.GTKWFlag"
             )
             if extraflags is not None:
                 for flag in GTKWFlag:
@@ -492,7 +501,7 @@ class GTKWSave:
         self,
         name: str,
         alias: str | None = None,
-        color: str | int | None = None,
+        color: GTKWColor | str | int | None = None,
         datafmt: str = "hex",
         highlight: bool = False,
         rjustify: bool = True,
@@ -517,7 +526,7 @@ class GTKWSave:
 
         :param str name: fully-qualified name of the vector variable to trace.
         :param str alias: optional alias to display instead of *name*.
-        :param int color: optional trace color.
+        :param color: optional :class:`GTKWColor`, or its name, for the trace.
         :param str datafmt: format for data display.
         :param bool highlight: trace should be highlighted at GTKWave startup.
         :param bool rjustify: trace name/alias should be right-justified.
@@ -543,12 +552,8 @@ class GTKWSave:
         if isinstance(extraflags, GTKWFlag):
             flags |= extraflags
         else:
-            warnings.warn(
-                (
-                    "Using Optional[Sequence[str]] for extraflags is deprecated. "
-                    "Use vcd.gtkw.GTKWFlag instead."
-                ),
-                DeprecationWarning,
+            _warn_deprecated(
+                "Using Optional[Sequence[str]] for extraflags", "vcd.gtkw.GTKWFlag"
             )
             if extraflags is not None:
                 for flag in GTKWFlag:
@@ -582,7 +587,7 @@ class GTKWSave:
         :param int index: index of bit
         :param str name: name of parent vector signal.
         :param str alias: optional alias to display for bit.
-        :param int color: optional color for bit's trace.
+        :param color: optional :class:`GTKWColor`, or its name, for the bit's trace.
 
         """
         self._set_color(color)
@@ -624,7 +629,7 @@ class GTKWSave:
             `(index, name)` pair selecting a single bit of a vector signal.
         :type signals: Sequence[str | tuple[int, str]]
         :param str alias: optional alias to display instead of the *name*.
-        :param GTKWColor color: optional color to use for the combined trace.
+        :param color: optional :class:`GTKWColor`, or its name, for the combined trace.
         :param str datafmt: the format used for data display. Must be one of 'hex',
                             'dec', 'bin', 'oct', 'ascii', 'real', or 'signed'.
         :param bool highlight: trace should be highlighted at GTKWave startup.
@@ -699,10 +704,10 @@ def make_translation_filter(
     """
     if datafmt == "hex":
         assert isinstance(size, int)
-        value_format = f"0{int(math.ceil(size / 4))}x"
+        value_format = f"0{math.ceil(size / 4)}x"
     elif datafmt == "oct":
         assert isinstance(size, int)
-        value_format = f"0{int(math.ceil(size / 3))}o"
+        value_format = f"0{math.ceil(size / 3)}o"
     elif datafmt in ["dec", "signed"]:
         value_format = "d"
     elif datafmt == "bin":

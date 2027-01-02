@@ -101,11 +101,17 @@ def _plain_class(
 
 
 def bind_classes(index: SourceIndex, definitions: Any) -> None:
-    locations = {
-        (Path(d.filename).resolve(), d.line, d.simple_name, d.type): (key, d)
-        for key, d in definitions.items()
-        if d.type in {"class", "method"}
-    }
+    resolved_cache: dict[str, Path] = {}
+    locations = {}
+    for key, d in definitions.items():
+        if d.type not in {"class", "method"}:
+            continue
+        raw = str(d.filename)
+        path = resolved_cache.get(raw)
+        if path is None:
+            path = Path(raw).resolve()
+            resolved_cache[raw] = path
+        locations[(path, d.line, d.simple_name, d.type)] = (key, d)
     for module in index.modules.values():
         counts = bound_names(module.tree.body).counts
         for node in module.tree.body:
@@ -131,7 +137,6 @@ def _register_class_methods(
         if match is None:
             continue
         method_key, method = match
-        methods[member.name] = method_key
         methods[_namespace_name(node.name, member.name)] = method_key
         index.candidates[method_key] = method
         index.by_location[module.path, member.lineno] = method_key

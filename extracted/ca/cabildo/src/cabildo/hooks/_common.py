@@ -36,6 +36,7 @@ def emit_context(event_name: str, text: str | None, system: str = "") -> None:
 def observe(conn, conversation: str, action: str) -> None:
     """Record ``prompt`` or ``rest`` for a session. It never stops the hook."""
     with contextlib.suppress(Exception):
-        from cabildo import lifetime_store
+        from cabildo import life_log, lifetime_store
 
-        lifetime_store.turn(conn, conversation, action)
+        with life_log.decided_by("hook", f"hook, {action}"):
+            lifetime_store.turn(conn, conversation, action)

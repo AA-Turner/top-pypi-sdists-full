@@ -40,12 +40,15 @@ from nousergon_lib.fleet_check_result import (
 CLOCK_SKEW = timedelta(minutes=5)
 
 #: Exit status of a published ``attention`` of which nothing ``pages``: the check worked and found something, and
-#: whoever reads the records tells people. A unit lists it in ``SuccessExitStatus=``, so that it fails only when
-#: the check broke or a finding ``pages``.
+#: whoever reads the records tells people.
 ATTENTION_EXIT = 3
 
-#: Exit status of a published ``attention`` with a finding that ``pages``. Never list it in ``SuccessExitStatus=``.
+#: Exit status of a published ``attention`` with a finding that ``pages``.
 PAGING_EXIT = 4
+
+#: What a unit lists in ``SuccessExitStatus=`` where a reader of the records tells people: both, because that reader
+#: sends a paging finding too, and a failed unit then means that the check broke or could not publish.
+UNIT_SUCCESS_EXITS = (ATTENTION_EXIT, PAGING_EXIT)
 
 #: Longest summary :func:`run_check` publishes. Problems come first, and findings are never cut.
 SUMMARY_LIMIT = 1000
@@ -98,8 +101,8 @@ class Measurement(BaseModel):
     #: For an ``attention``: the short name of what was found, such as ``security_dependabot``. It is published on
     #: the finding, so that whatever routes alerts can route this one apart from the check's other findings.
     condition: str | None = Field(default=None, min_length=1)
-    #: For an ``attention``: a person must act on it now, or no reader of the records can tell anyone. The run then
-    #: exits with :data:`PAGING_EXIT`, so its unit fails and the alarm on failed units goes out.
+    #: For an ``attention``: a person must act on it now. The run then exits with :data:`PAGING_EXIT`, which fails a
+    #: unit that does not list :data:`UNIT_SUCCESS_EXITS`.
     pages: bool = False
 
     @field_validator("value")
@@ -309,6 +312,7 @@ def run_check(
     grace_minutes: int,
     publish: bool = False,
     on_published: Callable[[], None] | None = None,
+    document: Callable[[], Mapping[str, object]] | None = None,
 ) -> int:
     """Measure, derive the verdict with :func:`derive`, publish the record, and return the exit status.
 
@@ -316,7 +320,7 @@ def run_check(
     ``attention`` that was, or :data:`PAGING_EXIT` if one of its findings ``pages``. ``error``, a failed
     publish and a dry run exit 1. This function does not page: the alarm on a failed unit does.
 
-    A unit lists :data:`ATTENTION_EXIT` in ``SuccessExitStatus=`` only where a reader of the records, such as
+    A unit lists :data:`UNIT_SUCCESS_EXITS` in ``SuccessExitStatus=`` only where a reader of the records, such as
     the alert sorter, tells people what the check found. Without that line every finding fails the unit.
 
     ``expected`` comes from the caller's declared configuration and is fixed before measuring. The
@@ -330,6 +334,10 @@ def run_check(
     A measurement's ``value`` is published as the record's one day row (:func:`day_row`). The row is
     what the console loader reads; a component declares which keys it shows under ``metrics`` in its
     registry row.
+
+    ``document`` gives what the record holds beside the verdict, such as a table, for a check whose readers want both from one
+    file. It is called after an ``ok`` or ``attention``, so an ``error`` record never holds a part of it. A name that the
+    record itself uses is refused.
 
     ``on_published`` runs once, after an ``ok`` or ``attention`` record is stored: a check that reports
     an event once marks it as reported there. An ``error`` record may lack a measurement, so the event
@@ -354,6 +362,7 @@ def run_check(
         raise ValueError("a positive cadence and grace are required: without them an old record never reads as stale")
     with _text_withheld():
         code, status, count, row = 1, STATUS_ERROR, 0, None
+        more: dict[str, object] = {}
         try:
             started = datetime.now(timezone.utc)
             try:
@@ -361,6 +370,8 @@ def run_check(
                 status, summary, findings = derive(measured, expected, started, ended)
                 row = day_row(measured, expected, started, ended)
                 code = {STATUS_OK: 0, STATUS_ATTENTION: ATTENTION_EXIT}.get(status, 1)
+                if document is not None and status != STATUS_ERROR:
+                    more = dict(document())
                 standing = _judge(measured, expected, started, ended)[4]
                 if code == ATTENTION_EXIT and any(item.pages and item.state == "attention" for item in standing):
                     code = PAGING_EXIT
@@ -375,6 +386,9 @@ def run_check(
             )
             if row is not None:
                 envelope["rows"] = [row]
+            if more.keys() & envelope.keys():
+                raise ValueError("the document uses a name of the record")
+            envelope |= more
             if publish:
                 outcome = "failed" if emit(envelope, bucket=bucket) is None else "published"
                 if outcome == "published" and status != STATUS_ERROR and on_published is not None:

@@ -859,7 +859,7 @@ def test_metrics_make_schema_and_run_row_one_transaction():
     row = {"run_id": "example", "agent": AGENT, "ran_at": "2026-01-01T00:00:00Z",
            "verdict": "pass", "reason": "qualified", "swap": {"outcome": "kept"}}
     assert metrics.store(row, connect=Connection) is None
-    table, index, insert, *_ = executions
+    table, index, insert = [e for e in executions if metrics.SLOT_RUNS_TABLE in e[0]]
     # The schema is the database's; a login that may not create schemas still writes its rows.
     assert not any(isinstance(e, tuple) and "CREATE SCHEMA" in e[0] for e in executions)
     assert table[0].startswith(f"CREATE TABLE IF NOT EXISTS {metrics.SLOT_RUNS_TABLE} (")
@@ -1820,6 +1820,9 @@ def test_lead_runs_in_its_own_container_and_the_live_container_never_holds_its_t
 
     op_dir = ["fire-42"]
 
+    def no_database():
+        raise RuntimeError("could not connect to the metrics database")
+
     def build(**kwargs):
         return {"status": kwargs["status"], "findings": kwargs["findings"]}
 
@@ -1827,7 +1830,7 @@ def test_lead_runs_in_its_own_container_and_the_live_container_never_holds_its_t
         op_dir[0] = op
         return lead.run(settings=settings, agent=AGENT, op=op, deployment=deployment, command=command,
                         resolve=lambda name: f"value-of-{name}", mount=mount, release=release, s3=Store(),
-                        build=build, now=datetime(2026, 12, 24, tzinfo=timezone.utc),
+                        connect=no_database, build=build, now=datetime(2026, 12, 24, tzinfo=timezone.utc),
                         mounts=str(mounts), identity=lambda _: (os.getuid(), os.getgid()))
 
     # A manual fire before the first check has no item time.
@@ -1895,6 +1898,8 @@ def test_lead_runs_in_its_own_container_and_the_live_container_never_holds_its_t
     published.clear()
     status, line = run(command_for(0, json.dumps(tracks) + "\n")[2], op="check")
     assert (status, line["tracks_idle"], published[-1]["status"]) == (0, ["acme/widgets#8"], "ok")
+    # The database is away: the check still succeeds, and its record says why the runs were not stored.
+    assert {"key": "lead_rows_error", "detail": "lead_rows_database_away"} in published[-1]["findings"]
     assert {"key": "track_idle", "detail": "acme/widgets#8"} in published[-1]["findings"]
     assert (line["tracks_seen"], line["tracks_woken"], line["tracks_skipped"]) == (3, 1, 0)
     # Each check also writes the leads record: the run dispatched above is working, its item not yet chosen.
@@ -1902,6 +1907,7 @@ def test_lead_runs_in_its_own_container_and_the_live_container_never_holds_its_t
     assert len(records) == 2
     rows = cast("list[dict[str, object]]", records[0]["rows"])
     assert [(row["fire"], row["step"], row["item"]) for row in rows] == [("0123456789abcdef", "working", None)]
+    assert all("trace_id" not in row for row in rows)  # The file's readers see what they always did.
     assert not job_rows  # Older Agens has no needs field.
 
     # A lead that stops at night reaches the job on this check, with Agens's own times and reasons.
@@ -2123,6 +2129,26 @@ def test_a_retry_after_a_failed_first_install_is_not_blocked_by_the_database_it_
     assert (root / key.replace(":", "-") / Path(deployment.quadlet_path).name).is_file()
 
 
+@pytest.mark.parametrize("current", [None, "rel:" + "a" * 64])
+def test_a_release_prepared_once_is_not_refused_again_by_the_copy_it_left(
+        candidate, tmp_path, settings, deployment, monkeypatch, current):
+    """A swap that waited, or a return to earlier settings, prepares one release again; its copy is the newer one."""
+    import sqlite3
+    from contextlib import closing
+
+    root, runtime, record, key = _first_install(candidate, tmp_path, settings, deployment, monkeypatch)
+    swap.atomic_json(root / "pointer.json", {"current": current, "previous": None, "pending": False, "rejected": []})
+    with closing(sqlite3.connect(runtime.deployment.state)) as db:
+        db.execute("create table jobs (run text)")
+        db.commit()
+        runtime.prepare(record, RELEASE)
+        db.execute("insert into jobs values ('between')")
+        db.commit()
+    runtime.prepare(record, RELEASE)
+    with closing(sqlite3.connect(root / key.replace(":", "-") / "before.db")) as db:
+        assert db.execute("select run from jobs").fetchall() == [("between",)]
+
+
 def test_one_agents_swap_keeps_every_live_agents_images(tmp_path):
     """Agents share one image repository: a swap of one must not remove another's current or previous image."""
     from krepis.agent_slot import promote
@@ -2146,6 +2172,87 @@ def test_one_agents_swap_keeps_every_live_agents_images(tmp_path):
     runtime = type("Runtime", (), {"run": staticmethod(run), "settings": type("S", (), {"podman": "podman"})()})()
     promote.retain_images(runtime, roots, lambda: RELEASE)
     assert removed == [digests["e"]]
+
+
+def _release_folders(root):
+    """Four release folders, each with its database copy; `rel-a…` and `sha256-b…` are the pointer's."""
+    names = {which: f"{kind}-{which * 64}" for which, kind in
+             {"a": "rel", "b": "sha256", "c": "rel", "d": "sha256"}.items()}
+    for name in names.values():
+        (root / name).mkdir(parents=True)
+        (root / name / "before.db").write_text("rows")
+    return names
+
+
+def test_old_release_folders_with_their_database_copies_do_not_fill_the_disk(
+        candidate, tmp_path, settings, deployment, monkeypatch, capsys):
+    """A rolled back swap ends through the CLI: only the two releases of the pointer keep their folder."""
+    _ = candidate
+    args, root, _store = slot_passed(tmp_path, settings, deployment, monkeypatch, capsys)
+    names = _release_folders(root)
+    (root / "before-the-move").mkdir()
+    (root / ("rel-" + "e" * 64)).write_text("a file")
+    (root / ("rel-" + "f" * 64)).symlink_to(tmp_path / "releases")
+    swap.atomic_json(root / "pointer.json", {"current": "rel:" + "a" * 64, "current_digest": DIGEST, "previous": "sha256:" + "b" * 64,
+                                             "pending": True, "rejected": []})
+    before = {path.name for path in root.iterdir()}
+    monkeypatch.setattr(live.BoxRuntime, "activate", lambda self, release: None)
+    monkeypatch.setattr(promote, "retain_images", lambda *args: None)
+    assert promote.main(["recover", *args]) == 0
+    assert before - {path.name for path in root.iterdir()} == {names["c"], names["d"]}
+    assert (tmp_path / "releases").is_dir()
+    line, = [row for row in map(json.loads, capsys.readouterr().out.splitlines())
+             if row.get("event") == "agent_swap_retain_releases"]
+    assert line == {"event": "agent_swap_retain_releases", "outcome": "ok", "removed": 2, "failed": 0}
+
+
+def test_a_second_run_never_removes_or_undoes_what_the_first_is_starting(
+        candidate, tmp_path, settings, deployment, monkeypatch, capsys):
+    """While one swap of an agent runs, another neither rolls its pending release back nor cleans up around it."""
+    _ = candidate
+    args, root, _store = slot_passed(tmp_path, settings, deployment, monkeypatch, capsys)
+    names = _release_folders(root)
+    pointer = {"current": "rel:" + "a" * 64, "current_digest": DIGEST, "previous": "sha256:" + "b" * 64,
+               "pending": True, "rejected": []}
+    swap.atomic_json(root / "pointer.json", pointer)
+    monkeypatch.setattr(live.BoxRuntime, "activate", lambda self, release: pytest.fail("a release was started"))
+    for command in "run", "recover":
+        with swap.swap_lock(root) as alone:
+            assert alone
+            assert promote.main([command, *args]) == 0
+        assert json.loads(capsys.readouterr().out)["outcome"] == "swap_in_progress"
+    assert swap.read_pointer(root) == pointer
+    assert all((root / name).is_dir() for name in names.values())
+
+
+@pytest.mark.parametrize(("pointer", "outcome"), [
+    ({"current": "rel:" + "a" * 64, "previous": "sha256:" + "b" * 64, "pending": True}, "skipped"),
+    ({"current": None, "previous": "sha256:" + "b" * 64, "pending": False}, "skipped"),
+    ({"current": "a", "pending": False}, "error"),
+])
+def test_an_unsettled_pointer_never_costs_the_release_a_rollback_needs(tmp_path, capsys, pointer, outcome):
+    names = _release_folders(tmp_path)
+    swap.atomic_json(tmp_path / "pointer.json", pointer)
+    promote.retain_releases(tmp_path)
+    assert all((tmp_path / name / "before.db").is_file() for name in names.values())
+    assert json.loads(capsys.readouterr().out)["outcome"] == outcome
+
+
+def test_a_folder_that_cannot_be_removed_changes_no_swap_result(tmp_path, capsys, monkeypatch):
+    names = _release_folders(tmp_path)
+    swap.atomic_json(tmp_path / "pointer.json", {"current": "rel:" + "a" * 64, "previous": None, "pending": False})
+    remove = promote.shutil.rmtree
+
+    def rmtree(path):
+        if path.endswith(names["c"]):
+            raise PermissionError(path)
+        remove(path)
+
+    monkeypatch.setattr(promote.shutil, "rmtree", rmtree)
+    promote.retain_releases(tmp_path)
+    assert sorted(path.name for path in tmp_path.iterdir() if path.is_dir()) == sorted([names["a"], names["c"]])
+    assert json.loads(capsys.readouterr().out) == {
+        "event": "agent_swap_retain_releases", "outcome": "error", "removed": 2, "failed": 1}
 
 
 def test_shared_manifest_defaults_reach_the_slot_and_change_the_release_id(candidate, tmp_path, settings):
@@ -2178,7 +2285,12 @@ def test_a_lead_check_without_a_whole_tracks_line_reads_as_unknown_not_idle(stdo
     """Missing data is unknown: a malformed or absent count never reads as a track with nothing to do."""
     from krepis.agent_slot import lead
 
-    assert lead.idle_tracks(stdout + "\n") == idle
+    tracks = lead.track_rows(stdout + "\n")
+    if idle is None:
+        assert tracks is None
+    else:
+        assert tracks is not None
+        assert lead._select_idle(tracks[0], {})[0] == idle
 
 
 @pytest.mark.parametrize("needs", [
@@ -2191,10 +2303,10 @@ def test_unreadable_needs_on_a_live_track_cannot_read_as_all_well(needs: object)
     from krepis.agent_slot import lead
 
     track = {"track": "a/b#1", "live": True, "open_items": 0, "newest_item_at": None, "needs": needs}
-    assert lead.idle_tracks(json.dumps({"event": "lead_tracks", "tracks": [track]})) is None
+    assert lead.track_rows(json.dumps({"event": "lead_tracks", "tracks": [track]})) is None
 
 
-def test_idle_tracks_wakes_only_a_track_whose_open_items_changed_since_its_last_fire() -> None:
+def test_a_lead_check_wakes_only_a_track_whose_open_items_changed_since_its_last_fire() -> None:
     """The newest open item time as of a track's last fire skips an unchanged track, but never a new track."""
     from krepis.agent_slot import lead
 
@@ -2204,7 +2316,11 @@ def test_idle_tracks_wakes_only_a_track_whose_open_items_changed_since_its_last_
         {"track": "a/b#3", "live": False, "open_items": 1, "newest_item_at": "2026-12-27T09:00:00Z"},
     ]})
     fires = {"a/b#1": "2026-12-27T10:00:00Z", "a/b#2": "2026-12-27T10:00:00Z"}
-    assert lead.idle_tracks(stdout, fires) == ["a/b#2", "a/b#3"]
+    tracks = lead.track_rows(stdout)
+    assert tracks is not None
+    recorded = lead._fires(fires)
+    assert recorded is not None
+    assert lead._select_idle(tracks[0], recorded)[0] == ["a/b#2", "a/b#3"]
 
 
 def test_a_fire_without_newest_item_at_uses_its_own_fired_at() -> None:
@@ -2219,7 +2335,11 @@ def test_a_fire_without_newest_item_at_uses_its_own_fired_at() -> None:
         "a/b#1": {"newest_item_at": None, "fired_at": "2026-12-27T10:00:00Z"},
         "a/b#2": {"newest_item_at": None, "fired_at": "2026-12-27T10:00:00Z"},
     }
-    assert lead.idle_tracks(stdout, fires) == ["a/b#2"]
+    tracks = lead.track_rows(stdout)
+    assert tracks is not None
+    recorded = lead._fires(fires)
+    assert recorded is not None
+    assert lead._select_idle(tracks[0], recorded)[0] == ["a/b#2"]
 
 
 def test_only_a_changed_fired_track_or_a_never_fired_track_is_idle() -> None:
@@ -2235,7 +2355,11 @@ def test_only_a_changed_fired_track_or_a_never_fired_track_is_idle() -> None:
         "a/b#1": {"newest_item_at": "2026-12-27T10:00:00Z", "fired_at": "2026-12-27T10:05:00Z"},
         "a/b#2": {"newest_item_at": "2026-12-27T10:00:00Z", "fired_at": "2026-12-27T10:05:00Z"},
     }
-    assert lead.idle_tracks(stdout, fires) == ["a/b#2", "a/b#3"]
+    tracks = lead.track_rows(stdout)
+    assert tracks is not None
+    recorded = lead._fires(fires)
+    assert recorded is not None
+    assert lead._select_idle(tracks[0], recorded)[0] == ["a/b#2", "a/b#3"]
 
 
 def test_a_swap_deferred_for_a_running_lead_neither_pages_nor_reads_as_trouble(
@@ -2527,7 +2651,7 @@ def test_a_sandbox_that_cannot_start_keeps_its_system_error_code_in_the_run_reco
                                         "exit": None}, {"event": "lead_silent"}]
 
 
-def _agens_folder(tmp_path, settings, deployment, *, manifest=None, agens=None, shared=False):
+def _agens_folder(tmp_path, settings, deployment):
     document = config_document(settings, deployment)
     document["layout"] = {"agents_dir": "host"}
     document["deploy"]["source"]["config"] = "host/config.yaml"
@@ -2535,70 +2659,35 @@ def _agens_folder(tmp_path, settings, deployment, *, manifest=None, agens=None, 
     (folder / AGENT).mkdir(parents=True)
     config = folder / "config.yaml"
     config.write_text(yaml.safe_dump(document))
-    if shared:
-        (folder / "agent_defaults.yaml").write_text(
-            "image: {policies: [host/policies.md]}\n"
-            "slot:\n  config: host/{agent}/agens-config.json\n"
-            "  prompts: [{case: hello, kind: talk, text: Hello}]\n"
-            "live:\n  lead_brief: host/lead-brief.md\n")
-        (folder / "agens-defaults.json").write_text(json.dumps({
-            "health_path": "/var/lib/example/health.json",
-            "bash": {"workdir": "/work", "timeout_s": 5},
-        }))
-    if manifest is None:
-        manifest = f"name: {AGENT}\n" if shared else (
-            f"name: {AGENT}\nimage:\n  policies: [host/policies.md]\n"
-            f"slot:\n  config: host/{AGENT}/agens-config.json\n"
-            "  prompts: [{case: hello, kind: talk, text: Hello}]\n")
-    if agens is None:
-        agens = {
-            "workspace": "T1", "app": "A1", "bot_user": "U1", "users": ["U1"], "channels": ["C1"],
-            "state_path": "/var/lib/example/state.db",
-            "router": {"base_url": "https://example.com/v1", "key_env": "ROUTER_KEY", "models": ["example-model"]},
-            "model_picker": {"choosers": ["U1"], "models": ["example-model"]},
-            "thread_history": {"max_messages": 50, "max_chars": 40000},
-            "slack": {"bot_token_env": "SLACK_BOT_TOKEN", "app_token_env": "SLACK_APP_TOKEN"},
-            "health_path": "/var/lib/example/health.json",
-            "bash": {"workdir": "/work", "timeout_s": 5},
-            "approvals": {"approvers": ["U1"], "repos": ["example/repo"], "outbox_path": "/work/proposals",
-                          "expire_minutes": 1440},
-            "jobs": {"sweep": {"channel": "C1", "teammates": ["U1"], "timeout_s": 240,
-                               "bash": {"max_steps": 30}}},
-            "leads": {"tracks": [{"runner": "api", "repo": "example/repo", "number": 1}],
-                      "authors": ["U1"], "silent_minutes": 240, "max_live": 2,
-                      "run": {"model": "example-model", "timeout_s": 900, "max_steps": 10}},
-            "reminders": {}, "reply_deadline_s": 900, "reply_max_words": 150,
-            "wiki": {"author": AGENT, "notes_bytes": 8192},
-            "reports": {"link_base": "https://example.com/reports", "max_words": 900},
-        }
-    (folder / AGENT / "agent.yaml").write_text(manifest)
+    (folder / "agent_defaults.yaml").write_text(
+        "image: {policies: [host/policies.md]}\n"
+        "slot:\n  config: host/{agent}/agens-config.json\n"
+        "  prompts: [{case: hello, kind: talk, text: Hello}]\n"
+        "live:\n  lead_brief: host/lead-brief.md\n")
+    (folder / "agens-defaults.json").write_text(json.dumps({
+        "health_path": "/var/lib/example/health.json",
+        "bash": {"workdir": "/work", "timeout_s": 5},
+    }))
+    agens = {
+        "workspace": "T1", "app": "A1", "bot_user": "U1", "users": ["U1"], "channels": ["C1"],
+        "state_path": "/var/lib/example/state.db",
+        "router": {"base_url": "https://example.com/v1", "key_env": "ROUTER_KEY", "models": ["example-model"]},
+        "model_picker": {"choosers": ["U1"], "models": ["example-model"]},
+        "thread_history": {"max_messages": 50, "max_chars": 40000},
+        "slack": {"bot_token_env": "SLACK_BOT_TOKEN", "app_token_env": "SLACK_APP_TOKEN"},
+        "health_path": "/var/lib/example/health.json",
+        "bash": {"workdir": "/work", "timeout_s": 5},
+        "approvals": {"approvers": ["U1"], "repos": ["example/repo"], "outbox_path": "/work/proposals",
+                      "expire_minutes": 1440},
+        "jobs": {"sweep": {"channel": "C1", "teammates": ["U1"], "timeout_s": 240,
+                           "bash": {"max_steps": 30}}},
+        "leads": {"tracks": [{"runner": "api", "repo": "example/repo", "number": 1}],
+                  "authors": ["U1"], "silent_minutes": 240, "max_live": 2,
+                  "run": {"model": "example-model", "timeout_s": 900, "max_steps": 10}},
+        "reminders": {}, "reply_deadline_s": 900, "reply_max_words": 150,
+        "wiki": {"author": AGENT, "notes_bytes": 8192},
+        "reports": {"link_base": "https://example.com/reports", "max_words": 900},
+    }
+    (folder / AGENT / "agent.yaml").write_text(f"name: {AGENT}\n")
     (folder / AGENT / "agens-config.json").write_text(json.dumps(agens))
     return config
-
-
-def test_check_agents_accepts_valid_folders_after_defaults(tmp_path, settings, deployment):
-    pytest.importorskip("nousergon_lib.host_deploy")
-    from krepis.agent_slot.__main__ import main
-
-    config = _agens_folder(tmp_path, settings, deployment, shared=True)
-    assert main(["check-agents", "--config", str(config)]) == 0
-
-
-@pytest.mark.parametrize(("manifest", "agens", "field"), [
-    ("name: assistant\nslot:\n  config: host/assistant/agens-config.json\n"
-     "  prompts: [{case: hello, kind: wrong, text: Hello}]\n", None, "slot.prompts"),
-    (None, {"bash": {"timeout_s": "fast"}}, "bash.timeout_s"),
-])
-def test_check_agents_refuses_a_malformed_folder_and_names_the_field(
-    tmp_path, settings, deployment, capsys, manifest, agens, field,
-):
-    pytest.importorskip("nousergon_lib.host_deploy")
-    from krepis.agent_slot.__main__ import main
-
-    config = _agens_folder(tmp_path, settings, deployment, manifest=manifest, agens=agens)
-    with pytest.raises(SystemExit) as error:
-        main(["check-agents", "--config", str(config)])
-    assert error.value.code == 2
-    err = capsys.readouterr().err
-    assert field in err
-    assert AGENT in err

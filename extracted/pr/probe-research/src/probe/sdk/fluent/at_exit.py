@@ -4,18 +4,19 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any
 
-from ...generated.timeline_event_kinds import TimelineEventType
+from ...generated.timeline_event_kinds import TimelineEventExitVia, TimelineEventType
 from ..guard import guard_function
 
 if TYPE_CHECKING:
 
+    from ..run.launch.preempt import Ending
     from ..run.run import Run
 
 
 def _write_exit_event(
     run: "Run",
-    code: int,
-    via: str | None,
+    code: int | None,
+    via: TimelineEventExitVia | None,
     status: str,
     *,
     extra: dict | None = None,
@@ -28,16 +29,20 @@ def _write_exit_event(
     ``sys.exit(2)`` and no traceback could only say it "was marked failed".
     Non-blocking, like the diagnostic: it must never hold the close. The id is
     derived, so writing it twice addresses one row; the epoch keeps a reopened
-    run's exit apart from the first attempt's, and a non-zero rank writes its
-    own rather than overwriting rank 0's. ``direct``: sent now, never queued
+    run's exit apart from the first attempt's, and the session one process's
+    apart from another's: it is how Probe knows which of them a signal stopped.
+    ``code`` None: told to stop, and ends its own way; a code written before it stays. ``direct``: sent now, never queued
     (a SIGTERMed run's close on a throwaway disk, whose queue is stuck behind
     data that will not arrive); a queued copy that lands too is the same row."""
     try:
         from ..run.metrics.values import _now
 
         rank = _nonzero_global_rank()
-        key = f"exit:{run.write_epoch}" + (f":rank{rank}" if rank is not None else "")
-        attributes: dict[str, Any] = {**(extra or {}), "exit_code": code, "via": via}
+        key = f"exit:{run.write_epoch}" + (f":{run.session_id}" if run.session_id else "")
+        attributes: dict[str, Any] = {**(extra or {}), "via": via}
+        run._told_exit_code = run._told_exit_code if code is None else code
+        if run._told_exit_code is not None:
+            attributes["exit_code"] = run._told_exit_code
         if rank is not None:
             attributes["rank"] = rank
         now = _now()
@@ -55,6 +60,13 @@ def _write_exit_event(
         )
     except Exception:  # noqa: BLE001 -- evidence never gates a close
         pass
+
+
+def write_signal_event(run: "Run", ending: "Ending", status: str, *, is_direct: bool = False) -> None:
+    """Of a process that a stop signal told to end. Its code is negative, as died on that signal (DESIGN.md); none while it
+    ends its own way, whose code is not known yet."""
+    code = None if ending.exit_code is None else -ending.signum
+    _write_exit_event(run, code, TimelineEventExitVia.SIGNAL, status, extra=ending.facts(), direct=is_direct)
 
 
 @guard_function("probe's close at exit")

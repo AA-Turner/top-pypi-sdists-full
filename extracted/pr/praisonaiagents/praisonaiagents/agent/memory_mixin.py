@@ -6,6 +6,7 @@ persistence, auto-memory, and auto-learning. Extracted from agent.py
 for maintainability.
 """
 
+import asyncio
 import os
 import inspect
 import itertools
@@ -22,6 +23,28 @@ from typing import Any, Awaitable, Callable, Optional, Dict
 _active_turn_owned: "contextvars.ContextVar[Optional[list]]" = contextvars.ContextVar(
     "praisonai_active_turn_owned", default=None
 )
+
+# Active managed team/workflow step handle set by _RunHistoryTracker.step().
+# Recorded alongside _active_turn_owned so every message appended by a real
+# Agent.chat()/achat() turn (including "user" prompts and delegated agents) is
+# attributed to the managed step under tracker._lock.
+_ACTIVE_RUN_STEP: "contextvars.ContextVar[Optional[Any]]" = contextvars.ContextVar(
+    "praisonai_active_run_step", default=None
+)
+
+
+def _record_active_run_step_messages(agent: Any, messages: Any) -> None:
+    """Record messages appended to ``agent`` into the active managed run step, if any."""
+    step = _ACTIVE_RUN_STEP.get()
+    if step is not None:
+        step.record(id(agent), messages)
+
+
+def _record_active_run_step_replacement(agent: Any, old_ids: Any, new_messages: Any) -> None:
+    """Attribute messages synthesized by a history replacement (e.g. compaction) to the active run step."""
+    step = _ACTIVE_RUN_STEP.get()
+    if step is not None:
+        step.record_replacement(id(agent), old_ids, new_messages)
 
 # Registry of the ownership lists of every currently in-flight chat()/achat()
 # turn, keyed by id() of the list. A turn registers its list in
@@ -219,6 +242,7 @@ class MemoryMixin:
             owned = _active_turn_owned.get()
             if owned is not None:
                 owned.append(msg)
+            _record_active_run_step_messages(self, (msg,))
 
     def _add_to_chat_history_if_not_duplicate(self, role, content, prompt=None, *, staging=False) -> Optional[dict]:
         """Thread-safe method to add messages to chat history only if not duplicate.
@@ -256,6 +280,7 @@ class MemoryMixin:
             owned = _active_turn_owned.get()
             if owned is not None:
                 owned.append(msg)
+            _record_active_run_step_messages(self, (msg,))
             return msg
 
     def _remove_unanswered_prompt(self, prompt):
@@ -957,10 +982,11 @@ class MemoryMixin:
         if self._db is None and not self._is_ephemeral():
             return self._store_messages(messages)
         for message in messages:
-            self._persist_message(
+            if not self._persist_message(
                 message["role"], message.get("content") or "",
                 tool_calls=message.get("tool_calls"), tool_call_id=message.get("tool_call_id"),
-            )
+            ) and "_staged_at" in message:
+                return False
 
     def _store_messages(self, messages):
         """Add messages and the run stats to the session store; True if they were written."""
@@ -1041,18 +1067,21 @@ class MemoryMixin:
         tool_call_id: Optional[str] = None,
     ):
         """Await native async writes and offload synchronous stores to a worker."""
-        import asyncio
-        if self._db is not None and not self._is_ephemeral():
+        if self._is_ephemeral():
+            return False
+        if self._db is not None:
             try:
                 callback, fields = self._async_db_message_hook(role, tool_calls, tool_call_id)
                 if callback is not None:
                     await callback(self._session_id, content, **fields)
-                    return
+                    return True
             except Exception as exc:
                 logger.warning(f"Failed to persist message to DB: {exc}")
-                return
+                return False
+        elif self._session_store is None or self._session_id is None:
+            return False
 
-        await asyncio.to_thread(
+        return await asyncio.to_thread(
             self._persist_message, role, content, tool_calls, tool_call_id
         )
 
@@ -1402,9 +1431,13 @@ class MemoryMixin:
                 break
         return recent[::-1]
 
-    def _ask_learning_model(self, prompt: str) -> str:
+    def _ask_learning_model(self, prompt: str, *, response_format: Optional[Dict[str, Any]] = None) -> str:
         """Ask what to learn: ``LearnConfig(llm=...)`` or this agent's model, at this agent's endpoint."""
-        return self._ask_helper_model(prompt, model=getattr(self._learn_config, 'llm', None) or self.llm)
+        return self._ask_helper_model(
+            prompt,
+            model=getattr(self._learn_config, 'llm', None) or self.llm,
+            response_format=response_format,
+        )
 
     def _process_auto_learning(self):
         """Process auto-learning extraction after agent response.
@@ -1538,7 +1571,7 @@ class MemoryMixin:
                 with self._history_lock:
                     last_saved = getattr(self, "_auto_save_last_index", 0)
                     history = list(self.chat_history)
-                    live = _live_turn_message_ids() if self._session_store is not None and self._db is None else set()
+                    live = _live_turn_message_ids() if self._session_store is not None or self._db is not None else set()
                     # Deferred results that the position counts but no save has written.
                     late = {id(m) for m in getattr(self, "_late_results", ())}
                     written_late = set()
@@ -1578,15 +1611,27 @@ class MemoryMixin:
                             written_late.add(id(msg))
                         if index >= cursor:
                             saved_tail[id(msg)] = msg
-                    # Rollback can shift indices. Retain references only for
-                    # archived messages beyond a still-unwritten gap.
-                    self._auto_save_tail = {
-                        id(msg): msg for msg in history[cursor:] if id(msg) in saved_tail
-                    }
-                    if not shared or cursor > last_saved:
-                        self._auto_save_last_index = cursor
-                    if written_late:
-                        with self._history_lock:
+                    with self._history_lock:
+                        present = {id(m) for m in self.chat_history}
+                        # Rollback can shift indices. Retain references only for
+                        # archived messages beyond a still-unwritten gap.
+                        self._auto_save_tail = {
+                            id(msg): msg for msg in history[cursor:]
+                            if id(msg) in saved_tail and id(msg) in present
+                        }
+                        if cursor > last_saved:
+                            advanced = sum(1 for m in history[last_saved:cursor] if id(m) in present)
+                            self._auto_save_last_index = min(
+                                getattr(self, "_auto_save_last_index", 0) + advanced,
+                                len(self.chat_history),
+                            )
+                        elif not shared:
+                            self._auto_save_last_index = min(
+                                getattr(self, "_auto_save_last_index", 0),
+                                cursor,
+                                len(self.chat_history),
+                            )
+                        if written_late:
                             self._late_results = [m for m in self._late_results if id(m) not in written_late]
                 elif self._memory_instance and hasattr(self._memory_instance, 'save_session'):
                     # Fallback to Memory.save_session() for backward compatibility

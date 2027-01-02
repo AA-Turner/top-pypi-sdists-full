@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from ...client_messages.refusals import NoticeRefusal, TextRefusal
 from ...probe_contracts import Contracts
 from ...records.command.command import CommandWriter
 from ...records.message.vocabulary import MAX_MESSAGE_CHARS
@@ -44,7 +45,7 @@ PAGE_LISTS = (
     EpisodeOutcome, EpisodeStatus, EpisodeState, EpisodeGrouping, EpisodeTrendAxis, EpisodeClock, GradeStatus,
     VerdictSource, TurnState, TurnFailureKind, BranchCause, CommandWriter,
     threads.ThreadStatus, threads.ThreadOwner, threads.ThreadEventType,
-    TranscriptState, SwitchedBy,
+    TranscriptState, SwitchedBy, TextRefusal, NoticeRefusal,
 )
 #: The most characters a thread's title and a message take, by the name pages read them under.
 THREAD_LIMITS = {
@@ -245,6 +246,11 @@ def _render_constant(constant: WordConstant) -> str:
     body = "".join(f"  {_render_member(member)},\n" for member in constant.items)
     # PURE: a bundler drops a set no page imports.
     return f"{doc}export const {constant.name}: ReadonlySet<{enum}> = /* @__PURE__ */ new Set<{enum}>([\n{body}]);\n"
+
+
+def render_word_constants(enums: tuple[type[Enum], ...]) -> list[str]:
+    """The sets and maps beside `enums`, for a file that renders its lists itself."""
+    return [_render_constant(constant) for constant in list_word_constants(enums)]
 
 
 def _render_single_word(word: SingleWord) -> str:

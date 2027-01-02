@@ -16,6 +16,7 @@ from typing import Any
 from probe.foundation.safe_warn import safe_warn as _diagnostics
 
 from probe.generated.records import RunType
+from probe.sdk.values.run_type import LibraryRunType
 from probe.generated.samples import TokenCount
 
 from probe.sdk.run import trainer_facts
@@ -534,7 +535,7 @@ class TrlTracker:
         start = get_rewind_step(resume_step) if resume_step is not None else None
         name, init_kwargs, callback = get_identity(self.trainer, self._init_kwargs)
         if is_sft_trainer(self.trainer):
-            init_kwargs.setdefault("run_type", RunType.SFT.value)  # D3: not `rl`, the open's default
+            init_kwargs.setdefault("run_type", LibraryRunType(RunType.SFT))  # D3: not `rl`, the open's default
         key = self._make_run_key(init_kwargs, is_resume=start is not None)
         _finish_trained_runs()
         run, owns = _rl_owner.open_run(

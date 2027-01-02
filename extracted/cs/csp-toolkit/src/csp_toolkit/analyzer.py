@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-from .models import Finding, Policy, Severity, SourceType
+from . import lint
+from .models import Finding, Policy, Severity, SourceScope, SourceType, parse_host_source
 from .parser import parse
 
 
 def analyze(policy: Policy) -> list[Finding]:
     """Run all weakness checks against a policy and return findings sorted by severity."""
-    if not policy.directives:
-        return []
-
     findings: list[Finding] = []
     for check_id, check in CHECKS:
         for finding in check(policy):
@@ -30,8 +28,29 @@ def analyze(policy: Policy) -> list[Finding]:
 
 
 def analyze_header(header: str, report_only: bool = False) -> list[Finding]:
-    """Convenience: parse a raw CSP header string and analyze it."""
-    return analyze(parse(header, report_only=report_only))
+    """Convenience: parse a raw CSP header string and analyze it.
+
+    A comma-separated policy list is analyzed as separate policies, matching
+    how browsers treat a combined header field. Findings from every policy
+    are returned together.
+    """
+    from .parser import parse_list
+
+    policies = parse_list(header, report_only=report_only)
+    if not policies:
+        return analyze(parse(header, report_only=report_only))
+    findings: list[Finding] = []
+    for policy in policies:
+        findings.extend(analyze(policy))
+    severity_order = {
+        Severity.CRITICAL: 0,
+        Severity.HIGH: 1,
+        Severity.MEDIUM: 2,
+        Severity.LOW: 3,
+        Severity.INFO: 4,
+    }
+    findings.sort(key=lambda f: severity_order[f.severity])
+    return findings
 
 
 _SEVERITY_WEIGHTS = {
@@ -43,14 +62,50 @@ _SEVERITY_WEIGHTS = {
 }
 
 
+#: Checks whose HIGH or CRITICAL findings mean an attacker can run any script.
+_ANY_SCRIPT_CHECKS = frozenset(
+    {
+        "no-script-src",
+        "unsafe-inline-script",
+        "data-uri-script",
+        "https-scheme-script",
+        "any-origin-script",
+    }
+)
+
+#: Best score for a policy that lets an attacker run any script: the top of D.
+ANY_SCRIPT_SCORE_CAP = 69
+
+
+def allows_any_script(policy: Policy, findings: list[Finding]) -> bool:
+    """True when *findings* show the policy does not limit which scripts can run.
+
+    Findings that current browsers do not act on are already below HIGH, except
+    for a wildcard in an overridden directive, which is checked here.
+    """
+    _, governs_script_loads = policy.resolve("script-src-elem")
+    return any(
+        f.severity in (Severity.CRITICAL, Severity.HIGH)
+        and (
+            f.check_id in _ANY_SCRIPT_CHECKS
+            or (f.check_id == "wildcard-source" and f.directive == governs_script_loads)
+        )
+        for f in findings
+    )
+
+
 def score_policy(policy: Policy) -> tuple[str, int]:
     """Score a policy and return a letter grade (A+ to F) and numeric score (0-100).
 
-    100 = perfect (no findings), deducted by severity-weighted findings.
+    100 = perfect (no findings), deducted by severity-weighted findings. A policy
+    that lets an attacker run any script scores at most a D, however strict the
+    rest of it is.
     """
     findings = analyze(policy)
     penalty = sum(_SEVERITY_WEIGHTS[f.severity] for f in findings)
     numeric = max(0, 100 - penalty)
+    if allows_any_script(policy, findings):
+        numeric = min(numeric, ANY_SCRIPT_SCORE_CAP)
 
     if numeric >= 95:
         grade = "A+"
@@ -70,39 +125,62 @@ def score_policy(policy: Policy) -> tuple[str, int]:
 
 # --- Individual checks ---
 
+#: Directives whose host and wildcard sources can govern <script src>. Hosts in
+#: script-src-attr do nothing, since event handlers are never fetched.
+_SCRIPT_LOAD_DIRECTIVES = ("script-src", "script-src-elem", "default-src")
+
 
 def _check_missing_script_src_and_default_src(policy: Policy) -> list[Finding]:
-    """No script-src and no default-src means scripts are unrestricted."""
-    if not policy.has_directive("script-src") and not policy.has_directive("default-src"):
-        if policy.directives:  # Only flag if the policy has *some* directives
-            return [
-                Finding(
-                    severity=Severity.CRITICAL,
-                    title="No script-src or default-src — scripts are unrestricted",
-                    description=(
-                        "Without script-src or default-src, there are no restrictions on "
-                        "script loading. Any origin can serve JavaScript to this page."
-                    ),
-                    references=[
-                        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src"
-                    ],
-                )
-            ]
-    return []
+    """No script-src, script-src-elem, or default-src means script loads are unrestricted."""
+    if (
+        policy.has_directive("script-src")
+        or policy.has_directive("script-src-elem")
+        or policy.has_directive("default-src")
+    ):
+        return []
+    return [
+        Finding(
+            severity=Severity.CRITICAL,
+            title="No script-src or default-src — scripts are unrestricted",
+            description=(
+                "Without script-src, script-src-elem, or default-src, there are no "
+                "restrictions on script loading. Any origin can serve JavaScript to "
+                "this page."
+            ),
+            references=[
+                "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src"
+            ],
+        )
+    ]
+
+
+_INLINE_TITLES = {
+    "script-src": "'unsafe-inline' allows arbitrary inline scripts",
+    "script-src-elem": "'unsafe-inline' in script-src-elem allows arbitrary inline scripts",
+    "script-src-attr": "'unsafe-inline' in script-src-attr allows arbitrary inline event handlers",
+}
+
+_INLINE_ALLOWS = {
+    "script-src": "inline <script> tags, onclick handlers, and javascript: URIs",
+    "script-src-elem": "inline <script> tags and javascript: URIs",
+    "script-src-attr": "inline event handlers such as onclick and onerror",
+}
 
 
 def _check_unsafe_inline_script(policy: Policy) -> list[Finding]:
-    """'unsafe-inline' in script-src defeats CSP's XSS protection."""
-    sources = policy.effective_sources("script-src")
-    if any(s.raw.lower() == "'unsafe-inline'" for s in sources):
-        # If nonce or hash is also present with strict-dynamic, unsafe-inline is ignored
-        # in CSP3 browsers. But CSP2 browsers still honor it, so still flag it.
-        has_nonce_or_hash = any(
-            s.source_type in (SourceType.NONCE, SourceType.HASH) for s in sources
-        )
-        if has_nonce_or_hash:
-            return [
-                Finding(
+    """'unsafe-inline' for scripts defeats CSP's XSS protection."""
+    findings = []
+    for scope in policy.source_scopes("script-src", "script-src-elem", "script-src-attr"):
+        if not scope.has("'unsafe-inline'"):
+            continue
+        # If nonce or hash is also present, unsafe-inline is ignored by any browser
+        # that understands them. Older browsers still honor it in script-src, so
+        # flag it there; they ignore -elem and -attr, where it is harmless.
+        if scope.has_nonce_or_hash():
+            if scope.directive != "script-src":
+                continue
+            findings.append(
+                scope.finding(
                     severity=Severity.MEDIUM,
                     title="'unsafe-inline' with nonce/hash — bypassed in CSP2 browsers",
                     description=(
@@ -110,48 +188,49 @@ def _check_unsafe_inline_script(policy: Policy) -> list[Finding]:
                         "However, CSP2 browsers (older) still honor 'unsafe-inline', allowing "
                         "arbitrary inline script execution."
                     ),
-                    directive="script-src",
                 )
-            ]
-        return [
-            Finding(
+            )
+            continue
+        findings.append(
+            scope.finding(
                 severity=Severity.CRITICAL,
-                title="'unsafe-inline' allows arbitrary inline scripts",
+                title=_INLINE_TITLES[scope.directive],
                 description=(
-                    "The 'unsafe-inline' source in script-src allows execution of inline "
-                    "<script> tags, onclick handlers, and javascript: URIs. This completely "
-                    "undermines CSP's XSS protection."
+                    f"The 'unsafe-inline' source in {scope.directive} allows execution of "
+                    f"{_INLINE_ALLOWS[scope.directive]}. This completely undermines CSP's "
+                    "XSS protection."
                 ),
-                directive="script-src",
                 references=[
                     "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src#unsafe_inline_script"
                 ],
             )
-        ]
-    return []
+        )
+    return findings
 
 
 def _check_data_uri_script(policy: Policy) -> list[Finding]:
-    """data: in script-src allows script injection via data URIs."""
-    sources = policy.effective_sources("script-src")
-    if any(s.raw.lower() == "data:" for s in sources):
-        return [
-            Finding(
-                severity=Severity.CRITICAL,
-                title="data: URI in script-src allows script injection",
-                description=(
-                    "The data: scheme in script-src allows loading scripts from data URIs, "
-                    "e.g. <script src='data:text/javascript,alert(1)'></script>. This is "
-                    "trivially exploitable for XSS."
-                ),
-                directive="script-src",
-            )
-        ]
-    return []
+    """data: for script elements allows script injection via data URIs."""
+    return [
+        scope.load_finding(
+            severity=Severity.CRITICAL,
+            title=f"data: URI in {scope.directive} allows script injection",
+            description=(
+                f"The data: scheme in {scope.directive} allows loading scripts from data URIs, "
+                "e.g. <script src='data:text/javascript,alert(1)'></script>. This is "
+                "trivially exploitable for XSS."
+            ),
+        )
+        for scope in policy.source_scopes("script-src", "script-src-elem")
+        if scope.has("data:")
+    ]
 
 
 def _check_unsafe_eval_script(policy: Policy) -> list[Finding]:
-    """'unsafe-eval' allows eval() and similar dynamic code execution."""
+    """'unsafe-eval' allows eval() and similar dynamic code execution.
+
+    CSP3 checks eval against script-src, then default-src. The -elem and -attr
+    variants play no part, so they are deliberately not consulted here.
+    """
     sources = policy.effective_sources("script-src")
     if any(s.raw.lower() == "'unsafe-eval'" for s in sources):
         return [
@@ -174,38 +253,42 @@ def _check_wildcard_source(policy: Policy) -> list[Finding]:
     findings = []
     for name, directive in policy.directives.items():
         if any(s.source_type == SourceType.WILDCARD for s in directive.sources):
-            sev = Severity.HIGH if name in ("script-src", "default-src") else Severity.MEDIUM
+            scope = SourceScope(name, directive.sources)
+            build = scope.finding
+            sev = Severity.HIGH if name in _SCRIPT_LOAD_DIRECTIVES else Severity.MEDIUM
+            if scope.has("'strict-dynamic'"):
+                if name == "default-src":
+                    sev = Severity.MEDIUM  # still applies to images, frames, and so on
+                elif name in _SCRIPT_LOAD_DIRECTIVES:
+                    build = scope.load_finding
             findings.append(
-                Finding(
+                build(
                     severity=sev,
                     title="Wildcard '*' allows loading from any origin",
                     description=(
                         f"The wildcard source in {name} allows loading resources from any "
-                        f"origin. For script-src this is equivalent to no CSP protection."
+                        f"origin. For script loading this is equivalent to no CSP protection."
                     ),
-                    directive=name,
                 )
             )
     return findings
 
 
 def _check_blob_uri_script(policy: Policy) -> list[Finding]:
-    """blob: in script-src allows script creation from blobs."""
-    sources = policy.effective_sources("script-src")
-    if any(s.raw.lower() == "blob:" for s in sources):
-        return [
-            Finding(
-                severity=Severity.HIGH,
-                title="blob: URI in script-src allows blob-based script injection",
-                description=(
-                    "The blob: scheme in script-src allows creating scripts from Blob URLs. "
-                    "If an attacker has any JS execution, they can create and load arbitrary "
-                    "scripts via blob: URLs."
-                ),
-                directive="script-src",
-            )
-        ]
-    return []
+    """blob: for script elements allows script creation from blobs."""
+    return [
+        scope.load_finding(
+            severity=Severity.HIGH,
+            title=f"blob: URI in {scope.directive} allows blob-based script injection",
+            description=(
+                f"The blob: scheme in {scope.directive} allows creating scripts from Blob URLs. "
+                "If an attacker has any JS execution, they can create and load arbitrary "
+                "scripts via blob: URLs."
+            ),
+        )
+        for scope in policy.source_scopes("script-src", "script-src-elem")
+        if scope.has("blob:")
+    ]
 
 
 def _check_missing_object_src(policy: Policy) -> list[Finding]:
@@ -223,8 +306,9 @@ def _check_missing_object_src(policy: Policy) -> list[Finding]:
                 ),
             )
         ]
-    # Also flag if object-src is not 'none'
-    if not effective.has_source("'none'"):
+    # 'none' matches nothing; any other source still allows that load. A list
+    # such as "'none' 'self'" is therefore not locked down.
+    if not effective.sources or any(s.raw.lower() != "'none'" for s in effective.sources):
         return [
             Finding(
                 severity=Severity.MEDIUM,
@@ -313,15 +397,16 @@ _BROAD_DOMAINS = frozenset(
 def _check_overly_broad_hosts(policy: Policy) -> list[Finding]:
     """Flag broad wildcard domains known to host bypassable endpoints."""
     findings = []
-    for name in ("script-src", "default-src"):
+    for name in _SCRIPT_LOAD_DIRECTIVES:
         directive = policy.get_directive(name)
         if directive is None:
             continue
+        scope = SourceScope(name, directive.sources)
         for source in directive.host_sources():
-            raw_lower = source.raw.lower()
-            if raw_lower in _BROAD_DOMAINS:
+            parts = parse_host_source(source.raw)
+            if parts is not None and parts.host in _BROAD_DOMAINS:
                 findings.append(
-                    Finding(
+                    scope.load_finding(
                         severity=Severity.MEDIUM,
                         title=f"Broad wildcard domain '{source.raw}' may host bypassable endpoints",
                         description=(
@@ -329,7 +414,6 @@ def _check_overly_broad_hosts(policy: Policy) -> list[Finding]:
                             f"domain that likely hosts JSONP endpoints, script gadgets, or "
                             f"attacker-controllable content. Use the bypass finder for specifics."
                         ),
-                        directive=name,
                         subject=source.raw,
                         bypass_type="broad_domain",
                     )
@@ -338,62 +422,62 @@ def _check_overly_broad_hosts(policy: Policy) -> list[Finding]:
 
 
 def _check_unsafe_hashes(policy: Policy) -> list[Finding]:
-    """'unsafe-hashes' allows specific inline event handlers."""
-    sources = policy.effective_sources("script-src")
-    if any(s.raw.lower() == "'unsafe-hashes'" for s in sources):
-        return [
-            Finding(
+    """'unsafe-hashes' allows specific inline event handlers and javascript: URLs."""
+    findings = []
+    for scope in policy.source_scopes("script-src", "script-src-elem", "script-src-attr"):
+        if not scope.has("'unsafe-hashes'"):
+            continue
+        # javascript: navigations are checked against script-src-elem; event
+        # handlers against script-src-attr.
+        what = (
+            "javascript: URLs" if scope.directive == "script-src-elem" else "inline event handlers"
+        )
+        findings.append(
+            scope.finding(
                 severity=Severity.MEDIUM,
-                title="'unsafe-hashes' allows specific inline event handlers",
+                title=f"'unsafe-hashes' allows specific {what}",
                 description=(
-                    "'unsafe-hashes' allows execution of specific inline event handlers "
+                    f"'unsafe-hashes' allows execution of specific {what} "
                     "whose content matches a hash in the policy. While more restrictive than "
                     "'unsafe-inline', it still permits inline JS execution."
                 ),
-                directive="script-src",
             )
-        ]
-    return []
+        )
+    return findings
 
 
 def _check_unsafe_inline_style(policy: Policy) -> list[Finding]:
-    """'unsafe-inline' in style-src — lower severity but enables CSS-based attacks."""
-    sources = policy.effective_sources("style-src")
-    if any(s.raw.lower() == "'unsafe-inline'" for s in sources):
-        return [
-            Finding(
-                severity=Severity.LOW,
-                title="'unsafe-inline' in style-src allows CSS injection",
-                description=(
-                    "'unsafe-inline' in style-src allows arbitrary inline styles. While less "
-                    "dangerous than script injection, CSS can be used for data exfiltration "
-                    "via attribute selectors and @font-face unicode-range tricks."
-                ),
-                directive="style-src",
-            )
-        ]
-    return []
+    """'unsafe-inline' for styles — lower severity but enables CSS-based attacks."""
+    return [
+        scope.finding(
+            severity=Severity.LOW,
+            title=f"'unsafe-inline' in {scope.directive} allows CSS injection",
+            description=(
+                f"'unsafe-inline' in {scope.directive} allows arbitrary inline styles. While less "
+                "dangerous than script injection, CSS can be used for data exfiltration "
+                "via attribute selectors and @font-face unicode-range tricks."
+            ),
+        )
+        for scope in policy.source_scopes("style-src", "style-src-elem", "style-src-attr")
+        if scope.has("'unsafe-inline'")
+    ]
 
 
 def _check_strict_dynamic_without_nonce_hash(policy: Policy) -> list[Finding]:
     """'strict-dynamic' without nonce or hash is a misconfiguration."""
-    sources = policy.effective_sources("script-src")
-    has_strict_dynamic = any(s.raw.lower() == "'strict-dynamic'" for s in sources)
-    has_nonce_or_hash = any(s.source_type in (SourceType.NONCE, SourceType.HASH) for s in sources)
-    if has_strict_dynamic and not has_nonce_or_hash:
-        return [
-            Finding(
-                severity=Severity.HIGH,
-                title="'strict-dynamic' without nonce or hash — no scripts can load",
-                description=(
-                    "'strict-dynamic' tells the browser to trust scripts loaded by already-trusted "
-                    "scripts, but without a nonce or hash to bootstrap trust, no scripts will "
-                    "execute at all. This is likely a misconfiguration."
-                ),
-                directive="script-src",
-            )
-        ]
-    return []
+    return [
+        scope.finding(
+            severity=Severity.HIGH,
+            title="'strict-dynamic' without nonce or hash — no scripts can load",
+            description=(
+                "'strict-dynamic' tells the browser to trust scripts loaded by already-trusted "
+                "scripts, but without a nonce or hash to bootstrap trust, no scripts will "
+                "execute at all. This is likely a misconfiguration."
+            ),
+        )
+        for scope in policy.source_scopes("script-src", "script-src-elem")
+        if scope.has("'strict-dynamic'") and not scope.has_nonce_or_hash()
+    ]
 
 
 def _check_report_only(policy: Policy) -> list[Finding]:
@@ -416,9 +500,13 @@ def _check_http_sources(policy: Policy) -> list[Finding]:
     """HTTP scheme sources on HTTPS pages allow MitM injection."""
     findings = []
     for name, directive in policy.directives.items():
-        if any(s.raw.lower() == "http:" for s in directive.sources):
+        scope = SourceScope(name, directive.sources)
+        if scope.has("http:"):
+            build = (
+                scope.load_finding if name in ("script-src", "script-src-elem") else scope.finding
+            )
             findings.append(
-                Finding(
+                build(
                     severity=Severity.LOW,
                     title=f"http: scheme in {name} allows mixed content",
                     description=(
@@ -426,7 +514,6 @@ def _check_http_sources(policy: Policy) -> list[Finding]:
                         f"unencrypted HTTP. On an HTTPS page, this enables man-in-the-middle "
                         f"injection of malicious content."
                     ),
-                    directive=name,
                 )
             )
     return findings
@@ -479,22 +566,54 @@ def _check_data_uri_in_non_script(policy: Policy) -> list[Finding]:
 
 
 def _check_https_scheme_script(policy: Policy) -> list[Finding]:
-    """https: scheme in script-src allows loading scripts from any HTTPS origin."""
-    sources = policy.effective_sources("script-src")
-    if any(s.raw.lower() == "https:" for s in sources):
-        return [
-            Finding(
+    """https: for script elements allows loading scripts from any HTTPS origin."""
+    return [
+        scope.load_finding(
+            severity=Severity.HIGH,
+            title=f"https: scheme in {scope.directive} allows scripts from any HTTPS origin",
+            description=(
+                f"The https: scheme source in {scope.directive} allows loading JavaScript from "
+                "any HTTPS origin. This is nearly as permissive as a wildcard — any "
+                "attacker-controlled HTTPS domain can serve malicious scripts."
+            ),
+        )
+        for scope in policy.source_scopes("script-src", "script-src-elem")
+        if scope.has("https:")
+    ]
+
+
+def _check_any_origin_script(policy: Policy) -> list[Finding]:
+    """Sources that allow any origin to serve scripts without being ``*`` or ``https:``.
+
+    ``http:`` matches HTTPS URLs too, so it is broader than ``https:``. Host
+    wildcards such as ``https://*``, ``*:443``, and ``*.com`` are just as open.
+    """
+    findings = []
+    for scope in policy.source_scopes("script-src", "script-src-elem"):
+        # Already reported by the wildcard and https: checks, which cover these.
+        if scope.has("*") or scope.has("https:"):
+            continue
+        tokens = []
+        for source in scope.sources:
+            parts = parse_host_source(source.raw)
+            if source.raw.lower() == "http:" or (parts is not None and parts.allows_any_host):
+                tokens.append(source.raw)
+        if not tokens:
+            continue
+        listed = ", ".join(tokens)
+        findings.append(
+            scope.load_finding(
                 severity=Severity.HIGH,
-                title="https: scheme in script-src allows scripts from any HTTPS origin",
+                title=f"{listed} in {scope.directive} allows scripts from almost any origin",
                 description=(
-                    "The https: scheme source in script-src allows loading JavaScript from "
-                    "any HTTPS origin. This is nearly as permissive as a wildcard — any "
-                    "attacker-controlled HTTPS domain can serve malicious scripts."
+                    f"{scope.directive} allows {listed}, which matches hosts anyone can "
+                    "register. An attacker can serve a malicious script from a host they "
+                    "control. Note that http: also matches HTTPS URLs. List the specific "
+                    "origins the page needs, or use nonces."
                 ),
-                directive="script-src",
             )
-        ]
-    return []
+        )
+    return findings
 
 
 def _check_missing_trusted_types(policy: Policy) -> list[Finding]:
@@ -512,27 +631,6 @@ def _check_missing_trusted_types(policy: Policy) -> list[Finding]:
                 ),
                 references=[
                     "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/require-trusted-types-for"
-                ],
-            )
-        ]
-    return []
-
-
-def _check_missing_navigate_to(policy: Policy) -> list[Finding]:
-    """Missing navigate-to — no navigation restrictions."""
-    if not policy.has_directive("navigate-to"):
-        return [
-            Finding(
-                severity=Severity.INFO,
-                title="Missing navigate-to — page navigation is unrestricted",
-                description=(
-                    "Without navigate-to, the page can navigate to any URL via links, "
-                    "form submissions, window.location, or meta refresh. The navigate-to "
-                    "directive restricts allowed navigation targets. Note: limited browser "
-                    "support as of 2025."
-                ),
-                references=[
-                    "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/navigate-to"
                 ],
             )
         ]
@@ -634,12 +732,18 @@ CHECKS: tuple[tuple[str, object], ...] = (
     ("unsafe-inline-style", _check_unsafe_inline_style),
     ("strict-dynamic-without-nonce", _check_strict_dynamic_without_nonce_hash),
     ("https-scheme-script", _check_https_scheme_script),
+    ("any-origin-script", _check_any_origin_script),
     ("report-only", _check_report_only),
     ("http-scheme-source", _check_http_sources),
     ("ip-address-source", _check_ip_address_sources),
     ("data-uri-non-script", _check_data_uri_in_non_script),
     ("missing-trusted-types", _check_missing_trusted_types),
-    ("missing-navigate-to", _check_missing_navigate_to),
     ("missing-worker-src", _check_worker_src_fallback),
     ("meta-ignored-directives", _check_meta_ignored_directives),
+    ("unknown-directive", lint.check_unknown_directive),
+    ("missing-semicolon", lint.check_missing_semicolon),
+    ("unquoted-keyword", lint.check_unquoted_keyword),
+    ("invalid-source", lint.check_invalid_source),
+    ("none-with-other-sources", lint.check_none_with_other_sources),
+    ("duplicate-directive", lint.check_duplicate_directive),
 )

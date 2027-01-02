@@ -9,9 +9,7 @@
 """Provides widget classes and functions."""
 from functools import partialmethod
 
-from packaging.version import parse
-
-from . import PYQT5, PYQT6, PYSIDE2, PYSIDE6
+from . import PYQT5, PYQT6, PYSIDE2, PYSIDE6, _parse_version
 from . import QT_VERSION as _qt_version
 from ._utils import (
     add_action,
@@ -42,9 +40,10 @@ elif PYQT6:
         QFileSystemModel,
         QShortcut,
         QUndoCommand,
+        QUndoStack,
     )
 
-    if parse(_qt_version) < parse("6.4"):
+    if _parse_version(_qt_version) < _parse_version("6.4"):
         # Make `QAction.setShortcut` and `QAction.setShortcuts` compatible with Qt>=6.4
         # See spyder-ide/qtpy#461
         from qtpy.QtGui import QAction
@@ -86,11 +85,10 @@ elif PYQT6:
         *args,
         **kwargs,
     )
-    QApplication.exec_ = lambda *args, **kwargs: possibly_static_exec(
-        QApplication,
-        *args,
-        **kwargs,
-    )
+    # Handle of `exec_` for `QApplication`, `QDialog` and `QMenu` exec varies
+    # here due to it having the possibility of being in static or not.
+    # For more info see spyder-ide/qtpy#473
+    QApplication.exec_ = QApplication.exec
     QDialog.exec_ = lambda self, *args, **kwargs: self.exec(*args, **kwargs)
     QMenu.exec_ = lambda *args, **kwargs: possibly_static_exec(
         QMenu,
@@ -118,9 +116,9 @@ elif PYQT6:
 elif PYSIDE2:
     from PySide2.QtWidgets import *
 elif PYSIDE6:
-    from PySide6.QtGui import QActionGroup, QShortcut, QUndoCommand
+    from PySide6.QtGui import QActionGroup, QShortcut, QUndoCommand, QUndoStack
 
-    if parse(_qt_version) < parse("6.4"):
+    if _parse_version(_qt_version) < _parse_version("6.4"):
         # Make `QAction.setShortcut` and `QAction.setShortcuts` compatible with Qt>=6.4
         # See spyder-ide/qtpy#461
         from qtpy.QtGui import QAction
@@ -162,11 +160,7 @@ elif PYSIDE6:
     )
 
     # Map DeprecationWarning methods
-    QApplication.exec_ = lambda *args, **kwargs: possibly_static_exec(
-        QApplication,
-        *args,
-        **kwargs,
-    )
+    QApplication.exec_ = QApplication.exec
     QDialog.exec_ = lambda self, *args, **kwargs: self.exec(*args, **kwargs)
     QMenu.exec_ = lambda *args, **kwargs: possibly_static_exec(
         QMenu,
@@ -175,7 +169,7 @@ elif PYSIDE6:
     )
 
     # Passing as default value 0 in the same way PySide6 < 6.3.2 does for the `QFileDialog.Options` definition.
-    if parse(_qt_version) > parse("6.3"):
+    if _parse_version(_qt_version) > _parse_version("6.3"):
         QFileDialog.Options = lambda value=0: QFileDialog.Option(value)
 
 
@@ -201,6 +195,9 @@ if PYSIDE2 or PYSIDE6:
         "directory",
         "dir",
     )
+
+    # Add missing constant in PySide2/6
+    QWIDGETSIZE_MAX = 16777215
 else:
     # Make PyQt5/6 `QFileDialog` static methods accept the `dir` kwarg as `directory`
     QFileDialog.getExistingDirectory = static_method_kwargs_wrapper(
@@ -224,7 +221,7 @@ else:
         "directory",
     )
 
-if PYQT5 or PYSIDE2 or parse(_qt_version) < parse("6.4"):
+if PYQT5 or PYSIDE2 or _parse_version(_qt_version) < _parse_version("6.4"):
     # Make `addAction` compatible with Qt6 >= 6.4
     _menu_add_action = partialmethod(
         add_action,

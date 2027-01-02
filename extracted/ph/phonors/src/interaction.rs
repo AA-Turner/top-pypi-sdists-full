@@ -20,18 +20,17 @@ use crate::reciprocal_to_normal::{reciprocal_to_normal_squared, R2NScratch};
 #[derive(Default)]
 pub struct InteractionScratch {
     /// Atom-first reciprocal-space fc3 buffer.  Length
-    /// `num_patom^3 * 27`.  At 56 atoms this is ~76 MiB; per-triplet
-    /// re-allocation drove allocator/page-fault overhead on many-core
-    /// runs (see RUST_PORTING.md notes for Ca(BO2)2).
+    /// `num_patom^3 * 27`.  `reciprocal_to_normal_squared` overwrites
+    /// it.  At 56 atoms this is ~76 MiB; per-triplet re-allocation drove
+    /// allocator/page-fault overhead on many-core runs (see
+    /// RUST_PORTING.md notes for Ca(BO2)2).
     pub fc3_reciprocal: Vec<Cmplx>,
     /// Symmetrized 6-way path scratch: full `(num_band, num_band,
     /// num_band)` real block.  Empty unless `symmetrize_fc3_q` is set.
     pub sym_q_tmp: Vec<f64>,
     /// Non-zero `g_zero` positions for the current triplet.  Capacity
     /// up to `num_band0 * num_band^2` (~ 150 MiB at num_patom = 56).
-    /// Populated by `set_g_pos` at the start of each per-triplet kernel
-    /// and reused for the downstream `imag_self_energy_at_triplet` call
-    /// in `evaluate_collision_at_triplet`.
+    /// Populated by `set_g_pos` at the start of each per-triplet kernel.
     pub g_pos: Vec<[i64; 4]>,
     /// Sub-scratch for `reciprocal_to_normal_squared`.
     pub r2n: R2NScratch,
@@ -56,7 +55,7 @@ const INDEX_EXCHANGE: [[usize; 3]; 6] = [
 /// Compute `q_vecs[3][3]` for a triplet.  For each vertex `j`,
 /// `q_vecs[j] = Q * (address[triplet[j]] / D_diag)` where the division
 /// is element-wise and `Q` is the 3x3 integer generator matrix.
-fn compute_q_vecs(
+pub(crate) fn compute_q_vecs(
     triplet: [i64; 3],
     bz_grid_addresses: &[[i64; 3]],
     d_diag: [i64; 3],
@@ -126,7 +125,7 @@ fn real_to_normal(
     reciprocal_to_normal_squared(
         fc3_normal_squared,
         g_pos,
-        &scratch.fc3_reciprocal,
+        &mut scratch.fc3_reciprocal,
         freqs0,
         freqs1,
         freqs2,
@@ -357,8 +356,8 @@ pub fn get_interaction_at_triplet(
 /// When `num_triplets < num_threads` the outer loop cannot saturate
 /// the thread pool, so the per-triplet kernel also enables its own
 /// inner rayon loops via `inner_par = true`.  Rayon's work-stealing
-/// scheduler bridges across-triplet granularity gaps (e.g.  Phase 1
-/// of one triplet backfills with Phase 2 of another).
+/// scheduler lets threads that have no triplet left help with the
+/// inner loops of the other triplets.
 #[allow(clippy::too_many_arguments)]
 pub fn get_interaction(
     fc3_normal_squared: &mut [f64],

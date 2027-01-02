@@ -24,7 +24,7 @@ class EditabilityIssue:
 
     Attributes:
         code: Stable machine-readable category, for example ``"preserved.pivot"`` or
-            ``"readonly.external_link"``.
+            ``"preserved.scenarios"``.
         message: What is preserved or read-only and what editing is refused.
         sheet: Sheet name the issue belongs to, or None for a workbook-level feature.
         object: Object name or part label within the sheet or workbook, or None.
@@ -100,14 +100,15 @@ def editability_issues(workbook: Workbook) -> list[EditabilityIssue]:
                 )
             )
     for link in getattr(workbook, "external_links", ()) or ():
+        if getattr(link, "part", None):
+            continue
         index = getattr(link, "index", "?")
-        target = getattr(link, "target", None) or "unknown target"
         issues.append(
             EditabilityIssue(
-                code="readonly.external_link",
+                code="preserved.external_link",
                 object=f"[{index}]",
-                message=f"external link {index} ({target}) is read-only and preserved at save.",
-                alternative="Keep the link unchanged; edit the referenced workbook or formula in Excel.",
+                message=f"external link {index} has no part in the file; it is preserved and cannot be repointed.",
+                alternative="Keep the link unchanged; its cached values stay as loaded.",
             )
         )
     updater = getattr(workbook, "_updater", None)

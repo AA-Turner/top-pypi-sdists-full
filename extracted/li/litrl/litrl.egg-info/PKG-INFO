@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: litrl
-Version: 0.0.233
+Version: 0.0.240
 Summary: Reinforcement learning algorithms in PyTorch Lightning, with a unit commitment environment and MILP baseline
 Author: Clement Gohlke
 Project-URL: Author, https://c-gohlke.github.io/

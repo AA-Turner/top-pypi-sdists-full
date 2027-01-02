@@ -76,10 +76,10 @@ from .alleles import (
     CellLineProfile,
     build_allele_catalog_frame,
     build_sample_catalog_frame,
-    load_cell_line_multi_omic_expression,
-    load_hitlist_cell_line_ligands,
+    load_cell_line_multi_omic_expression_batch,
+    load_hitlist_cell_line_ligands_batch,
     load_sample_genotypes_file,
-    lookup_hitlist_cell_line_ms_studies,
+    lookup_hitlist_cell_line_ms_studies_batch,
     resolve_allele_panels,
     resolve_cell_line_profile,
 )
@@ -93,6 +93,7 @@ from .archive import (
     materialize_sample_table,
     pmhc_parquet_path,
     pmhc_predictor_dir,
+    flank_exclusions_path,
     processing_parquet_path,
     read_manifest,
     sample_expression_parquet_path,
@@ -1309,6 +1310,7 @@ def plan_proteome_run(
     prefilter: tuple[str, float] | None = None,
     prefilter_predictors: str | Sequence[str] | None = None,
     prefilter_max_rank: float = 5.0,
+    prefilter_retention_fraction: float = 0.08,
     prefilter_scope: str | None = None,
     always_include_peptides: Iterable[str] | None = None,
     accept_noncommercial: bool = False,
@@ -1328,7 +1330,7 @@ def plan_proteome_run(
     keep_prefilter_scores: bool = False,
     max_concurrency: int | None = None,
     target_shard_minutes: float = 5.0,
-    colocate_pepsickle_on_gpu: bool = False,
+    colocate_pepsickle_on_gpu: bool | None = None,
     detach: bool = False,
     max_cost_usd: float | None = None,
     pilot: bool = False,
@@ -1395,8 +1397,18 @@ def plan_proteome_run(
             "(pass alleles=[...], allele_panels=[...], --alleles, or --allele-panels)."
         )
 
+    pf_norm = _normalize_prefilter_spec(
+        prefilter=prefilter,
+        prefilter_predictors=prefilter_predictors,
+        prefilter_max_rank=prefilter_max_rank,
+        prefilter_scope=prefilter_scope,
+    )
+    screens = tuple(resolve_predictor_capability(p) for p in pf_norm[0]) if pf_norm else ()
+    planned = {c.name: c for c in caps}
+    for screen in screens:
+        planned.setdefault(screen.name, screen)
     compat_report = build_allele_compatibility_matrix(
-        caps,
+        tuple(planned.values()),
         norm_alleles,
         strict_alleles=strict_alleles,
     )
@@ -1418,7 +1430,7 @@ def plan_proteome_run(
         predictors=predictors,
         add_predictors=add_predictors,
     )
-    resolved_flank_length = resolve_required_flank_length(caps, flank_length)
+    resolved_flank_length = resolve_required_flank_length(tuple(planned.values()), flank_length)
 
     resolved_tmodel = _resolve_translation_model_choice(translation_model, norm_species)
     if corpus is None:
@@ -1564,27 +1576,6 @@ def plan_proteome_run(
             else 0
         )
 
-    waves = build_wave_schedule(caps, colocate_pepsickle_on_gpu=colocate_pepsickle_on_gpu)
-    pf_norm = _normalize_prefilter_spec(
-        prefilter=prefilter,
-        prefilter_predictors=prefilter_predictors,
-        prefilter_max_rank=prefilter_max_rank,
-        prefilter_scope=prefilter_scope,
-    )
-    prefilter_info = (
-        {
-            "predictor": pf_norm[0][0],
-            "predictors": list(pf_norm[0]),
-            "max_rank": float(pf_norm[1]),
-            "scope": pf_norm[2],
-        }
-        if pf_norm is not None
-        else None
-    )
-    hap_preds = tuple(
-        cap.name for cap in caps if cap.supports_haplotype_mode and sample_sets
-    )
-
     # Small-job local fast-path for backend="auto" (#964): avoid cloud cold start
     # on small somatic/test runs while ALWAYS honoring explicit cloud backends.
     effective_backend_info = dict(backend_info)
@@ -1606,6 +1597,29 @@ def plan_proteome_run(
                 "reason": fp_reason,
                 "local_fast_path_applied": True,
             }
+
+    # On cloud backends, colocate Pepsickle onto an active PyTorch GPU wave by
+    # default (~100k ctx/s on L4 vs ~620 ctx/s on CPU) unless opted out (#1050).
+    effective_colocate_pepsickle = (
+        effective_backend_info["execution_mode"] == "runplz"
+        if colocate_pepsickle_on_gpu is None
+        else bool(colocate_pepsickle_on_gpu)
+    )
+    waves = build_wave_schedule(caps, colocate_pepsickle_on_gpu=effective_colocate_pepsickle)
+    prefilter_info = (
+        {
+            "predictor": pf_norm[0][0],
+            "predictors": list(pf_norm[0]),
+            "max_rank": float(pf_norm[1]),
+            "retention_fraction": prefilter_retention_fraction,
+            "scope": pf_norm[2],
+        }
+        if pf_norm is not None
+        else None
+    )
+    hap_preds = tuple(
+        cap.name for cap in caps if cap.supports_haplotype_mode and sample_sets
+    )
 
     storage_target_dict: dict[str, Any] = {}
     transfer_warnings: tuple[str, ...] = ()
@@ -1645,7 +1659,8 @@ def plan_proteome_run(
         per_predictor_contexts={k: int(v.get("n_unique_inputs", 0)) for k, v in per_pred.items()},
         compatible_alleles_by_predictor=compat_report.compatible_alleles_by_predictor,
         prefilter_predictors=pf_norm[0] if pf_norm is not None else None,
-        colocate_pepsickle_on_gpu=colocate_pepsickle_on_gpu,
+        prefilter_retention_fraction=prefilter_retention_fraction,
+        colocate_pepsickle_on_gpu=effective_colocate_pepsickle,
         max_workers=max_concurrency,
         target_shard_minutes=float(target_shard_minutes),
         max_cost_usd=max_cost_usd,
@@ -1774,6 +1789,7 @@ def load_proteome_run_spec(path: str | Path) -> dict[str, Any]:
         "cancer_type",
         "prefilter_predictors",
         "prefilter_max_rank",
+        "prefilter_retention_fraction",
         "prefilter_scope",
         "always_include_peptides",
         "candidate_alleles_max_rank",
@@ -1857,6 +1873,8 @@ def load_proteome_run_spec(path: str | Path) -> dict[str, Any]:
         pf_preds = pf.get("predictors") or ([pf["predictor"]] if pf.get("predictor") else None)
         if pf_preds:
             kwargs.setdefault("prefilter_predictors", list(pf_preds))
+        if pf.get("retention_fraction") is not None:
+            kwargs.setdefault("prefilter_retention_fraction", float(pf["retention_fraction"]))
         if pf.get("max_rank") is not None:
             kwargs.setdefault("prefilter_max_rank", float(pf["max_rank"]))
         if pf.get("scope"):
@@ -2042,6 +2060,7 @@ def _run_pilot_calibration(
             live_predictor=live_obj,
             resume=False,
             allowed_lengths=cap_allowed_lens,
+            class_lengths={"I": c1_lengths, "II": c2_lengths},
             calibrate_ranks=False,
             float_precision=float_precision,
             compact_ids=compact_ids,
@@ -2126,10 +2145,7 @@ def _hydrate_cell_line_expression_and_catalogs(
     sample_expr_details: dict[str, str] = {}
     sample_expr_frames: list[pd.DataFrame] = []
     single_line_bulk_prot: pd.DataFrame | None = None
-    hitlist_ms_summaries: dict[str, dict[str, Any]] = {
-        line_name: lookup_hitlist_cell_line_ms_studies(line_name)
-        for line_name in resolved_cell_lines
-    }
+    hitlist_ms_summaries = lookup_hitlist_cell_line_ms_studies_batch(resolved_cell_lines)
 
     if (
         use_cell_line_expression
@@ -2138,8 +2154,9 @@ def _hydrate_cell_line_expression_and_catalogs(
         and resolved_gene_tpm is None
         and cancer_type is None
     ):
+        bundles = load_cell_line_multi_omic_expression_batch(resolved_cell_lines)
         for target_line in resolved_cell_lines:
-            bundle = load_cell_line_multi_omic_expression(target_line)
+            bundle = bundles.pop(target_line)
             g_map = bundle["gene_tpm"]
             g_meta = bundle["gene_meta"]
             tx_map = bundle["transcript_tpm"]
@@ -2276,6 +2293,7 @@ def _extract_and_enrich_proteome_contexts(
     single_line_bulk_prot: pd.DataFrame | None,
     resolved_cell_lines: Sequence[str],
     attach_hitlist_ligands: bool,
+    hitlist_ms_summaries: Mapping[str, dict[str, Any]],
     hitlist_bundle: Any | None,
     hitlist_acquisition_modes: Sequence[str] | None,
 ) -> tuple[pd.DataFrame, dict[str, Any], dict[str, str], dict[str, Any], dict[str, Any], Path | None]:
@@ -2330,12 +2348,13 @@ def _extract_and_enrich_proteome_contexts(
     hitlist_attached_to_contexts = False
     if want_hitlist_ligands and resolved_cell_lines:
         loaded_ligand_frames: list[pd.DataFrame] = []
-        for line_name in resolved_cell_lines:
-            lig_df, lig_meta = load_hitlist_cell_line_ligands(
-                line_name,
-                bundle=hitlist_bundle,
-                acquisition_modes=hitlist_acquisition_modes,
-            )
+        ligand_tables = load_hitlist_cell_line_ligands_batch(
+            resolved_cell_lines,
+            bundle=hitlist_bundle,
+            acquisition_modes=hitlist_acquisition_modes,
+            study_summaries=hitlist_ms_summaries,
+        )
+        for line_name, (lig_df, lig_meta) in ligand_tables.items():
             hitlist_ligands_provenance[line_name] = lig_meta
             if lig_df is not None:
                 part = lig_df.copy()
@@ -2451,6 +2470,7 @@ def _execute_proteome_waves(
     predictor_audit: dict[str, dict[str, Any]] = {}
     already_scored: set[str] = set()
 
+    class_lengths = {"I": c1_lengths, "II": c2_lengths}
     pf_spec = _normalize_prefilter_spec(
         prefilter=prefilter,
         prefilter_predictors=prefilter_predictors,
@@ -2510,6 +2530,7 @@ def _execute_proteome_waves(
                     cap,
                     enriched_contexts,
                     cap_als,
+                    class_lengths=class_lengths,
                     allowed_lengths=allowed_lens_map.get(cap.name),
                     proteins_df=corpus.proteins_df,
                     flank_length=plan.flank_length,
@@ -2568,6 +2589,7 @@ def _execute_proteome_waves(
             alleles=plan.alleles,
             alleles_by_predictor=compat_by_pred,
             allowed_lengths_by_predictor=allowed_lens_map,
+            class_lengths=class_lengths,
             calibration_predictors=cal_pred_names,
             prefilter_predictors=pf_pred_names,
             prefilter_max_rank=pf_max_rank_val,
@@ -2610,14 +2632,9 @@ def _execute_proteome_waves(
                 netmhcpan_tarball=netmhcpan_tarball,
                 dtu_cache=dtu_cache,
             )
-            pf_compat = build_allele_compatibility_matrix(
-                [c for c, _ in pf_resolved],
-                plan.alleles,
-                strict_alleles=strict_alleles,
-            )
             screen_names: list[str] = []
             for pf_cap, _ in pf_resolved:
-                pf_alleles = pf_compat.compatible_alleles_by_predictor.get(pf_cap.name, ())
+                pf_alleles = compat_by_pred.get(pf_cap.name, ())
                 if pf_cap.is_allele_dependent and not pf_alleles:
                     continue
                 pf_live = live_by_name.get(pf_cap.name)
@@ -2644,6 +2661,7 @@ def _execute_proteome_waves(
                     live_predictor=pf_live,
                     resume=pf_resume,
                     reuse_archives=normalized_reuse_archives,
+                    class_lengths=class_lengths,
                     allowed_lengths=pf_allowed_lens,
                     calibrate_ranks=calibrate_ranks,
                     calibration_n_peptides=calibration_n_peptides,
@@ -2745,6 +2763,7 @@ def _execute_proteome_waves(
                     live_predictor=live_by_name.get(cap.name),
                     resume=cap_resume,
                     reuse_archives=normalized_reuse_archives,
+                    class_lengths=class_lengths,
                     allowed_lengths=cap_allowed_lens,
                     per_allele_peptides=cap_per_allele,
                     candidate_allele_mask=use_mask,
@@ -2899,6 +2918,13 @@ def _finalize_proteome_archive(
             **predictor_audit.get(name, {}),
         }
 
+        audit = flank_exclusions_path(out_root, name)
+        if audit.is_file():
+            import pyarrow.parquet as pq
+
+            manifest_predictors[name]["flank_exclusions"] = str(audit.relative_to(out_root))
+            manifest_predictors[name]["n_skipped_unsupported_flank"] = pq.read_metadata(audit).num_rows
+
     if rank_expr is None:
         (out_root / "rankings.parquet").unlink(missing_ok=True)
 
@@ -3002,7 +3028,7 @@ def _finalize_proteome_archive(
         },
         "extraction": dict(extraction_stats),
         "translation": dict(translation_meta),
-        "prefilter": dict(prefilter_audit) if prefilter_audit is not None else None,
+        "prefilter": {**(plan.prefilter or {}), **(prefilter_audit or {})} or None,
         "waves": {k: list(v) for k, v in plan.waves.items()},
         "wave_receipts": dict(wave_receipts),
         "cost_and_schedule": schedule_estimate.to_dict(),
@@ -3179,6 +3205,7 @@ def predict_proteome(
     prefilter: tuple[str, float] | None = None,
     prefilter_predictors: str | Sequence[str] | None = None,
     prefilter_max_rank: float = 5.0,
+    prefilter_retention_fraction: float = 0.08,
     prefilter_scope: str | None = None,
     always_include_peptides: Iterable[str] | None = None,
     candidate_alleles_max_rank: float | None = None,
@@ -3204,7 +3231,7 @@ def predict_proteome(
     keep_prefilter_scores: bool = False,
     max_concurrency: int | None = None,
     target_shard_minutes: float = 5.0,
-    colocate_pepsickle_on_gpu: bool = False,
+    colocate_pepsickle_on_gpu: bool | None = None,
     detach: bool = False,
     max_cost_usd: float | None = None,
     pilot: bool = False,
@@ -3252,6 +3279,9 @@ def predict_proteome(
         on human/mouse and ``"joint"`` cross-species transfer on other mammals.
     translation_weight_alpha : float, default 1.0
         Optional damping exponent inside ``exp(alpha * residual)``.
+    prefilter_retention_fraction : float
+        Expected fraction retained for cost planning only. Applies only to
+        screened alleles. The rank threshold controls actual selection.
     prefilter : tuple of (str, float), optional
         Optional ``(predictor_name, max_rank)`` prefilter screening all
         distinct contexts via ``min(pres_pr, ba_pr) <= max_rank`` before
@@ -3341,8 +3371,15 @@ def predict_proteome(
         predictors=predictors,
         add_predictors=add_predictors,
     )
+    pf_spec_preview = _normalize_prefilter_spec(
+        prefilter=prefilter,
+        prefilter_predictors=prefilter_predictors,
+        prefilter_max_rank=prefilter_max_rank,
+        prefilter_scope=prefilter_scope,
+    )
+    screens = tuple(resolve_predictor_capability(p) for p in pf_spec_preview[0]) if pf_spec_preview else ()
     resolved_flank_length = resolve_required_flank_length(
-        resolved_caps,
+        resolved_caps + screens,
         flank_length,
     )
 
@@ -3392,6 +3429,7 @@ def predict_proteome(
         "prefilter": prefilter,
         "prefilter_predictors": prefilter_predictors,
         "prefilter_max_rank": prefilter_max_rank,
+        "prefilter_retention_fraction": prefilter_retention_fraction,
         "prefilter_scope": prefilter_scope,
         "always_include_peptides": always_include_peptides,
         "accept_noncommercial": accept_noncommercial,
@@ -3457,7 +3495,12 @@ def predict_proteome(
         lengths=all_lengths,
         flank_length=resolved_flank_length,
     )
-    run_group_id = make_runplz_group_id(norm_species, resolved_release, corpus_fingerprint)
+    run_group_id = make_runplz_group_id(
+        norm_species,
+        resolved_release,
+        corpus_fingerprint,
+        output_uri=storage_target.raw_uri,
+    )
 
     prior_manifest: dict[str, Any] | None = None
     if resume and (out_root / "manifest.json").is_file():
@@ -3541,6 +3584,7 @@ def predict_proteome(
         single_line_bulk_prot=single_line_bulk_prot,
         resolved_cell_lines=resolved_cell_lines,
         attach_hitlist_ligands=attach_hitlist_ligands,
+        hitlist_ms_summaries=hitlist_ms_summaries,
         hitlist_bundle=hitlist_bundle,
         hitlist_acquisition_modes=hitlist_acquisition_modes,
     )
@@ -3571,16 +3615,15 @@ def predict_proteome(
         if (not enriched_contexts.empty and c2_lengths)
         else 0
     )
-    pf_spec_preview = _normalize_prefilter_spec(
-        prefilter=prefilter,
-        prefilter_predictors=prefilter_predictors,
-        prefilter_max_rank=prefilter_max_rank,
-        prefilter_scope=prefilter_scope,
-    )
     cost_backend = str(
         plan.backend_resolution.get("runplz_backend")
         or plan.backend_resolution.get("resolved_backend")
         or "local"
+    )
+    effective_colocate_pepsickle = (
+        plan.backend_resolution["execution_mode"] == "runplz"
+        if colocate_pepsickle_on_gpu is None
+        else bool(colocate_pepsickle_on_gpu)
     )
     schedule_estimate = estimate_proteome_cost_and_schedule(
         plan.capabilities,
@@ -3598,7 +3641,8 @@ def predict_proteome(
             for k, v in plan.allele_compatibility.get("compatible_alleles_by_predictor", {}).items()
         },
         prefilter_predictors=pf_spec_preview[0] if pf_spec_preview is not None else None,
-        colocate_pepsickle_on_gpu=colocate_pepsickle_on_gpu,
+        prefilter_retention_fraction=prefilter_retention_fraction,
+        colocate_pepsickle_on_gpu=effective_colocate_pepsickle,
         max_workers=max_concurrency,
         target_shard_minutes=float(target_shard_minutes),
         max_cost_usd=max_cost_usd,
@@ -3789,7 +3833,7 @@ def predict_proteome(
         keep_prefilter_scores=keep_prefilter_scores,
         max_concurrency=max_concurrency,
         target_shard_minutes=target_shard_minutes,
-        colocate_pepsickle_on_gpu=colocate_pepsickle_on_gpu,
+        colocate_pepsickle_on_gpu=effective_colocate_pepsickle,
         detach=detach,
         run_group_id=run_group_id,
         backend_options=backend_options,

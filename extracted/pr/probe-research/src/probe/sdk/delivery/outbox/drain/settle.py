@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 from probe.foundation.durable.durable import fsync_directory, write_text_atomic
 from probe.foundation.signal_safe import post_to_caller
-from probe.sdk import errors, session_marker
+from probe.sdk import errors
 from probe.sdk.answer_records.patch_outcomes import find_declined_offer, is_script_offer, record_outcomes
 from probe.sdk.delivery.journal.artifact_names.artifact_names import get_artifact_name, get_name_refusal
 from probe.sdk.delivery.ops.ops import CATALOG_HOST, DIAGNOSTIC_BUNDLE, NOTE_CHANGE, TAG_CHANGE
@@ -348,8 +348,8 @@ class DrainSettleMixin:
         report.errors.append(_redact(why))
         # Held for the pass (a waiter reads why); never backed off (`LaneBackoff.record`): a pass looks again.
         # Waiting by design only while the chat has no project: one set for another server or team needs a person.
-        is_unset = session_marker.read_run_home(session_id) is None
-        self.stalled[lane] = LaneStall(_redact(why), held=True, is_waiting_for_chat=is_unset)
+        from ...ops.waiting_creates import has_chat_home
+        self.stalled[lane] = LaneStall(_redact(why), held=True, is_waiting_for_chat=not has_chat_home(session_id))
 
     def _get_waited_chat(self, ref: Any) -> "str | None":
         """The chat whose project the run ``ref`` waits for, or None: held this pass already (`chat_lanes`), or its

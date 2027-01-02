@@ -60,6 +60,7 @@ pub mod profiling;
 pub mod profiling_macro;
 
 mod aabb;
+pub(crate) mod chunked_storage;
 pub mod dense_subdomains;
 pub mod density_map;
 pub mod generic_tree;
@@ -68,12 +69,18 @@ pub mod halfedge_mesh;
 #[cfg_attr(docsrs, doc(cfg(feature = "io")))]
 pub mod io;
 pub mod kernel;
+pub(crate) mod laplacian_smoothing;
+pub(crate) mod level_set_grid;
 pub mod limits;
 pub mod marching_cubes;
 pub mod mesh;
+pub(crate) mod mesh_cleanup;
 pub mod neighborhood_search;
 pub mod postprocessing;
 pub(crate) mod reconstruction;
+pub(crate) mod simd;
+pub(crate) mod simd_level_set;
+pub(crate) mod simd_sums;
 pub mod sph_interpolation;
 pub mod topology;
 mod traits;
@@ -194,6 +201,8 @@ pub struct Parameters<R: Scalar> {
     /// Edge length of the marching cubes implicit background grid (in distance units, not relative to particle radius)
     pub cube_size: R,
     /// Relative rest density threshold value to distinguish between the inside (above threshold) and outside (below threshold) of the fluid
+    ///
+    /// Has to be finite and must not be negative, the reconstruction returns an error otherwise.
     pub iso_surface_threshold: R,
     /// Bounding box of particles to reconstruct
     ///
@@ -206,7 +215,8 @@ pub struct Parameters<R: Scalar> {
     pub enable_multi_threading: bool,
     /// Whether to enable SIMD vectorization for some computations if supported by the target architecture
     ///
-    /// Currently only supported on x86/x86_64 (AVX2 + FMA) and aarch64 (NEON) for single precision (f32) reconstructions.
+    /// Currently only supported on x86/x86_64 (AVX2 and FMA, requires a CPU of the x86-64-v3 level) and aarch64 (NEON)
+    /// for single precision (f32) reconstructions.
     pub enable_simd: bool,
     /// Parameters for the spatial decomposition of the surface reconstruction
     /// If not provided, no spatial decomposition is performed and a global approach is used instead.
@@ -397,13 +407,21 @@ pub fn reconstruct_surface_inplace<I: Index, R: Real>(
     // Clear the existing mesh
     output_surface.mesh.clear();
 
+    // The level set is zero everywhere outside of the fluid, so there is no surface for a negative threshold
+    let threshold = parameters.iso_surface_threshold;
+    if !threshold.is_finite() || threshold < R::zero() {
+        return Err(anyhow::anyhow!(
+            "the iso surface threshold has to be finite and must not be negative (it is {threshold})"
+        )
+        .into());
+    }
+
     if parameters.enable_simd {
-        if let Some(simd) = utils::detect_simd_support() {
-            let simd_str = match simd {
-                utils::SimdFeatures::Avx2Fma => "AVX2 and FMA",
-                utils::SimdFeatures::Neon => "NEON",
-            };
-            info!("Vectorization enabled with support detected for {simd_str} instructions.");
+        if let Some(simd) = simd::SimdFeatures::detect() {
+            info!(
+                "Vectorization enabled with support detected for {} instructions.",
+                simd.name()
+            );
         } else {
             warn!(
                 "Vectorization was enabled, but no SIMD support was detected on this CPU. Falling back to non-vectorized code."

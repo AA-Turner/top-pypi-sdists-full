@@ -10,6 +10,14 @@ from typing import Protocol, cast
 from .settings import DailySettings
 
 
+# Whether a call has token counts: the router stores zero for missing ones.
+REPORTED = "input_tokens + output_tokens > 0"
+# What a call cost, NULL where that is unknown: the router stores zero for a call without a price. A zero is known for a
+# cache hit with reported tokens or a call covered by a subscription.
+KNOWN_SPEND = """CASE WHEN spend_usd <> 0 OR (lower(cache_hit) = 'true' AND reported) OR provider IN ('chatgpt', 'claude-plan')
+            THEN spend_usd END"""
+
+
 class Unmeasured(Exception):
     """An input was missing or empty; the message names what was not measured."""
 
@@ -25,6 +33,8 @@ class Busy(Exception):
 class Cursor(Protocol):
     def execute(self, sql: str, params: object = ...) -> object: ...
 
+    def set_result(self, index: int) -> object: ...
+
     def fetchall(self) -> Sequence[Sequence[object]]: ...
 
 
@@ -37,8 +47,8 @@ class Connection(Protocol):
 def _sql(name: str, settings: DailySettings) -> str:
     text = Path(__file__).with_name(name).read_text(encoding="utf-8")
     return (text.replace("{schema}", settings.table.split(".")[0]).replace("{table}", settings.table)
-            .replace("{router_calls_table}", settings.router_calls_table)
-            .replace("{view}", settings.view).replace("{console_schema}", settings.console_schema))
+            .replace("{router_calls_table}", settings.router_calls_table).replace("{known_spend}", KNOWN_SPEND)
+            .replace("{reported}", REPORTED).replace("{view}", settings.view).replace("{console_schema}", settings.console_schema))
 
 
 def lock(connection: Connection, settings: DailySettings) -> None:
@@ -46,7 +56,7 @@ def lock(connection: Connection, settings: DailySettings) -> None:
     try:
         connection.cursor().execute("SELECT pg_advisory_lock(hashtextextended(%s, 0))", (settings.table,))
     except Exception as exc:
-        if getattr(exc, "pgcode", None) != "55P03":
+        if getattr(exc, "sqlstate", None) != "55P03":
             raise
     else:
         return connection.commit()
@@ -79,6 +89,7 @@ def run(connection: Connection, settings: DailySettings, publish: Callable[[byte
     if too_early:
         raise Unmeasured("--since is before router retention; nothing was written")
     cursor.execute(_sql("days.sql", settings), values)
+    cursor.set_result(-1)  # Only the last of its statements tells what was done.
     last, written, kept, kept_older, gaps, older = cast(
         "tuple[date, list[date], list[date], list[date], list[date], list[date]]", cursor.fetchall()[0])
     if since is not None and since > last:

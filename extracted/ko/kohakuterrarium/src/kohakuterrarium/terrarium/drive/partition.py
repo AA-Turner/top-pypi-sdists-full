@@ -98,6 +98,11 @@ class GraphDriveRegistry:
     def _turn(self, graph_id: str) -> asyncio.Lock:
         return self._turns.setdefault(graph_id, asyncio.Lock())
 
+    @property
+    def is_in_sessions(self) -> bool:
+        """Whether the Drives of a graph are kept beside its session."""
+        return self._provider is None
+
     def peek(self, graph_id: str) -> DriveManager | None:
         """Return an existing graph manager without creating one."""
         return self._managers.get(graph_id)

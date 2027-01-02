@@ -5,6 +5,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from cosmosforge.core.internal_analysis import MODEL_CHECKS, summaries
 from cosmosforge.core.rollouts.metrics import metrics
 from cosmosforge import config
 from cosmosforge.server.errors import translate
@@ -40,7 +41,7 @@ def _add_historical_usage(report: dict, root: Path) -> None:
                         if fields["agent_usage"] or "agent_usage" not in trial:
                             trial.update(fields)
         for check in task.get("checks", []):
-            if check.get("name") not in {"rubrics", "tbs-analyze", "trace-audit"}:
+            if check.get("name") not in MODEL_CHECKS:
                 continue
             for attempt in check.get("attempts") or [check]:
                 trials = attempt.get("trials")
@@ -152,12 +153,10 @@ def _run_details(run_id: str, meta: dict, include_report: bool,
     if include_report and enrich_report and isinstance(report, (dict, list)):
         _add_historical_usage(report if isinstance(report, dict) else {"tasks": report},
                               config.run_dir(run_id).resolve())
-    if isinstance(report, dict) and "tasks" in report and "tbs-analyze" in meta.get("checks", []):
-        from cosmosforge.core.internal_analysis.summary import summarize
-        report["tbs_summary"] = summarize(report["tasks"])
-    if isinstance(report, dict) and "tasks" in report and "trace-audit" in meta.get("checks", []):
-        from cosmosforge.core.internal_analysis.audit import summarize as audit_summary
-        report["trace_audit_summary"] = audit_summary(report["tasks"])
+    if isinstance(report, dict) and "tasks" in report:
+        tasks = report["tasks"]
+        total = out.get("total", len(meta.get("task_ids", [])))
+        report.update(summaries(meta.get("checks", []), tasks, total))
     out["meta"] = {**meta, "state": out["state"]}
     if out.get("tasks"):
         out["tasks"] = [{**meta.get("task_backends", {}).get(task["task_id"], {}), **task}

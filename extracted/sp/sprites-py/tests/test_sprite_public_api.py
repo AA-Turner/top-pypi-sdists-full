@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 
 import httpx
 import pytest
 
 from sprites import NetworkPolicy, PolicyRule, SpritesClient, URLSettings
-from sprites.exceptions import ExitError, NotFoundError
+from sprites.checkpoint import get_checkpoint, list_checkpoints
+from sprites.exceptions import APIError, ExitError, NotFoundError
 from sprites.exec import Cmd
 
 
@@ -102,6 +104,69 @@ def test_list_sessions_parses_session_metadata(make_mock_client) -> None:
     assert sessions[0].last_activity is not None
 
 
+def test_fork_returns_independent_sprite_from_final_event(make_mock_client) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.raw_path == b"/v1/sprites/demo%2Fname/fork"
+        assert request.headers["Authorization"] == "Bearer test-token"
+        assert "Sprites-Api-Version" not in request.headers
+        assert request.extensions["timeout"]["read"] == 45
+        assert json.loads(request.content) == {
+            "id": "prepared-v1",
+            "new_sprite_name": "work",
+            "ephemeral_disk": True,
+        }
+        return httpx.Response(
+            200,
+            text='{"type":"info"}\n\n{"type":"fork","sprite":{"name":"work","id":"child-id","url":"https://work.test"}}\n',
+        )
+
+    client = make_mock_client(handler)
+    source = client.sprite("demo/name")
+    child = source.fork("prepared-v1", name="work", ephemeral_disk=True, timeout=45)
+    assert (child.name, child.id, child.url) == (
+        "work",
+        "child-id",
+        "https://work.test",
+    )
+    assert child.client is client
+    assert source.name == "demo/name" and source.id is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"type":"info"}\n',
+        '{"type":"fork",',
+        '{"type":"fork","sprite_name":"source"}',
+        '{"type":"fork","sprite_name":"work","sprite":{"name":"other"}}',
+    ],
+)
+def test_fork_requires_confirmed_child(make_mock_client, body) -> None:
+    client = make_mock_client(lambda request: httpx.Response(200, text=body))
+    with pytest.raises(APIError):
+        client.sprite("source").fork("v1", name="work")
+
+
+def test_fork_reports_rate_limit_without_retry(make_mock_client) -> None:
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            429,
+            headers={"Retry-After": "12"},
+            json={"error": {"code": "rate_limited", "message": "wait"}},
+        )
+
+    with pytest.raises(APIError) as caught:
+        make_mock_client(handler).sprite("source").fork("v1")
+    assert len(requests) == 1
+    assert caught.value.is_rate_limit_error()
+    assert caught.value.get_retry_after_seconds() == 12
+    assert caught.value.error_code == "rate_limited"
+
+
 def test_list_and_get_checkpoints_parse_and_encode_paths(make_mock_client) -> None:
     seen_paths = []
 
@@ -147,6 +212,40 @@ def test_list_and_get_checkpoints_parse_and_encode_paths(make_mock_client) -> No
         "/v1/sprites/demo/checkpoints",
         "/v1/sprites/demo/checkpoints/checkpoint%20one",
     ]
+
+
+@pytest.mark.parametrize(
+    ("fraction", "microsecond"),
+    [("", 0), (".5", 500000), (".123", 123000), (".123456789", 123456)],
+)
+def test_checkpoint_time_keeps_any_fraction_length(
+    make_mock_client, fraction: str, microsecond: int
+) -> None:
+    create_time = f"2026-01-12T21:24:42{fraction}Z"
+    client = make_mock_client(
+        lambda request: httpx.Response(200, json={"create_time": create_time})
+    )
+
+    sprite = client.sprite("demo")
+    expected = datetime(2026, 1, 12, 21, 24, 42, microsecond, tzinfo=timezone.utc)
+
+    assert sprite.get_checkpoint("v1").create_time == expected
+    assert get_checkpoint(sprite, "v1").create_time == expected
+
+
+@pytest.mark.parametrize("item", [{}, {"create_time": "not-a-time"}])
+def test_checkpoint_functions_raise_on_invalid_time(make_mock_client, item) -> None:
+    client = make_mock_client(
+        lambda request: httpx.Response(
+            200, json=[item] if request.url.path.endswith("/checkpoints") else item
+        )
+    )
+    sprite = client.sprite("demo")
+
+    with pytest.raises(ValueError):
+        list_checkpoints(sprite)
+    with pytest.raises(ValueError):
+        get_checkpoint(sprite, "v1")
 
 
 def test_get_checkpoint_raises_not_found(make_mock_client) -> None:

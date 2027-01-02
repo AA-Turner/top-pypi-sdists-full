@@ -11,6 +11,9 @@ tool subset) and routes eligible mechanical turns to:
 - Tier 1 (3-10% cost): ultra-cheap API model with independent micro-context
 
 Never touches `frozen_from` of the primary frontier model. Fail-open everywhere.
+In normal operation (gear 0) it is off unless `TOKENSAFE_MICRO_OFFLOAD=1` is set: the
+worker sees the last few messages and a handful of tools, so the turn after a
+file read could no longer edit that file.
 Kill switches: `TOKENSAFE_MICRO_OFFLOAD=0`, `TOKENSAFE_LOCAL_SLM=0`.
 """
 from __future__ import annotations
@@ -53,6 +56,9 @@ _SECURITY_CRITICAL_RE = re.compile(
     r"\b(auth|oauth|jwt|password|secret|crypto|encrypt|payment|billing|migration|sql\s+inject|xss|csrf|vuln)\b",
     re.IGNORECASE,
 )
+
+
+_MAX_PROMPT_TOKENS = 500
 
 
 def micro_offload_enabled() -> bool:
@@ -233,6 +239,8 @@ def classify_offload_eligibility(
         return {"eligible": False, "reason": "disabled"}
 
     eff_gear = max(0, min(3, int(gear or 0)))
+    if eff_gear == 0 and not os.environ.get("TOKENSAFE_MICRO_OFFLOAD", "").strip():
+        return {"eligible": False, "reason": "primary_required"}
     last_msg = messages[-1] if isinstance(messages[-1], dict) else {}
     last_role = str(last_msg.get("role") or "")
     user_txt = _last_user_text(messages)
@@ -250,6 +258,11 @@ def classify_offload_eligibility(
         return {"eligible": False, "reason": "security_critical"}
     if has_err:
         return {"eligible": False, "reason": "tool_error"}
+    # A micro-context has no room for a long prompt, and the user's words are never trimmed.
+    dialogue = [m for m in messages if isinstance(m, dict) and m.get("role") != "system"]
+    prompts = [user_txt, *(_text_of_message(m) for m in dialogue[-3:] if m.get("role") == "user")]
+    if any(count_tokens(p) > _MAX_PROMPT_TOKENS for p in prompts):
+        return {"eligible": False, "reason": "long_prompt"}
     # Reserve Shield (Gear 3): preserve final 10% frontier quota for everything non-security/non-error.
     if eff_gear >= 3:
         return {"eligible": True, "reason": "reserve_shield", "tier_pref": "local_first"}
@@ -305,7 +318,7 @@ def build_micro_context(
     max_tokens: int = 3000,
 ) -> Dict[str, Any]:
     """Build a compact stateless <= `max_tokens` payload for Tier-0 / Tier-1 worker."""
-    user_goal = _clip_to_tokens(_last_user_text(messages), 500)
+    user_goal = _last_user_text(messages)
     # Gather compact active file hints from historical tool calls (no bodies!).
     seen_files: List[str] = []
     for m in messages[-12:]:
@@ -353,7 +366,9 @@ def build_micro_context(
     per_msg_budget = max(400, (max_tokens - 600) // max(1, len(tail)))
     for m in tail:
         content = m.get("content")
-        if isinstance(content, str):
+        if m.get("role") == "user":
+            pass
+        elif isinstance(content, str):
             m["content"] = _clip_to_tokens(content, per_msg_budget)
         elif isinstance(content, list):
             new_blocks = []

@@ -3,6 +3,7 @@
 from .message import Message
 from .vocabulary import (
     MAX_MESSAGE_CHARS,
+    MessageDecision,
     MessageRefusal,
     MessageState,
     SenderKind,
@@ -11,6 +12,7 @@ from .vocabulary import (
 __all__ = [
     "MAX_MESSAGE_CHARS",
     "Message",
+    "MessageDecision",
     "MessageRefusal",
     "MessageState",
     "SenderKind",

@@ -3,7 +3,7 @@ import os
 from setuptools import setup, find_packages
 
 # 1) Bump this version each release:
-VERSION = '1.9.2'
+VERSION = '1.12.1'
 
 # 2) Pull your README.md in as long_description:
 here = os.path.abspath(os.path.dirname(__file__))
@@ -36,17 +36,21 @@ setup(
         'Operating System :: OS Independent',
         # languages
         'Programming Language :: Python',
-        'Programming Language :: Python :: 2.7',
         'Programming Language :: Python :: 3',
-        'Programming Language :: Python :: 3.6',
-        'Programming Language :: Python :: 3.7',
         'Programming Language :: Python :: 3.8',
         'Programming Language :: Python :: 3.9',
         'Programming Language :: Python :: 3.10',
+        'Programming Language :: Python :: 3.11',
+        'Programming Language :: Python :: 3.12',
+        'Programming Language :: Python :: 3.13',
+        'Programming Language :: Python :: 3.14',
+        'Programming Language :: Python :: 3.15',
     ],
     project_urls={   # these show up as “Project Links” on PyPI
         'Documentation': 'https://forex-python.readthedocs.io/',
         'Source': 'https://github.com/MicroPyramid/forex-python',
         'Tracker': 'https://github.com/MicroPyramid/forex-python/issues',
+        'Python Development Services': 'https://micropyramid.com/python-development-services/',
+        'Contact MicroPyramid': 'https://micropyramid.com/contact/',
     },
 )

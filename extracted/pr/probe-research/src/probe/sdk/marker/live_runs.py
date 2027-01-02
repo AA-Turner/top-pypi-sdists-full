@@ -195,6 +195,18 @@ def _keeps_gaps(path: str, mtime: float, now: float) -> bool:
     return now - mtime < UNKNOWN_TRANSCRIPT_KEEP_SECONDS
 
 
+def list_gaps_kept() -> list[Path]:
+    """The gap files that still hold a gap (`_keeps_gaps`)."""
+    found, now = [], time.time()
+    for path in sessions_dir().glob(f"*{GAPS_SUFFIX}"):
+        try:
+            if _keeps_gaps(str(path), path.stat().st_mtime, now):
+                found.append(path)
+        except FileNotFoundError:
+            continue
+    return found
+
+
 def _should_keep_off_times(path: str, start: float | None) -> bool:
     """Does this off-times record still say something a restart of its chat must read past: a stretch, or
     a `since` later than this machine's `start` (`OFF_TIMES_START_NAME`)? Then it is kept whatever its age,

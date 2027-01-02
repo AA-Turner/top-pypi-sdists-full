@@ -115,6 +115,85 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
         )],
         "equals",
     );
+    clickhouse_dialect.insert_lexer_matchers(
+        vec![Matcher::string(
+            "is_not_distinct_from",
+            "<=>",
+            SyntaxKind::RawComparisonOperator,
+        )],
+        "less_than",
+    );
+    clickhouse_dialect.insert_lexer_matchers(
+        vec![
+            // Binary literals require lowercase `b` and digit-separated underscores.
+            // Reject a numeric prefix of a longer word or decimal.
+            Matcher::legacy(
+                "binary_literal",
+                |s| s.starts_with("0b"),
+                r"0b[01]+(?:_[01]+)*(?![.\w])",
+                SyntaxKind::NumericLiteral,
+            ),
+            // Hexadecimal literals allow a fractional part and a base-two exponent.
+            Matcher::legacy(
+                "hexadecimal_literal",
+                |s| s.starts_with("0x") || s.starts_with("0X"),
+                concat!(
+                    r"0[xX][a-fA-F\d]+(?:_[a-fA-F\d]+)*",
+                    r"(?:\.(?:[a-fA-F\d]+(?:_[a-fA-F\d]+)*)?)?",
+                    r"(?:[pP][+-]?\d+(?:_\d+)*)?",
+                    r"(?![.\w])",
+                ),
+                SyntaxKind::NumericLiteral,
+            ),
+        ],
+        "numeric_literal",
+    );
+    clickhouse_dialect.patch_lexer_matchers(vec![Matcher::legacy(
+        "numeric_literal",
+        |s| s.starts_with(|ch: char| ch.is_numeric() || ch == '.'),
+        concat!(
+            r"(?>\d+(_\d+)*\.\d+(_\d+)*",
+            r"|\d+(_\d+)*\.(?![.\w])",
+            r"|\.\d+(_\d+)*",
+            r"|\d+(_\d+)*)",
+            r"(\.?[eE][+-]?\d+(_\d+)*)?",
+            r"((?<=\.)|(?=\b))",
+        ),
+        SyntaxKind::NumericLiteral,
+    )]);
+
+    clickhouse_dialect.add([
+        (
+            "PositionalPlacementGrammar".into(),
+            one_of(vec![
+                Sequence::new(vec![
+                    Ref::keyword("AFTER").to_matchable(),
+                    Ref::new("SingleIdentifierGrammar").to_matchable(),
+                ])
+                .to_matchable(),
+                Ref::keyword("FIRST").to_matchable(),
+            ])
+            .to_matchable()
+            .into(),
+        ),
+        (
+            "PartitionExpressionGrammar".into(),
+            one_of(vec![
+                Ref::new("NumericLiteralSegment").to_matchable(),
+                Ref::new("QualifiedNumericLiteralSegment").to_matchable(),
+                Sequence::new(vec![
+                    Ref::keyword("ID").optional().to_matchable(),
+                    Ref::new("SingleQuotedIdentifierSegment").to_matchable(),
+                ])
+                .to_matchable(),
+                Ref::new("BooleanLiteralGrammar").to_matchable(),
+                Ref::new("TupleSegment").to_matchable(),
+                Ref::new("FunctionSegment").to_matchable(),
+            ])
+            .to_matchable()
+            .into(),
+        ),
+    ]);
 
     clickhouse_dialect.replace_grammar(
         "AccessorGrammar",
@@ -128,6 +207,11 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
     clickhouse_dialect.replace_grammar(
         "Expression_D_Grammar",
         one_of(vec![
+            Sequence::new(vec![
+                Ref::new("TrailingCommaTupleGrammar").to_matchable(),
+                Ref::new("AccessorGrammar").optional().to_matchable(),
+            ])
+            .to_matchable(),
             // Prefer postfix tuple access before ClickHouse datatype-literal
             // parsing can consume `.N` as a standalone numeric literal.
             Sequence::new(vec![
@@ -235,6 +319,7 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
         one_of(vec![
             Ref::new("EqualsSegment").to_matchable(),
             Ref::new("DoubleEqualsSegment").to_matchable(),
+            Ref::new("IsNotDistinctFromSegment").to_matchable(),
             Ref::new("GreaterThanSegment").to_matchable(),
             Ref::new("LessThanSegment").to_matchable(),
             Ref::new("GreaterThanOrEqualToSegment").to_matchable(),
@@ -378,10 +463,12 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
                         Sequence::new(vec![
                             one_of(vec![
                                 Ref::keyword("ADD").to_matchable(),
+                                Ref::keyword("MODIFY").to_matchable(),
                                 Ref::keyword("DROP").to_matchable(),
                                 Ref::keyword("MATERIALIZE").to_matchable(),
                                 Ref::keyword("CLEAR").to_matchable(),
                             ])
+                            .config(|this| this.optional())
                             .to_matchable(),
                             Ref::keyword("PROJECTION").to_matchable(),
                         ])
@@ -642,6 +729,26 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
                     Vec::new(),
                     false,
                 )
+                .copy(
+                    Some(vec![
+                        Sequence::new(vec![
+                            Ref::keyword("GROUP").to_matchable(),
+                            Ref::keyword("BY").to_matchable(),
+                        ])
+                        .to_matchable(),
+                    ]),
+                    None,
+                    Some(
+                        Sequence::new(vec![
+                            Ref::keyword("ORDER").to_matchable(),
+                            Ref::keyword("BY").to_matchable(),
+                        ])
+                        .to_matchable(),
+                    ),
+                    None,
+                    Vec::new(),
+                    false,
+                )
                 .into(),
         ),
         (
@@ -700,7 +807,12 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
                     Ref::keyword("EXCEPT").to_matchable(),
                 ])
                 .to_matchable(),
-                Ref::keyword("ALL").optional().to_matchable(),
+                one_of(vec![
+                    Ref::keyword("DISTINCT").to_matchable(),
+                    Ref::keyword("ALL").to_matchable(),
+                ])
+                .config(|config| config.optional())
+                .to_matchable(),
             ])
             .to_matchable(),
             Ref::keyword("MINUS").to_matchable(),
@@ -752,6 +864,32 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
         ])
         .to_matchable(),
     );
+
+    // ClickHouse's own SAMPLE syntax is a bare numeric factor (or ratio), not
+    // ANSI's `TABLESAMPLE (BERNOULLI|SYSTEM) (n)`.
+    // https://clickhouse.com/docs/en/sql-reference/statements/select/sample
+    clickhouse_dialect.replace_grammar("SamplingExpressionSegment", {
+        let coefficient = || {
+            Sequence::new(vec![
+                Ref::new("NumericLiteralSegment").to_matchable(),
+                Sequence::new(vec![
+                    Ref::new("DivideSegment").to_matchable(),
+                    Ref::new("NumericLiteralSegment").to_matchable(),
+                ])
+                .config(|this| this.optional())
+                .to_matchable(),
+            ])
+            .to_matchable()
+        };
+        Sequence::new(vec![
+            Ref::keyword("SAMPLE").to_matchable(),
+            coefficient(),
+            Sequence::new(vec![Ref::keyword("OFFSET").to_matchable(), coefficient()])
+                .config(|this| this.optional())
+                .to_matchable(),
+        ])
+        .to_matchable()
+    });
 
     clickhouse_dialect.replace_grammar(
         "JoinClauseSegment",
@@ -1014,11 +1152,31 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
             .into(),
         ),
         (
+            // Match the final comma explicitly to leave ordinary parenthesized
+            // expressions and SELECT subqueries to their existing grammars.
+            "TrailingCommaTupleGrammar".into(),
+            Bracketed::new(vec![
+                Delimited::new(vec![
+                    Ref::new("BaseExpressionElementGrammar")
+                        .exclude(Ref::keyword("SELECT"))
+                        .to_matchable(),
+                ])
+                .to_matchable(),
+                Ref::new("CommaSegment").to_matchable(),
+            ])
+            .to_matchable()
+            .into(),
+        ),
+        (
             "TupleSegment".into(),
             NodeMatcher::new(SyntaxKind::Tuple, |_| {
-                Bracketed::new(vec![
-                    Delimited::new(vec![
-                        Ref::new("BaseExpressionElementGrammar").to_matchable(),
+                one_of(vec![
+                    Ref::new("TrailingCommaTupleGrammar").to_matchable(),
+                    Bracketed::new(vec![
+                        Delimited::new(vec![
+                            Ref::new("BaseExpressionElementGrammar").to_matchable(),
+                        ])
+                        .to_matchable(),
                     ])
                     .to_matchable(),
                 ])
@@ -1308,6 +1466,20 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
             StringParser::new("==", SyntaxKind::RawComparisonOperator)
                 .to_matchable()
                 .into(),
+        ),
+        (
+            "RawIsNotDistinctFromSegment".into(),
+            StringParser::new("<=>", SyntaxKind::RawComparisonOperator)
+                .to_matchable()
+                .into(),
+        ),
+        (
+            "IsNotDistinctFromSegment".into(),
+            NodeMatcher::new(SyntaxKind::ComparisonOperator, |_| {
+                Ref::new("RawIsNotDistinctFromSegment").to_matchable()
+            })
+            .to_matchable()
+            .into(),
         ),
         (
             "DoubleEqualsSegment".into(),
@@ -1946,6 +2118,7 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
                 Ref::new("SingleIdentifierGrammar").to_matchable(),
                 Ref::new("CTEColumnList").optional().to_matchable(),
                 Ref::keyword("AS").to_matchable(),
+                Ref::keyword("MATERIALIZED").optional().to_matchable(),
                 Bracketed::new(vec![Ref::new("SelectableGrammar").to_matchable()])
                     .config(|this| this.parse_mode(ParseMode::Greedy))
                     .to_matchable(),
@@ -2369,10 +2542,31 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
         one_of(vec![
             // Regular CREATE TABLE statement
             Sequence::new(vec![
-                Ref::keyword("CREATE").to_matchable(),
-                Ref::new("OrReplaceGrammar").optional().to_matchable(),
-                Ref::keyword("TABLE").to_matchable(),
-                Ref::new("IfNotExistsGrammar").optional().to_matchable(),
+                one_of(vec![
+                    // CREATE [OR REPLACE] TABLE
+                    // https://clickhouse.com/docs/reference/statements/create/table/replace-table#syntax
+                    Sequence::new(vec![
+                        Ref::keyword("CREATE").to_matchable(),
+                        Ref::new("OrReplaceGrammar").optional().to_matchable(),
+                        Ref::keyword("TABLE").to_matchable(),
+                    ])
+                    .to_matchable(),
+                    // REPLACE TABLE
+                    // https://clickhouse.com/docs/reference/statements/create/table/replace-table#syntax
+                    Sequence::new(vec![
+                        Ref::keyword("REPLACE").to_matchable(),
+                        Ref::keyword("TABLE").to_matchable(),
+                    ])
+                    .to_matchable(),
+                    // CREATE TABLE IF NOT EXISTS
+                    Sequence::new(vec![
+                        Ref::keyword("CREATE").to_matchable(),
+                        Ref::keyword("TABLE").to_matchable(),
+                        Ref::new("IfNotExistsGrammar").to_matchable(),
+                    ])
+                    .to_matchable(),
+                ])
+                .to_matchable(),
                 Ref::new("TableReferenceSegment").to_matchable(),
                 Ref::new("OnClusterClauseSegment").optional().to_matchable(),
                 one_of(vec![
@@ -2384,9 +2578,12 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
                                     Ref::new("TableConstraintSegment").to_matchable(),
                                     Ref::new("ColumnDefinitionSegment").to_matchable(),
                                     Ref::new("ColumnConstraintSegment").to_matchable(),
+                                    Ref::new("ProjectionDefinitionSegment").to_matchable(),
+                                    Ref::new("TableIndexDefinitionSegment").to_matchable(),
                                 ])
                                 .to_matchable(),
                             ])
+                            .config(|this| this.allow_trailing())
                             .to_matchable(),
                         ])
                         .config(|this| this.optional())
@@ -2403,6 +2600,8 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
                     .to_matchable(),
                     // CREATE TABLE AS other_table:
                     Sequence::new(vec![
+                        // https://clickhouse.com/docs/reference/statements/create/table#with-a-schema-and-data-cloned-from-another-table
+                        Ref::keyword("CLONE").optional().to_matchable(),
                         Ref::keyword("AS").to_matchable(),
                         Ref::new("TableReferenceSegment").to_matchable(),
                         Ref::new("TableEngineSegment").optional().to_matchable(),
@@ -2435,10 +2634,34 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
             .to_matchable(),
             // CREATE TEMPORARY TABLE statement
             Sequence::new(vec![
-                Ref::keyword("CREATE").to_matchable(),
-                Ref::keyword("TEMPORARY").to_matchable(),
-                Ref::keyword("TABLE").to_matchable(),
-                Ref::new("IfNotExistsGrammar").optional().to_matchable(),
+                one_of(vec![
+                    // CREATE [OR REPLACE] TEMPORARY TABLE
+                    // https://clickhouse.com/docs/reference/statements/create/table/replace-table#syntax
+                    Sequence::new(vec![
+                        Ref::keyword("CREATE").to_matchable(),
+                        Ref::new("OrReplaceGrammar").optional().to_matchable(),
+                        Ref::keyword("TEMPORARY").to_matchable(),
+                        Ref::keyword("TABLE").to_matchable(),
+                    ])
+                    .to_matchable(),
+                    // REPLACE TEMPORARY TABLE
+                    // https://clickhouse.com/docs/reference/statements/create/table/replace-table#syntax
+                    Sequence::new(vec![
+                        Ref::keyword("REPLACE").to_matchable(),
+                        Ref::keyword("TEMPORARY").to_matchable(),
+                        Ref::keyword("TABLE").to_matchable(),
+                    ])
+                    .to_matchable(),
+                    // CREATE TEMPORARY TABLE IF NOT EXISTS
+                    Sequence::new(vec![
+                        Ref::keyword("CREATE").to_matchable(),
+                        Ref::keyword("TEMPORARY").to_matchable(),
+                        Ref::keyword("TABLE").to_matchable(),
+                        Ref::new("IfNotExistsGrammar").to_matchable(),
+                    ])
+                    .to_matchable(),
+                ])
+                .to_matchable(),
                 Ref::new("TableReferenceSegment").to_matchable(),
                 one_of(vec![
                     // CREATE TEMPORARY TABLE (...):
@@ -2449,14 +2672,17 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
                                     Ref::new("TableConstraintSegment").to_matchable(),
                                     Ref::new("ColumnDefinitionSegment").to_matchable(),
                                     Ref::new("ColumnConstraintSegment").to_matchable(),
+                                    Ref::new("ProjectionDefinitionSegment").to_matchable(),
+                                    Ref::new("TableIndexDefinitionSegment").to_matchable(),
                                 ])
                                 .to_matchable(),
                             ])
+                            .config(|this| this.allow_trailing())
                             .to_matchable(),
                         ])
                         .config(|this| this.optional())
                         .to_matchable(),
-                        Ref::new("TableEngineSegment").to_matchable(),
+                        Ref::new("TableEngineSegment").optional().to_matchable(),
                         // CREATE TEMPORARY TABLE (...) AS SELECT:
                         Sequence::new(vec![
                             Ref::keyword("AS").to_matchable(),
@@ -2468,6 +2694,8 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
                     .to_matchable(),
                     // CREATE TEMPORARY TABLE AS other_table:
                     Sequence::new(vec![
+                        // https://clickhouse.com/docs/reference/statements/create/table#with-a-schema-and-data-cloned-from-another-table
+                        Ref::keyword("CLONE").optional().to_matchable(),
                         Ref::keyword("AS").to_matchable(),
                         Ref::new("TableReferenceSegment").to_matchable(),
                         Ref::new("TableEngineSegment").optional().to_matchable(),
@@ -2477,12 +2705,6 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
                     Sequence::new(vec![
                         Ref::keyword("AS").to_matchable(),
                         Ref::new("FunctionSegment").to_matchable(),
-                    ])
-                    .to_matchable(),
-                    // CREATE TEMPORARY TABLE AS SELECT (without column definitions)
-                    Sequence::new(vec![
-                        Ref::keyword("AS").to_matchable(),
-                        Ref::new("SelectableGrammar").to_matchable(),
                     ])
                     .to_matchable(),
                 ])
@@ -3433,6 +3655,300 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
         ),
     ]);
 
+    clickhouse_dialect.add([
+        (
+            // A projection body, can either be a query or an index.
+            "ProjectionBodySegment".into(),
+            NodeMatcher::new(SyntaxKind::ProjectionBody, |_| {
+                one_of(vec![
+                    Bracketed::new(vec![
+                        // Projection queries permit common scalar expressions.
+                        Sequence::new(vec![
+                            Ref::keyword("WITH").to_matchable(),
+                            Delimited::new(vec![
+                                Sequence::new(vec![
+                                    Ref::new("ExpressionSegment").to_matchable(),
+                                    Ref::keyword("AS").to_matchable(),
+                                    Ref::new("SingleIdentifierGrammar").to_matchable(),
+                                ])
+                                .to_matchable(),
+                            ])
+                            .to_matchable(),
+                        ])
+                        .config(|this| this.optional())
+                        .to_matchable(),
+                        Ref::new("SelectClauseSegment").to_matchable(),
+                        Ref::new("WhereClauseSegment").optional().to_matchable(),
+                        one_of(vec![
+                            Ref::new("OrderByClauseSegment").to_matchable(),
+                            Ref::new("GroupByClauseSegment").to_matchable(),
+                        ])
+                        .to_matchable(),
+                    ])
+                    .to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("INDEX").to_matchable(),
+                        one_of(vec![
+                            Ref::new("ColumnReferenceSegment").to_matchable(),
+                            Ref::new("ExpressionSegment").to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Ref::keyword("TYPE").to_matchable(),
+                        Ref::new("SingleIdentifierGrammar").to_matchable(),
+                    ])
+                    .to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            // `INDEX name expr TYPE type [GRANULARITY n]`
+            "TableIndexDefinitionSegment".into(),
+            NodeMatcher::new(SyntaxKind::IndexDefinition, |_| {
+                Sequence::new(vec![
+                    Ref::keyword("INDEX").to_matchable(),
+                    Ref::new("SingleIdentifierGrammar").to_matchable(),
+                    Ref::new("ExpressionSegment").to_matchable(),
+                    Ref::keyword("TYPE").to_matchable(),
+                    one_of(vec![
+                        Ref::new("FunctionSegment").to_matchable(),
+                        Ref::new("SingleIdentifierGrammar").to_matchable(),
+                    ])
+                    .to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("GRANULARITY").to_matchable(),
+                        RegexParser::new("[0-9]+", SyntaxKind::NumericLiteral).to_matchable(),
+                    ])
+                    .config(|this| this.optional())
+                    .to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            "AlterTableAddIndexDefinitionStatement".into(),
+            NodeMatcher::new(SyntaxKind::IndexDefinition, |dialect| {
+                dialect
+                    .grammar("TableIndexDefinitionSegment")
+                    .match_grammar(dialect)
+                    .unwrap()
+                    .copy(
+                        Some(vec![
+                            Ref::new("IfNotExistsGrammar").optional().to_matchable(),
+                        ]),
+                        None,
+                        Some(Ref::new("SingleIdentifierGrammar").to_matchable()),
+                        None,
+                        Vec::new(),
+                        false,
+                    )
+                    .copy(
+                        Some(vec![
+                            Ref::new("PositionalPlacementGrammar")
+                                .optional()
+                                .to_matchable(),
+                        ]),
+                        None,
+                        None,
+                        None,
+                        Vec::new(),
+                        false,
+                    )
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            "ProjectionDefinitionSegment".into(),
+            NodeMatcher::new(SyntaxKind::ProjectionDefinition, |_| {
+                Sequence::new(vec![
+                    Ref::keyword("PROJECTION").to_matchable(),
+                    Ref::new("SingleIdentifierGrammar").to_matchable(),
+                    Ref::new("ProjectionBodySegment").to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("WITH").to_matchable(),
+                        Ref::new("ProjectionDefinitionStatementSettingsClauseSegment")
+                            .to_matchable(),
+                    ])
+                    .config(|this| this.optional())
+                    .to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            "AlterTableAddProjectionDefinitionStatement".into(),
+            NodeMatcher::new(SyntaxKind::ProjectionDefinition, |dialect| {
+                dialect
+                    .grammar("ProjectionDefinitionSegment")
+                    .match_grammar(dialect)
+                    .unwrap()
+                    .copy(
+                        Some(vec![
+                            Ref::new("IfNotExistsGrammar").optional().to_matchable(),
+                        ]),
+                        None,
+                        Some(Ref::new("SingleIdentifierGrammar").to_matchable()),
+                        None,
+                        Vec::new(),
+                        false,
+                    )
+                    .copy(
+                        Some(vec![
+                            Ref::new("PositionalPlacementGrammar")
+                                .optional()
+                                .to_matchable(),
+                        ]),
+                        None,
+                        None,
+                        None,
+                        Vec::new(),
+                        false,
+                    )
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            "AlterTableModifyProjectionDefinitionStatement".into(),
+            NodeMatcher::new(SyntaxKind::ProjectionDefinition, |dialect| {
+                dialect
+                    .grammar("ProjectionDefinitionSegment")
+                    .match_grammar(dialect)
+                    .unwrap()
+                    .copy(
+                        Some(vec![Ref::new("IfExistsGrammar").optional().to_matchable()]),
+                        None,
+                        Some(Ref::new("SingleIdentifierGrammar").to_matchable()),
+                        None,
+                        Vec::new(),
+                        false,
+                    )
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            "ProjectionDefinitionStatementSettingsClauseSegment".into(),
+            NodeMatcher::new(SyntaxKind::SettingsClause, |dialect| {
+                Sequence::new(vec![
+                    Ref::keyword("SETTINGS").to_matchable(),
+                    Bracketed::new(vec![
+                        dialect
+                            .grammar("SettingsClauseSegment")
+                            .match_grammar(dialect)
+                            .unwrap()
+                            .copy(
+                                None,
+                                None,
+                                None,
+                                Some(vec![Ref::keyword("SETTINGS").to_matchable()]),
+                                Vec::new(),
+                                false,
+                            ),
+                    ])
+                    .to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            // A helper projection definition used in CREATE HYPOTHETICAL PROJECTION.
+            "ProjectionDefinitionCreateHypotheticalProjectionSegment".into(),
+            NodeMatcher::new(SyntaxKind::ProjectionDefinition, |dialect| {
+                dialect
+                    .grammar("ProjectionDefinitionSegment")
+                    .match_grammar(dialect)
+                    .unwrap()
+                    .copy(
+                        Some(vec![
+                            Ref::new("IfNotExistsGrammar").optional().to_matchable(),
+                        ]),
+                        None,
+                        Some(Ref::new("SingleIdentifierGrammar").to_matchable()),
+                        None,
+                        Vec::new(),
+                        false,
+                    )
+                    .copy(
+                        Some(vec![
+                            Sequence::new(vec![
+                                Ref::keyword("ON").to_matchable(),
+                                Ref::new("TableReferenceSegment").to_matchable(),
+                            ])
+                            .to_matchable(),
+                        ]),
+                        None,
+                        Some(Ref::new("ProjectionBodySegment").to_matchable()),
+                        None,
+                        Vec::new(),
+                        false,
+                    )
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            // A `CREATE HYPOTHETICAL PROJECTION` statement for ClickHouse.
+            // https://clickhouse.com/docs/reference/statements/hypothetical-projection#create-hypothetical-projection
+            "CreateHypotheticalProjectionStatementSegment".into(),
+            NodeMatcher::new(SyntaxKind::CreateHypotheticalProjectionStatement, |_| {
+                Sequence::new(vec![
+                    Ref::keyword("CREATE").to_matchable(),
+                    Ref::keyword("HYPOTHETICAL").to_matchable(),
+                    Ref::new("ProjectionDefinitionCreateHypotheticalProjectionSegment")
+                        .to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            // A `DROP HYPOTHETICAL PROJECTION` statement for ClickHouse.
+            // https://clickhouse.com/docs/reference/statements/hypothetical-projection#drop-hypothetical-projection
+            "DropHypotheticalProjectionStatementSegment".into(),
+            NodeMatcher::new(SyntaxKind::DropHypotheticalProjectionStatement, |_| {
+                Sequence::new(vec![
+                    Ref::keyword("DROP").to_matchable(),
+                    Ref::keyword("HYPOTHETICAL").to_matchable(),
+                    Ref::keyword("PROJECTION").to_matchable(),
+                    Ref::new("IfExistsGrammar").optional().to_matchable(),
+                    Ref::new("SingleIdentifierGrammar").to_matchable(),
+                    Ref::keyword("ON").to_matchable(),
+                    Ref::new("TableReferenceSegment").to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            // A `DROP ALL HYPOTHETICAL PROJECTIONS` statement for ClickHouse.
+            // https://clickhouse.com/docs/reference/statements/hypothetical-projection#drop-all-hypothetical-projections
+            "DropAllHypotheticalProjectionsStatementSegment".into(),
+            NodeMatcher::new(SyntaxKind::DropAllHypotheticalProjectionsStatement, |_| {
+                Sequence::new(vec![
+                    Ref::keyword("DROP").to_matchable(),
+                    Ref::keyword("ALL").to_matchable(),
+                    Ref::keyword("HYPOTHETICAL").to_matchable(),
+                    Ref::keyword("PROJECTIONS").to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+    ]);
+
     // https://clickhouse.com/docs/sql-reference/statements/alter
     clickhouse_dialect.replace_grammar(
         "AlterTableStatementSegment",
@@ -3519,16 +4035,9 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
                     ])
                     .config(|this| this.optional())
                     .to_matchable(),
-                    one_of(vec![
-                        Sequence::new(vec![
-                            Ref::keyword("AFTER").to_matchable(),
-                            Ref::new("SingleIdentifierGrammar").to_matchable(),
-                        ])
+                    Ref::new("PositionalPlacementGrammar")
+                        .optional()
                         .to_matchable(),
-                        Ref::keyword("FIRST").to_matchable(),
-                    ])
-                    .config(|this| this.optional())
-                    .to_matchable(),
                 ])
                 .to_matchable(),
                 // ALTER TABLE ... ADD ALIAS name FOR column_name
@@ -3698,16 +4207,9 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
                     ])
                     .config(|this| this.optional())
                     .to_matchable(),
-                    one_of(vec![
-                        Sequence::new(vec![
-                            Ref::keyword("AFTER").to_matchable(),
-                            Ref::new("SingleIdentifierGrammar").to_matchable(),
-                        ])
+                    Ref::new("PositionalPlacementGrammar")
+                        .optional()
                         .to_matchable(),
-                        Ref::keyword("FIRST").to_matchable(),
-                    ])
-                    .config(|this| this.optional())
-                    .to_matchable(),
                 ])
                 .to_matchable(),
                 // ALTER TABLE ... ALTER COLUMN name [TYPE] [type]
@@ -3727,16 +4229,9 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
                     ])
                     .to_matchable(),
                     // Without TYPE keyword
-                    one_of(vec![
-                        Sequence::new(vec![
-                            Ref::keyword("AFTER").to_matchable(),
-                            Ref::new("SingleIdentifierGrammar").to_matchable(),
-                        ])
+                    Ref::new("PositionalPlacementGrammar")
+                        .optional()
                         .to_matchable(),
-                        Ref::keyword("FIRST").to_matchable(),
-                    ])
-                    .config(|this| this.optional())
-                    .to_matchable(),
                 ])
                 .to_matchable(),
                 // ALTER TABLE ... REMOVE TTL
@@ -3824,6 +4319,52 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
                     Ref::new("WhereClauseSegment").to_matchable(),
                 ])
                 .to_matchable(),
+                Sequence::new(vec![
+                    Ref::keyword("ADD").to_matchable(),
+                    one_of(vec![
+                        Ref::new("AlterTableAddProjectionDefinitionStatement").to_matchable(),
+                        Ref::new("AlterTableAddIndexDefinitionStatement").to_matchable(),
+                    ])
+                    .to_matchable(),
+                ])
+                .to_matchable(),
+                Sequence::new(vec![
+                    Ref::keyword("DROP").to_matchable(),
+                    Ref::keyword("INDEX").to_matchable(),
+                    Ref::new("IfExistsGrammar").optional().to_matchable(),
+                    Ref::new("SingleIdentifierGrammar").to_matchable(),
+                ])
+                .to_matchable(),
+                Sequence::new(vec![
+                    Ref::keyword("MODIFY").to_matchable(),
+                    Ref::new("AlterTableModifyProjectionDefinitionStatement").to_matchable(),
+                ])
+                .to_matchable(),
+                Sequence::new(vec![
+                    Ref::keyword("DROP").to_matchable(),
+                    Ref::keyword("PROJECTION").to_matchable(),
+                    Ref::new("IfExistsGrammar").optional().to_matchable(),
+                    Ref::new("SingleIdentifierGrammar").to_matchable(),
+                ])
+                .to_matchable(),
+                Sequence::new(vec![
+                    one_of(vec![
+                        Ref::keyword("MATERIALIZE").to_matchable(),
+                        Ref::keyword("CLEAR").to_matchable(),
+                    ])
+                    .to_matchable(),
+                    Ref::keyword("PROJECTION").to_matchable(),
+                    Ref::new("IfExistsGrammar").optional().to_matchable(),
+                    Ref::new("SingleIdentifierGrammar").to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("IN").to_matchable(),
+                        Ref::keyword("PARTITION").to_matchable(),
+                        Ref::new("PartitionExpressionGrammar").to_matchable(),
+                    ])
+                    .config(|this| this.optional())
+                    .to_matchable(),
+                ])
+                .to_matchable(),
             ])
             .to_matchable(),
             Ref::new("SettingsClauseSegment").optional().to_matchable(),
@@ -3847,6 +4388,9 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
                 Ref::new("ExchangeDictionariesStatementSegment").to_matchable(),
                 Ref::new("TruncateDatabaseStatementSegment").to_matchable(),
                 Ref::new("TruncateTablesStatementSegment").to_matchable(),
+                Ref::new("CreateHypotheticalProjectionStatementSegment").to_matchable(),
+                Ref::new("DropHypotheticalProjectionStatementSegment").to_matchable(),
+                Ref::new("DropAllHypotheticalProjectionsStatementSegment").to_matchable(),
             ]),
             None,
             None,

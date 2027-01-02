@@ -20,6 +20,8 @@ class Team(Record):
 
     customer_id: Annotated[str, FieldFacts("Team", ValueType.TEXT)]
     display_name: Annotated[str, FieldFacts("Name", ValueType.NAME)]
+    picture_sha256: Annotated[str | None, FieldFacts("Picture version", ValueType.TEXT)] = None
+    picture_uri: Annotated[str | None, FieldFacts("Picture location", ValueType.LINK)] = None
     status: Annotated[str, FieldFacts("State", ValueType.STATUS)]
     plan: Annotated[Tier | None, FieldFacts("Plan", ValueType.CHOICE, home=Column("tier", table="org_tiers"))] = None
     seats: Annotated[int | None, FieldFacts("Seats", ValueType.COUNT, home=Column("seats", table="org_tiers"))] = None
@@ -35,6 +37,7 @@ class Team(Record):
     is_upload_paused: Annotated[bool | None, FieldFacts("Uploads paused", ValueType.YES_NO, home=Worked("app.accounts.billing.storage_guard:is_upload_paused"))] = None
     billed_storage_bytes: Annotated[int | None, FieldFacts("Storage billed", ValueType.NUMBER, unit=Unit.BYTE, home=Column("bytes", table="storage_readings"))] = None
     generation_enabled: Annotated[bool | None, FieldFacts("Probe writes summaries", ValueType.YES_NO, home=Column("generation_enabled", table="tenant_settings"))] = None
+    has_workspace: Annotated[bool | None, FieldFacts("Has a workspace", ValueType.YES_NO, home=Worked("app.projects.workspaces.first_workspace:has_own_workspace"))] = None
     file_storage: Annotated[FileStorage | None, FieldFacts("Files kept in", ValueType.CHOICE, home=Column("file_storage", table="tenant_settings"))] = None
     preferences: Annotated[dict, OPEN_FIELD] = Field(default_factory=dict)
     created_at: Annotated[datetime, FieldFacts("Joined", ValueType.TIME)]

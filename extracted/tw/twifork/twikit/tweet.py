@@ -4,6 +4,7 @@ import re
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from .errors import TweetNotAvailable
 from .geo import Place
 from .media import MEDIA_TYPE, _media_from_data
 from .user import User
@@ -13,6 +14,7 @@ if TYPE_CHECKING:
     from httpx import Response
 
     from .client.client import Client
+    from .community import Community
     from .utils import Result
 
 
@@ -104,6 +106,11 @@ class Tweet:
     conversation_ids : list[:class:`str`] | None
         IDs of every tweet in the conversation module this tweet arrived in,
         as X grouped them. None when the tweet did not come from one.
+    community : :class:`.Community` | None
+        The community the tweet was posted in, on tweets from
+        :func:`.Client.get_communities_timeline`. None otherwise.
+        :func:`update` refreshes it only when X sends the community along;
+        ``tweet.community.update()`` always does.
     source : :class:`str` | None
         The raw source anchor of the client the tweet was posted from.
     source_name : :class:`str` | None
@@ -123,6 +130,7 @@ class Tweet:
         self.related_tweets: list[Tweet] | None = None
         self.thread: list[Tweet] | None = None
         self.conversation_ids: list[str] | None = None
+        self.community: Community | None = None
 
     @property
     def id(self) -> str:
@@ -376,6 +384,9 @@ class Tweet:
                     i.get('key'): i.get('value')
                     for i in card_data
                 }
+            # X also sends the bindings as a plain mapping.
+            if isinstance(card_data, dict):
+                return card_data
 
     @property
     def has_card(self) -> bool:
@@ -498,20 +509,47 @@ class Tweet:
         """
         return await self._client.retweet(self.id)
 
+    def _original_id(self) -> str:
+        """
+        The id of the retweeted tweet, or of this one if it is not a retweet.
+
+        A retweet has an id of its own that some endpoints do not resolve.
+        Measured: undoing a retweet with it answers 200 and removes nothing,
+        its retweeters and favoriters come back empty, and a bookmark is
+        refused. Likes, replies, quotes and votes do reach the original.
+        """
+        wrapper = self._legacy.get('retweeted_status_result')
+        if wrapper is None:
+            return self.id
+        source = wrapper.get('result') if isinstance(wrapper, dict) else None
+        if isinstance(source, dict) and 'tweet' in source:
+            source = source['tweet']
+        if (not isinstance(source, dict)
+                or source.get('__typename') in ('TweetTombstone', 'TweetUnavailable')
+                or not source.get('rest_id')):
+            raise TweetNotAvailable('The original tweet is unavailable.')
+        return source['rest_id']
+
     async def delete_retweet(self) -> Response:
         """
-        Deletes the retweet.
+        Deletes the retweet. Works on the original tweet and on the retweet
+        as it appears in a timeline.
 
         Returns
         -------
         :class:`httpx.Response`
             Response returned from twitter api.
 
+        Raises
+        ------
+        :exc:`TweetNotAvailable` : If the tweet is a retweet and X did not
+            say of which tweet.
+
         See Also
         --------
         Client.delete_retweet
         """
-        return await self._client.delete_retweet(self.id)
+        return await self._client.delete_retweet(self._original_id())
 
     async def bookmark(self) -> Response:
         """
@@ -526,7 +564,7 @@ class Tweet:
         --------
         Client.bookmark_tweet
         """
-        return await self._client.bookmark_tweet(self.id)
+        return await self._client.bookmark_tweet(self._original_id())
 
     async def delete_bookmark(self) -> Response:
         """
@@ -599,8 +637,8 @@ class Tweet:
         --------
         >>> tweet_text = 'Example text'
         >>> media_ids = [
-        ...     client.upload_media('image1.png'),
-        ...     client.upload_media('image2.png')
+        ...     await client.upload_media('image1.png'),
+        ...     await client.upload_media('image2.png')
         ... ]
         >>> await tweet.reply(
         ...     tweet_text,
@@ -616,7 +654,7 @@ class Tweet:
         )
 
     async def get_retweeters(
-        self, count: str = 40, cursor: str | None = None
+        self, count: int = 40, cursor: str | None = None
     ) -> Result[User]:
         """
         Retrieve users who retweeted the tweet.
@@ -635,27 +673,24 @@ class Tweet:
 
         Examples
         --------
-        >>> tweet_id = '...'
-        >>> retweeters = tweet.get_retweeters()
+        >>> retweeters = await tweet.get_retweeters()
         >>> print(retweeters)
         [<User id="...">, <User id="...">, ..., <User id="...">]
 
-        >>> more_retweeters = retweeters.next()  # Retrieve more retweeters.
+        >>> more_retweeters = await retweeters.next()  # Retrieve more retweeters.
         >>> print(more_retweeters)
         [<User id="...">, <User id="...">, ..., <User id="...">]
         """
-        return await self._client.get_retweeters(self.id, count, cursor)
+        return await self._client.get_retweeters(self._original_id(), count, cursor)
 
     async def get_favoriters(
-        self, count: str = 40, cursor: str | None = None
+        self, count: int = 40, cursor: str | None = None
     ) -> Result[User]:
         """
         Retrieve users who favorited a specific tweet.
 
         Parameters
         ----------
-        tweet_id : :class:`str`
-            The ID of the tweet.
         count : :class:`int`, default=40
             The maximum number of users to retrieve.
         cursor : :class:`str`, default=None
@@ -668,16 +703,15 @@ class Tweet:
 
         Examples
         --------
-        >>> tweet_id = '...'
-        >>> favoriters = tweet.get_favoriters()
+        >>> favoriters = await tweet.get_favoriters()
         >>> print(favoriters)
         [<User id="...">, <User id="...">, ..., <User id="...">]
 
-        >>> more_favoriters = favoriters.next()  # Retrieve more favoriters.
+        >>> more_favoriters = await favoriters.next()  # Retrieve more favoriters.
         >>> print(more_favoriters)
         [<User id="...">, <User id="...">, ..., <User id="...">]
         """
-        return await self._client.get_favoriters(self.id, count, cursor)
+        return await self._client.get_favoriters(self._original_id(), count, cursor)
 
     async def get_similar_tweets(self) -> list[Tweet]:
         """
@@ -693,6 +727,20 @@ class Tweet:
 
     async def update(self) -> None:
         new = await self._client.get_tweet_by_id(self.id)
+        if self.community is not None:
+            # community.py imports this module.
+            from .community import Community
+            data = subobject(
+                subobject(new._data, 'community_results'), 'result'
+            )
+            # Measured: X leaves the community out of this answer. The tweet
+            # is still in it, so keep what the timeline said then.
+            if data.get('id_str'):
+                new.community = Community(
+                    self._client, {**data, 'rest_id': data['id_str']}
+                )
+            else:
+                new.community = self.community
         self.__dict__.update(new.__dict__)
 
     def __repr__(self) -> str:
@@ -863,6 +911,12 @@ class Poll:
 
         self.selected_choice: str | None = _binding('selected_choice')
 
+    def _choice_number(self, label: str) -> str | None:
+        for entry in self.choices:
+            if entry.get('label') == label:
+                return entry['number']
+        return None
+
     async def vote(self, selected_choice: str) -> Poll:
         """
         Vote on the poll with the specified selected choice.
@@ -879,14 +933,8 @@ class Poll:
         # X wants the ordinal ("1", "2", ...), not the label - passing the
         # label through verbatim, as the signature promised, always came back
         # as CardModelProviderException. Accept either and translate.
-        choice = str(selected_choice)
-        for entry in self.choices:
-            if entry.get('label') == selected_choice:
-                choice = entry['number']
-                break
-
         return await self._client.vote(
-            choice,
+            self._choice_number(selected_choice) or str(selected_choice),
             self.id,
             self.tweet_id,
             self.name

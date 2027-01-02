@@ -38,14 +38,21 @@ from ..exceptions import UnsupportedFeatureError
 from ..pivots import (
     _BLANK,
     _NAME_RE,
+    _SHOW_AS_NEEDS_BASE_FIELD,
     _SUBTOTALS,
+    _XLSB_SHOW_VALUES_AS_CODES,
+    _XLSX_SHOW_VALUES_AS,
     SUPPORTED_PIVOT_FUNCTIONS,
+    SUPPORTED_SHOW_VALUES_AS,
     LoadedPivotField,
     PivotFeeder,
     PivotTable,
     PivotValue,
     _Metric,
     _key,
+    _show_as_parts,
+    _normalize_base_item,
+    _normalize_show_values_as,
     normalize_pivots,
     pivot_table_xml,
 )
@@ -133,6 +140,52 @@ def _field_index(pivot: Any, field_name: str) -> int:
     return -1
 
 
+def _check_data_field(pivot: Any, entry: Any) -> None:
+    """Refuse one edited value field a save cannot write exactly."""
+    function = str(getattr(entry, "function", "")).casefold()
+    if function not in SUPPORTED_PIVOT_FUNCTIONS:
+        raise ValueError(
+            f"pivot value function must be one of {sorted(SUPPORTED_PIVOT_FUNCTIONS)}, got {function!r}"
+        )
+    field_name = getattr(entry, "field", None)
+    if not isinstance(field_name, str) or not field_name:
+        raise ValueError("pivot value field must be a non-empty string")
+    if pivot._field_names and _field_index(pivot, field_name) < 0:
+        raise ValueError(f"pivot field {field_name!r} is not a column of the pivot source")
+    if getattr(entry, "name", None) is not None and (not isinstance(entry.name, str) or not entry.name):
+        raise ValueError("pivot value name must be a non-empty string or None")
+    fmt = getattr(entry, "number_format", None)
+    if fmt is not None and (not isinstance(fmt, str) or not fmt):
+        raise ValueError("pivot value number_format must be a non-empty string or None")
+    try:
+        show = _normalize_show_values_as(getattr(entry, "show_values_as", "normal"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"pivot {pivot.name!r}: {exc}") from exc
+    if show not in SUPPORTED_SHOW_VALUES_AS:
+        raise ValueError(
+            f"pivot value show_values_as must be one of {sorted(SUPPORTED_SHOW_VALUES_AS)}, got {show!r}"
+        )
+    base_field = getattr(entry, "base_field", None)
+    if base_field is not None:
+        if isinstance(base_field, bool) or not isinstance(base_field, (str, int)):
+            raise TypeError("pivot value base_field must be a field name, an index or None")
+        if isinstance(base_field, str) and not base_field:
+            raise ValueError("pivot value base_field must be a non-empty string or None")
+        if isinstance(base_field, int) and base_field < 0:
+            raise ValueError("pivot value base_field index must not be negative")
+        if pivot._field_names:
+            base_index = _field_index(pivot, base_field) if isinstance(base_field, str) else base_field
+            if base_index < 0 or base_index >= len(pivot._field_names):
+                raise ValueError(f"pivot base field {base_field!r} is not a column of the pivot source")
+            axis_indexes = set(pivot._row_field_indexes) | set(pivot._col_field_indexes)
+            if show in _SHOW_AS_NEEDS_BASE_FIELD and axis_indexes and base_index not in axis_indexes:
+                raise ValueError(f"pivot base field {base_field!r} must be a row or column field of the pivot")
+    try:
+        _normalize_base_item(getattr(entry, "base_item", None))
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"pivot {pivot.name!r}: {exc}") from exc
+
+
 def check_pivot_edits(workbook: Any) -> None:
     """Refuse pivot edits a save cannot make exactly, before anything is written."""
     seen_names: set[str] = set()
@@ -170,22 +223,8 @@ def check_pivot_edits(workbook: Any) -> None:
                     )
             if not pivot.data_fields:
                 raise ValueError(f"pivot {pivot.name!r} needs at least one value field")
-            for entry, _saved in zip(pivot.data_fields, saved_fields, strict=False):
-                function = str(getattr(entry, "function", "")).casefold()
-                if function not in SUPPORTED_PIVOT_FUNCTIONS:
-                    raise ValueError(
-                        f"pivot value function must be one of {sorted(SUPPORTED_PIVOT_FUNCTIONS)}, got {function!r}"
-                    )
-                field_name = getattr(entry, "field", None)
-                if not isinstance(field_name, str) or not field_name:
-                    raise ValueError("pivot value field must be a non-empty string")
-                if pivot._field_names and _field_index(pivot, field_name) < 0:
-                    raise ValueError(f"pivot field {field_name!r} is not a column of the pivot source")
-                if getattr(entry, "name", None) is not None and (not isinstance(entry.name, str) or not entry.name):
-                    raise ValueError("pivot value name must be a non-empty string or None")
-                fmt = getattr(entry, "number_format", None)
-                if fmt is not None and (not isinstance(fmt, str) or not fmt):
-                    raise ValueError("pivot value number_format must be a non-empty string or None")
+            for entry in pivot.data_fields:
+                _check_data_field(pivot, entry)
 
 
 def _patch_definition(
@@ -239,6 +278,11 @@ def _patch_definition(
         tag = _pivot_set_attr(tag, "name", entry.caption)
         function = str(entry.function).casefold()
         tag = _pivot_set_attr(tag, "subtotal", None if function == "sum" else _SUBTOTALS[function])
+        default_base = pivot._row_field_indexes[0] if pivot._row_field_indexes else 0
+        show_name, base_field, base_item = _show_as_parts(entry, pivot._field_names, default_base)
+        tag = _pivot_set_attr(tag, "showDataAs", None if show_name == "normal" else _XLSX_SHOW_VALUES_AS.get(show_name, show_name))
+        tag = _pivot_set_attr(tag, "baseField", str(base_field))
+        tag = _pivot_set_attr(tag, "baseItem", str(base_item))
         if num_fmt_ids is not None:
             fmt_id = num_fmt_ids[index] if index < len(num_fmt_ids) else None
             tag = _pivot_set_attr(tag, "numFmtId", None if fmt_id is None else str(fmt_id))
@@ -464,6 +508,14 @@ def _surgical_rerender(sheet: Any, pivot: Any, source_sheet: Any, excel_table: A
     """
     if not pivot._row_items or not pivot._col_items:
         return None
+    # A "show values as" transform needs the whole grid at once; the feeder
+    # path recomputes compact layouts, other layouts keep their cells until
+    # Excel refreshes the (patched) definition.
+    if any(
+        _normalize_show_values_as(getattr(entry, "show_values_as", None), strict=False) != "normal"
+        for entry in pivot.data_fields
+    ):
+        return None
     try:
         loc_c1, loc_r1, loc_c2, loc_r2 = parse_cell_range(pivot.location)
     except (ValueError, TypeError):
@@ -562,6 +614,29 @@ def _feeder_eligible(pivot: Any) -> bool:
     )
 
 
+def _blank_stale_numeric_cells(sheet: Any, pivot: Any, updates: dict[str, Any]) -> None:
+    """Clear numeric report cells a "show values as" transform no longer writes.
+
+    The transform blanks some cells (the first item has no previous, totals
+    have no base item) and the feeder omits those, so without this the old
+    numbers would stay in the report.
+    """
+    if not any(
+        _normalize_show_values_as(getattr(entry, "show_values_as", None), strict=False) != "normal"
+        for entry in pivot.data_fields
+    ):
+        return
+    old_c1, old_r1, old_c2, old_r2 = parse_cell_range(pivot.location)
+    for row in range(old_r1, old_r2 + 1):
+        for column in range(old_c1, old_c2 + 1):
+            ref = f"{column_label(column)}{row + 1}"
+            if ref in updates:
+                continue
+            cell = sheet._existing_cell(row + 1, column + 1)
+            if cell is not None and isinstance(cell.value, (int, float)) and not isinstance(cell.value, bool):
+                updates[ref] = None
+
+
 def _rerender(workbook: Any, sheet: Any, pivot: Any) -> tuple[dict[str, Any], tuple[str, int, int] | None, Any] | None:
     """Recompute an edited pivot's report cells from its source table in the model.
 
@@ -598,6 +673,9 @@ def _rerender(workbook: Any, sheet: Any, pivot: Any) -> tuple[dict[str, Any], tu
                     function=str(entry.function).casefold(),
                     name=getattr(entry, "name", None),
                     number_format=getattr(entry, "number_format", None),
+                    show_values_as=_normalize_show_values_as(getattr(entry, "show_values_as", None), strict=False),
+                    base_field=getattr(entry, "base_field", None),
+                    base_item=getattr(entry, "base_item", None),
                 )
                 for entry in pivot.data_fields
             ],
@@ -645,6 +723,7 @@ def _rerender(workbook: Any, sheet: Any, pivot: Any) -> tuple[dict[str, Any], tu
                 updates[f"{column_label(column)}{row + 1}"] = value
             elif isinstance(value, str) and value in captions:
                 updates[f"{column_label(column)}{row + 1}"] = value
+        _blank_stale_numeric_cells(sheet, pivot, updates)
         return updates, None, render
     updates = {f"{column_label(column)}{row + 1}": value for (row, column), value in cells.items()}
     old_c1, old_r1, old_c2, old_r2 = parse_cell_range(pivot.location)
@@ -945,14 +1024,17 @@ def _patch_xlsb_pivot_table(
             if di_index < len(pivot.data_fields):
                 entry = pivot.data_fields[di_index]
                 function = str(entry.function).casefold()
+                default_base = pivot._row_field_indexes[0] if pivot._row_field_indexes else 0
+                show_name, show_base_field, show_base_item = _show_as_parts(entry, pivot._field_names, default_base)
+                show_code = _XLSB_SHOW_VALUES_AS_CODES.get(show_name, 0)
                 replacement = (
                     struct.pack(
                         "<6I",
                         _field_index(pivot, str(entry.field)),
                         _XLSB_SUBTOTAL_CODES[function],
-                        0,
-                        0,
-                        0,
+                        show_code,
+                        show_base_field,
+                        show_base_item,
                         fmt_ids[di_index] or 0,
                     )
                     + b"\x01"

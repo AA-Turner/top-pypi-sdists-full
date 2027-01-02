@@ -12,7 +12,7 @@ __all__ = (
     "replace",
     "replace_with_desc",
 )
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 import datetime
 import importlib.resources
@@ -23,8 +23,8 @@ from typing import TypeAlias
 
 logging.getLogger(__name__).addHandler(logging.NullHandler())
 
-EMOJI_VERSION = "16.0"
-URL = f"https://unicode.org/Public/emoji/{EMOJI_VERSION}/emoji-test.txt"
+EMOJI_VERSION = "18.0"
+URL = f"https://unicode.org/Public/{EMOJI_VERSION}.0/emoji/emoji-test.txt"
 
 # Type alias for the bundled emoji → description mapping. (PEP 695 `type`
 # statement requires Python 3.12+; using TypeAlias keeps 3.10/3.11 support.)
@@ -79,15 +79,14 @@ def replace(string: str, repl: str = "") -> str:
 
 def replace_with_desc(string: str, sep: str = ":") -> str:
     """Replace emojis in ``string`` with their description, surrounded by ``sep``."""
-    found = findall(string)
-    result = string
-    for emoji, desc in found.items():
-        result = result.replace(emoji, sep + desc + sep)
+    # Substitute in a single pass so that an emoji which is a prefix of a longer
+    # sequence (e.g. 👍 and 👍🏽) cannot be replaced inside that sequence.
+    result = _EMOJI_PAT.sub(lambda m: sep + _CODE_TO_DESC[m.group()] + sep, string)
     return _ORPHAN_VS_PAT.sub("", result)
 
 
 # This variable is updated automatically from scripts/download_codes.py
-_LDT = datetime.datetime(2026, 4, 18, 0, 0, 0, 0, tzinfo=datetime.timezone.utc)
+_LDT = datetime.datetime(2027, 1, 1, 16, 49, 42, 567081, tzinfo=datetime.timezone.utc)
 
 
 def last_downloaded_timestamp() -> datetime.datetime:

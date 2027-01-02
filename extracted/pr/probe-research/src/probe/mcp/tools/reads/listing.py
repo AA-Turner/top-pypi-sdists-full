@@ -41,6 +41,43 @@ class BrowseListMixin:
     # never skipping a row it did not send. See `browse_list` for why a position
     # is always the last row sent and never a count.
 
+    def _list_directory_page(self, *, last_sent: str | None, mode, page_size: int, sent: list, query: str | None) -> str | None:
+        """Ask for the anchor, one page and one lookahead. Legacy servers ignore the window and return all rows."""
+        resume = None
+        if last_sent is not None:
+            try:
+                name, ident = json.loads(last_sent)
+                resume = (str(name), str(ident))
+            except (ValueError, TypeError):
+                raise errors.ValidationError(
+                    "malformed browse cursor: pass the next_cursor value from a previous call with the same arguments",
+                    status=422,
+                ) from None
+        if mode is BrowseMode.PEOPLE:
+            query = (query or "").strip() or None
+            rows = self.source.fetch_people(query, limit=page_size, after=resume)
+            key, card = self._get_person_key, self._build_person_row
+        else:
+            query = None  # Workspace browse always walks in name order.
+            rows = self.source.workspaces(limit=page_size, after=resume)
+            key, card = self._workspace_key, self._workspace_row
+        if not query:
+            # Old servers sort people by role and may sort workspaces under a different collation.
+            rows.sort(key=key)
+        start = 0
+        if resume is not None:
+            if query:
+                anchor = next((i for i, row in enumerate(rows) if key(row) == resume), None)
+                if anchor is None:
+                    raise self._gone("teammate")
+                start = anchor + 1
+            else:
+                start = next((i for i, row in enumerate(rows) if key(row) > resume), len(rows))
+        for offset, row in enumerate(rows[start:start + page_size], start=start):
+            after = self._list_cursor(mode, last=json.dumps(list(key(row)))) if offset + 1 < len(rows) else None
+            sent.append((card(row), after))
+        return sent[-1][1] if sent else None
+
     #: Rows one flat-listing page fetches at most. Kept small: a notes
     #: continuation re-reads its page to find the row it stopped after.
     _BROWSE_LIST_MAX = 50
@@ -335,45 +372,9 @@ class BrowseListMixin:
                     )
                 sent.append((self._note_row(row), after))
             views_by_kind = {row["entity_type"] for row, _ in sent if "entity_type" in row}
-        elif mode is BrowseMode.WORKSPACES:
-            # The whole list, every call (the route does not page; creation is
-            # capped tenant-wide), resumed at the first workspace whose SORT
-            # KEY is past the last one sent. The key, not the id: a workspace
-            # renamed between pages moves in the order, and resuming after
-            # wherever its id now sits ended the walk early or repeated rows.
-            rows = [row for row in self.source.workspaces() or [] if isinstance(row, dict)]
-            # In OUR key's order, not just the route's: they agree on prod
-            # (datcollate=C), and on a database where they do not, resuming in
-            # the route's order could hand back the same page forever.
-            rows.sort(key=self._workspace_key)
-            start = 0
-            if last_sent is not None:
-                try:
-                    name, ident = json.loads(last_sent)
-                    resume = (str(name), str(ident))
-                except (ValueError, TypeError):
-                    raise errors.ValidationError(
-                        "malformed browse cursor: pass the next_cursor value from a "
-                        "previous call with the same arguments",
-                        status=422,
-                    ) from None
-                start = next(
-                    (i for i, row in enumerate(rows) if self._workspace_key(row) > resume),
-                    len(rows),
-                )
-            window = rows[start : start + page_size]
-            for offset, row in enumerate(window, start=start):
-                after = (
-                    self._list_cursor(mode, last=json.dumps(list(self._workspace_key(row))))
-                    if offset + 1 < len(rows)
-                    else None
-                )
-                sent.append((self._workspace_row(row), after))
-            end = sent[-1][1] if sent else None
-            views_by_kind = set()
-        elif mode is BrowseMode.PEOPLE:
-            end = self._list_people_page(
-                last_sent=last_sent, mode=mode, page_size=page_size, sent=sent, query=query
+        elif mode in (BrowseMode.WORKSPACES, BrowseMode.PEOPLE):
+            end = self._list_directory_page(
+                last_sent=last_sent, mode=mode, page_size=page_size, sent=sent, query=query,
             )
             views_by_kind = set()
         elif mode is BrowseMode.SESSIONS:

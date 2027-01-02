@@ -47,3 +47,13 @@ class IdentityStrength(StrEnum):
     BYTES = "bytes"
     PARTIAL = "partial"
     POINTER = "pointer"
+
+
+class EvalColumn(StrEnum):
+    """Sortable columns of an evaluation list."""
+
+    NAME = "name"
+    VERSION = "version"
+    DATASET = "dataset"
+    RUNS = "runs"
+    UPDATED = "updated"

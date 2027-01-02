@@ -1,6 +1,7 @@
 """``client.agents.tests.batches.wait``, the one method of ``client.agents``
 that is not an operation of the API. The generated clients inherit it."""
 
+import math
 import time
 from typing import TYPE_CHECKING, Optional
 
@@ -22,7 +23,9 @@ class _Poll:
     """When to ask again."""
 
     def __init__(self, timeout: float, interval: float) -> None:
-        if interval <= 0:
+        if math.isnan(timeout):
+            raise ValueError("timeout must not be NaN")
+        if math.isnan(interval) or interval <= 0:
             raise ValueError("poll_interval must be more than 0 seconds")
         self._timeout = timeout
         self._interval = interval
@@ -68,6 +71,8 @@ class BatchWait:
             BatchTimeoutError: If the batch is still running after ``timeout``.
                 It goes on running: call ``wait`` again, or ``batches.cancel``
                 to drop the runs that have not started
+            ValueError: Before any request, if ``timeout`` is NaN, or if
+                ``poll_interval`` is NaN or not more than 0
         """
         options = as_request_options(request_options)
         poll = _Poll(timeout, poll_interval)
@@ -113,6 +118,8 @@ class AsyncBatchWait:
             BatchTimeoutError: If the batch is still running after ``timeout``.
                 It goes on running: call ``wait`` again, or ``batches.cancel``
                 to drop the runs that have not started
+            ValueError: Before any request, if ``timeout`` is NaN, or if
+                ``poll_interval`` is NaN or not more than 0
         """
         options = as_request_options(request_options)
         poll = _Poll(timeout, poll_interval)

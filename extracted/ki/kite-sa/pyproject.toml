@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "kite-sa"
-version = "1.15.3"
+version = "1.15.4"
 description = "Official Python client for the Kite API: Saudi real-estate listings and market data."
 readme = "README.md"
 license = "MIT"

@@ -28,6 +28,7 @@ from nab_project.resolve import (
     ResolveResult,
 )
 from nab_provider.provider import InvalidUploadTimeError
+from nab_provider.targets.environment import marker_environment
 from nab_provider.targets.markers import (
     IntractableMarkerError,
 )
@@ -536,18 +537,22 @@ class TestLockCommandUniversal:
             'python = "==3.11"\n'
             'platforms = ["linux_x86_64"]\n',
         )
-        listings = {
-            name: [make_wheel("1.0", package=name, hashes=(("sha256", "a" * 64),))]
+        wheels = {
+            name: make_wheel("1.0", package=name, hashes=(("sha256", "a" * 64),))
             for name in ("foo", "devonly", "testonly", "leaf")
         }
         metadata = {
-            wheels[0].metadata_url: make_metadata(name, "1.0")
-            for name, wheels in listings.items()
+            wheel.url + ".metadata": make_metadata(name, "1.0")
+            for name, wheel in wheels.items()
         }
-        metadata[listings["testonly"][0].metadata_url] = make_metadata(
+        metadata[wheels["testonly"].url + ".metadata"] = make_metadata(
             "testonly", "1.0", "leaf==1.0"
         )
-        coordinator = make_coordinator(listings=listings, metadata_by_url=metadata)
+        coordinator = make_coordinator(
+            listings={name: [wheel] for name, wheel in wheels.items()},
+            metadata_by_url=metadata,
+        )
+
         out = hermetic_roots / "pylock.toml"
         with patch(
             "nab_project.resolve.FetchCoordinator",
@@ -574,7 +579,8 @@ class TestLockCommandUniversal:
             selected = {
                 package.name
                 for package, _artifact in pylock.select(
-                    environment=dict(make_target().marker_env), dependency_groups=groups
+                    environment=marker_environment(make_target().marker_env),
+                    dependency_groups=groups,
                 )
             }
             assert selected == expected, groups

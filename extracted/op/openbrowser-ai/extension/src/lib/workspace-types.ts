@@ -149,26 +149,43 @@ export interface Project {
   created_at_ms?: number;
 }
 
+/** Day numbers count from Monday (0) to Sunday (6), the same as the broker. */
+export type AutomationSchedule =
+  | { kind: "daily" | "weekdays"; time: string }
+  | { kind: "days"; days: number[]; time: string }
+  | { kind: "every_hours"; hours: number }
+  | { kind: "once"; at_ms: number };
+
+export type AutomationResult = "waiting for approval" | "working" | "done" | "stopped" | "failed" | "gone";
+
+export interface AutomationRecent {
+  thread_id: string | null;
+  run_id: string | null;
+  at_ms: number;
+  result: AutomationResult;
+}
+
 export interface Automation {
   automation_id: string;
   name: string;
   prompt: string;
   argv: string[] | null;
   cwd: string;
-  interval_seconds: number;
+  harness_id?: string | null;
+  model_id?: string | null;
+  effort_id?: string | null;
+  can_change_files?: boolean;
+  schedule?: AutomationSchedule | null;
+  /** Only older automations that repeat after a number of seconds have this. */
+  interval_seconds: number | null;
   enabled: boolean;
   created_at_ms: number;
   last_run_at_ms: number | null;
-  next_run_at_ms: number;
-}
-
-export interface Connector {
-  id: string;
-  name: string;
-  auth: string;
-  configured: boolean;
-  verified: boolean;
-  config: Record<string, unknown>;
+  next_run_at_ms: number | null;
+  run_state?: string;
+  last_error?: string | null;
+  last_result?: AutomationResult | null;
+  recent?: AutomationRecent[];
 }
 
 export interface SkillInventory {
@@ -308,41 +325,53 @@ export function elapsed(ms: number): string {
   return `${Math.floor(hours / 24)}d`;
 }
 
-export function eventLabel(event: string): string {
-  const labels: Record<string, string> = {
-    "approval.cancelled": "Approval cancelled",
-    "approval.decided": "Approval decided",
-    "approval.requested": "Approval requested",
-    "automation.fired": "Automation started",
-    "run.requested": "Agent run requested",
-    "run.started": "Agent run started",
-    "run.delta": "Agent response streaming",
-    "run.tool": "Agent tool updated",
-    "run.subagent": "Worker updated",
-    "orchestrator.planned": "Orchestrator planned",
-    "orchestrator.started": "Orchestrator started",
-    "orchestrator.updated": "Orchestrator updated",
-    "orchestrator.stopped": "Orchestrator stopped",
-    "worker.started": "Worker started",
-    "worker.updated": "Worker updated",
-    "worker.error": "Worker error",
-    "run.usage": "Agent usage updated",
-    "run.completed": "Agent run completed",
-    "run.failed": "Agent run failed",
-    "run.stopped": "Agent run stopped",
-    "terminal.started": "Terminal started",
-    "terminal.exited": "Terminal exited",
-    "terminal.stopped": "Terminal stopped",
-    "thread.created": "Thread created",
-    "thread.message": "Thread message added",
-    "thread.updated": "Thread updated",
-  };
-  return labels[event] ?? event.replaceAll(".", " ").replaceAll("_", " ");
-}
+const EVENT_LABELS: Record<string, string> = {
+  "agent.account.cleared": "Account removed",
+  "agent.account.saved": "Account saved",
+  "agent.install.progress": "Agent installation",
+  "agent.sign_in.progress": "Agent sign-in",
+  "approval.cancelled": "Question withdrawn",
+  "approval.decided": "Question answered",
+  "approval.requested": "An agent asked for permission",
+  "automation.created": "Automation added",
+  "automation.deleted": "Automation deleted",
+  "automation.fired": "Automation started",
+  "automation.updated": "Automation changed",
+  "browser.tab.action": "Tab used",
+  "client.paired": "Browser connected",
+  "client.revoked": "Browser signed out",
+  "mcp.config.applied": "MCP servers changed",
+  "mcp.config.diffed": "MCP servers checked",
+  "orchestrator.planned": "Workers planned",
+  "orchestrator.started": "Workers started",
+  "orchestrator.stopped": "Workers stopped",
+  "orchestrator.updated": "Workers changed",
+  "project.added": "Project added",
+  "run.completed": "Answer finished",
+  "run.delta": "Answer is coming",
+  "run.failed": "Answer failed",
+  "run.requested": "Message sent",
+  "run.started": "Agent started",
+  "run.stopped": "Answer stopped",
+  "run.subagent": "Worker changed",
+  "run.tool": "Tool used",
+  "run.usage": "Tokens counted",
+  "selection.changed": "Agent or model chosen",
+  "settings.updated": "Settings changed",
+  "terminal.exited": "Command finished",
+  "terminal.started": "Command started",
+  "terminal.stopped": "Command stopped",
+  "thread.created": "Thread created",
+  "thread.message": "Message added",
+  "thread.updated": "Thread changed",
+  "worker.error": "Worker failed",
+  "worker.started": "Worker started",
+  "worker.updated": "Worker changed",
+};
 
-export function terminalOutputText(payload: Record<string, unknown> | undefined): string {
-  const value = payload?.data ?? payload?.chunk ?? "";
-  return typeof value === "string" ? value : "";
+export function eventLabel(event: string): string {
+  const words = event.replaceAll(/[._]/g, " ");
+  return EVENT_LABELS[event] ?? words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 export interface ImportedHarness {
@@ -370,6 +399,9 @@ export interface ImportedSession {
   project: string;
   /// Null when the file is too large to count its messages.
   messages: number | null;
+  /// The agent can go on with it in a thread.
+  can_continue?: boolean;
+  updated_at_ms?: number;
 }
 
 export type SetupAccountKind = "api_key" | "bedrock" | "vertex" | "azure" | "litellm";

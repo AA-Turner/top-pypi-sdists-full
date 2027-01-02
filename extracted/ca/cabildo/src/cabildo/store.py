@@ -571,6 +571,20 @@ CREATE TABLE IF NOT EXISTS life_sessions (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_life_open ON life_sessions(conversation)
     WHERE ended_at IS NULL;
+-- Every state change of a session, written in the transaction of the change (life_log.py, LIFE-8).
+-- Rows are never updated or deleted.
+CREATE TABLE IF NOT EXISTS life_events (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    at           REAL NOT NULL,
+    conversation TEXT NOT NULL,
+    life_id      INTEGER NOT NULL,       -- the life_sessions row
+    from_state   TEXT NOT NULL,
+    to_state     TEXT NOT NULL,
+    action       TEXT NOT NULL,          -- the action of the model
+    signal       TEXT NOT NULL DEFAULT '',  -- what made it: a hook, a process exit
+    decided_by   TEXT NOT NULL DEFAULT ''   -- hook, daemon, host, restart-all
+);
+CREATE INDEX IF NOT EXISTS idx_life_events_conv ON life_events(conversation, id);
 -- The processes that run an open session, as their hooks reported them. More than one row for
 -- a conversation is a person's second ``claude --resume``.
 -- The version each running MCP server loaded, written by the server when it starts (doctor).
@@ -915,7 +929,7 @@ _SET_UP_RACES = ("database is locked", "duplicate column name")
 # Raise it by one in the commit that changes ``SCHEMA`` or ``_migrate``: a database at this
 # version skips both, so a change without a bump never reaches a database that already has one.
 # tests/test_schema_version.py fails when they change and this number does not.
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 FEED_MARK = "📡 feed"  # a daemon digest of outside events starts with this (feeds.py)
 
 

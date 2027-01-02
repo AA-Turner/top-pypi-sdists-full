@@ -5,6 +5,7 @@ from math import fsum
 
 from cosmosforge import config
 from cosmosforge.client.ladder import add_ladder_checks
+from cosmosforge.core.internal_analysis import EVIDENCE_CHECKS
 from cosmosforge.server import store
 from cosmosforge.server.queue import job_queue
 
@@ -47,7 +48,7 @@ def _folder_checks(user, tasks, uploads, runs):
         meta = store.read_optional_json(config.run_dir(run_id) / "meta.json", {})
         if meta.get("user") != user:
             continue
-        if {"tbs-analyze", "trace-audit"}.intersection(meta.get("checks", [])) and "rubrics" not in meta["checks"]:
+        if set(meta.get("checks", [])).intersection(EVIDENCE_CHECKS) and "rubrics" not in meta["checks"]:
             continue
         for entry in meta.get("task_provenance", []):
             task_id = entry.get("task_id")

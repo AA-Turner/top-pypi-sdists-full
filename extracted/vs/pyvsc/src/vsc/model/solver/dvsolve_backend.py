@@ -22,6 +22,7 @@
 # and writes the solved values back into the fields.
 
 import os
+import weakref
 from typing import Dict
 
 from vsc.model.solver.backend import (
@@ -161,6 +162,22 @@ _PLAN_ATTR = "_dvsolve_plan"
 # plan is retained only when the same anchor compiles the same problem twice.
 _SEEN_ATTR = "_dvsolve_seen"
 
+
+def _seen_before(anchor, sig, rs):
+    """True if `anchor` already compiled the problem `sig`; else record it.
+
+    `sig` holds id()s, and nothing keeps the constraints of a problem that
+    wasn't retained alive, so a new constraint can get the id of a freed one.
+    Weak references tell the two apart."""
+    seen = getattr(anchor, _SEEN_ATTR, None)
+    if (seen is not None and seen[0] == sig
+            and all(r() is not None for r in seen[1])):
+        return True
+    cons = list(rs.constraints()) + list(rs.soft_constraints())
+    setattr(anchor, _SEEN_ATTR, (sig, [weakref.ref(c) for c in cons]))
+    return False
+
+
 # Retained plans are bounded process-wide (least recently used evicted first)
 # by the native memory they hold: each keeps a compiled SolveCtx, 64 KiB and up.
 # Without a bound, a program that keeps many randomized objects alive (riscv-dv
@@ -189,7 +206,6 @@ class _PlanCache(object):
         """Track `plan`, held as `owner.<attr>`; False if it alone exceeds the
         budget (the caller then doesn't keep it). Evicting a plan clears the
         attribute and frees the native context."""
-        import weakref
         if plan.nbytes > self.budget:
             return False
         plan.cached = True
@@ -1067,8 +1083,7 @@ class DvSolveBackend(SolverBackendIF):
                         return False
                     if bb.stats()["aig_ands"] < _BVSAT_KEEP_MIN_ANDS:
                         return False
-                    if getattr(anchor, _SEEN_ATTR, None) != sig:
-                        setattr(anchor, _SEEN_ATTR, sig)
+                    if not _seen_before(anchor, sig, _rs):
                         return False
                     keepalive = (list(_rs.constraints()), list(_rs.soft_constraints()))
                     plan = _CompiledPlan(bb, _rb, sig, list(_tr.const_fields.items()),
@@ -1122,9 +1137,7 @@ class DvSolveBackend(SolverBackendIF):
             # context that can never be reused. A repeated randomize() pays one
             # extra compile, then reuses.
             if solved_by_primary and anchor is not None and sig is not None:
-                if getattr(anchor, _SEEN_ATTR, None) != sig:
-                    setattr(anchor, _SEEN_ATTR, sig)
-                else:
+                if _seen_before(anchor, sig, rs):
                     # Keep the constraint objects whose ids are in `sig` alive so
                     # Python can't recycle a freed id into the next RandSet and
                     # cause a false signature match (see _CompiledPlan._keepalive).

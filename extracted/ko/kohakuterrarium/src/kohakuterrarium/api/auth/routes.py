@@ -5,13 +5,12 @@ require an authenticated account, and administrative routes require the admin ro
 Generated bearer and invitation plaintexts are returned only at creation time.
 """
 
-import dataclasses
 import platform
 import secrets
 from datetime import datetime
 from typing import Literal
 
-from fastapi import Cookie, Depends, HTTPException, Request, Response
+from fastapi import Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 import kohakuterrarium.api.auth.accounts.invitations as invitations_db
@@ -23,7 +22,7 @@ from kohakuterrarium.api.auth.accounts.changes import account_changes
 from kohakuterrarium.api.auth.account_space import account_space
 from kohakuterrarium.api.auth.gates.caller import is_at_the_computer
 from kohakuterrarium.api.auth.carry_over import carry_over
-from kohakuterrarium.api.auth.config import AuthConfig
+from kohakuterrarium.api.auth.config import AuthConfig, changed
 from kohakuterrarium.api.auth.config_write import write_auth_section
 from kohakuterrarium.api.auth.db import connection
 from kohakuterrarium.api.auth.dependencies import (
@@ -114,6 +113,8 @@ def describe_host(
             secure=request.url.scheme == "https",
             path="/",
         )
+    if user is not None:
+        _renew_session_cookie(request, response, user)
     hidden = cfg.multi_user == "required" and user is None
     first_admin = _first_admin_answer(request, cfg)
     return {
@@ -284,6 +285,16 @@ def _set_session_cookie(
     )
     # Explicit expiry metadata lets clients warn before the browser drops the cookie.
     response.headers["X-Session-Expires"] = expires_at
+
+
+def _renew_session_cookie(request: Request, response: Response, user: User) -> None:
+    """Have the browser keep its cookie as long as the session, which every use moves on."""
+    session_id = request.cookies.get(SESSION_COOKIE_NAME)
+    if session_id:
+        with connection() as conn:
+            expires_at = sessions_db.session_expiry(conn, session_id, user.id)
+        if expires_at:
+            _set_session_cookie(response, session_id, expires_at)
 
 
 def start_session(
@@ -538,16 +549,12 @@ def logout(
 
 @router.get("/me")
 def me(
+    request: Request,
     response: Response,
     user: User = Depends(get_current_user),
-    session_id: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
 ) -> dict[str, object]:
     """The signed-in user; a browser's cookie then lasts as long as its session."""
-    if session_id:
-        with connection() as conn:
-            expires_at = sessions_db.session_expiry(conn, session_id, user.id)
-        if expires_at:
-            _set_session_cookie(response, session_id, expires_at)
+    _renew_session_cookie(request, response, user)
     return _user_public(user)
 
 
@@ -838,7 +845,7 @@ def change_auth(request_app, **changes: object) -> None:
         ) from e
     cached = getattr(request_app.state, "auth_config", None)
     if isinstance(cached, AuthConfig):
-        request_app.state.auth_config = dataclasses.replace(cached, **changes)
+        request_app.state.auth_config = changed(cached, **changes)
 
 
 def _rotate_token_in_config(field: str, request_app) -> str:

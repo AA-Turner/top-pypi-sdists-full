@@ -5,6 +5,7 @@ so, and "Send now" names the requests it cut off. The texts are slips: only the
 model reads them, each beside the message it belongs to.
 """
 
+from collections.abc import Callable
 from typing import Any
 
 from kohakuterrarium.core.agent.turn.inbound import is_inbound
@@ -24,6 +25,7 @@ from kohakuterrarium.core.conversation.slips import (
 from kohakuterrarium.core.events import EventType, TriggerEvent
 from kohakuterrarium.core.incoming.listening import note_listening
 from kohakuterrarium.core.incoming.viewing import note_viewing
+from kohakuterrarium.core.incoming.readers import note_readers
 from kohakuterrarium.core.incoming.ways import note_ways
 from kohakuterrarium.core.slips.model import Pair, Slip
 from kohakuterrarium.core.tools.output import render_content_text
@@ -98,6 +100,12 @@ class AgentRequestsMixin:
         # The turn and branch that "Send now" cut off, until the next message of the
         # user names its requests; ``(None,)`` when it was written on none.
         self._cut_off: tuple[Pair | None] | None = None
+        # The places where others read the answer of this turn, and who asked there.
+        self.read_along: dict[str, list[dict[str, Any]]] = {}
+        # Names the places where others would read what it writes, set by whoever links
+        # them, and whether it was told of them in this turn.
+        self.open_places: Callable[[], list[str]] | None = None
+        self.told_open_places = False
 
     def _open_requests(
         self, events: list[TriggerEvent], begun: int, cut: list[TriggerEvent]
@@ -109,6 +117,7 @@ class AgentRequestsMixin:
         """
         note_viewing(self, events)
         note_ways(self, events)
+        note_readers(self, events, opens=True)
         note_listening(self, events)
         primary = events[0]
         if (primary.context or {}).get("rerun"):

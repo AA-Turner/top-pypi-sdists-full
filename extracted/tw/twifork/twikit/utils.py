@@ -5,6 +5,7 @@ import json
 from datetime import datetime
 from httpx import AsyncHTTPTransport
 from typing import TYPE_CHECKING, Any, Awaitable, Generic, Iterator, Literal, TypedDict, TypeVar
+from urllib.parse import quote
 
 if TYPE_CHECKING:
     from .client.client import Client
@@ -55,7 +56,9 @@ class Result(Generic[T]):
         Cursor used to obtain the next result. Points past any buffered
         surplus - see the warning above.
     previous_cursor : :class:`str`
-        Cursor used to obtain the previous result.
+        Cursor used to obtain the previous result. Points before everything
+        X sent along with this page, so on a page served from the buffer use
+        :func:`previous` instead.
     """
 
     def __init__(
@@ -87,11 +90,17 @@ class Result(Generic[T]):
         """
         if self.__overflow:
             page, rest = limited(self.__overflow, self.__page_size)
+
+            # The page before a buffered one is this one. Asking X with the
+            # top cursor goes to before everything that arrived and skipped it.
+            async def fetch_previous_result() -> Result[T]:
+                return self
+
             return Result(
                 page,
                 self.__fetch_next_result,
                 self.next_cursor,
-                self.__fetch_previous_result,
+                fetch_previous_result,
                 self.previous_cursor,
                 rest,
                 self.__page_size
@@ -174,13 +183,28 @@ def find_dict(obj: list | dict, key: str | int, find_one: bool = False) -> list[
     return results
 
 
+def curl_proxy(proxy: str | None) -> str | None:
+    """
+    The proxy as curl has to get it. With socks5:// curl looks host names up
+    itself, outside the proxy; httpx leaves that to the proxy.
+    """
+    if isinstance(proxy, str) and proxy.lower().startswith('socks5://'):
+        return 'socks5h' + proxy[6:]
+    return proxy
+
+
 def httpx_transport_to_url(transport: AsyncHTTPTransport) -> str:
     url = transport._pool._proxy_url
     scheme = url.scheme.decode()
     host = url.host.decode()
     port = url.port
     auth = None
-    if transport._pool._proxy_headers:
+    # The pool of a SOCKS proxy keeps the credentials as a pair instead.
+    if getattr(transport._pool, '_proxy_auth', None):
+        auth = ':'.join(
+            quote(part.decode(), safe='') for part in transport._pool._proxy_auth
+        )
+    elif getattr(transport._pool, '_proxy_headers', None):
         auth_header = dict(transport._pool._proxy_headers)[b'Proxy-Authorization'].decode()
         auth = base64.b64decode(auth_header.split()[1]).decode()
 
@@ -254,6 +278,17 @@ def build_user_data(raw_data: dict) -> dict:
             'entities': raw_data.get('entities'),
             'pinned_tweet_ids_str': raw_data.get('pinned_tweet_ids_str'),
             'verified': raw_data.get('verified'),
+            'verified_type': raw_data.get('ext_verified_type'),
+            # Always a bool, as from the other sources: X also sends null here,
+            # measured for following and blocking on notification users.
+            'protected': raw_data.get('protected') in (True, 1, 'true', '1'),
+            'following': raw_data.get('following') in (True, 1, 'true', '1'),
+            'followed_by': raw_data.get('followed_by') in (True, 1, 'true', '1'),
+            'blocking': raw_data.get('blocking') in (True, 1, 'true', '1'),
+            'blocked_by': raw_data.get('blocked_by') in (True, 1, 'true', '1'),
+            'muting': raw_data.get('muting') in (True, 1, 'true', '1'),
+            'live_following': raw_data.get('live_following') in (True, 1, 'true', '1'),
+            'notifications': raw_data.get('notifications') in (True, 1, 'true', '1'),
             'possibly_sensitive': raw_data.get('possibly_sensitive'),
             'can_dm': raw_data.get('can_dm'),
             'can_media_tag': raw_data.get('can_media_tag'),
@@ -271,6 +306,7 @@ def build_user_data(raw_data: dict) -> dict:
             'statuses_count': raw_data.get('statuses_count'),
             'is_translator': raw_data.get('is_translator'),
             'translator_type': raw_data.get('translator_type'),
+            'profile_interstitial_type': raw_data.get('profile_interstitial_type', ''),
             'withheld_in_countries': raw_data.get('withheld_in_countries'),
             'url': raw_data.get('url'),
             'profile_banner_url': raw_data.get('profile_banner_url')

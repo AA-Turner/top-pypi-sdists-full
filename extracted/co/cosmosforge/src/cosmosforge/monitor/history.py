@@ -262,7 +262,7 @@ def queue_series(db, lower, now, step, owner):
                 continue
             scopes = {"all": counts}
         else:
-            scopes = {key: [0, 0] for key in ("review", "rollout", "tbs-analyze", "trace-audit")}
+            scopes = {key: [0, 0] for key in source.WORKLOADS}
             for group in ([counts.get(owner, {})] if owner else counts.values()):
                 for workload, pair in group.items():
                     scopes.setdefault(workload, [0, 0])[0] += pair[0]

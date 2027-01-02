@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 
 use num_bigint::BigInt;
 use pyo3::PyTypeInfo;
-use pyo3::exceptions::PyBaseException;
+use pyo3::exceptions::{PyBaseException, PyOverflowError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::{MutexExt, PyOnceLock};
@@ -32,7 +32,7 @@ use rustc_hash::FxHashMap;
 use valgebra_core::descr::classes::{Attributes, Class, Hook, Member, Namespace, Reach};
 use valgebra_core::descr::lower::{Constants, Operand, WIDE_BITS};
 use valgebra_core::descr::wide::WideInt;
-use valgebra_core::{ClassIx, ConstIx, Kind, LeafRelations, OperandIx, Schema};
+use valgebra_core::{ClassIx, ConstIx, Constraint, Kind, LeafRelations, OperandIx, Schema};
 
 use crate::check::{
     Ctx, Unwritten, ValidatorIndex, WalkMode, WalkState, build_index, forget_unindexed, member,
@@ -415,6 +415,49 @@ fn as_the_walk_orders<'py>(
 pub(crate) fn is_the_decimal_class(ty: &Bound<'_, PyType>) -> PyResult<bool> {
     let py = ty.py();
     is_stdlib_class(ty, intern!(py, "decimal"), intern!(py, "Decimal"))
+}
+
+/// Values of `class` next to a bound's `operand`, for a bound its own value is
+/// outside: each is offered to the walk, which says whether the bounds hold of it.
+///
+/// A date, a moment or a span is one `resolution` from the next, and one past the
+/// last is none. The infinities are `Decimal`s past every finite bound, which the
+/// thread's context rounds no sum to, and an `int` bound is the `Decimal` of its
+/// number, read up to a machine word so that no long one is converted.
+fn values_beside<'py>(
+    class: &Bound<'py, PyAny>,
+    operand: &Bound<'py, PyAny>,
+) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    let py = operand.py();
+    if let Ok(class) = class.cast::<PyType>()
+        && is_the_decimal_class(class)?
+    {
+        let mut beside = vec![class.call1(("Infinity",))?, class.call1(("-Infinity",))?];
+        if operand.is_exact_instance_of::<PyInt>()
+            && let Ok(number) = operand.extract::<i64>()
+        {
+            beside.push(class.call1((number,))?);
+        }
+        return Ok(beside);
+    }
+    let ty = operand.get_type();
+    for name in [
+        intern!(py, "date"),
+        intern!(py, "datetime"),
+        intern!(py, "timedelta"),
+    ] {
+        if is_stdlib_class(&ty, intern!(py, "datetime"), name)? {
+            let step = ty.getattr(intern!(py, "resolution"))?;
+            let past = [operand.add(&step), operand.sub(&step)];
+            return past
+                .into_iter()
+                .filter(
+                    |value| !matches!(value, Err(err) if err.is_instance_of::<PyOverflowError>(py)),
+                )
+                .collect();
+        }
+    }
+    Ok(Vec::new())
 }
 
 /// Whether `ty` is exactly the class `name` the standard-library `module`
@@ -1467,25 +1510,30 @@ fn is_own_slot(value: &Bound<'_, PyAny>, ty: &Bound<'_, PyAny>) -> PyResult<bool
     Ok(value.get_type().is(member) && value.getattr(intern!(py, "__objclass__"))?.is(ty))
 }
 
+/// Whether the size of a class made at run time counts the `__dict__` and
+/// `__weakref__` pointers of its instances. From 3.12 on they stand before the
+/// object, and `shape_differs` in `CPython` compares the sizes alone; below it
+/// `extra_ivars` takes them off by offsets no attribute names together.
+#[cfg(not(PyPy))]
+const SIZE_COUNTS_POINTERS: bool = cfg!(not(Py_3_12));
+
 /// Whether a class lays down an instance layout of its own over the one its
 /// base carries.
 ///
-/// A class defined in Python does where its own `__slots__` add a slot
-/// ([`adds_slots`]). A type defined in C as a static type does where its
-/// instance is larger than its base's, by `__basicsize__` or by
-/// `__itemsize__`: that is the test `CPython` puts to a static type in
-/// `solid_base`, in `Objects/typeobject.c`, on every release this crate builds
-/// for, and the layout Python refuses to combine with one that neither extends
-/// nor is extended by it. `complex` lays down one, so no class derives
-/// from it and from `int`; `Exception` lays down none, its instance being the
-/// one `BaseException` lays down, so `class Both(ValueError, TypeError)` builds
-/// and the two share instances.
+/// It does where its instance is larger than its base's, by `__basicsize__` or
+/// by `__itemsize__`: that is the test `CPython` puts to a type in
+/// `solid_base`, in `Objects/typeobject.c`, and the layout Python refuses to
+/// combine with one that neither extends nor is extended by it. `complex` and
+/// `collections.deque` lay down one each, so no class derives from both;
+/// `Exception` lays down none, its instance being the one `BaseException` lays
+/// down, so `class Both(ValueError, TypeError)` builds and the two share
+/// instances. A slot a class defined in Python adds is a pointer more of its
+/// size.
 ///
-/// A type defined in C as a heap type -- `collections.deque`, and
-/// `decimal.Decimal` from 3.13 -- is read as a class defined in Python is, by
-/// its own `__slots__`, and lays down nothing here: the size of a heap type
-/// counts the `__dict__` and `__weakref__` pointers before 3.12, which lay down
-/// nothing.
+/// Below 3.12 a class made at run time, in Python or in C, is read by its own
+/// `__slots__` instead ([`adds_slots`]): its size counts the `__dict__` and
+/// `__weakref__` pointers there ([`SIZE_COUNTS_POINTERS`]), which lay down
+/// nothing, so a C one is read as laying down nothing.
 ///
 /// The flags, the base and the two sizes are the ones Python laid down, read
 /// through `type`'s own descriptors ([`read_by_type`]) as `solid_base` reads
@@ -1495,7 +1543,7 @@ fn lays_down_its_own(ty: &Bound<'_, PyType>) -> PyResult<bool> {
     static TYPE_BASICSIZE: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
     static TYPE_ITEMSIZE: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
     let py = ty.py();
-    if is_heap_type(ty)? {
+    if SIZE_COUNTS_POINTERS && is_heap_type(ty)? {
         return adds_slots(ty);
     }
     let Some(base) = base_of(ty)? else {
@@ -2530,6 +2578,37 @@ impl LeafRelations for PoolRelations<'_, '_> {
     /// `schema`, so a pattern compiles once for the question rather than once
     /// a text. A probe a fatal signal stopped has answered nothing, and so has
     /// one whose walk of a text stopped ([`Self::is_member_under`]).
+    fn holds_a_value_of_its_bounds(&self, refinement: &Schema, other: Option<&Schema>) -> bool {
+        let Schema::Refine { base, constraints } = refinement else {
+            return false;
+        };
+        let Schema::Instance(class) = &**base else {
+            return false;
+        };
+        let Some(class) = self.literals.get(class.get()) else {
+            return false;
+        };
+        let class = class.bind(self.py);
+        constraints.iter().any(|constraint| {
+            let (Constraint::Ge(at) | Constraint::Gt(at) | Constraint::Le(at) | Constraint::Lt(at)) =
+                constraint
+            else {
+                return false;
+            };
+            let Some(operand) = self.literals.get(at.get()) else {
+                return false;
+            };
+            let operand = operand.bind(self.py);
+            let beside = self.heard(values_beside(class, operand));
+            core::iter::once(operand.clone())
+                .chain(beside.into_iter().flatten())
+                .any(|value| {
+                    self.is_member(refinement, &value) == Some(true)
+                        && other.is_none_or(|other| self.is_member(other, &value) == Some(false))
+                })
+        })
+    }
+
     fn strings_admitted(&self, schema: &Schema, texts: &[&str]) -> Option<Vec<bool>> {
         let index = build_index(self.py, schema, self.definitions, self.literals);
         texts

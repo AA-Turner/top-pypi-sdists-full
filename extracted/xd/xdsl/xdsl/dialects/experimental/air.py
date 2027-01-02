@@ -15,6 +15,7 @@ from xdsl.dialects.builtin import (
     IndexType,
     IntAttr,
     IntegerAttr,
+    MemRefElementTypeInterface,
     MemRefType,
     StringAttr,
     SymbolRefAttr,
@@ -74,7 +75,7 @@ class AllocOp(IRDLOperation):
     def __init__(
         self,
         async_dependencies: Operation,
-        element_type: Attribute,
+        element_type: MemRefElementTypeInterface,
         shape: ArrayAttr[IntAttr],
     ):
         memref_type = MemRefType(element_type, shape)
@@ -192,7 +193,7 @@ class CustomOp(IRDLOperation):
 
     async_token = result_def(AsyncTokenAttr)
 
-    irdl_options = (AttrSizedOperandSegments(as_property=True),)
+    irdl_options = (AttrSizedOperandSegments(),)
 
     def __init__(
         self,
@@ -243,7 +244,7 @@ class DmaMemcpyNdOp(IRDLOperation):
     async_token = result_def(AsyncTokenAttr())
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -381,7 +382,7 @@ class HerdOp(IRDLOperation):
         IsolatedFromAbove(), SingleBlockImplicitTerminator(HerdTerminatorOp)
     )
 
-    irdl_options = (AttrSizedOperandSegments(as_property=True),)
+    irdl_options = (AttrSizedOperandSegments(),)
 
     def __init__(
         self,
@@ -538,7 +539,7 @@ class LaunchOp(IRDLOperation):
         IsolatedFromAbove(), SingleBlockImplicitTerminator(LaunchTerminatorOp)
     )
 
-    irdl_options = (AttrSizedOperandSegments(as_property=True),)
+    irdl_options = (AttrSizedOperandSegments(),)
 
     def __init__(
         self,
@@ -648,7 +649,7 @@ class SegmentOp(IRDLOperation):
         IsolatedFromAbove(), SingleBlockImplicitTerminator(SegmentTerminatorOp)
     )
 
-    irdl_options = (AttrSizedOperandSegments(as_property=True),)
+    irdl_options = (AttrSizedOperandSegments(),)
 
     def __init__(
         self,

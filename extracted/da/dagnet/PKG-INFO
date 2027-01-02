@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: dagnet
-Version: 0.45.5
+Version: 0.50.0
 Requires-Dist: filelock>=3.16,<4
 Requires-Dist: obstore>=0.12.1,<0.13
 Requires-Dist: pathspec>=0.12.1,<2

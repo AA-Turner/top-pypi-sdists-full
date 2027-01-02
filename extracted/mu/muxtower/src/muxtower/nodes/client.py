@@ -21,7 +21,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
 from websockets.typing import Subprotocol
 
-from muxtower.errors import Conflict, Invalid, NotSent, Unavailable
+from muxtower.errors import Conflict, HubOutdated, Invalid, NotSent, Unavailable
 from muxtower.infra.bus import EventBus
 from muxtower.mcp.caller import CALLER
 from muxtower.nodes import protocol
@@ -70,12 +70,14 @@ def _timer(params: dict[str, Any]) -> bool:
     return params.get("tool") == "change_trigger" and given.get("action") in protocol.TIMER_ACTIONS
 
 
-def _places(params: dict[str, Any]) -> list[str]:
-    """What is asked of the hub for a timer that a hub before `PLACES_SINCE` would drop unsaid."""
+def _newer(params: dict[str, Any]) -> dict[str, int]:
+    """What is asked of the hub for a trigger that one from before the protocol beside it would drop unsaid."""
     given = params.get("arguments") or {}
     if params.get("tool") != "create_trigger":
-        return []
-    return sorted(name for name in protocol.PLACE_ARGS if given.get(name) is not None)
+        return {}
+    since = dict.fromkeys(protocol.PLACE_ARGS, protocol.PLACES_SINCE)
+    since |= dict.fromkeys(protocol.EVENT_ARGS, protocol.EVENTS_SINCE)
+    return {name: version for name, version in sorted(since.items()) if given.get(name) is not None}
 
 
 class HubClient:
@@ -462,23 +464,24 @@ class HubClient:
             raise NotSent(self.link_down())
         if (self.hub_protocol or 1) < 2:
             joined = self.store.load()
-            raise NotSent(
+            raise HubOutdated(
                 f"this machine is a node of the hub {joined.url if joined else ''}, which runs an older muxtower "
                 "that answers no team tools: update the hub; other machines are not listed here"
             )
         # Use the protocol of the very link we will call, even during reconnect.
         if method == "team_tool" and params.get("tool") in ("approve", "send_message"):
             if not protocol.supports(session.hub_protocol or 1, "restricted_input"):
-                raise NotSent("update the hub to protect owner-only prompts before forwarding this tool")
+                raise HubOutdated("update the hub to protect owner-only prompts before forwarding this tool")
         if _picks(params) and not self.hub_launch_prefs:  # an older hub would drop them unsaid
-            raise NotSent("the hub runs an older muxtower that takes no model or effort: update the hub")
+            raise HubOutdated("the hub runs an older muxtower that takes no model or effort: update the hub")
         if method == "team_tool" and _timer(params) and (session.hub_protocol or 1) < protocol.TIMERS_SINCE:
-            raise NotSent(
+            raise HubOutdated(
                 "the hub must be updated for timers: nothing was made or changed. Tell the owner; until then use what "
                 "your CLI has for it"
             )
-        if method == "team_tool" and (new := _places(params)) and (session.hub_protocol or 1) < protocol.PLACES_SINCE:
-            raise NotSent(f"the hub must be updated before a trigger can take {', '.join(new)}: nothing was made")
+        newer = _newer(params) if method == "team_tool" else {}
+        if new := [name for name, version in newer.items() if (session.hub_protocol or 1) < version]:
+            raise HubOutdated(f"the hub must be updated before a trigger can take {', '.join(new)}: nothing was made")
         asked = asyncio.run_coroutine_threadsafe(session.asks.call(method, params, timeout), loop)
         try:
             return asked.result(timeout + 5)

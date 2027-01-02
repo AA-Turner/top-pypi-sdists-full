@@ -66,7 +66,7 @@ from guardianhub.models.template.agent_plan import MacroPlan, MissionRequest
 from guardianhub.agents.services.memory_manager import MemoryManager
 from guardianhub.agents.services.episodic_manager import EpisodicManager
 from guardianhub.clients.a2a_client import A2AClient
-from guardianhub.agents.mission_ledger import ledger_phase, open_mission as ledger_open_mission, close_mission as ledger_close_mission
+from guardianhub.agents.mission_ledger import ledger_activity, ledger_phase, open_mission as ledger_open_mission, close_mission as ledger_close_mission
 
 # Lifecycle activity name -> mission-ledger phase (step lifecycle.<phase>). Applied to the SDK defaults
 # below and, in get_activities(), to an agent's own override of the same activity.
@@ -1388,6 +1388,33 @@ class SovereignSpecialistBase:
             existing_obs=[],
             logger=logger
         )
+
+    @activity.defn(name="send_signals")
+    @ledger_activity
+    async def send_signals(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """A sentinel's last step: the round's records to Sutram, which saves them and decides what comes of each
+        (guardianhub.sentinels.signals). Raises when Sutram did not save them, so Temporal tries again."""
+        from guardianhub.sentinels import signals
+        from guardianhub.tenancy import require_tenant
+        step, board = payload.get("step") or {}, payload.get("mission_board") or {}
+        request, step_id = payload.get("mission_request") or {}, step.get("step_id") or "send_signals"
+        asked = step.get("tool_args") or step.get("action_input") or {}
+        meta = {**(request.get("metadata") or {}), **(board.get("metadata") or {})}
+        anchored = {**(board.get("anchored_data_history") or {}), **(board.get("anchored_data") or {})}
+        found = anchored.get(asked.get("source_anchor"))
+        from guardianhub.agents.mission_ledger import is_ledger_ref
+        if is_ledger_ref(found):
+            raise RuntimeError(f"The records of {asked.get('source_anchor')} could not be read from the mission ledger")
+        records = signals.records_of(found)
+        if not records:
+            return {"attained": True, "step_id": step_id, "data": {"sent": 0}}
+        info = activity.info()
+        tenant_id = require_tenant(meta.get("tenant_id"), what="a sentinel's signals")
+        batch = signals.batch_of(f"{info.workflow_run_id}.{step_id}", str(meta.get("sentinel_id") or info.workflow_id),
+                                 records, signals.context_of(board, request, asked, step.get("agent_name")))
+        answer = await signals.send(tenant_id, batch)
+        logger.info(f"📨 [SIGNALS] {meta.get('sentinel_id')}: {len(records)} sent to Sutram, {answer.get('new')} new")
+        return {"attained": True, "step_id": step_id, "data": {"sent": len(records), **answer}}
 
     @activity.defn(name="post_mission_events")
     async def post_mission_events(self, arg: dict) -> dict:

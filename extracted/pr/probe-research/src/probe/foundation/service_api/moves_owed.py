@@ -35,6 +35,9 @@ CLEANUP_ENV = "PROBE_HOOK_MOVES_CLEANUP"
 #: The cleanup's failed window listings in a row an agent stays owed for; at this one it is left to the next update's
 #: rename, and doctor says so (`install_move.describe_move`).
 CLEANUP_UNCHECKED_TRIES = 3
+#: The updater state's key for when an update last brought another version here (`Updater.take_followup`); a first
+#: install has none.
+UPDATED_AT = "updated_at"
 #: The updater state file's format (its `v`): a file of any other is no record (`load_update_state`).
 UPDATE_STATE_VERSION = 1
 

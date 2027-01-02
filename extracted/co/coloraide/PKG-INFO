@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: coloraide
-Version: 8.20
+Version: 8.21
 Summary: A color library for Python.
 Project-URL: Homepage, https://github.com/facelessuser/coloraide
 Author-email: Isaac Muse <Isaac.Muse@gmail.com>
@@ -25,6 +25,10 @@ Classifier: Topic :: Text Processing :: Markup :: HTML
 Requires-Python: >=3.11.5
 Description-Content-Type: text/markdown
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/facelessuser/coloraide/main/docs/src/markdown/images/logo.svg" alt="ColorAide logo" width="128">
+</p>
+
 [![Donate via PayPal][donate-image]][donate-link]
 [![Coverage Status][codecov-image]][codecov-link]
 [![PyPI Version][pypi-image]][pypi-link]
@@ -44,11 +48,11 @@ ColorAide is a pure Python, object oriented approach to colors.
 >>> c.to_string()
 'rgb(255 0 0)'
 >>> c.convert('hsl').to_string()
-'hsl(0 100% 50%)'
+'hsl(0 100 50)'
 >>> c.set("lch.chroma", 30).to_string()
-'rgb(173.81 114.29 97.218)'
+'rgb(173.81 114.28 97.213)'
 >>> Color("blue").mix("yellow", space="lch").to_string()
-'rgb(255 65.751 107.47)'
+'lch(63.588 112.96 20.468)'
 ```
 
 ColorAide particularly has a focus on the following:

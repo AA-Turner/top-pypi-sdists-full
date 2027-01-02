@@ -116,7 +116,7 @@ class Component(Request):
     source: Text | None = Field(None, validate_default=True, description="Catalog reference or file.")
     nameplate: Values | None = Field(
         None, validate_default=True,
-        description="Model, manufacturer and ratings (PAN/OND/BTR; OND supports 3-voltage/thermal, PAN supports rel_eff_200_pct/iec61853_matrix).",
+        description="Model, manufacturer and ratings (PAN/OND/BTR).",
     )
     destination: File | None = None
 
@@ -131,39 +131,35 @@ class Component(Request):
 
 class DesignInput(Request):
     family: Literal["fixed_ground", "ci_roof"] | None = None
-    site: Text | Values | None = Field(None, description="Site file or latitude, longitude, elevation and UTC offset.")
-    weather: Text | Values | None = Field(None, description="Weather file (.csv, .epw, .met) or online source (pvgis_tmy, nasa_power, open_meteo).")
-    module: Text | Values | None = Field(None, description="PAN model, file or catalog entry.")
-    inverter: Text | Values | None = Field(
-        None, description="OND model/file with MPPT limits if path.",
-    )
-    geometry: Values | list[Values] | None = Field(
-        None,
-        description="Plane(s) with tilt, azimuth, width, depth and pitch.",
-    )
+    site: Text | Values | None = Field(None, description="Site file or coordinates.")
+    weather: Text | Values | None = Field(None, description="Weather file or online source.")
+    module: Text | Values | None = Field(None, description="PAN model or file.")
+    inverter: Text | Values | None = Field(None, description="OND model or file.")
+    geometry: Values | list[Values] | None = Field(None, description="Plane(s) geometry.")
     obstacles: list[Values] | None = Field(None, description="3D ENU objects.")
-    horizon: Values | None = Field(None, description="points_deg, dem or {provider: pvgis}.")
+    horizon: Values | None = Field(None, description="Far horizon.")
     bifacial: Values | None = Field(None, description="Rear-side settings.")
-    subarrays: list[Values] | None = Field(None, description="Equipment/wiring.")
-    wiring: Values | None = Field(None, description="String counts, modules per string, inverter count.")
+    subarrays: list[Values] | None = Field(None, description="Subarray wiring.")
+    wiring: Values | None = Field(None, description="String and inverter counts.")
     target_kwp: Annotated[float, Field(gt=0)] | None = None
     total_quantity: Positive | None = None
-    export_limit_kw: Annotated[float, Field(ge=0)] | None = Field(None, description="Zero means no export.")
+    export_limit_kw: Annotated[float, Field(ge=0)] | None = Field(None, description="0 = no export.")
     approved_capacity_kw: Annotated[float, Field(ge=0)] | None = None
-    losses: Values | None = Field(None, description="DC, thermal, soiling, AC losses.")
-    temperatures: Values | None = Field(None, description="Cell limits min_cell_c/max_cell_c.")
+    losses: Values | None = Field(None, description="DC/AC/thermal/soiling losses.")
+    temperatures: Values | None = Field(None, description="min_cell_c/max_cell_c.")
     load: Text | Values | None = None
     documents: list[File] | None = None
-    storage: Values | None = Field(None, description="PVsyst native storage (battery, energy_kwh, strategy, power_kw).")
+    storage: Values | None = Field(None, description="Native storage spec.")
 
 
 class Simulation(Request):
     study_id: Identifier | None = None
-    pricing: Pricing | None = Field(None, description="Rates/costs or workspace JSON.")
+    pricing: Pricing | None = Field(None, description="Rates/costs or JSON.")
     preview_only: bool = False
     request_id: Identifier | None = None
-    pdf: bool | Values | None = Field(None, description="Official PVsyst PDF report (true=zh, or {language, pages}).")
-    bess: Values | None = Field(None, description="Optional BESS dispatch or sweep spec.")
+    pdf: bool | Values | None = Field(None, description="Official PDF (true=zh).")
+    bess: Values | None = Field(None, description="BESS dispatch/sweep.")
+    routing: Values | None = Field(None, description="3D siting/routing.")
 
 
 class Design(Simulation):
@@ -181,6 +177,7 @@ class Candidate(Request):
     model_config = ConfigDict(json_schema_extra={"oneOf": [{"required": ["design"]}, {"required": ["run_id"]}]})
     name: Text
     design: DesignInput | None = None
+    routing: Values | None = None
     run_id: Identifier | None = Field(None, validate_default=True)
 
     @field_validator("run_id")
@@ -189,11 +186,14 @@ class Candidate(Request):
         return _check_selector(value, "design", info)
 
 
+Objective = Literal["energy", "year1_revenue", "npv", "incremental_npv", "routing_lifecycle_npv"]
+
+
 class Compare(Simulation):
     candidates: list[Candidate] = Field(min_length=2)
-    base: DesignInput | None = Field(None, description="Shared design inputs.")
-    objective: Literal["energy", "year1_revenue", "npv", "incremental_npv"] = "energy"
-    reference: Text | None = Field(None, description="Incremental NPV reference.")
+    base: DesignInput | None = None
+    objective: Objective | None = None
+    reference: Text | None = None
 
 
 class Run(Simulation):
@@ -202,6 +202,8 @@ class Run(Simulation):
     year: int | None = None
     run_id: Identifier | None = None
     artifact: File | None = None
+    objective: Objective | None = None
+    reference: Text | None = None
 
 
 class Target(Request):
@@ -223,14 +225,16 @@ class Results(Target):
 
 
 class Price(Target):
-    pricing: Pricing | None = Field(None, description="Rates/costs or JSON path.")
-    bess: Values | None = Field(None, validate_default=True, description="Optional BESS dispatch or sweep spec.")
+    pricing: Pricing | None = None
+    bess: Values | None = None
+    objective: Objective | None = Field(None, validate_default=True)
+    reference: Text | None = None
 
-    @field_validator("bess")
+    @field_validator("objective")
     @classmethod
     def check_payload(cls, value, info: ValidationInfo):
-        if "pricing" in info.data and info.data["pricing"] is None and value is None:
-            raise ValueError("Provide pricing or bess")
+        if info.data.get("pricing") is None and info.data.get("bess") is None and value is None:
+            raise ValueError("Provide pricing, bess or objective")
         return value
 
 

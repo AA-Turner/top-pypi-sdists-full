@@ -16,8 +16,8 @@ SOURCE = "contracts/probe_contracts/analytics/first_visit"
 #: What the dashboard's script reads; naming the source of a visit is the server's.
 _SCRIPT_FIELDS = (
     "cookie", "mark", "cookie_domain", "max_age_seconds", "mark_max_age_seconds", "max_encoded_length", "id_pattern",
-    "host_pattern", "page_pattern", "ref_pattern", "utm_pattern", "event_page_pattern", "earliest_at",
-    "future_slack_seconds",
+    "host_pattern", "sign_in_host", "page_pattern", "ref_pattern", "utm_pattern", "event_page_pattern", "bot_pattern",
+    "earliest_at", "future_slack_seconds",
 )
 
 _PY_PRELUDE = '''"""How a person found Probe, in one word (probe-contracts' first visit): what `--found-via` takes, and what an

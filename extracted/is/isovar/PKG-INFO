@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: isovar
-Version: 2.45.0
+Version: 2.47.1
 Summary: Determine mutant protein sequences from RNA using assembly around variants
 Author: Alex Rubinsteyn, Arman Aksoy, Julia Kodysh
 License-Expression: Apache-2.0
@@ -35,6 +35,8 @@ Requires-Dist: biotite<3,>=1.0
 Provides-Extra: test
 Requires-Dist: pypdf<7,>=5; extra == "test"
 Requires-Dist: osteosarc<0.16,>=0.15.18; extra == "test"
+Provides-Extra: parakeet
+Requires-Dist: parakeet<3,>=2.3; extra == "parakeet"
 Dynamic: license-file
 
 [![Tests](https://github.com/openvax/isovar/actions/workflows/tests.yml/badge.svg)](https://github.com/openvax/isovar/actions/workflows/tests.yml)

@@ -7,16 +7,19 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 
 from ... import errors
-from .transport import Transport
+from .transport import Page, Transport
 
 
-def iter_pages(transport: Transport, path: str, query: Mapping[str, Any] | None = None) -> Iterator[Any]:
+def iter_pages(
+    transport: Transport, path: str, query: Mapping[str, Any] | None = None, *, first_page: Page | None = None
+) -> Iterator[Any]:
     """Yield every item of `path`, one page per request; each request carries `query` plus the last
     page's cursor. Lazy: a caller that stops early sends no further request."""
     page_query = dict(query or {})
     seen: set[str] = set()
     while True:
-        page = transport.get_page(path, params=page_query)
+        page = first_page if first_page is not None else transport.get_page(path, params=page_query)
+        first_page = None
         yield from page.items
         if not page.next_cursor:
             return

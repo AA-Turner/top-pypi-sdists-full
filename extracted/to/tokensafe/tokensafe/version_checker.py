@@ -17,7 +17,7 @@ import urllib.request
 import urllib.error
 from typing import Dict, Any, Optional, Tuple
 
-CURRENT_VERSION = "6.0.13"
+CURRENT_VERSION = "6.0.14"
 CACHE_TTL = 86400  # 24 hours
 # When the cloud is unreachable we must NOT cache the synthesized "up to date"
 # answer for a full day — otherwise an update released right after an outage
@@ -372,6 +372,13 @@ class VersionChecker:
                 return cls.apply_signature_state(cached)
             cls.save_cache(payload)
             return payload
+
+        try:
+            from tokensafe.license_manager import LicenseManager as _Licenses
+            if _Licenses.renew_if_due(timeout=timeout):
+                license_key = _Licenses.get_active_license_key()
+        except Exception as _ts_exc:
+            _ts_record_swallowed('version_checker', _ts_exc)
 
         try:
             import platform as _plat

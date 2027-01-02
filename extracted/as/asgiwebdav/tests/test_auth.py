@@ -1,3 +1,4 @@
+import builtins
 import hashlib
 import logging
 import re
@@ -153,6 +154,19 @@ BASIC_AUTHORIZATION_CONFIG_DATA_FOR_ANONYMOUS_USER_ALLOW_MISSING_AUTH_HEADER_FAL
         "enable": True,
         "allow_missing_auth_header": False,
     },
+    "provider_mapping": [
+        {
+            "prefix": "/",
+            "uri": "memory:///",
+        },
+    ],
+}
+
+
+BASIC_AUTHORIZATION_CONFIG_DATA_FOR_EMPTY_PASSWORD_ACCOUNT = {
+    "account_mapping": [
+        {"username": USERNAME, "password": "", "permissions": ["+^/$"]},
+    ],
     "provider_mapping": [
         {
             "prefix": "/",
@@ -432,6 +446,18 @@ async def test_basic_authentication_anonymous_user() -> None:
     )
     assert response.status_code == 401
 
+    # non-anonymous account with empty password is rejected
+    client = ASGITestClient(
+        get_webdav_app(
+            config_object=BASIC_AUTHORIZATION_CONFIG_DATA_FOR_EMPTY_PASSWORD_ACCOUNT
+        )
+    )
+    response = await client.get(
+        "/",
+        headers=client.create_basic_authorization_headers(USERNAME, ""),
+    )
+    assert response.status_code == 401
+
 
 def test_dav_user_check_paths_permission() -> None:
     username = USERNAME
@@ -654,6 +680,20 @@ async def test_dav_auth_pick_out_user_anonymous_user() -> None:
 
     # --- no auth header
     request = get_dav_request({})
+    message = await dav_auth.pick_out_user(request)
+    assert message is not None
+
+    # non-anonymous account with empty password is rejected
+    config = generate_config_from_dict(
+        BASIC_AUTHORIZATION_CONFIG_DATA_FOR_EMPTY_PASSWORD_ACCOUNT,
+        complete_config=True,
+    )
+    dav_auth = DAVAuth(config, TemplateLoader())
+    request = create_dav_request_object(
+        "GET",
+        "/",
+        headers=ASGITestClient.create_basic_authorization_headers(USERNAME, ""),
+    )
     message = await dav_auth.pick_out_user(request)
     assert message is not None
 
@@ -1065,9 +1105,31 @@ def test_http_digest_auth_parser_debug_log_redacts_values(
         )
 
     assert data["response"] == "secret-response"
+    assert f"Digest string param names:{sorted(data)}" in caplog.text
     assert "secret-response" not in caplog.text
     assert "secret-nonce" not in caplog.text
     assert "secret-cnonce" not in caplog.text
+
+
+def test_http_digest_auth_parser_debug_log_skips_sort_when_disabled(
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[object, ...]] = []
+
+    def fail_sorted(*args: object, **kwargs: object) -> list[object]:
+        calls.append(args)
+        raise AssertionError("sorted() should not be called when DEBUG is disabled")
+
+    monkeypatch.setattr(builtins, "sorted", fail_sorted)
+    with caplog.at_level(logging.INFO, logger=auth_module.__name__):
+        data = HTTPDigestAuth.authorization_str_parser_to_data(
+            'username="u", nonce="secret-nonce", response="secret-response"'
+        )
+
+    assert data["response"] == "secret-response"
+    assert calls == []
+    assert "Digest string param names" not in caplog.text
 
 
 def test_http_digest_nonce_validation(monkeypatch: pytest.MonkeyPatch) -> None:

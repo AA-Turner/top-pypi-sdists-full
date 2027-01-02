@@ -16,15 +16,12 @@
 # under the License.
 
 from _io import StringIO
-from ctypes import cdll, c_void_p, CFUNCTYPE
 from datetime import datetime
 import sys
 from typing import List
 
 from ucis import UCIS_TESTSTATUS_OK, db
 import ucis
-from ucis.lib.LibFactory import LibFactory
-from ucis.lib.lib_ucis import LibUCIS
 from ucis.mem.mem_factory import MemFactory
 from ucis.report.coverage_report import CoverageReport
 from ucis.report.coverage_report_builder import CoverageReportBuilder
@@ -110,6 +107,9 @@ def write_coverage_db(
     if fmt == "xml" or fmt == "mem":
         db = MemFactory.create()
     elif fmt == "libucis":
+        # Imported here because few users need it, and importing it creates a
+        # ctypes callback with pyucis before 0.2.3 (#230)
+        from ucis.lib.LibFactory import LibFactory
         if libucis is not None:
             LibFactory.load_ucis_library(libucis)
         db = LibFactory.create(None)

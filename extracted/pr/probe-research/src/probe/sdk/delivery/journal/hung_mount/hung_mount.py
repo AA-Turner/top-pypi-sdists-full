@@ -53,7 +53,8 @@ class JobState(StrEnum):
 
 
 class _Job:
-    __slots__ = ("work", "context", "bound", "result", "error", "queued_at", "on_late_error", "done", "_fate", "_end")
+    __slots__ = ("work", "context", "bound", "result", "error", "queued_at", "on_late_error", "done", "is_look",
+                 "is_released", "_fate", "_end")
 
     def __init__(self, work: Callable[[], Any], bound: float,
                  on_late_error: Callable[[BaseException], None] | None = None) -> None:
@@ -68,6 +69,10 @@ class _Job:
         #: Free once the helper is done with it. A bare lock: its caller is woken once, by this and nothing else.
         self.done = threading.Lock()
         self.done.acquire()
+        #: A look at the home, which its caller may go without (`can_skip`), never a write.
+        self.is_look = False
+        #: Its caller was released before the work's end (`release_caller`).
+        self.is_released = False
         #: What the caller and the helper may both decide, the first to say it wins: one C call (`setdefault`), never a
         #: lock. A signal handler that logs waits for the helper while the caller it interrupted keeps what it holds.
         self._fate: dict[str, JobState] = {}
@@ -80,6 +85,13 @@ class _Job:
     def settle_end(self, state: JobState) -> JobState:
         """How a claimed write and its caller part, DONE, LEFT or INTERRUPTED: whichever was said first."""
         return self._end.setdefault("state", state)
+
+    def release_caller(self) -> None:
+        """On the helper, as the work meets what it will not get past in time: its caller gives up now, not at the
+        bound. The work goes on, as it does when its caller gave up by itself."""
+        if not self.is_released:
+            self.is_released = True
+            self.done.release()
 
     def report_late_error(self) -> None:
         """A claimed write failed with no caller to raise it to. Never raises: counting a loss stops nobody."""
@@ -143,6 +155,7 @@ class AppendHelper:
         `OutboxNotAnswering` when nothing was claimed in ``bound`` + `HAND_BACK_SECONDS`, or at once while the
         helper is stuck."""
         job = _Job(work, bound, on_late_error)
+        job.is_look = can_skip
         if self._is_stuck():
             raise OutboxNotAnswering(self.directory, bound)
         self._jobs.put(job)  # before the thread is looked for: one that leaves looks here again after it left
@@ -161,7 +174,7 @@ class AppendHelper:
                     and job.settle_end(JobState.INTERRUPTED) is JobState.DONE):
                 job.report_late_error()  # it failed as the Ctrl-C came: the helper saw a caller still there to raise to
             raise
-        if not is_done:
+        if not is_done or job.is_released:
             fate = job.settle_fate(JobState.ABANDONED)
             if fate is JobState.ABANDONED:
                 raise OutboxNotAnswering(self.directory, job.bound)
@@ -175,6 +188,10 @@ class AppendHelper:
         running = self._running
         return running is not None and (running.is_left or running.is_abandoned
                                         or time.monotonic() >= running.get_give_up_at())
+
+    def is_stuck_on_another(self, job: _Job) -> bool:
+        """Is this helper stuck, and on work that is not ``job``, which its own thread runs now?"""
+        return self._running is not job and self._is_stuck()
 
     def _start(self) -> bool:
         """A thread for the queued work, unless one runs; False when none can start. Not a `threading.Thread`: starting
@@ -216,7 +233,8 @@ class AppendHelper:
             job.settle_fate(JobState.DONE)
             has_caller = job.settle_end(JobState.DONE) is JobState.DONE
             self._running = None
-            job.done.release()
+            if not job.is_released:
+                job.done.release()
             if not has_caller:
                 job.report_late_error()
 
@@ -240,8 +258,12 @@ def run_bounded(directory: Any, work: Callable[[], Any], *, bound: float | None,
     is a helper, and for as long as it takes, out of a signal handler's way, when there is no bound (None:
     `PROBE_OUTBOX_LOCK_TIMEOUT_SEC` of 0). A bound of 0 still runs on the
     helper: its caller waits `HAND_BACK_SECONDS` (`sink.run_on_home`). ``can_skip``: when no helper thread can start,
-    `OutboxNotAnswering` rather than ``work()`` on this thread."""
-    if getattr(_current, "job", None) is not None:
+    `OutboxNotAnswering` rather than ``work()`` on this thread. A look inside another folder's look runs in place for
+    its true answer; where its own folder's helper is stuck, that other look's caller waits for it no longer."""
+    if (job := getattr(_current, "job", None)) is not None:
+        own = _HELPERS.get(f"{os.getpid()}:{directory}")
+        if can_skip and job.is_look and own is not None and own.is_stuck_on_another(job):
+            job.release_caller()
         return work()
     if bound is None:
         return run_uninterrupted(work)

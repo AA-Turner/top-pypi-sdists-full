@@ -158,7 +158,8 @@ namespace numerical {
     /*!
      * \brief NumPy's complex reciprocal `1 / x` (its `reciprocal`, the loop `x ** -1` takes): the ratio of the smaller
      *        part to the larger, `d` the larger plus the smaller times it (one fused multiply-add where \p fused), then
-     *        `1 / d` and `−ratio / d` — not \ref numpy_divide's quotient of 1.
+     *        `1 / d` and `−ratio / d` — not \ref numpy_divide's quotient of 1. Of a zero, an infinity and a NaN, as NumPy 2.6's
+     *        (two NaNs before it).
      */
     template <split_complex C>
     [[nodiscard]] C numpy_reciprocal(const C& x,
@@ -166,6 +167,9 @@ namespace numerical {
     {
       using R = typename C::value_type;
       if (std::abs(x.imag()) <= std::abs(x.real())) {
+        if (x.real() == R {0}) {
+          return C {std::numeric_limits<R>::infinity(), std::numeric_limits<R>::quiet_NaN()};
+        }
         const R ratio {x.imag() / x.real()};
         const R d     {numpy_muladd(x.imag(), ratio, x.real(), fused)};
         return C {R {1} / d, -ratio / d};
@@ -273,6 +277,39 @@ namespace numerical {
         return numpy_divide(C {R {1}, R {0}}, product, fused);
       }
       return product;
+    }
+
+    //! \brief `x / y` of two elements: `std::divides`.
+    template <typename T>
+    struct element_quotient : std::divides<T>
+    {};
+
+    //! \brief `x / y` of two complex numbers of `float` or `double`: \ref tensor_quotient.
+    template <split_complex T>
+    struct element_quotient<T>
+    {
+      //! \brief `x / y`.
+      [[nodiscard]] T operator()(const T& x,
+                                 const T& y) const
+      {
+        return tensor_quotient(x, y);
+      }
+    };
+
+    //! \brief `x ** y` of two elements, as `std::pow` gives it.
+    template <typename T>
+    [[nodiscard]] T element_power(const T& x,
+                                  const T& y)
+    {
+      return static_cast<T>(std::pow(x, y));
+    }
+
+    //! \brief `x ** y` of two complex numbers of `float` or `double`: \ref tensor_power.
+    template <split_complex T>
+    [[nodiscard]] T element_power(const T& x,
+                                  const T& y)
+    {
+      return tensor_power(x, y);
     }
 
     //! \brief The square root of a scalar, as `std::sqrt` gives it.
@@ -3046,12 +3083,13 @@ namespace numerical {
     return broadcast_apply(a, b, typename detail::arithmetic<T>::multiplies {});
   }
 
-  //! \brief Element-wise quotient, broadcast. \throws dimension_error If the shapes do not broadcast.
+  //! \brief Element-wise quotient, broadcast; a complex one \ref detail::tensor_quotient (C's Annex G, the same bits
+  //!        under every C++ standard library). \throws dimension_error If the shapes do not broadcast.
   template <typename T>
   [[nodiscard]] tensor<T> operator/(const tensor<T>& a,
                                     const tensor<T>& b)
   {
-    return broadcast_apply(a, b, std::divides<T> {});
+    return broadcast_apply(a, b, detail::element_quotient<T> {});
   }
 
   namespace detail {
@@ -3151,10 +3189,12 @@ namespace numerical {
   }
 
   /*!
-   * \brief `a` to the power `b` element by element, broadcast, as `std::pow`; a single exponent of 2, 0.5 or
-   *        -1 as the library's own `x * x`, square root (\ref detail::complex_sqrt for a complex one) and `1 / x`
-   *        (exact where `pow` rounds: a complex square has no stray real part). A complex one keeps C's Annex G, as
-   *        the operators do: NumPy's loops are \ref detail::numpy_square, \ref detail::numpy_reciprocal and \ref detail::numpy_power.
+   * \brief `a` to the power `b` element by element, broadcast, as `std::pow` (a complex one as \ref
+   *        detail::tensor_power, the same under every C++ standard library); a single exponent of 2, 0.5 or -1 as the
+   *        library's own `x * x`, square root (\ref detail::complex_sqrt for a complex one) and `1 / x` (\ref
+   *        detail::tensor_quotient for a complex one), exact where `pow` rounds: a complex square has no stray real
+   *        part. A complex one keeps C's Annex G, as the operators do: NumPy's loops are \ref detail::numpy_square,
+   *        \ref detail::numpy_reciprocal and \ref detail::numpy_power.
    */
   template <typename T>
   [[nodiscard]] tensor<T> pow(const tensor<T>& a,
@@ -3170,11 +3210,11 @@ namespace numerical {
           return detail::parallel_map(a, [](const T& x) { return detail::root(x); });
         }
         if (y == T(-1)) {
-          return detail::parallel_map(a, [](const T& x) { return static_cast<T>(T(1) / x); });
+          return detail::parallel_map(a, [](const T& x) { return detail::element_quotient<T> {}(T(1), x); });
         }
       }
     }
-    return broadcast_apply(a, b, [](const T& x, const T& y) { return static_cast<T>(std::pow(x, y)); });
+    return broadcast_apply(a, b, [](const T& x, const T& y) { return detail::element_power(x, y); });
   }
 
   namespace detail {
@@ -5342,14 +5382,14 @@ namespace numerical {
   /*!
    * \brief \p count values evenly spaced from \p start to \p stop, both included, as NumPy's `linspace`:
    *        element `i` is `start + i·step` with `step = (stop − start) / (count − 1)`, and the last is
-   *        \p stop exactly.
+   *        \p stop exactly. Equal ends, infinite ones too, are every element.
    */
   [[nodiscard]] inline tensor<double> linspace(double      start,
                                                double      stop,
                                                std::size_t count)
   {
     buffer<double>      out(count);
-    const double        step              {count > 1 ? (stop - start) / static_cast<double>(count - 1) : 0.0};
+    const double        step              {count > 1 && start != stop ? (stop - start) / static_cast<double>(count - 1) : 0.0};
     for (std::size_t i {0}; i < count; ++i) {
       // The product rounded before the sum, as NumPy's linspace computes it in two operations. A compiler
       // may fuse `i * step` into the addition after it (GCC does, across statements, wherever there is a

@@ -2,7 +2,7 @@ use crate::history::without_comments;
 use crate::platform;
 use openbrowser_broker_core::capabilities::{
     resolve_selection_with_profile, validate_run_prompt, AtomicHarnessSwitchResult, Effort,
-    HarnessCapability, ModelCapability, PermissionMode, ProfileCapability, ProviderCapability,
+    HarnessCapability, ModelCapability, PermissionMode, ProfileCapability,
 };
 use openbrowser_broker_core::response_contract::compose_harness_prompt_with_mention_block;
 use regex::Regex;
@@ -122,9 +122,10 @@ fn deliver_prompt(
 pub struct HarnessRegistry {
     pub home: PathBuf,
     pub discover_local: bool,
-    pub provider_config: Value,
     pub shell_path: Option<String>,
     pub env_keys_present: BTreeSet<String>,
+    /// The program that serves the tab tools to an agent run. Without it, runs get no tools.
+    pub tools_program: Option<String>,
 }
 
 /// Cursor has no option for the effort. It is a part of the model name.
@@ -166,20 +167,18 @@ pub fn opencode_providers(config: &Value) -> Vec<(String, Value)> {
 }
 
 impl HarnessRegistry {
-    pub fn new(config_path: Option<PathBuf>, home: PathBuf, discover_local: bool) -> Self {
-        let provider_config = config_path
-            .as_ref()
-            .and_then(|p| fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .filter(|v| v.is_object())
-            .unwrap_or_else(|| json!({}));
+    pub fn new(home: PathBuf, discover_local: bool) -> Self {
         Self {
             home,
             discover_local,
-            provider_config,
             shell_path: None,
             env_keys_present: BTreeSet::new(),
+            tools_program: None,
         }
+    }
+
+    pub fn set_tools_program(&mut self, program: Option<String>) {
+        self.tools_program = program;
     }
 
     pub fn set_shell_path(&mut self, path: Option<String>) {
@@ -595,84 +594,6 @@ impl HarnessRegistry {
         }
     }
 
-    fn oauth_desc(&self, provider: &str) -> Value {
-        let oauth = self
-            .provider_config
-            .get(provider)
-            .and_then(|p| p.get("oauth"))
-            .and_then(Value::as_object);
-        let get_str = |k: &str| {
-            oauth
-                .and_then(|o| o.get(k))
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-        };
-        let configured = get_str("client_id").is_some()
-            && get_str("authorization_endpoint").is_some()
-            && get_str("token_endpoint").is_some()
-            && get_str("redirect_uri").is_some();
-        json!({
-            "supported": true,
-            "configured": configured,
-            "pkce": "S256",
-            "client_id": if configured { get_str("client_id") } else { None },
-            "authorization_endpoint": if configured { get_str("authorization_endpoint") } else { None },
-            "token_endpoint": if configured { get_str("token_endpoint") } else { None },
-            "revocation_endpoint": get_str("revocation_endpoint"),
-            "redirect_uri": if configured { get_str("redirect_uri") } else { None },
-            "scopes": if configured { oauth.and_then(|o| o.get("scopes")).cloned().unwrap_or_else(|| json!([])) } else { json!([]) },
-            "issuer": if configured { get_str("issuer") } else { None },
-            "jwks_uri": if configured { get_str("jwks_uri") } else { None },
-        })
-    }
-
-    fn api_desc(&self, provider: &str) -> Value {
-        let default_url = match provider {
-            "openai" => Some("https://api.openai.com/v1/models"),
-            "anthropic" => Some("https://api.anthropic.com/v1/models"),
-            "google" => Some("https://generativelanguage.googleapis.com/v1beta/models"),
-            _ => None,
-        };
-        let url = self
-            .provider_config
-            .get(provider)
-            .and_then(|p| p.get("validation_url"))
-            .and_then(Value::as_str)
-            .or(default_url);
-        json!({
-            "supported": true,
-            "validation_url": url,
-            "storage": "os-keychain",
-        })
-    }
-
-    fn provider_cap(&self, id: &str, name: &str) -> ProviderCapability {
-        ProviderCapability {
-            id: id.into(),
-            name: name.into(),
-            auth: json!({
-                "oauth": self.oauth_desc(id),
-                "api_key": self.api_desc(id),
-                "native": {"supported": false},
-            }),
-        }
-    }
-
-    fn native_provider_cap(id: &str, name: &str) -> ProviderCapability {
-        ProviderCapability {
-            id: id.into(),
-            name: name.into(),
-            auth: json!({
-                "oauth": {"supported": false, "configured": false},
-                "api_key": {"supported": false},
-                "native": {
-                    "supported": true,
-                    "description": "Uses the harness CLI's existing local sign-in. OpenBrowser does not copy or store its tokens."
-                },
-            }),
-        }
-    }
-
     pub fn read_config_file(&self, relative: &str) -> Option<Value> {
         let path = self.home.join(relative);
         let meta = fs::metadata(&path).ok()?;
@@ -1063,139 +984,8 @@ impl HarnessRegistry {
         (harnesses, binaries)
     }
 
-    pub fn capabilities_parts(
-        &self,
-    ) -> (Vec<HarnessCapability>, BTreeMap<String, ProviderCapability>) {
-        let mut providers = BTreeMap::new();
-        providers.insert("google".into(), self.provider_cap("google", "Google"));
-        providers.insert("openai".into(), self.provider_cap("openai", "OpenAI"));
-        providers.insert(
-            "anthropic".into(),
-            self.provider_cap("anthropic", "Anthropic"),
-        );
-
-        let (local, _) = self.discover();
-        for h in &local {
-            providers.insert(h.id.clone(), Self::native_provider_cap(&h.id, &h.name));
-        }
-
-        let ob_models = vec![
-            model(
-                "gemini-2.5-flash",
-                "Gemini 2.5 Flash",
-                "google",
-                &["provider-default"],
-                true,
-            ),
-            model(
-                "gpt-5-mini",
-                "GPT-5 mini",
-                "openai",
-                &["low", "medium", "high"],
-                true,
-            ),
-            model(
-                "claude-3-5-sonnet-latest",
-                "Claude 3.5 Sonnet",
-                "anthropic",
-                &["provider-default"],
-                true,
-            ),
-        ];
-        let term_models = vec![model("none", "No model", "none", &["fixed"], false)];
-        let fallback = vec![
-            HarnessCapability {
-                id: "openbrowser-code".into(),
-                name: "OpenBrowser Code".into(),
-                kind: "control-plane-adapter".into(),
-                available: true,
-                experimental: false,
-                verification: None,
-                profiles: self.discover_profiles("openbrowser-code", &ob_models),
-                models: ob_models,
-                permission_modes: vec![
-                    PermissionMode {
-                        id: "supervised".into(),
-                        name: "Supervised".into(),
-                        terminal: "approval-required".into(),
-                    },
-                    PermissionMode {
-                        id: "auto-accept-edits".into(),
-                        name: "Auto-accept edits".into(),
-                        terminal: "approval-required".into(),
-                    },
-                    PermissionMode {
-                        id: "auto".into(),
-                        name: "Auto".into(),
-                        terminal: "approval-required-no-provider-review".into(),
-                    },
-                    PermissionMode {
-                        id: "full-access".into(),
-                        name: "Full access".into(),
-                        terminal: "no-approval".into(),
-                    },
-                ],
-                supports: BTreeMap::from([
-                    ("streaming".into(), false),
-                    ("terminal_streaming".into(), true),
-                    ("tools".into(), true),
-                    ("approvals".into(), true),
-                    ("subagents".into(), false),
-                    ("images".into(), true),
-                    ("terminal".into(), true),
-                    ("worktrees".into(), true),
-                    ("agent_run".into(), false),
-                    ("native_auth".into(), false),
-                ]),
-                rate_limits: BTreeMap::from([(
-                    "source".into(),
-                    "provider-response-headers".into(),
-                )]),
-                execution: None,
-                catalog: None,
-            },
-            HarnessCapability {
-                id: "local-terminal".into(),
-                name: "Local terminal".into(),
-                kind: "terminal-only".into(),
-                available: true,
-                experimental: false,
-                verification: None,
-                profiles: self.discover_profiles("local-terminal", &term_models),
-                models: term_models,
-                permission_modes: vec![
-                    PermissionMode {
-                        id: "supervised".into(),
-                        name: "Supervised".into(),
-                        terminal: "approval-required".into(),
-                    },
-                    PermissionMode {
-                        id: "full-access".into(),
-                        name: "Full access".into(),
-                        terminal: "no-approval".into(),
-                    },
-                ],
-                supports: BTreeMap::from([
-                    ("streaming".into(), false),
-                    ("terminal_streaming".into(), true),
-                    ("tools".into(), false),
-                    ("approvals".into(), true),
-                    ("subagents".into(), false),
-                    ("images".into(), false),
-                    ("terminal".into(), true),
-                    ("worktrees".into(), false),
-                    ("agent_run".into(), false),
-                    ("native_auth".into(), false),
-                ]),
-                rate_limits: BTreeMap::from([("source".into(), "not-applicable".into())]),
-                execution: None,
-                catalog: None,
-            },
-        ];
-
-        let mut all = local;
-        all.extend(fallback);
-        (all, providers)
+    pub fn capabilities(&self) -> Vec<HarnessCapability> {
+        self.discover().0
     }
 
     pub fn resolve(
@@ -1216,10 +1006,8 @@ impl HarnessRegistry {
         effort_id: &str,
         permission_mode: &str,
     ) -> Result<AtomicHarnessSwitchResult, String> {
-        let (harnesses, providers) = self.capabilities_parts();
         resolve_selection_with_profile(
-            &harnesses,
-            &providers,
+            &self.capabilities(),
             harness_id,
             profile_id,
             model_id,
@@ -1319,10 +1107,8 @@ impl HarnessRegistry {
     ) -> Result<HarnessInvocation, String> {
         validate_run_prompt(prompt)?;
         let harness_prompt = compose_harness_prompt_with_mention_block(prompt, None)?;
-        let providers = BTreeMap::new();
         let resolved = openbrowser_broker_core::capabilities::resolve_selection_with_profile(
             std::slice::from_ref(capability),
-            &providers,
             &capability.id,
             None,
             model_id,
@@ -1413,6 +1199,9 @@ impl HarnessRegistry {
                 if !matches!(effort_id, "default" | "provider-default") {
                     v.extend(["-c".into(), format!("model_reasoning_effort={effort_id}")]);
                 }
+                if let (Some(program), false) = (self.tools_program.as_deref(), ephemeral) {
+                    v.extend(crate::agent_tools::codex_config(program));
+                }
                 if continue_session.is_none() {
                     match permission_mode {
                         "supervised" => v.extend(["-s".into(), "read-only".into()]),
@@ -1445,6 +1234,9 @@ impl HarnessRegistry {
                 v.extend(["--model".into(), model_id.into()]);
                 if !matches!(effort_id, "default" | "provider-default") {
                     v.extend(["--effort".into(), effort_id.into()]);
+                }
+                if let (Some(program), false) = (self.tools_program.as_deref(), ephemeral) {
+                    v.extend(crate::agent_tools::claude_options(program));
                 }
                 match permission_mode {
                     "supervised" => v.extend([
@@ -1535,7 +1327,7 @@ mod tests {
             fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
             platform::make_executable(&path);
         }
-        let registry = HarnessRegistry::new(None, home.path().to_path_buf(), true);
+        let registry = HarnessRegistry::new(home.path().to_path_buf(), true);
         let raw = "Summarize the checkout failures.";
         let expected = compose_harness_prompt_with_mention_block(raw, None).unwrap();
         let cases = [

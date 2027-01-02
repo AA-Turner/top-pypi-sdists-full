@@ -38,5 +38,9 @@ class DAVExceptionProviderInitFailed(DAVException):
     pass
 
 
+class DAVExceptionForbidden(DAVException):
+    pass
+
+
 class DAVExceptionAuthFailed(DAVException):
     pass

@@ -5,6 +5,7 @@ Supports YAML, JSON, and TOML formats with environment variable interpolation.
 """
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from kohakuterrarium.errors import (
 from kohakuterrarium.core.config.attention import by_name
 from kohakuterrarium.core.config.check.creature import check_creature, check_paths
 from kohakuterrarium.core.config.check.notes import creature_notes
+from kohakuterrarium.utils.file.atomic import read_all
 from kohakuterrarium.utils.wording.config_values import (
     A_MAPPING,
     A_NUMBER,
@@ -67,6 +69,7 @@ from kohakuterrarium.packages.resolve import (
     resolve_package_path,
 )
 from kohakuterrarium.prompt.template import render_template_safe
+from kohakuterrarium.utils.deleted import lies_at
 from kohakuterrarium.utils.env_interp import (
     interpolate_env_vars as _interpolate_env_vars,
     is_only_default,
@@ -84,20 +87,17 @@ logger = get_logger(__name__)
 
 def _load_yaml(path: Path) -> dict[str, Any]:
     """Load YAML file."""
-    with open(path, encoding="utf-8") as f:
-        return yaml.safe_load(f) or {}
+    return yaml.safe_load(read_all(path, encoding="utf-8")) or {}
 
 
 def _load_json(path: Path) -> dict[str, Any]:
     """Load JSON file."""
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+    return json.loads(read_all(path, encoding="utf-8"))
 
 
 def _load_toml(path: Path) -> dict[str, Any]:
     """Load TOML file."""
-    with open(path, "rb") as f:
-        return tomllib.load(f)
+    return tomllib.loads(read_all(path, encoding="utf-8"))
 
 
 def find_config_file(agent_path: Path) -> Path | None:
@@ -169,6 +169,24 @@ def load_config_file(path: Path) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise at_place(str(path), wrong_kind("the file", data, A_MAPPING))
     return data
+
+
+def _deleted_name(base_config: str, child_dir: Path) -> str:
+    """The name of the creature a config means when it was deleted in Studio and can
+    still come back, else "" (requires blocking)."""
+    clean = base_config.strip("\"'")
+    if clean.startswith("@"):
+        package, _, rest = clean.partition("/")
+        try:
+            places = [resolve_package_path(package) / rest]
+        except (FileNotFoundError, ValueError):
+            places = []
+    elif clean.startswith("creatures/"):
+        places = [folder / clean for folder in (child_dir, *child_dir.parents)]
+    else:
+        places = [child_dir / clean]
+    deleted = (place for place in places if lies_at(place) != place)
+    return next((Path(os.path.normpath(place)).name for place in deleted), "")
 
 
 def resolve_base_config(base_config: str, child_dir: Path) -> Path | None:
@@ -497,6 +515,19 @@ def _resolve_inheritance(
         except (FileNotFoundError, ValueError):
             pass
     if not base_path:
+        if name := _deleted_name(base_config_ref, agent_path):
+            heir = agent_path.name
+            if any(agent_path.glob("terrarium.y*ml")):
+                raise ConfigNotFoundError(
+                    f'The team "{heir}" lacks "{name}", which was deleted in Studio. '
+                    "Press Restore under Recently deleted in Studio, or take it out "
+                    "of the team."
+                )
+            raise ConfigNotFoundError(
+                f'"{heir}" is built on "{name}", which was deleted in Studio. '
+                "Press Restore under Recently deleted in Studio, or build it on "
+                "another creature."
+            )
         raise ConfigNotFoundError(
             f"base_config {base_config_ref!r} could not be resolved "
             f"(from {agent_path}). Install the missing package or fix "
@@ -721,7 +752,7 @@ def _text_of(path: Path, key: str) -> str:
     if path.is_dir():
         raise ConfigError(f"`{key}` names a folder, not a file: {path}")
     try:
-        return path.read_text(encoding="utf-8")
+        return read_all(path, encoding="utf-8")
     except UnicodeDecodeError as exc:
         raise ConfigError(
             f"`{key}` names a file that is not saved as UTF-8: {path}"

@@ -12,10 +12,13 @@ import contextlib
 import importlib
 import os
 import threading
-from typing import TYPE_CHECKING, final
+from typing import TYPE_CHECKING, Final, final
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
+
+STAGED: Final = ".pivot-staged"
+"""How the name of an output begins while its stage writes it, beside the output's own place."""
 
 # The most batches, and the most paths, the log keeps (`writes_since`): a long watch session
 # writes without end, and a reader whose answer predates the oldest batch kept reads it again.
@@ -90,6 +93,18 @@ def disk_written(paths: Iterable[str | os.PathLike[str]] | None = None) -> None:
         finally:
             _generation += 1
             _log.add(_generation, written)
+
+
+def disk_changed() -> None:
+    """Start a new generation for a change that a fingerprint met between two of its reads
+    (`fingerprint.until_current`), whoever made it: each answer kept from before is asked again.
+    It writes nothing and leaves the import system's caches as they are, so a prediction may
+    call it: a fingerprint's module lookup lists each directory itself
+    (`restored_load.py`'s `_directory_spec`) and asks no finder that could hold an old list."""
+    global _generation
+    with _lock:
+        _generation += 1
+        _log.add(_generation, None)
 
 
 def _entry(path: str | os.PathLike[str], resolved: dict[str, str]) -> str:

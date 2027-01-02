@@ -42,7 +42,7 @@ from sarj_python_lint.rules import (
 )
 from sarj_python_lint.rules._annotation_semantics import bit_or_members
 from sarj_python_lint.rules._ast_index import object_list, walk
-from sarj_python_lint.rules._ast_names import dotted_name, root_name
+from sarj_python_lint.rules._ast_names import dotted_name, root_name, terminal_name
 from sarj_python_lint.rules._binding_inventory import binding_names
 from sarj_python_lint.rules._closed_helpers import dynamic_namespace
 from sarj_python_lint.rules._comments import has_legal_notice
@@ -114,6 +114,7 @@ _BUILTIN_CLASSES: Final = frozenset(
     {"str", "bytes", "bytearray", "int", "float", "complex", "bool", "dict", "list", "set", "tuple", "frozenset"}
 )
 _OPEN_CLASSES: Final = frozenset({"str", "bytes", "int", "float", "object"})
+_JSON_TYPES: Final = frozenset({"JsonArray", "JsonObject", "JsonValue", "Mapping", "MutableMapping"})
 _DISPATCH_TRADES: Final = frozenset({"SARJ032", "SARJ592"})
 _SEPARATOR = re.compile(r"[-=#*~_+.\s─-╿]{4,}\Z")
 _SIMPLE_VALIDATION_PATTERN = re.compile(r"\^\[[A-Za-z0-9 -]+\](?:[+*?]|\{[0-9]+(?:,[0-9]*)?\})?\$\Z")
@@ -1041,14 +1042,23 @@ def _may_cover_every_value(context: PythonFileContext, root: ast.If, values: Seq
 
 
 def _accepts_other_values(context: PythonFileContext, root: ast.If, name: str) -> bool:
+    parameter = _only_binding_parameter(context, root, name)
+    return parameter is not None and _is_open(context, parameter)
+
+
+def _only_binding_parameter(context: PythonFileContext, root: ast.If, name: str) -> ast.arg | None:
     owner = context.parents.get(root)
     while owner is not None:
         if isinstance(owner, ast.FunctionDef | ast.AsyncFunctionDef):
-            bindings = [node for node in walk(owner) if name in binding_names(node)]
-            if bindings:
-                return len(bindings) == 1 and isinstance(bindings[0], ast.arg) and _is_open(context, bindings[0])
+            match [node for node in walk(owner) if name in binding_names(node)]:
+                case []:
+                    pass
+                case [ast.arg() as parameter]:
+                    return parameter
+                case _:
+                    return None
         owner = context.parents.get(owner)
-    return False
+    return None
 
 
 def _is_open(context: PythonFileContext, parameter: ast.arg) -> bool:
@@ -1076,6 +1086,58 @@ def _covers_every_type(context: PythonFileContext, root: ast.If, kinds: Sequence
         ast.unparse(member.value if isinstance(member, ast.Subscript) else member) in checked
         for member in bit_or_members(annotation)
     )
+
+
+def _leaves_a_type(context: PythonFileContext, root: ast.If, kinds: Sequence[ast.expr]) -> bool:
+    if (subject := _tested_name(root.test)) is None or (
+        parameter := _only_binding_parameter(context, root, subject.id)
+    ) is None:
+        return False
+    if parameter.annotation is None:
+        return True
+    checked = {ast.unparse(kind) for kind in kinds}
+    if "int" in checked:
+        checked.add("bool")
+    annotation = context.annotation_semantics.parse(parameter.annotation)
+    return annotation is not None and any(
+        _is_unrestricted(context, member)
+        or ((name := _builtin_member(context, member)) is not None and name not in checked)
+        for member in bit_or_members(annotation)
+    )
+
+
+def _may_drop_a_typed_dict(context: PythonFileContext, root: ast.If, kinds: Sequence[ast.expr]) -> bool:
+    if "dict" not in {ast.unparse(kind) for kind in kinds} or (subject := _tested_name(root.test)) is None:
+        return False
+    if (parameter := _only_binding_parameter(context, root, subject.id)) is None:
+        return True
+    if parameter.annotation is None:
+        return False
+    annotation = context.annotation_semantics.parse(parameter.annotation)
+    return annotation is None or any(
+        not _is_unrestricted(context, member)
+        and _builtin_member(context, member) is None
+        and terminal_name(member) not in _JSON_TYPES
+        for member in bit_or_members(annotation)
+    )
+
+
+def _is_unrestricted(context: PythonFileContext, member: ast.expr) -> bool:
+    return context.imports.resolved_qualified_name(member) == "typing.Any" or (
+        isinstance(member, ast.Name) and member.id == "object" and context.imports.builtin_is_unshadowed("object")
+    )
+
+
+def _builtin_member(context: PythonFileContext, member: ast.expr) -> str | None:
+    match member:
+        case ast.Constant(value=None):
+            return "None"
+        case ast.Name(id=name) | ast.Subscript(value=ast.Name(id=name)) if (
+            name in _BUILTIN_CLASSES and context.imports.builtin_is_unshadowed(name)
+        ):
+            return name
+        case _:
+            return None
 
 
 def _tested_name(test: ast.expr) -> ast.Name | None:
@@ -1116,7 +1178,10 @@ def _type_dispatch_fix(source: _Source, diagnostic: Diagnostic) -> list[TextEdit
         source.matches.edits(
             root,
             lambda test: _type_arm(source, test),
-            exhausts=lambda kinds: _covers_every_type(source.context, root, kinds),
+            exhausts=lambda kinds: (
+                _covers_every_type(source.context, root, kinds) or _may_drop_a_typed_dict(source.context, root, kinds)
+            ),
+            leaves_others=lambda kinds: _leaves_a_type(source.context, root, kinds),
         ),
     )
 
@@ -1295,7 +1360,7 @@ def _loguru_fix(source: _Source, diagnostic: Diagnostic) -> list[TextEdit]:
             continue
         if not provenance.imported(call.func.value, "loguru.logger") or not _literal_call_values(call):
             continue
-        if source.comments_between(call.lineno, _last_line(call)):
+        if source.comments_between(call.lineno, _last_line(call)) or _formats_only_for(call, exc_info):
             continue
         receiver = ast.Call(
             func=ast.Attribute(value=call.func.value, attr="opt", ctx=ast.Load()),
@@ -1313,6 +1378,18 @@ def _loguru_fix(source: _Source, diagnostic: Diagnostic) -> list[TextEdit]:
 
 def _loguru_exception_keyword(call: ast.Call, diagnostic: Diagnostic) -> ast.keyword | None:
     return next((keyword for keyword in call.keywords if keyword.arg == "exc_info" and _at(keyword, diagnostic)), None)
+
+
+def _formats_only_for(call: ast.Call, exc_info: ast.keyword) -> bool:
+    message = int(isinstance(call.func, ast.Attribute) and call.func.attr == "log")
+    return (
+        len(call.args) <= message + 1
+        and call.keywords == [exc_info]
+        and any(
+            isinstance(value, ast.Constant) and isinstance(value.value, str) and not {"{", "}"}.isdisjoint(value.value)
+            for value in call.args
+        )
+    )
 
 
 def _literal_call_values(call: ast.Call) -> bool:
@@ -1423,6 +1500,8 @@ def _literal_collection_scope(
         return False
     if owner.decorator_list or owner.type_params or not _empty_collection_parameters(owner.args):
         return False
+    if (isinstance(init, ast.Assign) and owner.returns is not None) or _respells_a_literal(source, loop):
+        return False
     match owner.body, init:
         case [first, second, ast.Return(value=ast.Name(id=returned))], (
             ast.Assign(targets=[ast.Name(id=name)], value=value) | ast.AnnAssign(target=ast.Name(id=name), value=value)
@@ -1436,6 +1515,14 @@ def _literal_collection_scope(
             return _literal_collection_mutation(name, value, loop.body[0], names, source)
         case _:
             return False
+
+
+def _respells_a_literal(source: _Source, loop: ast.For) -> bool:
+    return any(
+        "\\" in source.segment(node) if isinstance(node.value, str) else source.segment(node) != ast.unparse(node)
+        for node in ast.walk(loop)
+        if isinstance(node, ast.Constant)
+    )
 
 
 def _empty_collection_parameters(arguments: ast.arguments) -> bool:
@@ -1930,6 +2017,8 @@ _BUILDERS: Final[dict[str, Callable[[_Source, Diagnostic], list[TextEdit]]]] = {
     "SARJ819": _native_fix,
     "SARJ820": _native_fix,
     "SARJ847": _native_fix,
+    "SARJ857": _native_fix,
+    "SARJ889": _native_fix,
 }
 
 

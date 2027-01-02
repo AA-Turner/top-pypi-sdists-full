@@ -564,6 +564,9 @@ class SourceRepairer(object):
             while self.parent(i) is not None:
                 i = self.parent(i)
             return self.replace(*self.whole_statement(i))
+        # (an 'if x then y' followed by an 'else z', which is all part of the same expression)
+        if message.endswith("since it continues on the next line)"):
+            return self.replace(*self.whole_statement(i))
         if stmt.has_bad_indent:
             siblings = self.siblings_before(i)
             if siblings and siblings[0].indent > stmt.indent and (
@@ -1019,6 +1022,9 @@ def closest_keywords(name):
         rank = typo_rank(name, kwd) if len(name) > 1 else None
         # (nearly any short name is similar to these)
         if rank is None or len(kwd) == 2 and rank and sorted(name) != sorted(kwd) and set(name) != set(kwd):
+            continue
+        # (words like 'field' and 'white' are only one letter away from 'yield' and 'while', but not because of a slip on the keyboard)
+        if rank == 2 and not any(are_near_keys(char, kwd_char) for char, kwd_char in zip(name, kwd) if char != kwd_char):
             continue
         ranked.append((rank, i, kwd))
     return [kwd for _, _, kwd in sorted(ranked)]

@@ -69,12 +69,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
-from itertools import groupby, takewhile
+from itertools import groupby
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, Protocol, cast
 
 import yaml
-from cronsim import CronSim
 from pydantic import (
     AwareDatetime,
     BaseModel,
@@ -87,14 +86,14 @@ from pydantic import (
 )
 
 from nousergon_lib.check_settings import CheckSettings
-from nousergon_lib.cron import schedule_crons
 from nousergon_lib.fleet_check_result import CHECKS_PREFIX, failure_location
 from nousergon_lib.github_http import api_json
 from nousergon_lib.pg_schema import transaction
 from nousergon_lib.required_env import required_env
 from nousergon_lib.retired_uses import Unit, from_release, loaded_units
-from nousergon_lib.run_check import ATTENTION_EXIT, PAGING_EXIT, Measurement, run_check
+from nousergon_lib.run_check import UNIT_SUCCESS_EXITS, Measurement, run_check
 from nousergon_lib.step_log import step_log
+from nousergon_lib.workflow_health import fires_between, read_schedule
 from nousergon_lib.yaml_strict import safe_load_unique
 
 if TYPE_CHECKING:
@@ -149,7 +148,7 @@ class Component(BaseModel):
     #: Who takes the fix as their next item.
     owner: str = Field(min_length=1)
     timer: Timer | None = None
-    #: The timer's service runs ``run_check``, so ``ATTENTION_EXIT`` and ``PAGING_EXIT`` are correct finishes.
+    #: The timer's service runs ``run_check``, so ``UNIT_SUCCESS_EXITS`` are correct finishes.
     run_check: bool = False
     repository: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")] | None = None
     workflow: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]+\.ya?ml$")] | None = None
@@ -338,7 +337,7 @@ def _boot_runs(entries: Iterable[Mapping[str, object]], check: bool) -> list[Run
         elif kind == SKIPPED:
             run.outcome = "skipped"
         elif kind == FAILED:
-            found = check and entry.get("UNIT_RESULT") == "exit-code" and run.exit_status in (str(ATTENTION_EXIT), str(PAGING_EXIT))
+            found = check and entry.get("UNIT_RESULT") == "exit-code" and run.exit_status in map(str, UNIT_SUCCESS_EXITS)
             run.outcome = "good" if found else "bad"
     return runs
 
@@ -540,16 +539,17 @@ def workflow_days(repository: str, workflow: str, start: datetime, end: datetime
     """The schedule of a workflow, and the counts of its scheduled runs for the days in ``[start, end)``.
 
     GitHub starts runs late, even on the next day, and names no due time. So a day's ``due`` is what the
-    crons ask for and can differ from its runs; only the sums over the window are compared.
+    crons ask for, each in its own timezone and counted for its UTC day as the runs are. It can differ from
+    the day's runs; only the sums over the window are compared.
     """
     path = f"/repos/{repository}/contents/.github/workflows/{workflow}"
     text = base64.b64decode(_File.model_validate(api_json("GET", path, token)[0]).content).decode()
-    crons = schedule_crons(text)
-    if not crons:
+    schedules = read_schedule(text)
+    if not schedules:
         raise ValueError("the workflow declares no schedule that can be read")
     days: Days = {day: Counts() for day in _days(start, end)}
-    for cron in crons:
-        for at in takewhile(lambda at: at < end, CronSim(cron, start - timedelta(minutes=1))):
+    for schedule in schedules:
+        for at in fires_between(schedule, start, end):
             days[at.date()].due += 1
     for run in _workflow_runs(repository, workflow, start, end, token):
         counts = days[run.created_at.astimezone(timezone.utc).date()]
@@ -560,7 +560,8 @@ def workflow_days(repository: str, workflow: str, start: datetime, end: datetime
         counts.good += occasion.good is True
         counts.bad += occasion.good is False
         counts.rerun += occasion.rerun
-    return "; ".join(sorted(crons)), days
+    named = (cron if zone == "UTC" else f"{cron} {zone}" for cron, zone in schedules)
+    return "; ".join(sorted(named)), days
 
 
 def merge(stored: Mapping[date, Row], schedule: str, read: Days) -> dict[date, Row]:

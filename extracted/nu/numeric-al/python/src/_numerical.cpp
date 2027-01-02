@@ -101,7 +101,7 @@ SCIFORGE_MODULE(_numerical, "numerical.error", m)
     .def_prop_ro<&get_shape>("shape", "The size of each axis, as a tuple.")
     .def_prop_ro<&get_ndim>("ndim", "The number of axes.")
     .def_prop_ro<&get_size>("size", "The total number of elements.")
-    .def_prop_ro<&get_dtype>("dtype", "'float64', 'complex128', 'float32', 'complex64' or 'bool'.")
+    .def_prop_ro<&get_dtype>("dtype", "'float64', 'complex128', 'float32', 'complex64', 'bool' or 'int64': a string, with the attributes of NumPy's dtype.")
     .def_prop_ro<&get_array_interface>("__array_interface__",
                                        "NumPy array-interface (v3) describing the shared, read-only buffer.");
     // The 7 linear-algebra functions whose args/return are caster-able -> m.def.
@@ -132,6 +132,13 @@ SCIFORGE_MODULE(_numerical, "numerical.error", m)
     m.def<&rsf2csf>("rsf2csf", "rsf2csf(T, Z) -> (T, Z)\nA real Schur form made complex, as scipy.linalg.rsf2csf.");
     m.def<&solve_toeplitz>("solve_toeplitz", "solve_toeplitz(c, r, b) -> Tensor\nThe solution of a Toeplitz system by Levinson's recursion, as scipy.linalg.solve_toeplitz.");
     m.def<&solve_circulant>("solve_circulant", "solve_circulant(c, b, least_squares, tol) -> Tensor\nThe solution of a circulant system by the FFT, as scipy.linalg.solve_circulant.");
+    m.def<&ppoly_call>("_ppoly_call", "_ppoly_call(c, x, points, nu, extrapolate, fused) -> Tensor\nThe nu-th derivative of a piecewise polynomial at the points, as scipy.interpolate.PPoly.__call__.");
+    m.def<&ppoly_derivative>("_ppoly_derivative", "_ppoly_derivative(c, x, nu, fused) -> Tensor\nThe coefficients of a piecewise polynomial's nu-th derivative (its antiderivative for a negative nu), as scipy.interpolate.PPoly's.");
+    m.def<&ppoly_integrate>("_ppoly_integrate", "_ppoly_integrate(c, x, a, b, extrapolate, fused) -> Tensor\nA piecewise polynomial's integral from a to b, as scipy.interpolate.PPoly.integrate.");
+    m.def<&cubic_hermite>("_cubic_hermite", "_cubic_hermite(x, y, dydx) -> Tensor\nThe coefficients of scipy.interpolate.CubicHermiteSpline.");
+    m.def<&cubic_spline>("_cubic_spline", "_cubic_spline(x, y, start, start_value, end, end_value) -> Tensor\nThe coefficients of scipy.interpolate.CubicSpline, each end 0 not-a-knot, 1 periodic, 2 first or 3 second derivative.");
+    m.def<&pchip>("_pchip", "_pchip(x, y) -> Tensor\nThe coefficients of scipy.interpolate.PchipInterpolator.");
+    m.def<&akima>("_akima", "_akima(x, y, modified) -> Tensor\nThe coefficients of scipy.interpolate.Akima1DInterpolator (makima where modified).");
     m.def<&structured>("_structured", "_structured(c, r, kind) -> Tensor\nToeplitz (0), Hankel (1) or circulant (2) matrix of vectors of one dtype, as scipy.linalg's.");
     m.raw("_block_diag", module_block_diag, METH_VARARGS, "_block_diag(blocks) -> Tensor\nThe block diagonal matrix of matrices of one dtype, as scipy.linalg.block_diag.");
     m.def<&qr_pivoted>("qr_pivoted", "qr_pivoted(a, complete) -> (Q, R, P)\nQR with column pivoting, A[:, P] = Q R, as scipy.linalg.qr(a, pivoting=True).");
@@ -169,6 +176,59 @@ SCIFORGE_MODULE(_numerical, "numerical.error", m)
     m.def<&eigvals>("_eigvals", "_eigvals(a) -> w\nThe eigenvalues alone of a general square matrix (or stack), as numpy.linalg.eigvals: complex.");
     m.def<&eig_left>("_eig_left", "_eig_left(a) -> (w, vl, vr)\nThe eigenvalues and the left and right eigenvectors of a square matrix, as scipy.linalg.eig(a, left=True): complex.");
     m.def<&geneig>("_geneig", "_geneig(a, b, left, right) -> (alpha, beta, vl, vr)\nThe generalized eigenvalues (alpha, beta) of a pencil by the complex QZ and its left and right eigenvectors as asked (unit 2-norm; 0 x 0 otherwise), as scipy.linalg.eig(a, b).");
+    m.raw("_from_bytes", module_from_bytes, METH_VARARGS,
+          "_from_bytes(kind, swapped, data) -> Tensor\nThe numbers these bytes hold, of NumPy's kinds i1 to i8, u1 to u4, f4, f8, c8 and c16.");
+    m.raw("_splu", module_splu, METH_VARARGS,
+          "_splu(natural, threshold, offsets, rows, values) -> (L, U, perm_r, perm_c)\nThe LU factorisation of a matrix by compressed columns, L and U so too.");
+    m.raw("_splu_solve", module_splu_solve, METH_VARARGS,
+          "_splu_solve(system, L's three, U's three, perm_r, perm_c, b) -> Tensor\nThe solution by _splu's factors: system 0 A x = b, 1 A.T, 2 A.H.");
+    m.raw("_spilu", module_spilu, METH_VARARGS,
+          "_spilu(natural, drop, fill, threshold, by_area, by_column, dynamic, offsets, rows, values) -> (L, U, perm_r, perm_c)\nAn incomplete LU factorisation, as _splu's.");
+    m.raw("_dia_times", module_dia_times, METH_VARARGS,
+          "_dia_times(rows, cols, offsets, diagonals, x) -> Tensor\nThe product of a matrix by diagonals with a vector or a matrix.");
+    m.raw("_dia_product", module_dia_product, METH_VARARGS,
+          "_dia_product(rows, inner, cols, offsets, diagonals, offsets, diagonals) -> (offsets, diagonals)\nThe product of two matrices by diagonals.");
+    m.raw("_csr_from_dia", module_csr_from_dia, METH_VARARGS,
+          "_csr_from_dia(rows, cols, offsets, diagonals) -> (offsets, columns, values)\nThe elements of a matrix by diagonals that are not zero, by rows.");
+    m.raw("_dia_from_csr", module_dia_from_csr, METH_VARARGS,
+          "_dia_from_csr(cols, offsets, columns, values) -> (offsets, diagonals)\nThe diagonals of a matrix by rows.");
+    m.raw("_csr_blocks", module_csr_blocks, METH_VARARGS,
+          "_csr_blocks(high, wide, cols, offsets, columns, values) -> int\nHow many blocks of a grid hold an element.");
+    m.raw("_bsr_from_csr", module_bsr_from_csr, METH_VARARGS,
+          "_bsr_from_csr(high, wide, cols, offsets, columns, values) -> (offsets, columns, values)\nThe blocks that hold an element, by rows of blocks.");
+    m.raw("_csr_from_bsr", module_csr_from_bsr, METH_VARARGS,
+          "_csr_from_bsr(offsets, columns, blocks) -> (offsets, columns, values)\nEvery element of the blocks, by rows.");
+    m.raw("_bsr_times", module_bsr_times, METH_VARARGS,
+          "_bsr_times(cols, offsets, columns, blocks, x) -> Tensor\nThe product of a matrix by blocks with a vector or a matrix.");
+    m.raw("_solve_sparse_triangular", module_solve_sparse_triangular, METH_VARARGS,
+          "_solve_sparse_triangular(lower, across, unit, offsets, columns, values, b) -> Tensor\nA triangular system by rows, or by columns (across).");
+    m.raw("_csr_from_coo", module_csr_from_coo, METH_VARARGS,
+          "_csr_from_coo(rows, cols, row, column, values) -> (offsets, columns, values)\nThe matrix of these triplets by compressed rows, canonical.");
+    m.raw("_csr_from_arrays", module_csr_from_arrays, METH_VARARGS,
+          "_csr_from_arrays(cols, offsets, columns, values) -> (offsets, columns, values)\nThe same matrix, checked and canonical.");
+    m.raw("_csr_transposed", module_csr_transposed, METH_VARARGS,
+          "_csr_transposed(cols, offsets, columns, values) -> (offsets, columns, values)\nThe transpose by compressed rows.");
+    m.raw("_csr_times", module_csr_times, METH_VARARGS,
+          "_csr_times(transposed, cols, offsets, columns, values, x) -> Tensor\nA x, or its transpose's product with x, a vector or a matrix.");
+    m.raw("_csr_product", module_csr_product, METH_VARARGS,
+          "_csr_product(a_cols, offsets, columns, values, b_cols, offsets, columns, values) -> (offsets, columns, values)\nThe product of two sparse matrices.");
+    m.raw("_csr_combined", module_csr_combined, METH_VARARGS,
+          "_csr_combined(operation, cols, offsets, columns, values, offsets, columns, values) -> (offsets, columns, values)\nnumerical::sparse_operation element by element.");
+    m.raw("_csr_selected", module_csr_selected, METH_VARARGS,
+          "_csr_selected(cols, offsets, columns, values, rows) -> (offsets, columns, values)\nThe rows at these indices.");
+    m.raw("_csr_sampled", module_csr_sampled, METH_VARARGS,
+          "_csr_sampled(cols, offsets, columns, values, row, column) -> Tensor\nThe elements at these positions.");
+    m.raw("_csr_extremes", module_csr_extremes, METH_VARARGS,
+          "_csr_extremes(largest, stored_only, skip_nan, cols, offsets, columns, values) -> (Tensor, Tensor)\nThe extreme of each row and its first column.");
+    m.raw("_csr_dense", module_csr_dense, METH_VARARGS,
+          "_csr_dense(cols, offsets, columns, values) -> Tensor\nThe matrix in full.");
+    m.def<&quadrature_qagse>("_qagse", "_qagse(f, a, b, args, epsabs, epsrel, limit, fused) -> (result, abserr, neval, ier, last, alist, blist, rlist, elist, iord, pts, level, ndin)\nQUADPACK's qagse over [a, b], as scipy.integrate.quad's.");
+    m.def<&quadrature_qagie>("_qagie", "_qagie(f, bound, inf, args, epsabs, epsrel, limit, fused) -> the same\nQUADPACK's qagie over [bound, inf) (inf 1), (-inf, bound] (-1) or the line (2), as scipy.integrate.quad's.");
+    m.def<&quadrature_qagpe>("_qagpe", "_qagpe(f, a, b, points, args, epsabs, epsrel, limit, fused) -> the same\nQUADPACK's qagpe over [a, b] with interior break points, as scipy.integrate.quad's.");
+    m.def<&quadrature_qawce>("_qawce", "_qawce(f, a, b, c, args, epsabs, epsrel, limit, fused) -> the same\nQUADPACK's qawce: the principal value of f(x) / (x - c) over [a, b], as scipy.integrate.quad's.");
+    m.def<&quadrature_qawse>("_qawse", "_qawse(f, a, b, alpha, beta, integr, args, epsabs, epsrel, limit, fused) -> the same\nQUADPACK's qawse: f(x) (x - a)**alpha (b - x)**beta and their logarithms, as scipy.integrate.quad's.");
+    m.def<&quadrature_qawoe>("_qawoe", "_qawoe(f, a, b, omega, integr, args, epsabs, epsrel, limit, maxp1, icall, momcom, chebmo, fused) -> (result, abserr, neval, ier, last, alist, blist, rlist, elist, iord, nnlog, momcom, chebmo)\nQUADPACK's qawoe: f(x) cos or sin(omega x) over [a, b], as scipy.integrate.quad's.");
+    m.def<&quadrature_qawfe>("_qawfe", "_qawfe(f, a, omega, integr, args, epsabs, limlst, limit, maxp1, fused) -> (result, abserr, neval, ier, lst, rslst, erlst, ierlst)\nQUADPACK's qawfe: f(x) cos or sin(omega x) over [a, inf), as scipy.integrate.quad's.");
     m.def<&fft_axis>("_fft", "_fft(a, n, axis, norm, inverse) -> Tensor\nnumpy.fft.fft (or ifft) of n points along axis (from 0), norm 0 backward, 1 ortho, 2 forward (see numerical.fft).");
     m.raw("_fftshift", module_fftshift, METH_VARARGS,
           "_fftshift(a, axes, inverse) -> Tensor\nnumpy.fft.fftshift (or ifftshift) along each of axes (from 0), in one copy (see numerical.fft).");
@@ -345,6 +405,10 @@ SCIFORGE_MODULE(_numerical, "numerical.error", m)
           "or cho_solve (piv None) of operands read where they lie.");
     m.raw("_borrowed_product", module_borrowed_product, METH_VARARGS,
           "_borrowed_product(a, b) -> Tensor, number or NotImplemented\nThe product of two operands read where they lie.");
+    m.raw("_dtype_base", module_dtype_base, METH_NOARGS,
+          "_dtype_base() -> type\nThe strings that compare with a type too, by their method _stands_for: numerical.DType's base.");
+    m.raw("_set_dtype_objects", module_set_dtype_objects, METH_O,
+          "_set_dtype_objects(objects)\nThe tuple of the dtypes a Tensor answers, in the order of the extension's names.");
     m.raw("_set_getitem_fallback", module_set_getitem_fallback, METH_O,
           "_set_getitem_fallback(f)\nThe Python indexing Tensor._getitem hands every key it does not take.");
     m.raw("_set_matmul_fallback", module_set_matmul_fallback, METH_O,

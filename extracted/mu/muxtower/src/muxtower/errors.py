@@ -22,9 +22,11 @@ class ConflictCode(StrEnum):
     DIRECTORY_MISSING = "directory_missing"
     TERMINAL_SERVER_MISSING = "terminal_server_missing"
     OWNER_WROTE = "owner_wrote"  # within the hour, in a session about to start fresh: asked first
+    LIMIT_CHANGED = "limit_changed"  # a tap on a card of a usage limit that is no longer true: read the list again
     NOTHING_TO_CLEAR = "nothing_to_clear"  # a fresh start of a session nobody has used yet: it is as fresh as can be
     MODE_GONE = "mode_gone"  # the permission mode asked for: the agent installed there no longer has it
     FILES_ELSEWHERE = "files_elsewhere"  # on the disk of another machine than this one
+    REQUEST_CHANGED = "request_changed"  # an answer that names a request which is not the one waiting (any more)
 
 
 class LoginConflict(BaseModel):
@@ -132,6 +134,15 @@ class Unavailable(Exception):
 
 class NotSent(Unavailable):
     """Unavailable before anything was asked (a node's link to its hub was down): nothing was done there."""
+
+
+class EnterWithheld(Exception):
+    """Typed into an agent's input box, its Enter not pressed: the box did not show that line alone. No Conflict, which
+    says that nothing was typed (`nothing_typed`) and would have it typed again."""
+
+
+class HubOutdated(NotSent):
+    """This node's hub is there, and too old for what was asked: trying again changes nothing until it is updated."""
 
 
 class LoginExpired(Unavailable):

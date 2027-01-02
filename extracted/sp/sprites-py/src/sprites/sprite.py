@@ -7,9 +7,15 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
 import httpx
 
-from ._utils import parse_sprite_info, quote_path_segment, sprite_base_url
-from .checkpoint import CHECKPOINT_TIMEOUT
+from ._utils import (
+    parse_datetime,
+    parse_sprite_info,
+    quote_path_segment,
+    sprite_base_url,
+)
+from .checkpoint import CHECKPOINT_TIMEOUT, fork_payload, parse_fork
 from .exceptions import (
+    APIError,
     NetworkError,
     NotFoundError,
     SpriteError,
@@ -181,34 +187,16 @@ class Sprite:
         sessions: List[Session] = []
 
         for s in result.get("sessions", []):
-            last_activity = None
-            if s.get("last_activity"):
-                try:
-                    last_activity = datetime.fromisoformat(
-                        s["last_activity"].replace("Z", "+00:00")
-                    )
-                except (ValueError, AttributeError):
-                    pass
-
-            created = datetime.now()
-            if s.get("created"):
-                try:
-                    created = datetime.fromisoformat(
-                        s["created"].replace("Z", "+00:00")
-                    )
-                except (ValueError, AttributeError):
-                    pass
-
             sessions.append(
                 Session(
                     id=s.get("id", ""),
                     command=s.get("command", ""),
                     workdir=s.get("workdir", ""),
-                    created=created,
+                    created=parse_datetime(s.get("created")) or datetime.now(),
                     bytes_per_second=s.get("bytes_per_second", 0),
                     is_active=s.get("is_active", False),
                     tty=s.get("tty", False),
-                    last_activity=last_activity,
+                    last_activity=parse_datetime(s.get("last_activity")),
                 )
             )
 
@@ -251,19 +239,10 @@ class Sprite:
         checkpoints: List[Checkpoint] = []
 
         for cp in raw:
-            create_time = datetime.now()
-            if cp.get("create_time"):
-                try:
-                    create_time = datetime.fromisoformat(
-                        cp["create_time"].replace("Z", "+00:00")
-                    )
-                except (ValueError, AttributeError):
-                    pass
-
             checkpoints.append(
                 Checkpoint(
                     id=cp.get("id", ""),
-                    create_time=create_time,
+                    create_time=parse_datetime(cp.get("create_time")) or datetime.now(),
                     comment=cp.get("comment"),
                     history=cp.get("history"),
                 )
@@ -298,18 +277,9 @@ class Sprite:
             )
 
         cp = response.json()
-        create_time = datetime.now()
-        if cp.get("create_time"):
-            try:
-                create_time = datetime.fromisoformat(
-                    cp["create_time"].replace("Z", "+00:00")
-                )
-            except (ValueError, AttributeError):
-                pass
-
         return Checkpoint(
             id=cp.get("id", ""),
-            create_time=create_time,
+            create_time=parse_datetime(cp.get("create_time")) or datetime.now(),
             comment=cp.get("comment"),
             history=cp.get("history"),
         )
@@ -318,6 +288,7 @@ class Sprite:
         self,
         comment: str = "",
         *,
+        id: Optional[str] = None,
         timeout: Union[float, httpx.Timeout] = CHECKPOINT_TIMEOUT,
     ):
         """
@@ -325,6 +296,7 @@ class Sprite:
 
         Args:
             comment: Optional comment for the checkpoint
+            id: Optional custom checkpoint ID (Sprites 2)
             timeout: HTTP timeout in seconds, or an httpx.Timeout configuration
                 (default: 300 seconds)
 
@@ -333,7 +305,34 @@ class Sprite:
         """
         from .checkpoint import create_checkpoint
 
-        return create_checkpoint(self, comment, timeout=timeout)
+        return create_checkpoint(self, comment, id=id, timeout=timeout)
+
+    def fork(
+        self,
+        checkpoint_id: str,
+        *,
+        name: Optional[str] = None,
+        ephemeral_disk: bool = False,
+        timeout: Union[float, httpx.Timeout] = CHECKPOINT_TIMEOUT,
+    ) -> "Sprite":
+        """Fork a Sprites 2 checkpoint and return the independent child Sprite.
+
+        Omit name to let the API choose it. With ephemeral_disk, the child's
+        disk resets to the checkpoint on each cold start. Raises APIError on
+        HTTP or stream failure. The request isn't retried.
+        """
+        try:
+            response = self.client.http_client.post(
+                f"{self._base_url()}/fork",
+                json=fork_payload(checkpoint_id, name, ephemeral_disk),
+                timeout=timeout,
+            )
+        except httpx.RequestError as exc:
+            raise APIError(f"Failed to fork sprite: {exc}") from exc
+        info = parse_fork(response, self.name, name)
+        child = self.client.sprite(info["name"])
+        child._update_from_info(info)
+        return child
 
     def restore_checkpoint(
         self,

@@ -30,6 +30,9 @@ Triggers: a pipeline runs on its schedule ("schedule": {"every_min"|"cron"}), or
 when something pushes to it (build_pipeline(..., inputs={...}) and start the workflow). Webhook pipelines need no
 schedule and are not registered with Temporal.
 
+Where signals go: a pipeline's "deliver_to" is "dhruv" (default: the stage that runs Dhruv as a child resolves them and
+starts their missions) or "sutram" (that stage becomes send_signals: guardianhub.sentinels.signals).
+
 Running them: guardianhub.sentinels.scheduler.SentinelScheduler (Temporal schedules, reconciled).
 """
 import copy
@@ -48,6 +51,8 @@ logger = logging.getLogger(__name__)
 SPEC_VERSION = 1
 PIPELINES = ("inference", "training")
 TIERS = ("system", "product", "operator")
+DELIVER_TO = ("dhruv", "sutram")
+IGNITION = "initiate_sutram_mission"        # the step of a child plan that says it is the hand-over to Dhruv
 _TOKEN = re.compile(r"\{\{\s*([^}]+?)\s*\}\}")
 _DROP = object()
 
@@ -131,9 +136,31 @@ def validate(spec: Dict[str, Any]) -> List[str]:
         if "template_id" not in (p.get("mission") or {}):
             errors.append(f"{where}.mission needs template_id")
         errors += _check_steps(adapter.get("steps", []) + (p.get("stages") or []), where)
+        if p.get("deliver_to") is not None and "{{" not in str(p["deliver_to"]) and p["deliver_to"] not in DELIVER_TO:
+            errors.append(f"{where}.deliver_to must be one of {', '.join(DELIVER_TO)}")
+        elif p.get("deliver_to") not in (None, "dhruv") and not any(_hands_over(st) for st in p.get("stages") or []):
+            errors.append(f"{where}.deliver_to: no stage hands over to Dhruv")
         if "dna" in p:
             errors += validate_dna(p["dna"], f"{where}.dna")
     return errors
+
+
+def _hands_over(st: Dict[str, Any]) -> bool:
+    """A stage that has Dhruv resolve the signals and start their missions."""
+    return any(c.get("action_name") == IGNITION for c in (st.get("child") or {}).get("steps") or [])
+
+
+def _to_sutram(st: Dict[str, Any], owner: str) -> Dict[str, Any]:
+    """The stage that handed over to Dhruv as one that sends the same records to Sutram."""
+    steps = st["child"]["steps"]
+    first = steps[0].get("action_input") or {}
+    last = next(c for c in steps if c.get("action_name") == IGNITION).get("action_input") or {}
+    dna = next((c["action_input"]["declared_dna"] for c in steps if (c.get("action_input") or {}).get("declared_dna")), None)
+    return {"step_id": "send_signals", "step_name": "Send the signals to Sutram", "action_name": "send_signals",
+            "agent_name": owner, "dependencies": st.get("dependencies") or [],
+            "action_input": {"source_anchor": first.get("source_anchor"), "target_agent": owner, "timeout_seconds": 300,
+                             "retry_attempts": 10, **({"source_user": last["source_user"]} if last.get("source_user") else {}),
+                             **({"declared_dna": dna} if dna else {})}}
 
 
 def _check_steps(steps: List[Dict[str, Any]], where: str) -> List[str]:
@@ -227,14 +254,21 @@ def build_pipeline(spec: Dict[str, Any], pipeline: str, tenant_id: str,
     if p.get("dna"):
         ctx["dna"] = render(copy.deepcopy(p["dna"]), ctx)
 
-    steps = [_step(s, ctx, session_id) for s in copy.deepcopy(spec["adapter"]["steps"]) + copy.deepcopy(p.get("stages") or [])]
+    owner_name = spec.get("owner_agent") or owner or "akshi-agent-service"
+    stages = copy.deepcopy(p.get("stages") or [])
+    deliver_to = render(p.get("deliver_to"), ctx) if p.get("deliver_to") else "dhruv"
+    if deliver_to not in DELIVER_TO:
+        raise SpecError(f"{spec['sentinel_id']}: deliver_to must be one of {', '.join(DELIVER_TO)}, not {deliver_to!r}")
+    if deliver_to == "sutram":
+        stages = [_to_sutram(st, owner_name) if _hands_over(st) else st for st in stages]
+    steps = [_step(s, ctx, session_id) for s in copy.deepcopy(spec["adapter"]["steps"]) + stages]
     mission = render(copy.deepcopy(p["mission"]), ctx)
     reflection = mission.pop("reflection", f"Sentinel {spec['sentinel_id']} {pipeline} pipeline.")
     mission["metadata"] = {**(mission.get("metadata") or {}), "tenant_id": tenant_id,
                            "sentinel_id": spec["sentinel_id"], "sentinel_domain": spec["domain"],
                            "sentinel_pipeline": pipeline,
                            **({"declared_dna": ctx["dna"]} if ctx.get("dna") else {})}
-    mission.update({"agent_name": spec.get("owner_agent") or owner or "akshi-agent-service",
+    mission.update({"agent_name": owner_name,
                     "macro_plan": {"steps": steps, "reflection": reflection, "confidence_score": 1.0}})
     mission.setdefault("session_id", "")
     return {

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: PyPDFForm
-Version: 7.3.0
+Version: 8.0.0
 Summary: The Python library & CLI for PDF forms.
 Author: Jinge Li
 License-Expression: MIT
@@ -26,7 +26,7 @@ Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: cryptography<52.0.0,>=50.0.0
 Requires-Dist: fonttools<5.0.0,>=4.63.0
-Requires-Dist: pikepdf<11.0.0,>=10.17.0
+Requires-Dist: pikepdf<11.0.0,>=10.19.0
 Requires-Dist: pillow<14.0.0,>=13.0.0
 Requires-Dist: pypdf<8.0.0,>=6.19.0
 Requires-Dist: reportlab<6.0.0,>=4.5.1
@@ -36,12 +36,14 @@ Requires-Dist: jsonschema<5.0.0,>=4.26.0; extra == "cli"
 Requires-Dist: PyYAML<7.0.0,>=6.0.3; extra == "cli"
 Provides-Extra: dev
 Requires-Dist: coverage<8.0.0,>=7.14.1; extra == "dev"
+Requires-Dist: import-linter<3.0.0,>=2.18; extra == "dev"
 Requires-Dist: mike<3.0.0,>=2.2.0; extra == "dev"
 Requires-Dist: mkdocs<2.0.0,>=1.6.1; extra == "dev"
 Requires-Dist: mkdocs-material<10.0.0,>=9.7.6; extra == "dev"
 Requires-Dist: pudb<2027.0.0,>=2025.1.5; extra == "dev"
+Requires-Dist: pyHanko<1.0.0,>=0.38.2; extra == "dev"
 Requires-Dist: pylint<5.0.0,>=4.0.5; extra == "dev"
-Requires-Dist: PyMuPDF<2.0.0,>=1.28.2; extra == "dev"
+Requires-Dist: PyMuPDF<3.0.0,>=1.28.2; extra == "dev"
 Requires-Dist: pypdfium2<6.0.0,>=5.15.2; extra == "dev"
 Requires-Dist: pyright<2.0.0,>=1.1.409; extra == "dev"
 Requires-Dist: pytest<10.0.0,>=9.0.3; extra == "dev"
@@ -89,6 +91,12 @@ To use the CLI, install PyPDFForm with the `cli` extra using [pipx](https://pipx
 
 ```shell
 pipx install "PyPDFForm[cli]"
+```
+
+On macOS and Linux, you can also install the CLI with [Homebrew](https://brew.sh/). It can take about a day to offer a new release:
+
+```shell
+brew install chinapandaman/pypdfform/pypdfform
 ```
 
 ## Quick Example

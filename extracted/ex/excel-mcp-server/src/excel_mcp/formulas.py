@@ -26,7 +26,8 @@ from openpyxl.formula.tokenizer import Token, TokenizerError
 from excel_mcp import plain_refs
 from excel_mcp.errors import InvalidFormulaError, UnsafeFormulaError
 from excel_mcp.formula_syntax import check_syntax, invalid_formula
-from excel_mcp.formula_tokens import FormulaTokenizer
+from excel_mcp.formula_tokens import FormulaTokenizer, split_top_level
+from excel_mcp.refs import COLUMN, ROW
 from excel_mcp.spill import store_spills
 from excel_mcp.text import quoted
 from excel_mcp.xlfn import add_prefixes
@@ -43,6 +44,9 @@ BLOCKED_FUNCTIONS = frozenset(
         "DETECTLANGUAGE",
         "COPILOT",
         "PY",
+        # Text files, also from the web
+        "IMPORTCSV",
+        "IMPORTTEXT",
         # Google Sheets network functions, for files opened there
         "IMPORTDATA",
         "IMPORTFEED",
@@ -68,6 +72,7 @@ BLOCKED_FUNCTIONS = frozenset(
 
 # Brackets and slashes make a link point into another workbook or file.
 _LINK_ESCAPES = re.compile(r"[\\[\]]|://")
+_RANGE_START = re.compile(rf"(?!(?i:true|false)\Z)(?:\$?{COLUMN}\$?{ROW}|[^\W\d][\w.]*)")
 _FUNCTION_PREFIXES = ("_XLFN.", "_XLWS.", "_XLUDF.", "_XLETA.")
 
 
@@ -182,12 +187,44 @@ def _check_token(token: Token, sheets: dict[str, str]) -> None:
     is_function = token.type == Token.FUNC and token.subtype == Token.OPEN
     if not (is_function or token.subtype == Token.RANGE):
         return
-    name = normalize_function_name(token.value)
+    _check_name(normalize_function_name(token.value))
+    for name in _passed_by_name(token.value):
+        _check_name(name)
+        _check_call(name, [], sheets)
+    # The ":" of "INDEX(...):Sheet1!A3" starts the token.
+    _check_qualifiers(_after_start(token.value.removeprefix(":"), sheets), sheets)
+
+
+def _check_name(name: str) -> None:
     if name in BLOCKED_FUNCTIONS:
         raise UnsafeFormulaError(
-            f"Function {name} is not allowed because it can access the network or other programs."
+            f"Function {name} is not allowed because it can access files, the network or other "
+            "programs."
         )
-    _check_qualifiers(token.value, sheets)
+
+
+def _passed_by_name(reference: str) -> Iterator[str]:
+    """The functions a token passes to MAP and its relatives, such as ``@_xleta.SUM``."""
+    for part in reference.upper().split(":"):
+        _, passed, name = part.rpartition("_XLETA.")
+        if passed:
+            yield normalize_function_name(name.replace("_XLPM.", ""))
+
+
+def _after_start(reference: str, sheets: dict[str, str]) -> str:
+    """What follows the cells and names a range starts at: ``Data!A10`` of ``A2:Data!A10``.
+
+    Anything else before a ":" has to be a sheet: Excel reads ``5:Data!A1`` as a link to
+    another workbook, and cannot open a file with ``TRUE:Data!A1``.
+    """
+    start, colon, rest = reference.partition(":")
+    while colon and _RANGE_START.fullmatch(start) and start.casefold() not in sheets:
+        name = normalize_function_name(start)
+        if name in BLOCKED_FUNCTIONS or name != start.upper():  # a function, as _xleta.NAME
+            break
+        reference = rest
+        start, colon, rest = reference.partition(":")
+    return reference
 
 
 def _check_qualifiers(reference: str, sheets: dict[str, str]) -> None:
@@ -206,7 +243,7 @@ def _call_arguments(tokens: list[Token], index: int) -> int | None:
     """Where the arguments of a call start, if the token at ``index`` names the function called.
 
     Names are only checked as calls when they are followed by "(" (the tokenizer reads
-    "=FILES (A1)" as a name and a parenthesis) or passed by name to MAP and its relatives.
+    "=FILES (A1)" as a name and a parenthesis).
     """
     token = tokens[index]
     if token.type == Token.FUNC and token.subtype == Token.OPEN:
@@ -216,9 +253,9 @@ def _call_arguments(tokens: list[Token], index: int) -> int | None:
     following = next(
         (i for i in range(index + 1, len(tokens)) if tokens[i].type != Token.WSPACE), None
     )
-    if following is not None and tokens[following].type == Token.PAREN:
-        return following + 1 if tokens[following].subtype == Token.OPEN else None
-    return index + 1 if token.value.upper().startswith("_XLETA.") else None
+    if following is None or tokens[following].type != Token.PAREN:
+        return None
+    return following + 1 if tokens[following].subtype == Token.OPEN else None
 
 
 def _check_call(name: str, arguments: list[Token], sheets: dict[str, str]) -> None:
@@ -253,41 +290,13 @@ def _qualifiers(reference: str) -> Iterator[str]:
     """The unquoted names before each "!" in a reference, e.g. "My Sheet" in "'My Sheet'!A1"."""
     parts = split_top_level(reference, ":")
     for previous, part in zip([None, *parts], parts, strict=False):
-        qualifier = split_top_level(part, "!")
-        if len(qualifier) == 1:
+        *qualifiers, _ = split_top_level(part.removesuffix("#REF!"), "!")
+        if not qualifiers:
             continue
-        yield unquote(qualifier[0])
+        yield from map(unquote, qualifiers)
         # An unquoted 3D reference such as "Sheet1:Sheet3!A1" starts in the part before.
         if previous is not None and len(split_top_level(previous, "!")) == 1:
             yield unquote(previous)
-
-
-def split_top_level(text: str, separator: str) -> list[str]:
-    """Split at ``separator`` outside quoted sheet names and outside brackets.
-
-    Brackets hold table columns ("Table1[[Col1]:[Col2]]") or a workbook ("[1]"),
-    and inside them "'" escapes the next character.
-    """
-    parts = []
-    start = depth = 0
-    quoted = escaped = False
-    for index, character in enumerate(text):
-        if escaped:
-            escaped = False
-        elif quoted:
-            quoted = character != "'"
-        elif depth:
-            escaped = character == "'"
-            depth += {"[": 1, "]": -1}.get(character, 0)
-        elif character == "'":
-            quoted = True
-        elif character == "[":
-            depth = 1
-        elif character == separator:
-            parts.append(text[start:index])
-            start = index + 1
-    parts.append(text[start:])
-    return parts
 
 
 def unquote(name: str) -> str:

@@ -33,16 +33,15 @@ pub struct RuleRF01 {
 }
 
 impl RuleRF01 {
-    fn dialect_supports_dot_access(dialect: DialectKind) -> bool {
+    fn supports_struct_access(dialect: DialectKind) -> bool {
         matches!(
             dialect,
             DialectKind::Athena
-                | DialectKind::Bigquery
                 | DialectKind::Databricks
                 | DialectKind::Duckdb
                 | DialectKind::Hive
+                | DialectKind::Impala
                 | DialectKind::Redshift
-                | DialectKind::Sparksql
                 | DialectKind::Trino
         )
     }
@@ -99,7 +98,7 @@ impl RuleRF01 {
         Vec::new()
     }
 
-    #[allow(clippy::only_used_in_recursion)]
+    #[allow(clippy::too_many_arguments)]
     fn resolve_reference<'a>(
         &self,
         r: &ObjectReferenceSegment,
@@ -108,6 +107,7 @@ impl RuleRF01 {
         query: Query<'a>,
         payloads: &RF01State<'a>,
         implicit_targets: &[Vec<SmolStr>],
+        is_parent_lookup: bool,
     ) -> Option<LintResult> {
         let possible_references: Vec<_> = tbl_refs
             .clone()
@@ -146,15 +146,44 @@ impl RuleRF01 {
             .collect();
         let dialect = RefCell::borrow(&query.inner).dialect.name;
 
-        if Self::dialect_supports_dot_access(dialect)
+        if !self.force_enable && matches!(dialect, DialectKind::Bigquery | DialectKind::Sparksql) {
+            return None;
+        }
+
+        let allow_struct_access = !self.force_enable && Self::supports_struct_access(dialect);
+        // The single-source exemption belongs to this SELECT, never an
+        // ancestor visited while resolving a correlated reference. One
+        // aliased table contributes both its name and alias to targets.
+        if allow_struct_access
+            && !is_parent_lookup
             && (distinct_targets.len() == 1
-                || matches!(dialect, DialectKind::Bigquery | DialectKind::Sparksql))
-            && !self.force_enable
+                || payloads.get(&query.id()).is_some_and(|payload| {
+                    payload.aliases.len() == 1 && payload.standalone_aliases.is_empty()
+                }))
         {
             return None;
         }
 
         targets.extend(implicit_targets.iter().cloned());
+
+        if allow_struct_access {
+            // Struct access starts with a visible table/alias, then a column and
+            // its fields. Match only the prefix, never an alias in a field suffix.
+            let reference = r.iter_raw_references();
+            for end in 1..reference.len().saturating_sub(1) {
+                if targets.iter().any(|target| {
+                    target.len() >= end
+                        && reference[..end]
+                            .iter()
+                            .map(|part| part.part.as_str())
+                            .eq(target[target.len() - end..]
+                                .iter()
+                                .map(|part| part.as_str()))
+                }) {
+                    return None;
+                }
+            }
+        }
 
         if !object_ref_matches_table(&possible_references, &targets) {
             if let Some(parent) = query.parent() {
@@ -165,6 +194,7 @@ impl RuleRF01 {
                     parent,
                     payloads,
                     implicit_targets,
+                    true,
                 );
             } else if dml_target_table.is_empty()
                 || !object_ref_matches_table(&possible_references, &[dml_target_table.to_vec()])
@@ -246,6 +276,7 @@ impl RuleRF01 {
                             query.clone(),
                             payloads,
                             implicit_targets,
+                            false,
                         );
                         violations.extend(violation);
                     }
@@ -348,6 +379,11 @@ impl Rule for RuleRF01 {
 
     fn long_description(&self) -> &'static str {
         r#"
+For Athena, Databricks, DuckDB, Hive, Impala, Redshift and Trino, dotted
+references can access ROW or struct fields. RF01 exempts single-source SELECTs
+by default. In multi-source SELECTs, the qualifier must resolve to a visible
+table or alias. Set `force_enable = True` for strict checking of field access.
+
 **Anti-pattern**
 
 In this example, the reference `vee` has not been declared.

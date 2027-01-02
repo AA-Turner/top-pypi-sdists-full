@@ -1,6 +1,6 @@
 """The views of a session, by name: built from an open store or from a file."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -8,6 +8,7 @@ from typing import Any
 from kohakuterrarium.errors import InvalidRequestError
 from kohakuterrarium.session.store import SessionStore
 from kohakuterrarium.studio.persistence.files.known_as import file_name_of, title_in
+from kohakuterrarium.studio.persistence.viewer.calls import build_call_payload
 from kohakuterrarium.studio.persistence.viewer.events import build_events_payload
 from kohakuterrarium.studio.persistence.viewer.exchanges import build_exchanges_payload
 from kohakuterrarium.studio.persistence.viewer.export import build_export
@@ -40,6 +41,7 @@ def _export(store: SessionStore, name: str, *, format: str, agent: str | None) -
 
 
 VIEWS: dict[str, View] = {
+    "call": View(build_call_payload, whole_log=False),
     "events": View(build_events_payload),
     "exchanges": View(build_exchanges_payload, whole_log=False),
     "export": View(_export),
@@ -70,4 +72,15 @@ def read_view(path: Path, name: str, args: dict[str, Any]) -> dict[str, Any]:
         store.close(update_status=False)
 
 
-__all__ = ["VIEWS", "View", "read_view", "view_named"]
+def read_views(path: Path, asked: Iterable[tuple[str, dict[str, Any]]]) -> list[dict]:
+    """Several views of a saved session, each with its arguments, from one opening of the
+    file (blocking)."""
+    store = SessionStore.open_to_read(path)
+    try:
+        stem = normalize_session_stem(path)
+        return [view_named(name).build(store, stem, **args) for name, args in asked]
+    finally:
+        store.close(update_status=False)
+
+
+__all__ = ["VIEWS", "View", "read_view", "read_views", "view_named"]

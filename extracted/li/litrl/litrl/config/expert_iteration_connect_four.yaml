@@ -7,6 +7,8 @@ env:
   id: ConnectFour-v3
   opponent: null # trains on an MCTS dataset, without stepping an env
   val_opponent: null # validation plays model.cfg.val_opponents
+  max_steps_without_reward: null
+  life_loss_reward: null
 
 model:
   id: expert_iteration

@@ -1,7 +1,7 @@
 """The read behind :meth:`HomeAssistantClient.get_config_entry`.
 
 Core's WebSocket ``config_entries/get_single`` answers ``{"config_entry":
-fragment}`` or ``not_found``. It is admin-only and the REST list is not, so a
+fragment}`` or ``not_found``. It is admin-only and the entry list is not, so a
 token whose user is not an admin reads the entry from that list.
 """
 
@@ -12,11 +12,11 @@ from typing import TYPE_CHECKING, Any
 from .rest_client import HomeAssistantAPIError, HomeAssistantCommandError
 
 if TYPE_CHECKING:
-    from .rest_client import HomeAssistantClient
+    from .rest.config_entries import ConfigEntriesMixin
 
 
 async def read_config_entry(
-    client: HomeAssistantClient, entry_id: str
+    client: ConfigEntriesMixin, entry_id: str
 ) -> dict[str, Any]:
     found: dict[str, Any] | None = None
     try:

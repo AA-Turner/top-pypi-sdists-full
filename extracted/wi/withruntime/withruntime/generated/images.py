@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, AsyncIterator, Dict, Generic, Iterator, List, Literal, NoReturn, Optional, TYPE_CHECKING, Tuple, Type, TypeVar, Union, overload
+from typing import Any, AsyncIterator, Coroutine, Dict, Generic, Iterator, List, Literal, NoReturn, Optional, TYPE_CHECKING, Tuple, Type, TypeVar, Union, overload
 
 from ._runtime import (alike, Answer, async_chunks, AsyncEventStream, AsyncPages, AsyncStream, AsyncTransport, Data, EventStream, hiding, Listed, Page, Stream,
                        Transport, async_page, chunks, compact, connects, deprecated, image_of_folder, keep, kept_or_new, made, of_folder, OfProcess, open_enum, owned, page, quoted, read, record_eq, record_repr, theirs, to_send,
@@ -414,6 +414,11 @@ class Image:
         return read(self, "attached_to")
 
     @property
+    def path(self) -> Optional[str]:
+        """The path an attached volume is mounted at, such as `/data`."""
+        return read(self, "path")
+
+    @property
     def moving(self) -> Optional[Literal["attaching", "detaching", "unknown"]]:
         """Set if a volume was still being attached or detached when the update returned. `attaching`: not mounted yet, so files written to its path now don't go to the volume. `detaching`: not released yet."""
         return read(self, "moving")
@@ -621,6 +626,11 @@ class AsyncImage:
     def attached_to(self) -> Optional[str]:
         """The ID of what it is attached to, if anything."""
         return read(self, "attached_to")
+
+    @property
+    def path(self) -> Optional[str]:
+        """The path an attached volume is mounted at, such as `/data`."""
+        return read(self, "path")
 
     @property
     def moving(self) -> Optional[Literal["attaching", "detaching", "unknown"]]:

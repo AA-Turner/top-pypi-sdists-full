@@ -8,13 +8,15 @@ import json
 import re
 import time
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
+
+from pydantic import ValidationError
 
 from muxtower.agent_text import truncate
 from muxtower.runtimes.errors import SAID, ErrorKind, Errors
 from muxtower.runtimes.models import AgentState
-from muxtower.sessions.models import PendingAction, TurnError
+from muxtower.sessions.models import LimitWait, PendingAction, TurnError
 
 if TYPE_CHECKING:
     from muxtower.hooks.events import HookEvent
@@ -24,6 +26,10 @@ if TYPE_CHECKING:
 
 # A screen read this long after a turn started shows what came after it: a new prompt would be drawn below the error.
 DRAWN_SECONDS = 2.0
+SAME_SECONDS = 60.0  # two sources telling of one failure
+TOLD_AGAIN = timedelta(seconds=SAME_SECONDS)
+# What a usage limit may be told as, where its words are not known: the agent's lines tell (`limit_waits.py`).
+LIMIT_LIKE = frozenset({ErrorKind.USAGE_LIMIT, ErrorKind.RATE_LIMITED, ErrorKind.UNKNOWN})
 ENDS = frozenset({"UserPromptSubmit", "Stop", "SessionStart", "SessionEnd", "Interrupt"})
 # At work again; a subagent's says nothing of the main turn.
 WORKS = frozenset({"PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "PermissionDenied"})
@@ -42,8 +48,30 @@ def episode(session: "Session") -> str | None:
     return f"{kind.value}:{hashlib.sha256(words.encode()).hexdigest()[:16]}"
 
 
+def goes_on_soon(session: "Session") -> bool:
+    """After a usage limit, by itself or resumed by muxtower: nothing is asked of anyone."""
+    return session.continues is not None and session.continues.state in ("waits", "typing")
+
+
+def limit_said(session: "Session") -> str | None:
+    """Of a usage limit it goes on after, by itself or resumed by muxtower, or has not (`limits_over.py`)."""
+    goes_on = session.continues
+    if goes_on is None or goes_on.state == "offered":
+        return None
+    if goes_on_soon(session):
+        at, now = goes_on.at.astimezone(), datetime.now().astimezone()
+        return f"usage limit, continues by itself at {at:{'%H:%M %Z' if at.date() == now.date() else '%b %d %H:%M %Z'}}"
+    if goes_on.state == "blocked":
+        return "usage limit is over, it needs the owner: something is in the way of resuming it"
+    if goes_on.state == "not_known":
+        return "usage limit is over, it needs the owner: it may have continued or not"
+    return f"usage limit is over, {'its computer is offline' if goes_on.unseen else 'it has not continued'}"
+
+
 def failure_said(session: "Session") -> str:
     """Why its last turn failed, in a few words, for agents and pushes."""
+    if (limit := limit_said(session)) is not None:
+        return limit
     pending = session.pending
     kind = pending.error.kind if pending and pending.error else ErrorKind.UNKNOWN
     resets = pending.resets_at if pending else None
@@ -72,13 +100,24 @@ class FailedTurn:
 
     signed_in_at: datetime | None = None  # its sign-in changed since
     prompt: str | None = None  # the prompt whose turn it was (`prompt_digest`); None: not known
+    wait: LimitWait | None = None  # as `TurnError.wait`
+    wait_until: datetime | None = None
+    gone_since: float | None = field(default=None, compare=False)  # monotonic: its lines read as gone (`limit_waits`)
+    rule: str | None = field(default=None, compare=False)  # the `errors.text` entry that read it, for `limit_log.py`
 
     def pending(self) -> PendingAction:
         return PendingAction(
             state=AgentState.ERROR,
             detail=self.text,
             resets_at=self.resets_at,
-            error=TurnError(kind=self.kind, since=self.since, signed_in_at=self.signed_in_at, prompt=self.prompt),
+            error=TurnError(
+                kind=self.kind,
+                since=self.since,
+                signed_in_at=self.signed_in_at,
+                prompt=self.prompt,
+                wait=self.wait,
+                wait_until=self.wait_until,
+            ),
         )
 
     def dump(self) -> str:
@@ -92,6 +131,8 @@ class FailedTurn:
             "code": self.code,
             "resets_at": resets,
             "prompt": self.prompt,
+            "wait": self.wait,
+            "wait_until": self.wait_until.isoformat() if self.wait_until else None,
         }
         signed_in = self.signed_in_at.isoformat() if self.signed_in_at else None
         return json.dumps({**data, "source": self.source, "signed_in_at": signed_in}, ensure_ascii=False)
@@ -106,9 +147,23 @@ class FailedTurn:
             since = datetime.fromtimestamp(float(data["at"]), UTC)
             kind, text, code = ErrorKind(data["kind"]), data.get("text"), data.get("code")
             signed_in = datetime.fromisoformat(data["signed_in_at"]) if data.get("signed_in_at") else None
-            return cls(kind, at, text, code, resets, str(data["source"]), since, signed_in, data.get("prompt"))
+            wait, until = _kept_wait(data)
+            return cls(kind, at, text, code, resets, str(data["source"]), since, signed_in, data.get("prompt"),
+                       wait, until, rule="not-kept")  # fmt: skip
         except (ValueError, KeyError, TypeError, OverflowError):
             return None
+
+
+def _kept_wait(data: dict[str, Any]) -> tuple[LimitWait | None, datetime | None]:
+    """As `TurnError` reads them from a computer: what it cannot use is not told."""
+    now = datetime.now(UTC)
+    try:
+        read = TurnError.model_validate(
+            {"kind": data["kind"], "since": now, "wait": data.get("wait"), "wait_until": data.get("wait_until")}
+        )
+    except ValidationError:
+        return None, None
+    return read.wait, read.wait_until
 
 
 @dataclass(frozen=True)
@@ -130,7 +185,8 @@ def failed(
     said = errors.read(code, text) if errors else None
     text = truncate(text) if text else None
     kind, resets = (said.kind, said.resets_at) if said else (ErrorKind.UNKNOWN, None)
-    return FailedTurn(kind, at, text, code, resets, source, since or on_clock(at))
+    rule = said.rule if said else None
+    return FailedTurn(kind, at, text, code, resets, source, since or on_clock(at), rule=rule)
 
 
 def after_event(failure: FailedTurn | None, event: "HookEvent", errors: Errors | None, now: float) -> FailedTurn | None:
@@ -140,9 +196,38 @@ def after_event(failure: FailedTurn | None, event: "HookEvent", errors: Errors |
             return failure  # a subagent's: the main turn goes on
         code, details = extra.get("error"), extra.get("error_details")
         text = event.last_assistant_message or event.message or (details if isinstance(details, str) else None)
-        return failed(errors, now, text, code if isinstance(code, str) else None, "hook")
+        return _told_again(failure, failed(errors, now, text, code if isinstance(code, str) else None, "hook"))
+    if name == "Notification" and failure is not None and failure.kind == ErrorKind.USAGE_LIMIT:
+        return _will_not(failure, event.notification_type)
     if name in ENDS or (name in WORKS and not extra.get("agent_id")):
         return None
+    return failure
+
+
+def _told_again(stands: FailedTurn | None, told: FailedTurn) -> FailedTurn:
+    """A limit its agent's lines told of, and now a second source, maybe in words no rule knows: the same failure."""
+    if stands is None or stands.kind != ErrorKind.USAGE_LIMIT or stands.wait in (None, "looking"):
+        return told
+    if told.kind not in LIMIT_LIKE or abs(told.at - stands.at) > SAME_SECONDS:
+        return told
+    return replace(
+        stands,
+        source=told.source,
+        text=told.text or stands.text,
+        code=told.code or stands.code,
+        resets_at=told.resets_at or stands.resets_at,
+        rule=told.rule or stands.rule,
+    )
+
+
+def _will_not(failure: FailedTurn, kind: str | None) -> FailedTurn:
+    """Its agent's own word that it does not go on by itself after the limit. A third kind, `quota_auto_resume_fired`,
+    only says that it tries: a turn seen to begin is what counts."""
+    if kind == "quota_auto_resume_disabled":
+        return replace(failure, wait="stopped", wait_until=None, gone_since=None)
+    if kind == "quota_auto_resume_stale":
+        until = failure.wait_until or failure.resets_at or datetime.now(UTC)
+        return replace(failure, wait="stale", wait_until=until, gone_since=None)
     return failure
 
 
@@ -174,7 +259,7 @@ def after_mark(
     if failure is not None and failure.source not in ("screen", "transcript"):
         return failure  # the agent said so itself, with what it knows
     since = datetime.fromtimestamp(mark.at, UTC) if mark.at is not None else None
-    return failed(errors, at, mark.text, mark.code, "transcript", since)
+    return _told_again(failure, failed(errors, at, mark.text, mark.code, "transcript", since))
 
 
 def after_screen(

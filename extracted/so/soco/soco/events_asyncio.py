@@ -38,10 +38,8 @@ Example:
             # the group coordinator
             loop = asyncio.get_event_loop()
             device = await loop.run_in_executor(None, _get_device)
-            sub = await device.renderingControl.subscribe()
-            sub2 = await device.avTransport.subscribe()
-            sub.callback = print_event
-            sub2.callback = print_event
+            sub = await device.renderingControl.subscribe(callback=print_event)
+            sub2 = await device.avTransport.subscribe(callback=print_event)
 
             async def before_shutdown():
                 await sub.unsubscribe()
@@ -61,37 +59,36 @@ Example:
 
 """
 
+import asyncio
 import logging
 import socket
 import sys
 import time
-import asyncio
 
 try:
     from aiohttp import ClientSession, ClientTimeout, web
 except ImportError as error:
-    print("""ImportError: {}:
+    print(
+        """ImportError: {}:
     Use of the SoCo events_asyncio module requires the 'aiohttp'
     package and its dependencies to be installed. aiohttp is not
     installed with SoCo by default due to potential issues installing
     the dependencies 'multidict' and 'yarl' on some platforms.
-    See: https://github.com/SoCo/SoCo/issues/819""".format(error))
+    See: https://github.com/SoCo/SoCo/issues/819""".format(error)
+    )
     sys.exit(1)
 
 # Event is imported for compatibility with events.py
 # pylint: disable=unused-import
-from .events_base import Event  # noqa: F401
-
 from .events_base import (  # noqa: E402
-    get_listen_ip,
-    parse_event_xml,
-    redact_event_content,
-    EventNotifyHandlerBase,
+    Event,  # noqa: F401
     EventListenerBase,
+    EventNotifyHandlerBase,
     SubscriptionBase,
     SubscriptionsMap,
+    get_listen_ip,
+    redact_event_content,
 )
-
 from .exceptions import SoCoException  # noqa: E402
 
 log = logging.getLogger(__name__)  # pylint: disable=C0103
@@ -125,17 +122,14 @@ class EventNotifyHandler(EventNotifyHandlerBase):
             service = subscription.service
             self.log_event(seq, service.service_id, timestamp)
             log.debug("Event content: %s", redact_event_content(content))
+            args = (sid, seq, service, timestamp, content)
             if "x-sonos-http" in content:
-                # parse_event_xml will generate I/O if
-                # x-sonos-http is in the content
-                variables = await asyncio.get_event_loop().run_in_executor(
-                    None, parse_event_xml, content
+                # Parsing this metadata may involve I/O.
+                event = await asyncio.get_running_loop().run_in_executor(
+                    None, Event.from_notify, *args
                 )
             else:
-                variables = parse_event_xml(content)
-
-            # Build the Event object
-            event = Event(sid, seq, service, timestamp, variables)
+                event = Event.from_notify(*args)
             # pass the event details on to the service so it can update
             # its cache.
             # pylint: disable=protected-access
@@ -247,7 +241,7 @@ class EventListener(EventListenerBase):
 
         Make sure that your firewall allows connections to this port.
 
-        This method is called by `soco.events_base.EventListenerBase.start`
+        This method is called by `async_start`
 
         Handling of requests is delegated to an instance of the
         `EventNotifyHandler` class.
@@ -420,9 +414,8 @@ class Subscription(SubscriptionBase):
         Args:
             service (Service): The SoCo `Service` to which the subscription
                  should be made.
-            event_queue (:class:`~queue.Queue`): A queue on which received
-                events will be put. If not specified, a queue will be
-                created and used.
+            callback (function, optional): A function to be called whenever
+                an `Event` is received.
 
         """
         super().__init__(service, None)
@@ -506,9 +499,7 @@ class Subscription(SubscriptionBase):
         )
         log.exception(msg)
 
-    async def renew(
-        self, requested_timeout=None, is_autorenew=False, strict=True
-    ):  # pylint: disable=invalid-overridden-method
+    async def renew(self, requested_timeout=None, is_autorenew=False, strict=True):  # pylint: disable=invalid-overridden-method
         """renew(requested_timeout=None)
         Renew the event subscription.
         You should not try to renew a subscription which has been
@@ -546,9 +537,7 @@ class Subscription(SubscriptionBase):
                 raise
             return self
 
-    async def unsubscribe(
-        self, strict=True
-    ):  # pylint: disable=invalid-overridden-method
+    async def unsubscribe(self, strict=True):  # pylint: disable=invalid-overridden-method
         """unsubscribe()
         Unsubscribe from the service's events.
         Once unsubscribed, a Subscription instance should not be reused

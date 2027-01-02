@@ -19,10 +19,12 @@ __lazy_modules__ = (
     "concurrent.futures",
     "contextvars",
     "hashlib",
+    "itertools",
     "nab_index.atomic",
     "nab_index.simple.client",
     "nab_index.simple.local",
     "nab_project._concurrency",
+    "nab_project._hashes",
     "nab_project.lockfile",
     "nab_project.lockfile.errors",
     "nab_provider.errors",
@@ -37,9 +39,9 @@ import logging
 import posixpath
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
-from functools import partial
+from itertools import chain
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, TypeVar
+from typing import TYPE_CHECKING, Final
 from urllib.parse import urlsplit
 
 from nab_candidates.records import HashableRecord, Record, replace_record
@@ -49,17 +51,22 @@ from nab_index.simple.client import AsyncSimpleClient
 from nab_provider.errors import HttpError
 
 from ._concurrency import validate_max_concurrency
+from ._hashes import file_hexdigest
 from .lockfile.errors import MissingHashError
 from .lockfile.model import ArchivePin, IndexPin, LocalPin, LockInput, VcsPin
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Coroutine, Iterable
-    from typing import Any
+    from collections.abc import Callable, Coroutine, Iterable, Iterator
+    from typing import TypeVar
 
     from nab_index.cache import BuildWheelCache
     from nab_index.http.transport import AsyncHttpTransport
 
     from .lockfile.model import PinShape, SdistArtifact, WheelArtifact
+
+    _YieldedValue = TypeVar("_YieldedValue")
+    _SentValue = TypeVar("_SentValue")
+    _OperationResult = TypeVar("_OperationResult")
 
 __all__ = [
     "DownloadEntry",
@@ -144,22 +151,55 @@ class DownloadResult(Record):
         self.skipped = skipped
 
 
-def iter_artifacts(lock_input: LockInput) -> Iterable[DownloadEntry]:
+def iter_artifacts(
+    lock_input: LockInput, *, prefer_local: bool = False
+) -> Iterator[DownloadEntry]:
     """Yield every downloadable artefact referenced by ``lock_input``.
 
-    A wheel, sdist, or direct-URL archive for each pin, deduplicated
-    by URL across the targets the resolve ran against so an artefact
-    shared by several of them is downloaded once.  Local and VCS pins
-    carry no downloadable URL and are skipped. An artefact without a supported
-    hash raises :class:`DownloadError`.
+    Yield each URL once across all targets, skipping local and VCS pins.
+    Before yielding anything, raise :class:`DownloadError` for a missing
+    digest or conflicting hashes for the same URL.
+    With ``prefer_local``, keep a local copy advertised by any target.
     """
-    seen: set[str] = set()
+    by_url: dict[str, DownloadEntry] = {}
     for label in sorted(lock_input.targets):
         for canonical, pin in sorted(lock_input.targets[label].pins.items()):
             for entry in _entries_for_pin(canonical, pin):
-                if entry.url not in seen:
-                    seen.add(entry.url)
-                    yield entry
+                first = by_url.get(entry.url)
+                by_url[entry.url] = _merge_download(
+                    first, entry, prefer_local=prefer_local
+                )
+
+    yield from by_url.values()
+
+
+def _merge_download(
+    first: DownloadEntry | None, entry: DownloadEntry, *, prefer_local: bool
+) -> DownloadEntry:
+    """Keep the first filename and require both records to identify the same bytes."""
+    if first is None:
+        return entry
+
+    if first.hash_algo != entry.hash_algo or first.digest != entry.digest:
+        if first.url == entry.url:
+            msg = (
+                f"{entry.package}=={entry.version}: conflicting hashes for "
+                f"{entry.filename!r} at the same URL. Check that all targets "
+                "use the same file and hash algorithm."
+            )
+        else:
+            msg = (
+                "artefacts collide on casefold-equivalent output filenames"
+                f" {first.filename!r} and {entry.filename!r}, but their entries"
+                " record different hash identities."
+                " Download them to separate directories."
+            )
+        raise DownloadError(msg)
+
+    if prefer_local and first.local_path is None and entry.local_path is not None:
+        return replace_record(entry, filename=first.filename)
+
+    return first
 
 
 def _download_digest(
@@ -186,7 +226,7 @@ def _entries_for_pin(canonical: str, pin: PinShape) -> Iterable[DownloadEntry]:
             filename=posixpath.basename(parts.path),
             url=pin.url,
             hash_algo=algo,
-            digest=digest.lower(),
+            digest=digest,
             local_path=local_path,
         )
     elif isinstance(pin, (LocalPin, VcsPin)):
@@ -197,69 +237,37 @@ def _entries_for_pin(canonical: str, pin: PinShape) -> Iterable[DownloadEntry]:
 
 
 def _iter_index_pin(canonical: str, pin: IndexPin) -> Iterable[DownloadEntry]:
-    # Recorded digests are lowercased to match hashlib.hexdigest() output:
-    # index-fed flows already lowercase, but a caller-built LockInput may not.
-    if pin.sdist is not None:
-        algo, digest = _download_digest(pin.sdist)
+    for artifact in chain((pin.sdist,), pin.wheels):
+        if artifact is None:
+            continue
+
+        algorithm, digest = _download_digest(artifact)
         yield DownloadEntry(
             package=canonical,
             version=pin.version,
-            filename=pin.sdist.filename,
-            url=pin.sdist.url,
-            hash_algo=algo,
-            digest=digest.lower(),
-            local_path=pin.sdist.local_path,
-        )
-    for wheel in pin.wheels:
-        algo, digest = _download_digest(wheel)
-        yield DownloadEntry(
-            package=canonical,
-            version=pin.version,
-            filename=wheel.filename,
-            url=wheel.url,
-            hash_algo=algo,
-            digest=digest.lower(),
-            local_path=wheel.local_path,
+            filename=artifact.filename,
+            url=artifact.url,
+            hash_algo=algorithm,
+            digest=digest,
+            local_path=artifact.local_path,
         )
 
 
 def _coalesce_download_targets(
     artefacts: Iterable[DownloadEntry], *, offline: bool = False
 ) -> list[DownloadEntry]:
-    """Coalesce casefold-equivalent names sharing ``(hash_algo, digest)``.
-
-    Keep the first output filename, using a local copy when offline.
-    A different identity raises
-    :class:`DownloadError`.
-    """
+    """Share an output file when names match on a case-insensitive filesystem."""
     by_name: dict[str, DownloadEntry] = {}
     for entry in artefacts:
         key = entry.filename.casefold()
-        prior = by_name.get(key)
-        if prior is None:
-            by_name[key] = entry
-            continue
+        by_name[key] = _merge_download(by_name.get(key), entry, prefer_local=offline)
 
-        if (prior.hash_algo, prior.digest) != (
-            entry.hash_algo,
-            entry.digest,
-        ):
-            msg = (
-                "artefacts collide on casefold-equivalent output filenames"
-                f" {prior.filename!r} and {entry.filename!r}, but their entries"
-                " record different hash identities."
-                " Download them to separate directories."
-            )
-            raise DownloadError(msg)
-        if offline and prior.local_path is None and entry.local_path is not None:
-            by_name[key] = replace_record(entry, filename=prior.filename)
     return list(by_name.values())
 
 
-_Result = TypeVar("_Result")
-
-
-def run_download(operation: Callable[[], Coroutine[Any, Any, _Result]]) -> _Result:
+def run_download(
+    operation: Callable[[], Coroutine[_YieldedValue, _SentValue, _OperationResult]],
+) -> _OperationResult:
     """Complete an async download on a fresh event loop.
 
     When the caller already has a running loop, a worker thread runs the
@@ -273,10 +281,9 @@ def run_download(operation: Callable[[], Coroutine[Any, Any, _Result]]) -> _Resu
         # A running loop cannot drive a second loop on the same thread.
         context = copy_context()
         with ThreadPoolExecutor(max_workers=1) as executor:
-            run_in_context: Callable[[], _Result] = partial(
+            return executor.submit(
                 context.run, lambda: asyncio.run(operation())
-            )
-            return executor.submit(run_in_context).result()
+            ).result()
 
     return asyncio.run(operation())
 
@@ -306,9 +313,8 @@ def download_lock(
     """
     try:
         validate_max_concurrency(max_concurrency)
-        artefacts = _coalesce_download_targets(
-            iter_artifacts(lock_input), offline=offline
-        )
+        entries = iter_artifacts(lock_input, prefer_local=offline)
+        artefacts = _coalesce_download_targets(entries, offline=offline)
         output_dir.mkdir(parents=True, exist_ok=True)
     except BaseException:
         run_download(transport.aclose)
@@ -452,6 +458,9 @@ async def _fetch_bytes(
 
 
 def _already_present(target: Path, algo: str, expected_digest: str) -> bool:
-    if not target.exists():
+    try:
+        actual = file_hexdigest(target, algo)
+    except FileNotFoundError:
         return False
-    return hashlib.new(algo, target.read_bytes()).hexdigest() == expected_digest
+
+    return actual == expected_digest

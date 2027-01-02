@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # Timestamp: "2025-07-11 15:44:00 (ywatanabe)"
-# File: /ssh:sp:~/proj/scitex_repo/src/scitex/io/_save_modules/_zarr.py
 # ----------------------------------------
 import json
 import os
@@ -11,6 +10,7 @@ import time
 import uuid
 import zipfile
 from contextlib import contextmanager
+from pathlib import Path
 
 __FILE__ = __file__
 __DIR__ = os.path.dirname(__FILE__)
@@ -19,6 +19,7 @@ __DIR__ = os.path.dirname(__FILE__)
 from typing import Any, Optional
 
 import numpy as np
+
 try:
     import zarr
 except ImportError:  # optional: pip install scitex-io[all]
@@ -38,19 +39,22 @@ except ImportError:  # optional: pip install scitex-io[all]
 
 import scitex_logging as slogging
 
+from ._lists import is_masked, list_as_array
+
 log = slogging.getLogger(__name__)
+
+# Files of Zarr itself, in formats 2 and 3.
+_OWN_FILES = {"zarr.json", ".zarray", ".zgroup", ".zattrs", ".zmetadata"}
 
 
 def _require_zarr_save(spath, compressor, store_type):
     """Resolve required Zarr components without creating a codec or store."""
     if zarr is None:
-        raise ImportError(
-            "Zarr saving requires zarr; install scitex-io[scientific]."
-        )
+        raise ImportError("Zarr saving requires zarr; install scitex-io[scientific].")
     if isinstance(compressor, str) and (GzipCodec is None or ZstdCodec is None):
         raise ImportError(
             "Zarr string compression requires GzipCodec and ZstdCodec; "
-            "install scitex-io[scientific] with Zarr>=3."
+            "install scitex-io[scientific] with Zarr>=3.1."
         )
     if store_type == "zip" or (
         store_type == "auto" and (spath.lower().endswith(".zip"))
@@ -62,7 +66,7 @@ def _require_zarr_save(spath, compressor, store_type):
         if ZipStore is None:
             raise ImportError(
                 "Zarr ZIP saving requires zarr.storage.ZipStore; "
-                "install scitex-io[scientific] with Zarr>=3."
+                "install scitex-io[scientific] with Zarr>=3.1."
             )
         return ZipStore
 
@@ -75,7 +79,8 @@ def _save_zarr(
     chunks=True,
     store_type="auto",
     consolidate_metadata=False,
-    _building=False,
+    _zip_store=None,
+    _building_directory=False,
     **kwargs,
 ):
     """
@@ -108,6 +113,10 @@ def _save_zarr(
     # Convert to dict if needed
     if not isinstance(obj, dict):
         obj = {"data": obj}
+    for name in obj:
+        names = [part for part in str(name).split("/") if part]
+        if not names or _OWN_FILES & set(names) or "\0" in str(name):
+            raise ValueError(f"A value in a Zarr store cannot have the name {name!r}.")
 
     # Determine store type
     if store_type == "auto":
@@ -116,30 +125,48 @@ def _save_zarr(
         else:
             store_type = "directory"
 
-    if store_type == "zip" and not _building:  # the whole archive, or nothing
+    if store_type == "zip" and _zip_store is None:
         options = {"compressor": compressor, "chunks": chunks, **kwargs}
         with _one_at_a_time(spath):
             if parts and os.path.isfile(spath):
                 _add_to_zip_store(obj, spath, key, **options)
                 return
-            with new_beside(spath) as new_path:
+            with new_beside(spath) as new_path, ZipStore(new_path, mode="w") as store:
                 _save_zarr(
-                    obj, new_path, key=key, store_type="zip", _building=True, **options
+                    obj,
+                    new_path,
+                    key=key,
+                    store_type="zip",
+                    _zip_store=store,
+                    **options,
                 )
+        log.info(f"✅ Saved to Zarr (zip): {spath}" + (f"/{key}" if key else ""))
         return
 
     # Create appropriate store
     if store_type == "zip":
-        store = ZipStore(spath, mode="w")
-        root = zarr.open(store, mode="w")
+        root = zarr.open(_zip_store, mode="w")
     else:
-        # Directory store
-        # Remove file if it exists (tempfile creates files, but zarr needs directories)
-        if os.path.exists(spath) and not os.path.isdir(spath):
-            os.remove(spath)
-
-        # Open or create the store. One that cannot be opened is not replaced.
         with _one_at_a_time(spath):
+            if not _building_directory and not os.path.isdir(spath):
+                with new_beside(spath, follow_links=False) as staged_path:
+                    _save_zarr(
+                        obj,
+                        staged_path,
+                        key=key,
+                        compressor=compressor,
+                        chunks=chunks,
+                        store_type="directory",
+                        consolidate_metadata=consolidate_metadata,
+                        _building_directory=True,
+                        **kwargs,
+                    )
+                log.info(
+                    f"✅ Saved to Zarr (directory): {spath}"
+                    + (f"/{key}" if key else "")
+                )
+                return
+            # An earlier directory that cannot be opened is left in place.
             root = zarr.open(spath, mode="a")
 
     # Handle compressor configuration — zarr v3 accepts a list of
@@ -154,7 +181,6 @@ def _save_zarr(
         }
         compressor = compressor_map.get(compressor.lower(), [ZstdCodec(level=3)])
 
-
     # Save datasets. Zarr v3 deprecated `Group.create_dataset` in favour
     # of `Group.create_array`. Use create_array with explicit shape/
     # dtype derived from the input array — that's the new contract.
@@ -163,21 +189,31 @@ def _save_zarr(
 
     def write_datasets(target_group):
         for dataset_name, data in obj.items():
-            if isinstance(data, str):
+            if isinstance(data, str) and not data.endswith("\0"):
                 # String data — no compression.
                 arr = np.array(data)
                 ds = _create(target_group, dataset_name, arr, compressors=None)
                 ds[...] = arr
-            elif isinstance(data, (int, float, bool)):
+            elif (
+                isinstance(data, (int, float, bool)) and np.array(data).dtype != object
+            ):
                 # Scalar — wrap in 0-d array.
                 arr = np.array(data)
                 ds = _create(target_group, dataset_name, arr)
                 ds[...] = arr
             else:
                 # Array data
-                data_array = np.asarray(data)
+                binary = isinstance(data, bytes)
+                if binary:
+                    data_array = np.frombuffer(data, dtype=np.uint8)
+                elif isinstance(data, str) or is_masked(data):
+                    data_array = None  # Zarr would drop the end, or the mask
+                elif isinstance(data, (list, tuple)):
+                    data_array = list_as_array(data)
+                else:
+                    data_array = np.asarray(data)
 
-                if data_array.dtype == np.object_:
+                if data_array is None or data_array.dtype == np.object_:
                     # Complex objects — pickle them.
                     import pickle
 
@@ -196,19 +232,28 @@ def _save_zarr(
                     # a concrete tuple or the literal "auto" — convert
                     # legacy `chunks=True` to "auto".
                     z_chunks = "auto" if chunks is True else chunks
+                    options = dict(kwargs)
+                    if binary:
+                        # As a string, Zarr would drop zero bytes at its end.
+                        options["attributes"] = {
+                            **(kwargs.get("attributes") or {}),
+                            "_scitex_binary": True,
+                        }
                     ds = _create(
                         target_group,
                         dataset_name,
                         data_array,
                         chunks=z_chunks,
                         compressors=compressor,
-                        **kwargs,
+                        **options,
                     )
                     ds[...] = data_array
 
-    if not parts and store_type == "zip":
-        write_datasets(root)
-    elif not parts:
+    if store_type == "zip":
+        write_datasets(root.create_group("/".join(parts)) if parts else root)
+        return
+
+    if not parts:
         for name in obj:
             above = str(name).split("/")[:-1]
             taken = ["/".join(above[:i]) for i in range(1, len(above) + 1)]
@@ -224,39 +269,51 @@ def _save_zarr(
                 _move_into(room, spath)
         finally:
             shutil.rmtree(room, ignore_errors=True)
-    elif store_type == "zip":  # always a new file
-        write_datasets(root.create_group("/".join(parts)))
     else:
         # An earlier group of this name is replaced when the new one is complete.
-        group = root
-        with _one_at_a_time(spath):
-            for part in parts[:-1]:
-                group = group[part] if part in group else group.create_group(part)
-        with new_beside(os.path.join(spath, *parts)) as new_path:
-            write_datasets(
-                zarr.open_group(
-                    new_path, mode="w", zarr_format=root.metadata.zarr_format
-                )
-            )
+        from .._path_modules._zarr_directory import check_zarr_directory
 
-    # Close ZIP store if needed
-    if store_type == "zip":
-        store.close()
+        with _one_at_a_time(spath):
+            group = root
+            parent = Path(spath)
+            for part in parts[:-1]:
+                parent /= part
+                if parent.is_symlink():
+                    raise ValueError(
+                        f"Cannot save through a Zarr group symlink: {parent}"
+                    )
+                group = group[part] if part in group else group.create_group(part)
+            destination = parent / parts[-1]
+            if destination.is_symlink() or destination.exists():
+                check_zarr_directory(destination, zarr.open)
+            with new_beside(
+                destination,
+                follow_links=False,
+                check_replaced=lambda prior: check_zarr_directory(
+                    Path(prior), zarr.open
+                ),
+            ) as new_path:
+                write_datasets(
+                    zarr.open_group(
+                        new_path, mode="w", zarr_format=root.metadata.zarr_format
+                    )
+                )
 
     # The list of a consolidated store does not know what was just written.
     if getattr(root.metadata, "consolidated_metadata", None) is not None:
         zarr.consolidate_metadata(root.store)
 
     # Consolidate metadata if requested (directory stores only)
-    if store_type == "directory" and consolidate_metadata:
+    label = "directory"
+    if consolidate_metadata:
         try:
             zarr.consolidate_metadata(spath)
-            log.info(f"✅ Saved to Zarr (consolidated): {spath}" + (f"/{key}" if key else ""))
-        except:
-            log.info(f"✅ Saved to Zarr: {spath}" + (f"/{key}" if key else ""))
-    else:
-        log.info(f"✅ Saved to Zarr ({store_type}): {spath}" + (f"/{key}" if key else ""))
-
+        except Exception:
+            log.debug(f"Could not consolidate Zarr metadata at {spath}")
+        else:
+            label = "consolidated"
+    if not _building_directory:
+        log.info(f"✅ Saved to Zarr ({label}): {spath}" + (f"/{key}" if key else ""))
 
 
 _mine = threading.local()  # folders that this thread has locked

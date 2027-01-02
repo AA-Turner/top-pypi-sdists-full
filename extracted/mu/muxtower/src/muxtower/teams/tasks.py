@@ -49,7 +49,7 @@ from muxtower.infra.bus import EventBus
 from muxtower.runtimes.errors import OWNERS, SAID, ErrorKind
 from muxtower.runtimes.models import AgentState
 from muxtower.sessions.directory import SessionDirectory, by_remote_control
-from muxtower.sessions.failures import prompt_digest
+from muxtower.sessions.failures import goes_on_soon, limit_said, prompt_digest
 from muxtower.sessions.models import Session
 from muxtower.sessions.unseen import Unseen
 from muxtower.teams.heads import (
@@ -61,7 +61,7 @@ from muxtower.teams.heads import (
     session_label,
     strip_brought,
 )  # fmt: skip
-from muxtower.teams.ports import HeldReason, RunMarks, Task, TaskRepository
+from muxtower.teams.ports import CauseMarks, HeldReason, RunMarks, Task, TaskRepository
 from muxtower.teams.releases import Releases
 from muxtower.teams.service import Member, TeamService
 from muxtower.terminal.models import Sender, SendInput
@@ -132,6 +132,8 @@ def held_note(task: Task, receiver: Session | None) -> str | None:
         return f"{name} is waiting on the owner (a prompt): it gets the task as soon as that is answered"
     if task.held_reason == HeldReason.ERROR:
         error = receiver.pending.error if receiver and receiver.pending else None
+        if receiver is not None and goes_on_soon(receiver):
+            return f"{name}'s last turn failed ({limit_said(receiver)}): it gets the task after that"
         if error is None or error.kind not in OWNERS:
             why = f" ({SAID[error.kind]})" if error else ""
             return f"{name}'s last turn failed{why}: it gets the task once that has passed"
@@ -208,6 +210,7 @@ class TaskService:
         # The owner told that a task said not delivered went after all (set by the app: a push).
         self.corrected: Callable[[Task], None] = lambda task: None
         self.runs: RunMarks | None = None  # timers' runs on their way in: set by the app
+        self.causes: CauseMarks | None = None  # which triggers led to a task: set by the app
         self.changed: Callable[[], None] = lambda: None  # a task added, or what became of one: set by the app
 
     def answer_wait(self) -> float:
@@ -232,6 +235,7 @@ class TaskService:
             self.repo.update(task)
             if self.runs is not None and task.run_id is not None:
                 self.runs.going(task.run_id)
+            self._came(task, None)
             logger.info("task %s to %s delivered after all", task.id, task.to_id)
             told = f"Your task {task.id} to {task.to_id}, said not delivered, was sent after all: do not send it again."
             self._say(task, told, partial(self.corrected, task))
@@ -324,6 +328,8 @@ class TaskService:
             raise Invalid("that is you")
         frm = from_label or label(sender, device)
         task = Task(0, datetime.now(UTC), sender_id, frm, receiver.session.id, body, "held")
+        if self.causes is not None and sender_id is not None:
+            task.chain = self.causes.of(sender_id)
         if not from_owner(task):  # refused at once, told to the caller (`sessions/shell_prefix.py`)
             self.directory.refuse_unowned_text(receiver.session, typed(task))
         answer: Future[str] = Future()
@@ -459,6 +465,8 @@ class TaskService:
                 self._held(task, HeldReason.ERROR if failed else HeldReason.PROMPT)
                 return "waiting"
         except Exception as exc:  # noqa: BLE001 - held, and tried again: the loop must go on
+            if not nothing_typed(exc):
+                self._came(task, session)  # it may have gone in
             if marks is not None:
                 if not nothing_typed(exc):  # it may have gone in: looked for, never typed again
                     logger.warning("task %s to %s: not known whether it was typed: %s", task.id, session.id, exc)
@@ -496,8 +504,13 @@ class TaskService:
         self.repo.update(task)
         if marks is not None:
             marks.going(run_id)
+        self._came(task, session)
         self.changed()
         return "delivered"
+
+    def _came(self, task: Task, session: Session | None) -> None:
+        if self.causes is not None:
+            self.causes.came(task, session)
 
     def _tell_failed(self) -> None:
         """A task's sender, once, when the turn it started failed: known by its very prompt, so never claimed of
@@ -512,11 +525,19 @@ class TaskService:
                 continue
             if error.since == task.failed_before:
                 continue  # the failure it was sent after: the same words, sent before. By one clock, its machine's
+            if not self.directory.limit_read(session):
+                continue  # whether its agent goes on by itself is known in a moment
             task.failed = error.kind.value
             self.repo.update(task)
             told = f"Your task {task.id} reached {session.name}, but its turn failed: {SAID[error.kind]}."
             said = session.pending.detail if session.pending else None
             then = " It is not sent again by itself: send it again once that has passed."
+            if goes_on_soon(session):
+                told = f"Your task {task.id} reached {session.name}, but its turn stopped: {limit_said(session)}."
+                then = (
+                    " It should go on with it by itself then: do not send it again now. You are not told if it does "
+                    "not: look at it ten minutes after that time, and send it again only if it has not gone on."
+                )
             self._say(task, told + (f" It said: {excerpt(said)}" if said else "") + then, lambda: None)
 
     def retry(self, session_id: str) -> bool:

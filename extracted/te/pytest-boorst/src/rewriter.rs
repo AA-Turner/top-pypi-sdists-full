@@ -1,7 +1,10 @@
-//! Guarded single-pass CPython 3.14 AST assertion rewriter for pytest 9.1.1 and 9.2.0.
+//! Guarded single-pass CPython 3.14 and 3.15 AST assertion rewriter for pytest 9.1.1 and 9.2.0.
 #![allow(clippy::collapsible_if)]
 
-use crate::locations::{LocationPlan, MAX_BATCH_VISITS, MAX_DEPTH, Schema, coordinate, dictionary};
+use crate::locations::{
+    LocationPlan, MAX_BATCH_VISITS, MAX_DEPTH, Schema, coordinate, dictionary,
+    supported_python_version,
+};
 use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyInt, PyList, PyString, PyTuple};
@@ -875,8 +878,7 @@ impl RewriterAssets {
         module: &Bound<'py, PyAny>,
         is_920: bool,
     ) -> PyResult<Option<usize>> {
-        let version = py.version_info();
-        if version.major != 3 || version.minor != 14 {
+        if !supported_python_version(py) {
             return Ok(None);
         }
         if !plan.valid_classes(py)? {

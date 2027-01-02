@@ -1,9 +1,10 @@
 Metadata-Version: 2.4
 Name: soundcloudpy
-Version: 0.1.4
+Version: 0.1.5
 Summary: Client for async connection to the Soundcloud api.
 Author-email: Giel Janssens <giel@music-assistant.io>
 License: Apache-2.0
+Project-URL: Repository, https://github.com/music-assistant/SoundcloudPy
 Platform: any
 Classifier: Environment :: Console
 Classifier: Programming Language :: Python :: 3.12

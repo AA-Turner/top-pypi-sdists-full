@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from excel_mcp.calc.functions.lookup import exact_extent
 from excel_mcp.calc.parser import MAX_NESTING, Call, Literal, Name, Node, size
 from excel_mcp.calc.registry import function
 from excel_mcp.calc.values import (
@@ -65,7 +66,7 @@ def run(engine: "Engine", lam: Lambda, *arguments: Value) -> Value:
 def _single(value: Value) -> Scalar:
     """The one value a calculation must give for each row, column or element."""
     if isinstance(value, Grid):
-        if value.height != 1 or value.width != 1:
+        if value.total_rows != 1 or value.total_cols != 1:
             raise FormulaError(CALC)
         return value.rows[0][0]
     return value
@@ -75,7 +76,7 @@ def _grid(engine: "Engine", node: Node) -> Grid:
     value = engine.eval(node, True)
     if isinstance(value, ExcelError):
         raise FormulaError(value)
-    return value if isinstance(value, Grid) else Grid([[value]])
+    return exact_extent(value)
 
 
 @function("LAMBDA", kind="lazy")
@@ -118,28 +119,29 @@ def map_(engine: "Engine", *args: Node) -> Value:
     )
 
 
-def _fold(engine: "Engine", args: tuple[Node, ...]) -> tuple[Value, list[Value], Lambda]:
-    *head, function_ = args
-    source = _grid(engine, head[-1])
+def _fold(
+    engine: "Engine", initial: Node, array: Node, function_: Node
+) -> tuple[Value, list[Value], Lambda]:
+    source = _grid(engine, array)
     values = [v for row in source.rows for v in row]
     lam = lambda_of(engine, function_)
-    if len(head) == 2 and head[0] != Literal(None):
-        return engine.eval(head[0], True), values, lam
+    if initial != Literal(None):
+        return engine.eval(initial, True), values, lam
     return values[0], values[1:], lam
 
 
 @function("REDUCE", kind="lazy")
-def reduce_(engine: "Engine", *args: Node) -> Value:
-    total, values, lam = _fold(engine, args)
+def reduce_(engine: "Engine", initial: Node, array: Node, function_: Node) -> Value:
+    total, values, lam = _fold(engine, initial, array, function_)
     for value in values:
         total = run(engine, lam, total, value)
     return total
 
 
 @function("SCAN", kind="lazy")
-def scan(engine: "Engine", *args: Node) -> Value:
-    total, values, lam = _fold(engine, args)
-    shape = _grid(engine, args[-2])
+def scan(engine: "Engine", initial: Node, array: Node, function_: Node) -> Value:
+    total, values, lam = _fold(engine, initial, array, function_)
+    shape = _grid(engine, array)
     steps = [_single(total)] if len(values) < shape.width * shape.height else []
     for value in values:
         total = _single(run(engine, lam, total, value))

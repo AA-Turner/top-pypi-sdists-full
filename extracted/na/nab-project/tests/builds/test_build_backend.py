@@ -12,7 +12,7 @@ import errno
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 import tomli
@@ -20,12 +20,14 @@ from packaging.requirements import InvalidRequirement
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
+from nab_project._build import runner
 from nab_project.build_backend import (
     BuildBackendError,
     extract_metadata,
     extract_static_metadata,
 )
-from nab_provider.metadata import parse_metadata
+from nab_project.inputs import ResolveInputs
+from nab_provider.metadata import WheelMetadata, parse_metadata
 from nab_provider.requirements.project import InvalidProjectRequirementError
 from nab_test_support import get_int_max_str_digits
 
@@ -97,7 +99,9 @@ class TestExtractStaticMetadata:
         _write_pyproject(tmp_path, '[project]\nname = "foo"\nversion = "1.0"\n')
         with (
             deny_access(tmp_path / "pyproject.toml"),
-            pytest.raises(BuildBackendError, match="could not read.*Permission denied"),
+            pytest.raises(
+                BuildBackendError, match=r"could not read.*Permission denied"
+            ),
         ):
             extract_static_metadata(tmp_path)
 
@@ -105,7 +109,7 @@ class TestExtractStaticMetadata:
         """Text that does not parse leaves the contents unknown."""
         _write_pyproject(tmp_path, "this is not toml [")
         with pytest.raises(
-            BuildBackendError, match="could not read pyproject.toml"
+            BuildBackendError, match=r"could not read pyproject\.toml"
         ) as caught:
             extract_static_metadata(tmp_path)
         assert isinstance(caught.value.__cause__, tomli.TOMLDecodeError)
@@ -116,7 +120,7 @@ class TestExtractStaticMetadata:
             b'[project]\nname = "foo"\nversion = "1.0"\ndescription = "\xe9"\n'
         )
         with pytest.raises(
-            BuildBackendError, match="could not read pyproject.toml"
+            BuildBackendError, match=r"could not read pyproject\.toml"
         ) as caught:
             extract_static_metadata(tmp_path)
         assert isinstance(caught.value.__cause__, UnicodeDecodeError)
@@ -131,7 +135,7 @@ class TestExtractStaticMetadata:
             f"[tool.other]\ncount = {oversized_integer}\n",
         )
         with pytest.raises(
-            BuildBackendError, match="could not read pyproject.toml"
+            BuildBackendError, match=r"could not read pyproject\.toml"
         ) as caught:
             extract_static_metadata(tmp_path)
         assert isinstance(caught.value.__cause__, tomli.TOMLDecodeError)
@@ -438,7 +442,7 @@ class TestExtractStaticMetadata:
         broken = OSError(errno.EIO, "Input/output error")
         with (
             patch.object(Path, "open", side_effect=broken),
-            pytest.raises(BuildBackendError, match="could not read.*Input/output"),
+            pytest.raises(BuildBackendError, match=r"could not read.*Input/output"),
         ):
             extract_static_metadata(tmp_path)
 
@@ -506,54 +510,41 @@ class TestExtractMetadata:
             extract_metadata(tmp_path)
 
     def test_dynamic_path_with_config_invokes_runner(self, tmp_path: Path) -> None:
-        """When config is supplied, the dynamic path imports and calls
-        ``run_build_backend``.  We mock the runner so the test stays
-        hermetic: covering the import + happy-path call.
-        """
         _write_pyproject(
-            tmp_path,
-            """
-            [project]
-            name = "foo"
-            version = "1.0"
-            dynamic = ["dependencies"]
-            """,
+            tmp_path, '[project]\nname="foo"\nversion="1.0"\ndynamic=["dependencies"]'
         )
-        sentinel = MagicMock(name="WheelMetadata")
-        with patch(
-            "nab_project._build.runner.run_build_backend",
-            return_value=sentinel,
-        ) as m:
-            result = extract_metadata(tmp_path, config=MagicMock(name="config"))
-        assert result is sentinel
-        m.assert_called_once()
+        config = ResolveInputs()
+        metadata = WheelMetadata(name="foo", version=Version("1.0"))
 
-    def test_dynamic_path_remaps_runner_error(self, tmp_path: Path) -> None:
-        """``BuildBackendError`` from the runner is re-raised under the
-        legacy class so existing call sites' ``except`` clauses
-        continue to match.
-        """
-        _write_pyproject(
+        with patch.object(
+            runner, "run_build_backend", autospec=True, return_value=metadata
+        ) as build:
+            result = extract_metadata(tmp_path, config=config)
+
+        assert result is metadata
+        build.assert_called_once_with(
             tmp_path,
-            """
-            [project]
-            name = "foo"
-            version = "1.0"
-            dynamic = ["dependencies"]
-            """,
+            config=config,
+            offline=False,
+            transport_factory=None,
+            on_metadata=None,
         )
-        from nab_project._build.runner import (
-            BuildBackendError as RunnerError,
+
+    def test_dynamic_path_preserves_runner_error(self, tmp_path: Path) -> None:
+        _write_pyproject(
+            tmp_path, '[project]\nname="foo"\nversion="1.0"\ndynamic=["dependencies"]'
         )
+        failure = BuildBackendError("backend exploded")
 
         with (
-            patch(
-                "nab_project._build.runner.run_build_backend",
-                side_effect=RunnerError("backend exploded"),
+            patch.object(
+                runner, "run_build_backend", autospec=True, side_effect=failure
             ),
-            pytest.raises(BuildBackendError, match="backend exploded"),
+            pytest.raises(BuildBackendError, match="backend exploded") as caught,
         ):
-            extract_metadata(tmp_path, config=MagicMock(name="config"))
+            extract_metadata(tmp_path, config=ResolveInputs())
+
+        assert caught.value is failure
 
 
 class TestStaticRequirementValidation:

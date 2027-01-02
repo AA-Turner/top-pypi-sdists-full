@@ -1,10 +1,10 @@
 """Select owner-scoped, same-upload evidence for one scientific review."""
 
-import json
 import fcntl
+import json
+import shutil
 import time
 from contextlib import contextmanager
-import shutil
 
 from fastapi import HTTPException
 
@@ -100,9 +100,9 @@ def prepare(owner, task, source, destination, *, audit=False):
     destination.mkdir()
     upload = store.read_optional_json(config.task_dir(owner, task) / "upload.json", {})
     if upload.get("uploaded_at") != source["uploaded_at"]:
-        raise ValueError("Task upload changed after TBS submission")
+        raise ValueError("Task upload changed after analysis submission")
     read = report_reader(owner)
-    manifest = {"mode": source["mode"], "trials": [], "baseline": {"status": "missing"},
+    manifest = {"uploaded_at": source["uploaded_at"], "mode": source["mode"], "trials": [], "baseline": {"status": "missing"},
                 "trace_status": "disabled" if source["mode"] == "off" else "missing"}
     for role in ("baseline", "rollout"):
         if role not in source:
@@ -127,7 +127,7 @@ def prepare(owner, task, source, destination, *, audit=False):
                        and 0 <= t["reward"] <= 1) or (t.get("reward") is None and t.get("error"))) for t in trials):
                     raise ValueError("Audit requires a final reward for each trial")
                 rows = [audit_trial(root.resolve(), t, destination / f"trial-{t['index']}") for t in trials]
-                manifest.update(trials=rows, harness=report.get("harness"), model=report.get("model"),
+                manifest.update(trials=rows, imported=bool(report.get("imported")), harness=report.get("harness"), model=report.get("model"),
                                 trace_status="complete" if all(t["state"] == "included" for t in rows) else "partial")
                 continue
             manifest["trials"] = [copy_trial(root, t, destination / f"trial-{t['index']}")

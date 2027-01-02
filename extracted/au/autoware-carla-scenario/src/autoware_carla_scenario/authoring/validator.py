@@ -66,6 +66,7 @@ from ..trajectory.authoring import (
     parse_relative_vertices,
     parse_route_vertices,
     parse_vertices,
+    relative_to_form,
     relative_vertex_problems,
     vertex_problems,
 )
@@ -364,8 +365,10 @@ def _check_field(
                 object_id,
             )
     elif spec.kind == "select":
+        # An option's aliases are read as it (``offside`` for a placement's
+        # ``opposite``), and not listed: the refusal names the canonical words.
         allowed = {o.value for o in spec.options}
-        if str(value) not in allowed:
+        if str(value) not in allowed | {a for o in spec.options for a in o.aliases}:
             out.error(
                 f"{path}.{spec.name}",
                 f"{spec.label} must be one of {sorted(allowed)}, got {value!r}.",
@@ -492,6 +495,11 @@ def _check_field(
                 f"{spec.label} must be a list of whole numbers or {MAP_EXCLUSION_REF}.",
                 object_id,
             )
+
+
+#: The Turn at Junction card's fields only a U-turn reads
+#: (``direction: u_turn``): a left, right or straight turn ignores them.
+_U_TURN_ONLY_FIELDS = frozenset({"speed_ms", "radius_m", "distance_after_m"})
 
 
 def _check_bounds(
@@ -840,12 +848,13 @@ def _check_route_arrival_partner(
 ) -> None:
     """Reject a ``route_arrival_time`` partner combination its constructor
     refuses (#4217): a partner without a speed, a speed without a partner,
-    or a partner with an anchor.
+    a partner with an anchor, or an acceleration without a top speed or a
+    top speed without an acceleration.
 
     The constructor raises on each at ``DeclarativeScenario`` setup, after the
     world and every entity are up.  A field is given as the compiler builds
-    it: a blank one is ``None`` (:func:`_with_default`, none of the three has
-    a default), and the constructor reads a blank partner or anchor as none
+    it: a blank one is ``None`` (:func:`_with_default`, none of them has a
+    default), and the constructor reads a blank partner or anchor as none
     too.  A speed that is given but not positive and finite is the field
     check's (the field's ``exclusive_minimum``), and an unknown partner too.
     """
@@ -875,6 +884,21 @@ def _check_route_arrival_partner(
             "Route arrival time: a partner gives the point (where it is abreast "
             "of on the route), so there is no anchor with it. Drop the anchor, "
             "or the partner.",
+            node.id,
+        )
+    acceleration = not _is_blank(_value(node, "acceleration_mps2"))
+    top = not _is_blank(_value(node, "max_speed_ms"))
+    if acceleration != top:
+        given, missing = (
+            ("acceleration_mps2", "max_speed_ms")
+            if acceleration
+            else ("max_speed_ms", "acceleration_mps2")
+        )
+        out.error(
+            f"{path}.{missing}",
+            f"Route arrival time: {given} needs {missing} too -- the earliest "
+            "arrival speeds up at the acceleration to the top speed. Give "
+            "both, or neither.",
             node.id,
         )
 
@@ -1254,6 +1278,20 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
                 f"{' or '.join(spec.actor_kinds)}.",
                 node.id,
             )
+        elif (
+            kind
+            and actor_kind(kind) == "ego"
+            and not left_out
+            and node.type == "turn"
+            and _value(node, "direction") == "u_turn"
+        ):
+            # The action refuses it too, when it is made (#3608).
+            out.error(
+                f"{path}.direction",
+                f"{spec.title} with direction u_turn is for another vehicle: "
+                "the ego does not make a U-turn.",
+                node.id,
+            )
     elif node.actor is not None and spec.scope == "environment":
         # Hand-written or exported YAML: the editor clears it on save.  Said
         # because the field reads as if the card were the entity's own, to be
@@ -1284,7 +1322,18 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
             node.id,
         )
 
+    loose = (
+        _U_TURN_ONLY_FIELDS
+        if node.type == "turn" and _value(node, "direction") != "u_turn"
+        else frozenset()
+    )
     for field_spec in spec.fields:
+        if field_spec.name in loose:
+            # Read by a U-turn alone: on a left, right or straight card it is
+            # ignored, so only its type is checked, not its bounds (#3608).
+            field_spec = replace(
+                field_spec, minimum=None, exclusive_minimum=None, maximum=None
+            )
         _check_field(out, path, field_spec, node.params, refs, node.id)
     _check_unknown_params(out, path, spec.fields, node.params, node.id)
     _check_searches(out, path, spec, node)
@@ -1297,6 +1346,8 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
         _check_reverse(out, path, node)
     if node.type == "spawn":
         _check_spawn(out, path, node)
+    if node.type in ("spawn", "teleport"):
+        _check_relative_to(out, path, node)
     if node.type in ("spawn", "despawn"):
         _check_spawn_target(out, path, node)
     if node.type in ("construction_zone", "urban_construction_zone", "stalled_object"):
@@ -1567,6 +1618,7 @@ def _check_routing(out: _Collector, path: str, node: ActionNode) -> None:
         for problem in vertex_problems(route_rows):
             out.error(f"{path}.route_vertices", f"Route vertices: {problem}.", node.id)
         _check_times_for_reference(out, path, node, timed and bool(route_rows))
+        _check_lane_shifts(out, path, node, route_rows, timed)
     elif source == "lanelets":
         if not params.get("lanelet_ids"):
             out.error(
@@ -1604,6 +1656,54 @@ def _check_routing(out: _Collector, path: str, node: ActionNode) -> None:
             "A lane offset is kept by the entity's driver (Driver mode); in "
             "Follow or Position mode the trajectory says where in the lane "
             "it goes.",
+            node.id,
+        )
+
+
+def _check_lane_shifts(
+    out: _Collector,
+    path: str,
+    node: ActionNode,
+    rows: list[dict[str, Any]],
+    timed: bool,
+) -> None:
+    """A *Set Goal* card's lane shifts (a ``lane`` route vertex's
+    ``lateral_speed`` / ``lateral_acceleration``) are drawn for the one speed
+    a Follow or Position run goes at, on the stretch arriving at a vertex:
+    not on the first vertex, not in Driver mode, not with a time reference
+    or waypoint conditions -- what ``Trajectory`` and ``RoutingAction``
+    refuse otherwise."""
+    shifting = [
+        number
+        for number, row in enumerate(rows, start=1)
+        if row.get("lateral_speed") is not None
+        or row.get("lateral_acceleration") is not None
+    ]
+    if not shifting:
+        return
+    where = f"{path}.route_vertices"
+    if shifting[0] == 1:
+        out.error(
+            where,
+            "Route vertex 1: lateral_speed and lateral_acceleration shape the "
+            "stretch arriving at a vertex, and the first vertex has none.",
+            node.id,
+        )
+    if _value(node, "mode") in (None, "", "driver"):
+        out.error(
+            where,
+            "A lane shift (lateral_speed, lateral_acceleration) is drawn for "
+            "an entity that follows the route or is placed along it: choose "
+            "Follow or Position mode; in Driver mode its driver changes lanes "
+            "its own way.",
+            node.id,
+        )
+    if timed or node.advance_conditions:
+        out.error(
+            where,
+            "A lane shift (lateral_speed, lateral_acceleration) is drawn for "
+            "the one speed the run goes at: it takes no time reference and no "
+            "waypoint conditions.",
             node.id,
         )
 
@@ -1662,6 +1762,82 @@ def _check_spawn(out: _Collector, path: str, node: ActionNode) -> None:
         value = _node_number(node, key)
         if value is not None and value < 0.0:
             out.error(f"{path}.{key}", f"{what} must not be negative.", node.id)
+
+
+def _relative_to(holder: object) -> Optional[dict[str, Any]]:
+    """The ``relative_to`` record of a Spawn or Teleport card, when it has
+    one (a mapping; another value is the field check's to report)."""
+    if not isinstance(holder, ActionNode) or holder.type not in ("spawn", "teleport"):
+        return None
+    record = holder.params.get("relative_to")
+    return record if isinstance(record, dict) else None
+
+
+def _check_relative_to(out: _Collector, path: str, node: ActionNode) -> None:
+    """A Spawn or Teleport card's ``relative_to`` (#4525) is written in one
+    form -- the entity's frame or its lane -- against an entity other than
+    the one the card places, and takes the place of the card's lanelet (and
+    route pose, and its s, t and heading): it is placed there as the card
+    fires, not on a lanelet.
+    That the entity exists is the record's field check."""
+    record = _relative_to(node)
+    if record is None:
+        return
+    where = f"{path}.relative_to"
+    try:
+        relative_to_form(record)
+    except ValueError as exc:
+        out.error(where, f"Relative to an entity: {exc}.", node.id)
+    entity = record.get("entity")
+    if (
+        not _is_blank(entity)
+        and node.actor is not None
+        and str(entity) == str(node.actor)
+    ):
+        out.error(
+            f"{where}.entity",
+            "A card cannot place its entity relative to itself: name another "
+            "entity.",
+            node.id,
+        )
+    given = []
+    if _has_lanelet(node):
+        given.append("a lanelet")
+    # Left at 0 (or empty), as a card's unused place fields are: any other
+    # value would be read nowhere.
+    # A ``${...}`` expression (a parameter, a swept value) counts as given.
+    # (``searches`` holds lanelet parameters only: a swept s, t or heading
+    # reaches the card as such an expression.)
+    for key in ("s", "t", "heading"):
+        raw = node.params.get(key)
+        value = _number(node.params, key)
+        if (value is not None and value != 0.0) or (
+            isinstance(raw, str) and "${" in raw
+        ):
+            given.append(key)
+    route = node.params.get("route_pose")
+    if node.type == "spawn" and route and not _is_blank(route):
+        given.append("a route pose")
+    if given:
+        out.error(
+            where,
+            "A place relative to an entity takes the place of the card's "
+            f"other place, but the card also gives {', '.join(given)}: clear "
+            "those, or the relative place.",
+            node.id,
+        )
+
+
+def _has_lanelet(node: ActionNode) -> bool:
+    """Whether *node*'s ``lanelet_id`` names a lanelet: above 0, or one the
+    sweep searches for or derives."""
+    choice = node.searches.get("lanelet_id")
+    if choice is not None and (choice.searching or choice.deriving):
+        return True
+    lanelet = node.params.get("lanelet_id")
+    if _is_blank(lanelet) or not _coercible_float(lanelet):
+        return False
+    return int(float(str(lanelet))) > 0
 
 
 def _check_spawn_target(out: _Collector, path: str, node: ActionNode) -> None:
@@ -1730,6 +1906,8 @@ def _has_place(node: ActionNode | ConditionNode) -> bool:
     lanelet the sweep searches for or derives (a missing default is
     :func:`_check_lanelet_slots`'s warning)."""
     params = node.params
+    if _relative_to(node) is not None:
+        return True
     route = params.get("route_pose")
     if route and not _is_blank(route):
         return True
@@ -2144,9 +2322,10 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
     """A Distance condition measures to a place it names, and a Place in sight
     one looks at one (a route pose or a lanelet: lanelet 0 is the empty field); an Entity Distance's signed
     distance is ahead or behind along the road, so it is measured in the lane
-    frame.  Along the road, a distance is one-dimensional (no lateral
-    component) and neither it nor a TTC can be taken between bounding boxes
-    (#1097).  All are refused when the condition is built, at setup."""
+    frame, and so is one only in the subject's lane (along the road, or
+    across the subject's lane, #4524).  It, and a TTC, can be taken between the bounding boxes along
+    the road (#4661, #4665).  All are refused when the condition is built,
+    at setup."""
     if node.type == "temporary_stop" and _value(node, "stop_lanelets") in (
         None,
         [],
@@ -2183,6 +2362,18 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
         )
     if (
         node.type == "entity_distance"
+        and read_bool(_value(node, "in_its_lane")) is True
+        and str(_value(node, "measure")) != "lane"
+    ):
+        out.error(
+            f"{path}.in_its_lane",
+            "Only in the subject's lane asks whether the target is in the "
+            "subject's lane along the road: measure it in the lane frame "
+            "(measure: lane), or clear it.",
+            node.id,
+        )
+    if (
+        node.type == "entity_distance"
         and str(_value(node, "measure")) == "route"
         and str(_value(node, "distance_type")) not in ("LONGITUDINAL", "LATERAL")
     ):
@@ -2190,30 +2381,6 @@ def _check_condition_frame(out: _Collector, path: str, node: ConditionNode) -> N
             f"{path}.distance_type",
             "Along the route a distance is measured along it or across it: "
             "choose a longitudinal or lateral component.",
-            node.id,
-        )
-    in_lane = str(_value(node, "measure")) == "lane"
-    if (
-        node.type == "entity_distance"
-        and in_lane
-        and str(_value(node, "distance_type")) == "LATERAL"
-    ):
-        out.error(
-            f"{path}.distance_type",
-            "Along the road a distance is one-dimensional, so it has no "
-            "lateral component: measure the lateral offset in a straight "
-            "line, or choose another component.",
-            node.id,
-        )
-    if (
-        node.type in ("entity_distance", "ttc")
-        and in_lane
-        and read_bool(_value(node, "edge_to_edge")) is True
-    ):
-        out.error(
-            f"{path}.edge_to_edge",
-            "Between bounding boxes cannot be measured along the road: "
-            "measure in a straight line, or clear Between bounding boxes.",
             node.id,
         )
 
@@ -3007,14 +3174,16 @@ def _paces_by_speed(action: ActionNode) -> bool:
 def _speed_paced_actors(document: ScenarioDocument) -> set[str]:
     """The actors a card moves along a path paced by a speed: a *Set Goal*
     card in Follow or Position mode, untimed and ungated, or a *Reverse* or
-    a *U-Turn* card (a Position run at its speed), which a *Change Path
-    Speed* or an *Arrive Together* card can retime."""
+    a *U-Turn* card or a *Turn at Junction* card's U-turn (a Position run
+    at its speed), which a *Change Path Speed* or an *Arrive Together* card
+    can retime."""
     return {
         str(action.actor)
         for action in document.actions
         if action.actor is not None
         and (
             action.type in ("reverse", "u_turn")
+            or (action.type == "turn" and _value(action, "direction") == "u_turn")
             or (action.type == "routing" and _paces_by_speed(action))
         )
     }
@@ -3286,6 +3455,7 @@ def validate_document(
     _check_model_choices(written, document)
     _check_kind_choices(written, document)
     # The map group a run composes is the document's, not one case's.
+    _check_map_named(written, document)
     _check_map_paths(written, document)
     if not written.issues:
         return report
@@ -3585,7 +3755,11 @@ def _check_document_sweep(
         parse_relation,
         parse_term,
     )
-    from ..route.model import KERB_OFFSET_KEY, SEGMENT_ENDS_KEY  # noqa: PLC0415
+    from ..route.model import (  # noqa: PLC0415
+        KERB_OFFSET_KEY,
+        SEGMENT_ENDS_KEY,
+        SPEED_LIMIT_KEY,
+    )
     from ..sweeper.expand import TIMEOUT_KEY  # noqa: PLC0415
 
     sweep = document.sweep
@@ -3676,11 +3850,11 @@ def _check_document_sweep(
     # a tag may read beside the parameters: measured on the map, so the
     # points below, laid out without one, leave the relations that read
     # them unjudged (the expansion judges them on each match's cases).
-    matched = (
-        {KERB_OFFSET_KEY}
-        if document.route is not None and document.route.kerb_offset
-        else set()
-    )
+    matched: set[str] = set()
+    if document.route is not None and document.route.kerb_offset:
+        matched.add(KERB_OFFSET_KEY)
+    if document.route is not None and document.route.speed_limit:
+        matched.add(SPEED_LIMIT_KEY)
     # Where each of the match's segments ends (scenario.route.segment_ends,
     # an element per segment, #4551): a relation keeps a drawn distance
     # within the road the case's route found.
@@ -4290,9 +4464,10 @@ def _reference_sites(
     """Every place that names an action or an entity, as ``(path, owner,
     kind, id)``: *kind* ``"action"`` or ``"entity"``, *owner* the action
     whose trigger, waypoint condition or parameter it is (``None`` in an
-    assertion).  A condition is reported at its own node's path.  A route
-    vertex's ``ref=`` (the entity a ``gap`` is measured from, #4411) names an
-    entity too, in a card's ``route_trajectory`` field or a condition's."""
+    assertion or a selector's ``where``).  A condition is reported at its
+    own node's path.  A route vertex's ``ref=`` (the entity a ``gap`` is
+    measured from, #4411) names an entity too, in a card's
+    ``route_trajectory`` field or a condition's."""
     found: list[tuple[str, Optional[ActionNode], str, str]] = []
 
     def walk(path: str, owner: Optional[ActionNode], node: ConditionNode) -> None:
@@ -4339,6 +4514,11 @@ def _reference_sites(
     for verdict, nodes in document.assertions.by_verdict():
         for index, node in enumerate(nodes):
             walk(f"assertions.{verdict}[{index}]", None, node)
+    # A selector's where is checked every tick, whatever reads the pick: it
+    # belongs to no action (#4664).
+    for index, selector in enumerate(document.selectors):
+        if selector.where is not None:
+            walk(f"selectors[{index}].where", None, selector.where)
     # A condition naming an entity in a field and in its place's ref= is one
     # site, warned of once.
     seen: set[tuple[str, str, str]] = set()
@@ -4389,6 +4569,23 @@ def _check_model_choices(out: _Collector, document: ScenarioDocument) -> None:
                 "does. Remove the choice.",
                 entity.id,
             )
+
+
+def _check_map_named(out: _Collector, document: ScenarioDocument) -> None:
+    """Refuse a map named by no group, source or directory.
+
+    A map named by its source or directory runs through a group of its own
+    and may leave ``map.group`` empty; one named by neither is its group's,
+    and with no group a run would select ``map=`` and fail in Hydra.
+    """
+    map_ref = document.map
+    if map_ref.group.strip() or map_ref.source or map_ref.directory:
+        return
+    out.error(
+        "map.group",
+        "The map is not named: give its group (a built-in map such as "
+        "'nishishinjuku'), or the directory or source of its files.",
+    )
 
 
 def _check_map_paths(out: _Collector, document: ScenarioDocument) -> None:
@@ -4679,6 +4876,7 @@ def _gap_problem(
     gap_for: Optional[str],
     kinds: dict[str, Any],
     built: bool = True,
+    candidate: Optional[str] = None,
 ) -> Optional[str]:
     """What is wrong with route vertex *row*'s ``gap`` and ``ref``
     (:mod:`~..trajectory.gap`), or ``None``.  *gap_for* is the entity whose
@@ -4687,7 +4885,13 @@ def _gap_problem(
     by its id.  *built* is false for a card this case leaves out
     (``enabled`` false): for an entity whose kind each case chooses, a card
     only the cases of another kind have is written for that kind, so this
-    case's kind (a prop, say) does not refuse its gap."""
+    case's kind (a prop, say) does not refuse its gap.
+
+    *candidate* says how the row is written in a selector's ``where``
+    (``None``: it is not in one): ``"mapping"``, whose ``ref`` may be
+    ``$candidate``, which the compiler replaces with each candidate
+    (``compiler._with_candidate``), or ``"text"``, a ``kind key=value``
+    line, which it does not replace (#4664)."""
     if row.get("gap") is None:
         return None
     if gap_for is None:
@@ -4704,6 +4908,19 @@ def _gap_problem(
     ref = row.get("ref")
     if ref is None:
         return None
+    if ref == SELECTOR_CANDIDATE:
+        if candidate == "mapping":
+            return None
+        if candidate == "text":
+            return (
+                f"ref={SELECTOR_CANDIDATE} is replaced with each candidate only "
+                "in a vertex written as a mapping ({kind: lane, ..., ref: "
+                f"{SELECTOR_CANDIDATE}}}): write this one as a mapping"
+            )
+        return (
+            f"ref {SELECTOR_CANDIDATE} stands for a selector's candidate, only "
+            "in a selector's where"
+        )
     if ref not in kinds:
         return f"ref {ref!r} names no entity of this scenario"
     if gap_for and ref == gap_for:
@@ -4718,7 +4935,8 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
     is only known when it runs.  Every route vertex and ``route_progress``
     condition needs a route search to be measured on, and every anchor and
     junction index they name has to exist in its pattern -- which, unlike the
-    map, is known here.
+    map, is known here.  So does an ``entity_distance`` along the route
+    (``measure: route``).
     """
     route = document.route
     segments = len(route.segments) if route is not None else 0
@@ -4792,12 +5010,15 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
         what: str,
         gap_for: Optional[str] = "",
         built: bool = True,
+        in_where: bool = False,
     ) -> None:
         """Check route vertices *value* against the route search: there is
         one, and it has the anchors and junctions they name.  A vertex's
         ``gap`` is measured to the box of what is put there (*gap_for*: the
         entity a spawn or a routing card places, ``""`` a condition's
-        place); ``None``: the card takes no gap."""
+        place); ``None``: the card takes no gap.  *in_where*: the rows are
+        a condition's in a selector's ``where``, whose mapping rows may take
+        ``ref: $candidate``."""
         if route is None:
             out.error(
                 where,
@@ -4810,6 +5031,17 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
             rows = parse_route_vertices(value)
         except ValueError:
             return  # already reported against the field
+        # How each row is written, for a ref=$candidate in a where: text
+        # rows, one per line, or a list whose items are mappings or lines.
+        forms: "list[Optional[str]]" = [None] * len(rows)
+        if in_where:
+            forms = (
+                ["text"] * len(rows)
+                if isinstance(value, str)
+                else [
+                    "mapping" if isinstance(item, Mapping) else "text" for item in value
+                ]
+            )
         for number, row in enumerate(rows, start=1):
             problem = anchor_problem(row.get("anchor"), segments, junctions, kinds)
             lane_segment = row.get("segment")
@@ -4844,7 +5076,22 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                         "side"
                     )
             if problem is None:
-                problem = _gap_problem(row, gap_for, entity_kinds, built)
+                problem = _gap_problem(
+                    row, gap_for, entity_kinds, built, forms[number - 1]
+                )
+            if (
+                problem is None
+                and what != "Route vertices are"
+                and (
+                    row.get("lateral_speed") is not None
+                    or row.get("lateral_acceleration") is not None
+                )
+            ):
+                problem = (
+                    "a place takes no lateral_speed or lateral_acceleration: "
+                    "a lane shift's bounds shape the stretch of a trajectory "
+                    "arriving at a vertex"
+                )
             if problem is not None:
                 out.error(where, f"Route vertex {number}: {problem}.", owner)
                 continue
@@ -4928,6 +5175,23 @@ def _check_route(out: _Collector, document: ScenarioDocument) -> None:
                 node.id,
                 node.params.get("route_pose"),
                 "A route pose is",
+                in_where=path.startswith("selectors["),
+            )
+        # Along the route, an entity distance projects both onto the route's
+        # reference line, which a run without a route search has none of: it
+        # would raise on its first check (#4662).
+        if (
+            route is None
+            and node.type == "entity_distance"
+            and str(_value(node, "measure")) == "route"
+        ):
+            out.error(
+                f"{path}.measure",
+                "An entity distance along the route is measured on the "
+                "scenario's route, and this scenario has no route search: "
+                "measure in a straight line or along the road, or add a route "
+                "search.",
+                node.id,
             )
 
     # A route arrival time measures its point the way route progress does.
@@ -4967,7 +5231,9 @@ def _condition_nodes(
     action's trigger and waypoint conditions, then the assertions -- walked
     as :func:`_node_ids` walks them, so an issue about a condition is
     reported at the path the rest of the validator uses for it
-    (``assertions.fail[2]``), its id going in ``object_id``.
+    (``assertions.fail[2]``), its id going in ``object_id``; then the
+    selectors' ``where`` trees (``selectors[0].where``), which a run checks
+    every tick as it checks a trigger (#4664).
     """
     found: "list[tuple[str, ConditionNode]]" = []
 
@@ -4985,6 +5251,9 @@ def _condition_nodes(
     for verdict, conditions in document.assertions.by_verdict():
         for index, condition in enumerate(conditions):
             walk(f"assertions.{verdict}[{index}]", condition)
+    for index, selector in enumerate(document.selectors):
+        if selector.where is not None:
+            walk(f"selectors[{index}].where", selector.where)
     return found
 
 
@@ -5092,6 +5361,8 @@ def _check_required_lanelets(out: _Collector, document: ScenarioDocument) -> Non
             continue
         if _zone_on_route(holder):
             continue  # its lane is where its route pose lands
+        if _relative_to(holder) is not None:
+            continue  # placed against an entity as it fires
         out.error(
             slot.key,
             f"{field_spec.label} is required: pick a lanelet ({spec.title}).",
@@ -5355,7 +5626,8 @@ def signal_controller_nodes(
     """Every action and condition in *document* of the controller type.
 
     Conditions are reached wherever they are written -- a trigger, a nested
-    composition, an assertion -- because a phase name is just as wrong in each.
+    composition, an assertion, a selector's ``where`` -- because a phase
+    name is just as wrong in each.
     """
     found: "list[tuple[str, Any]]" = []
 
@@ -5379,5 +5651,8 @@ def signal_controller_nodes(
     for verdict, conditions in document.assertions.by_verdict():
         for index, condition in enumerate(conditions):
             walk_condition(f"assertions.{verdict}[{index}]", condition)
+    for index, selector in enumerate(document.selectors):
+        if selector.where is not None:
+            walk_condition(f"selectors[{index}].where", selector.where)
 
     return found

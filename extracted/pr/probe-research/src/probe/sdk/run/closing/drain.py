@@ -5,7 +5,8 @@ from __future__ import annotations
 import math
 import os
 import time
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Callable
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ... import errors
@@ -48,6 +49,20 @@ _FINISH_BACKOFF = (0.5, 4.0)
 #: to the deadline does not leave the terminal write no time at all. At most a
 #: quarter of a short deadline.
 _CLOSE_RESERVE_SECONDS = 5.0
+
+
+#: The first pause of an import's wait between two looks, doubling up to a close's: most requests are stored in well
+#: under a second, and an import waits once per run.
+FIRST_POLL_SECONDS = 0.05
+
+
+@dataclass(frozen=True)
+class SeenRefusals:
+    """What the server had refused of a run before a caller's own writes: dead letters by file name, and the run's
+    refusals as its row listed them."""
+
+    letters: frozenset[str] = frozenset()
+    stored: tuple[dict, ...] = ()
 
 
 def get_status_deadline(ending: Any, deadline: float) -> float:
@@ -96,6 +111,34 @@ _LANDED_POLL_SECONDS = 1.0
 _FINISH_LOCK_POLL_SECONDS = 1.0
 
 
+def _make_read_watch(result: Any) -> Callable[[BaseException | None], None]:
+    """What a wait with no limit of its own (an import's) does with each read of the run (`_fetch_row_unless_gone`):
+    raises the server's final refusal of it, and `DeliveryIncomplete` when Probe is off on this computer
+    (`RETIRED_HERE`) or none answered for `OUTAGE_LIMIT_SECONDS` (`UNREACHABLE`). ``result``: the wait's, for that error."""
+    from ...delivery.ops.classify import classify
+    from ...delivery.outbox.waiter import OUTAGE_LIMIT_SECONDS, DeliveryIncomplete, WaitOutcome
+
+    failing_since: float | None = None
+
+    def note_read(exc: BaseException | None) -> None:
+        nonlocal failing_since
+        if exc is None:
+            failing_since = None
+            return
+        if classify(exc) in ("auth", "permanent"):
+            raise exc
+        if (line := getattr(exc, "retired_here", None)) is not None:  # Probe is off here: no read will answer
+            result.outcome, result.retired_here = WaitOutcome.RETIRED_HERE, line
+            raise DeliveryIncomplete(result) from exc
+        failing_since = time.monotonic() if failing_since is None else failing_since
+        if time.monotonic() - failing_since >= OUTAGE_LIMIT_SECONDS:
+            result.outcome, result.first_error = WaitOutcome.UNREACHABLE, str(exc)
+            raise DeliveryIncomplete(result) from exc
+
+    return note_read
+
+
+
 class CloseDrainMixin:
     """Part of Run: its methods run with `self` the Run; compose() folds them into Run."""
 
@@ -134,7 +177,7 @@ class CloseDrainMixin:
         return default
 
     def _drain_until(
-        self, drain_deadline: float, *, strict: bool
+        self, drain_deadline: float, *, strict: bool, should_stop: Callable[[], bool] | None = None
     ) -> tuple[list, list, list, int, bool]:
         """Deliver THIS run's ops until none is left or ``drain_deadline``.
 
@@ -182,6 +225,8 @@ class CloseDrainMixin:
         signal is the run-scoped pass's own `auth_blocked`, never the
         machine-wide `auth_blocked_since` in status.json, which a NEIGHBOUR
         run's expired token could have written (#1679).
+
+        ``should_stop``: asked as a SIGTERM is, it ends the loop as one does.
         """
         from ....foundation.durable import durable
         from ...delivery.transport.deadlines import deadline_scope
@@ -196,8 +241,9 @@ class CloseDrainMixin:
         elsewhere = self._client.journal.run_ops_elsewhere(self.id, min_epoch=self.write_epoch)
         delays = durable.backoff_delays(None, _FINISH_BACKOFF)
         delivered = 0
+        cap = self._make_cap(should_stop)
         while True:
-            drain_deadline = self._cap_by_ending(drain_deadline)
+            drain_deadline = cap(drain_deadline)
             report = None
             left = drain_deadline - time.monotonic()
             try:
@@ -205,7 +251,7 @@ class CloseDrainMixin:
                     report = self._client._drain_for_close(
                         self.id, lock_timeout=max(0.0, min(left, _FINISH_LOCK_POLL_SECONDS)),
                         # One pass sends the whole queue: a SIGTERM meanwhile ends it, and the next has its deadline.
-                        should_stop=lambda: self._cap_by_ending(drain_deadline) < drain_deadline,
+                        should_stop=lambda: cap(drain_deadline) < drain_deadline,
                     )
                 delivered += report.delivered
             except Exception:  # noqa: BLE001 -- drain records last_error itself
@@ -231,16 +277,19 @@ class CloseDrainMixin:
                     next(delays),
                     None if report is None else report.retry_after,
                     ceiling=left,
-                )
+                ),
+                cap=cap if should_stop is not None else None,
             )
 
-    def _sleep_unless_ending(self, seconds: float) -> None:
-        """The pause before the next pass, in steps short enough that a SIGTERM meanwhile ends it inside a small budget."""
+    def _sleep_unless_ending(self, seconds: float, *, cap: Callable[[float], float] | None = None) -> None:
+        """The pause before the next pass, in steps short enough that a SIGTERM meanwhile ends it inside a small budget;
+        ``cap``: the caller's own stop (`_make_cap`), looked at as often."""
         from ..launch import preempt
 
         until = time.monotonic() + seconds
-        step = _FINISH_BACKOFF[0] if preempt.is_watching() else seconds
-        while (left := self._cap_by_ending(until) - time.monotonic()) > 0:
+        step = _FINISH_BACKOFF[0] if cap is not None or preempt.is_watching() else seconds
+        cap = cap or self._cap_by_ending
+        while (left := cap(until) - time.monotonic()) > 0:
             time.sleep(min(left, step))
 
     def _cap_by_ending(self, limit: float | None) -> float | None:
@@ -256,6 +305,12 @@ class CloseDrainMixin:
             left = ending.close_timeout(math.inf)
             self._ending_wait_limit = time.monotonic() + left - _close_reserve(left)
         return self._ending_wait_limit if limit is None else min(limit, self._ending_wait_limit)
+
+    def _make_cap(self, should_stop: Callable[[], bool] | None) -> Callable[[float | None], float | None]:
+        """`_cap_by_ending`, and the past once ``should_stop`` says so: what every wait here asks at each look."""
+        if should_stop is None:
+            return self._cap_by_ending
+        return lambda limit: 0.0 if should_stop() else self._cap_by_ending(limit)
 
     # -- the worker's close (D1, D2, R6, R15) --------------------------------------------------
     def _delivers_by_worker(self) -> bool:
@@ -436,9 +491,11 @@ class CloseDrainMixin:
         self._release_run_lock()
         return {"finish_queued": True, "delivered": 0, "remaining": left + 1}
 
-    def _wait_for_worker(self, wait_limit: float | None, **stop_limits: float):
-        """Wait on the worker for this run (the one waiter, R15), beating meanwhile (R6). ``stop_limits``: the waiter's
-        ``outage_limit`` and ``stall_limit``."""
+    def _wait_for_worker(
+        self, wait_limit: float | None, *, should_stop: Callable[[], bool] | None = None, **options: Any,
+    ):
+        """Wait on the worker for this run (the one waiter, R15), beating meanwhile (R6). ``options``: the waiter's own
+        (its stop limits, ``on_progress``, ``first_poll``)."""
         from ...delivery.outbox.waiter import DeliveryWaiter
 
         return DeliveryWaiter(
@@ -446,11 +503,95 @@ class CloseDrainMixin:
             self.id,
             kick_own=lambda: self._client._kick_drainer(force=True),
             deadline=wait_limit,
-            cap_deadline=lambda limit: self._cap_by_ending(limit),
+            cap_deadline=self._make_cap(should_stop),
             min_epoch=self.write_epoch,
             on_poll=getattr(self._client, "_say_team_slowed", None),
-            **stop_limits,
+            **options,
         ).wait()
+
+    # -- an import's wait ----------------------------------------------------------------------
+    def _wait_until_stored(
+        self, *, seen: SeenRefusals | None = None, should_raise_refusals: bool = True,
+        should_stop: Callable[[], bool] | None = None, on_progress: Callable[[str], None] | None = None,
+    ) -> SeenRefusals:
+        """Wait, as `finish()` does and with the run left open, until every write of it queued so far is delivered and
+        stored. No limit of its own past the waiter's while the run can be read: the server holds what it accepted, so
+        sending it again helps nothing. Raises `DeliveryIncomplete` when it ends any other way: refused (but for
+        ``seen``, unless ``should_raise_refusals`` is off; a deleted run refuses all), not sendable, ``should_stop``
+        said so (`OUT_OF_TIME`), or no read of the run answered for `OUTAGE_LIMIT_SECONDS` (`UNREACHABLE`); a read's
+        final refusal (a sign-in) is raised as it is, a Ctrl-C goes on as one. Returns every refusal the run has now,
+        for a later call's ``seen``."""
+        from ...delivery.outbox.waiter import REFUSED_OUTCOMES, DeliveryIncomplete, WaitOutcome
+
+        seen = seen or SeenRefusals()
+        if self._delivers_by_worker():
+            self._client._hand_key_to_service()  # plan D21: as a close does, before the wait needs it
+            result = self._wait_for_worker(
+                None, should_stop=should_stop, on_progress=on_progress, first_poll=FIRST_POLL_SECONDS)
+        else:
+            result = self._drain_to_result(should_stop)
+        if result.outcome == WaitOutcome.STOPPED_WAITING:
+            raise KeyboardInterrupt
+        letters = self._load_refused_letters()
+        if result.outcome in REFUSED_OUTCOMES:
+            new = [error for name, error in letters.items() if name not in seen.letters]
+            if should_raise_refusals and (new or not seen.letters):  # nothing seen: whatever it counted is new
+                result.first_error = next(filter(None, new), result.first_error)
+                raise DeliveryIncomplete(result)
+            result.outcome = WaitOutcome.STALLED if result.held else WaitOutcome.DELIVERED  # the rest of the run
+        if not result.is_delivered:
+            self._client._kick_drainer(force=True)  # set aside, it is tried again only by a drain that runs
+            raise DeliveryIncomplete(result)
+        cap, note_read = self._make_cap(should_stop), _make_read_watch(result)
+        try:
+            row = _stored.wait_for_stored_data(
+                lambda: self._fetch_row_unless_gone(on_read=note_read), self._read_fresh_row(on_read=note_read),
+                run_ref=self.id, write_epoch=self.write_epoch, cap_deadline=cap, on_progress=on_progress,
+                first_poll=FIRST_POLL_SECONDS, seen_refusals=seen.stored, must_confirm=True,
+            )
+        except DeliveryIncomplete as exc:
+            if should_raise_refusals or exc.outcome not in REFUSED_OUTCOMES:
+                raise
+            row = self._data  # the read that told them
+        except _stored.RunGone as gone:  # deleted meanwhile: nothing of it will be stored
+            if should_raise_refusals:
+                result.outcome = WaitOutcome.DATA_REFUSED
+                result.refusals = [{"kind": "run_gone", "message": {"text": str(gone)}}]
+                raise DeliveryIncomplete(result) from gone
+            row = {}
+        if cap(None) is not None:  # it may have ended for the stop, not for the data
+            result.outcome = WaitOutcome.OUT_OF_TIME
+            raise DeliveryIncomplete(result)
+        return SeenRefusals(frozenset(letters), tuple(_stored.get_refusals(row.get("ingest"))))
+
+    def _drain_to_result(self, should_stop: Callable[[], bool] | None):
+        """This run's queue sent from this process (an injected transport, a sandboxed job), said as the waiter says it."""
+        from ...delivery.outbox.waiter import OUTAGE_LIMIT_SECONDS, WaitOutcome, WaitResult
+
+        pending, dead, set_aside, delivered, auth_blocked = self._drain_until(
+            time.monotonic() + OUTAGE_LIMIT_SECONDS, strict=False, should_stop=should_stop)
+        if auth_blocked:
+            outcome = WaitOutcome.LOGIN_REFUSED
+        elif pending:
+            outcome = WaitOutcome.UNREACHABLE if self._make_cap(should_stop)(None) is None else WaitOutcome.OUT_OF_TIME
+        else:
+            outcome = (WaitOutcome.REFUSED if dead else WaitOutcome.SET_ASIDE if set_aside else WaitOutcome.DELIVERED)
+        return WaitResult(outcome=outcome, run_ref=self.id, pending=len(pending), failed=len(dead),
+                          set_aside=len(set_aside), delivered=delivered)
+
+    def _load_refused_letters(self) -> dict[str, str | None]:
+        """This run's writes the server refused, file name to error: every move keeps the name."""
+        import json
+
+        journal, letters = self._client.journal, {}
+        for ops in (journal.run_ops(self.id), journal.run_ops_elsewhere(self.id)):
+            for path in [*ops.failed(), *ops.set_aside()]:
+                try:
+                    error = json.loads(path.read_text()).get("last_error")
+                except (OSError, ValueError, AttributeError):
+                    error = None  # retried or moved meanwhile
+                letters[path.name] = error if isinstance(error, str) else None
+        return letters
 
     def _settle_wait(
         self, result, status, summary, accounting, should_warn, verdict_sent, *, wait_limit=None, queue_only=False,
@@ -615,18 +756,21 @@ class CloseDrainMixin:
             )
         return {**(self._data or {}), "row_fresh": False}
 
-    def _read_fresh_row(self, *, wait_limit: float | None = None) -> Any:
+    def _read_fresh_row(self, *, wait_limit: float | None = None,
+                        on_read: Callable[[BaseException | None], None] | None = None) -> Any:
         """The run as the server has it now, None when the read failed (asked again later), or the `RunGone` its
         answer was: the store wait then says the run is gone, never that the server keeps its data."""
         try:
-            return self._fetch_row_unless_gone(wait_limit=wait_limit)
+            return self._fetch_row_unless_gone(wait_limit=wait_limit, on_read=on_read)
         except _stored.RunGone as gone:
             return gone
 
-    def _fetch_row_unless_gone(self, *, wait_limit: float | None = None) -> dict | None:
+    def _fetch_row_unless_gone(self, *, wait_limit: float | None = None,
+                               on_read: Callable[[BaseException | None], None] | None = None) -> dict | None:
         """`_read_fresh_row`, raising `RunGone` when the server says the run is in the trash or not
         found: the store wait then ends instead of asking forever. Under the caller's ``wait_limit``
-        the read gets only what is left of it (no read at all once it is spent: None)."""
+        the read gets only what is left of it (no read at all once it is spent: None). ``on_read`` hears each read's
+        error, or None once it answered, and may raise."""
         from ...delivery.transport.deadlines import fresh_deadline_scope
 
         now = time.monotonic()
@@ -640,7 +784,11 @@ class CloseDrainMixin:
             if _stored.is_run_gone(exc):
                 self._is_run_gone = True  # the store wait said so: no second word (`_make_unread_row`)
                 raise _stored.RunGone(str(exc)) from exc
+            if on_read is not None:
+                on_read(exc)
             return None
+        if on_read is not None:
+            on_read(None)
         if isinstance(row, dict):
             self._data = row
             return row

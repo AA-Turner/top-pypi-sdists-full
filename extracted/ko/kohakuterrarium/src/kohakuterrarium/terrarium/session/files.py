@@ -30,7 +30,7 @@ def partial_path(path: Path) -> Path:
 
 
 def delete_store_files(path: Path) -> None:
-    """Remove a closed session file with its sidecars and artifacts.
+    """Remove a closed file with the name of an unfinished copy, and what is beside it.
 
     Another process may read it at this moment. Requires blocking.
     """

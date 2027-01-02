@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # Timestamp: "2025-07-11 15:45:49 (ywatanabe)"
-# File: /ssh:sp:~/proj/scitex_repo/src/scitex/io/_ZarrExplorer.py
 # ----------------------------------------
 import os
 __FILE__ = __file__
@@ -93,9 +92,11 @@ class ZarrExplorer:
             return list(target.keys())
         return []
 
-    def load(self, path: str) -> Any:
-        """Load data from specified path."""
-        return _load_zarr_dataset(self.store[path.lstrip("/")])
+    def load(self, path: str, *, allow_pickle: bool = False) -> Any:
+        """Load a dataset. Enable pickle only for a trusted store."""
+        return _load_zarr_dataset(
+            self.store[path.lstrip("/")], allow_pickle=allow_pickle
+        )
 
     def has_key(self, path: str) -> bool:
         """Check if key exists (no locking issues!)."""

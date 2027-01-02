@@ -40,13 +40,13 @@ use crate::kind::{Region, Regions};
 use crate::verdict::{Relation, Verdict};
 
 use crate::oracle::{
-    denotes_a_set_beside, denotes_a_set_within, every_definition_denotes_a_set,
+    SCANNED, denotes_a_set_beside, denotes_a_set_within, every_definition_denotes_a_set,
     has_complementary_pair,
 };
 use constraints::{
     a_pattern_holds_a_word, constraint_entailed, is_a_step, numbers_keep_to, words_keep_to,
 };
-use emptiness::{ReadBack, ReadFor, class_with_attributes, narrowed_meet, the_rules_find_a_value};
+use emptiness::{ReadBack, class_with_attributes, narrowed_below, the_rules_find_a_value};
 use held::{Hypotheses, Keyed};
 use literals::{
     a_union_spilled_past_as_a_table, finite_meet_below, finite_set, finite_set_below,
@@ -345,34 +345,30 @@ fn may_hold_an_object_of_no_kind(schema: &Schema) -> bool {
     }
 }
 
-/// Whether a branch or more of a subject's is empty by a part each of its values holds
-/// ([`Schema::a_part_is_empty_alone`]) and every other is below `other`: an empty set is
-/// below every set [BBC+26, (uninhabited)], and a union where each branch is. So a list of
-/// at least one item no value fills is below `str`, as `is_empty` reads it below `nothing`.
+/// Whether a branch or more of a subject's is below `other` by a reading the rules ask of no
+/// branch, and every other by the rules: a union is below a set where each branch is [BBC+26, (anyOf-l)]. The two readings are that a part each value of the
+/// branch holds is empty ([`Schema::a_part_is_empty_alone`]), an empty set being below every
+/// set [BBC+26, (uninhabited)], and that the pair of the branch holds `at_its_bounds`
+/// ([`Schema::is_below_at_the_most`]). So a list of at least one item no value fills is below
+/// `str`, as `is_empty` reads it below `nothing`.
 ///
-/// Asked of a pair whose difference is not, a clause of the difference being read by its
-/// parts as any meet is, and under the steps of one further asking. A subject no branch of
-/// which is made of parts opens none.
-fn below_by_an_empty_part(
+/// Asked of a pair whose difference is not, a clause of the difference being read so as any
+/// meet is, and under the steps of one further asking.
+fn below_by_its_branches(
     branches: &[Schema],
     other: &Schema,
+    at_its_bounds: &dyn Fn(&Schema, &Budget) -> bool,
     oracle: &dyn LeafRelations,
     defs: &[Schema],
 ) -> bool {
-    if !branches.iter().any(Schema::is_made_of_parts) {
-        return false;
-    }
     asked_distributed(|budget| {
-        let (empty, held): (Vec<&Schema>, Vec<&Schema>) = branches
-            .iter()
-            .partition(|branch| branch.a_part_is_empty_alone(oracle, defs, budget));
-        !empty.is_empty()
+        let (placed, held): (Vec<&Schema>, Vec<&Schema>) = branches.iter().partition(|branch| {
+            branch.a_part_is_empty_alone(oracle, defs, budget) || at_its_bounds(branch, budget)
+        });
+        !placed.is_empty()
             && held.iter().all(|branch| {
                 let cx = &mut Cx::asked_further(oracle, defs, budget);
-                branch
-                    .is_subtype_rec(other, cx)
-                    .or_else(|| branch.read_past_the_rules(other, cx))
-                    .holds()
+                branch.is_subtype_rec(other, cx).holds()
             })
     })
 }
@@ -583,8 +579,14 @@ fn placed_by_membership(sub: &Schema, sup: &Schema) -> bool {
 /// recursive universe, asked below `str`, takes ten times as long to decline
 /// -- for a few answers in ten thousand. Out of line, behind the caller's test
 /// of the complement's shape, since it builds a term.
+///
+/// Constants against an atom build no term ([`constants_pushed_in_hold_no_atom`]): a meet
+/// asked below each of `n` constants built `n` such meets.
 #[inline(never)]
 fn pushed_complement_is_placed(inner: &Schema, sup: &Schema, defs: &[Schema]) -> bool {
+    if constants_pushed_in_hold_no_atom(inner, sup) {
+        return false;
+    }
     let pushed = match inner {
         Schema::Union(branches) => {
             Schema::meet_within(branches.iter().map(|b| b.clone().complement()), defs)
@@ -595,6 +597,17 @@ fn pushed_complement_is_placed(inner: &Schema, sup: &Schema, defs: &[Schema]) ->
         _ => return false,
     };
     pushed == *sup || placed_by_membership(&pushed, sup)
+}
+
+/// Whether `inner` is a list of constants and `sup` an atom, which the complement of the
+/// list pushed one level in neither is nor holds: it is the meet of the constants'
+/// complements.
+#[inline]
+fn constants_pushed_in_hold_no_atom(inner: &Schema, sup: &Schema) -> bool {
+    !matches!(
+        sup,
+        Schema::Union(_) | Schema::Intersection(_) | Schema::Complement(_)
+    ) && finite_set(inner).is_some()
 }
 
 /// The union `members` denote, with two branches that split one set by another
@@ -1091,11 +1104,11 @@ pub(crate) fn kind_reading(
     defs: &[Schema],
     wholly: bool,
 ) -> bool {
-    let bit = 1 << kind.position();
+    let cells = readings::cells(kind);
     if wholly {
-        schema.kinds_held_whole(&NoLeafRelations, defs) & bit != 0
+        schema.kinds_held_whole(&NoLeafRelations, defs) & cells == cells
     } else {
-        schema.kinds_possibly_held(&NoLeafRelations, defs) & bit == 0
+        schema.kinds_possibly_held(&NoLeafRelations, defs) & cells == 0
     }
 }
 
@@ -1112,10 +1125,10 @@ pub(crate) fn at_each_length(schema: &Schema, branches: &[Schema]) -> crate::Rel
 #[cfg(test)]
 pub(crate) fn narrowed_meet_of(members: &[Schema]) -> Option<Schema> {
     let budget = Budget::new(DECISION_BUDGET);
-    narrowed_meet(
+    emptiness::narrowed_meet(
         members,
         &Cx::new(&NoLeafRelations, &[], &budget),
-        ReadFor::Relation,
+        emptiness::ReadFor::Relation,
     )
 }
 
@@ -1395,7 +1408,7 @@ fn a_meet_below_what_it_leaves_out(
 }
 
 /// A meet respelled as the same set below `other`: narrowed by the complements
-/// beside its unions ([`narrowed_meet`]), then, a meet of sequences, read as the
+/// beside its unions ([`narrowed_below`]), then, a meet of sequences, read as the
 /// one sequence of its items' meet ([`one_container_below`]); `Unknown` where
 /// neither answers.
 ///
@@ -1435,14 +1448,14 @@ fn a_meet_below_what_it_leaves_out(
 fn a_meet_respelled_below(members: &Members, other: &Schema, cx: &mut Cx<'_>) -> Relation {
     let query = cx.query();
     if NARROWING.with(Cell::get) == query || cx.is_asked_by_leaves() {
-        return narrowed_meet(members, cx, ReadFor::Relation)
+        return narrowed_below(members, cx)
             .map_or(Relation::Unknown, |narrowed| {
                 narrowed.is_subtype_rec(other, cx)
             })
             .or_else(|| one_container_below(members, other, cx));
     }
     let given = cx.budget.left().min(respelling());
-    let key = (query, Arc::as_ptr(members).cast::<Schema>().addr(), given);
+    let key = narrowed_key(query, members, given, other);
     let asked = ASKED_NARROWED.with_borrow(|asked| {
         asked.get(&key).and_then(|below| {
             below
@@ -1454,7 +1467,7 @@ fn a_meet_respelled_below(members: &Members, other: &Schema, cx: &mut Cx<'_>) ->
     if let Some(answer) = asked {
         return answer;
     }
-    let answer = narrowed_meet(members, cx, ReadFor::Relation)
+    let answer = narrowed_below(members, cx)
         .map_or(Relation::Unknown, |narrowed| {
             let allowance = Budget::new(given);
             let _open = Narrowing::open(query);
@@ -1985,7 +1998,11 @@ impl Schema {
             return answer;
         }
         if let Some(answer) = self.asked_without_the_kinds_apart(other, oracle, defs) {
-            return answer;
+            return answer.or_else(|| {
+                let least = Cx::new(oracle, defs, budget).at_its_bound(other, Polarity::Narrow);
+                let least = least.as_ref();
+                Relation::proven(self.is_below_as_it_is_written(other, least, oracle, defs))
+            });
         }
         // A bound a question of `beside` met is none of this one's.
         met += bounds_met() - by_the_rules;
@@ -2054,6 +2071,34 @@ impl Schema {
             let budget = Budget::new(DECISION_BUDGET);
             self.split_on_a_set_it_negates(other, &mut Cx::new(oracle, defs, &budget))
         }))
+    }
+
+    /// Whether a pair every reading leaves open holds whole and as it is written: the rules put
+    /// the most the subject holds below `least`, the least the supertype does where that is
+    /// another set [CD24, §2.2], or the subject is empty [BBC+26, (uninhabited)].
+    ///
+    /// A pair read a branch at a time or without the sets of other kinds is the pair
+    /// [FCB08, (5)], and what is set aside may be what a rule answers by: a member of another
+    /// kind may empty a meet, and beside `str` the complement of a pattern's words is every
+    /// value to the rules. The rules and the sets have read a refinement of a scalar whole, so
+    /// no reading is left to prove one empty.
+    #[inline(never)]
+    fn is_below_as_it_is_written(
+        &self,
+        other: &Schema,
+        least: Option<&Schema>,
+        oracle: &dyn LeafRelations,
+        defs: &[Schema],
+    ) -> bool {
+        let budget = Budget::new(DECISION_BUDGET);
+        let cx = &mut Cx::new(oracle, defs, &budget);
+        let most = cx.at_its_bound(self, Polarity::Widen);
+        let is_bounded = most.is_some() || least.is_some();
+        let reads_further =
+            !matches!(self, Schema::Refine { .. }) || self.may_be_placed_past_the_rules();
+        let (most, least) = (most.as_ref().unwrap_or(self), least.unwrap_or(other));
+        is_bounded && most.is_subtype_rec(least, cx).holds()
+            || (reads_further && self.is_empty_with(oracle, defs))
     }
 
     /// The answer of a pair the rules leave open, by the readings past them and then by its
@@ -2197,6 +2242,35 @@ impl Schema {
             Schema::Refine { base, .. } => base.holds_parts(),
             schema => schema.holds_parts(),
         }
+    }
+
+    /// Whether a reading past the rules and the sets may place this branch of a subject: one
+    /// that holds parts, by a part, and a refinement whose base may hold a callback, at the
+    /// most it holds. The sets leave out a predicate among a refinement's own constraints, so
+    /// one of a scalar, a constant or the top is read by them.
+    fn may_be_placed_past_the_rules(&self) -> bool {
+        match self {
+            Schema::Refine { base, .. } => {
+                !base.is_a_leaf() || matches!(**base, Schema::Instance(_) | Schema::Ref(_))
+            }
+            schema => schema.holds_parts(),
+        }
+    }
+
+    /// Whether this set, the most a branch of a subject holds, is below `least`, the least its
+    /// supertype does: each callback of the two takes every value where it widens the
+    /// difference and none where it narrows it.
+    ///
+    /// A type lies between its two materializations, `t⇓ ≤ t ≤ t⇑` [CD24, §2.2], so `a⇑ ≤ b⇓`
+    /// puts `a` below `b` whatever the callbacks answer, two places of one apart from each
+    /// other included. It is the difference read empty at the most it holds, `(a ∧ ¬b)⇑` being
+    /// `a⇑ ∧ ¬b⇓` [FCB08, §4.1], as [`Self::is_empty_at_the_most`] reads a set, and a type is
+    /// empty under every assignment only where it is under that one [LN26, §5.1]. So where
+    /// `least` is nothing the question is that one.
+    fn is_below_at_the_most(&self, least: &Schema, cx: &mut Cx<'_>) -> bool {
+        self.is_subtype_rec(least, cx)
+            .or_else(|| self.read_past_the_rules(least, cx))
+            .holds()
     }
 
     /// A root question whose subject is made of parts, asked by its leaves: its meets
@@ -2520,39 +2594,87 @@ impl Schema {
     /// ([`may_hold_an_object_of_no_kind`]), whose complement may be empty alone, and of one
     /// a callback stands in that holds a value whatever the callback answers, whose
     /// complement is read at the least it holds ([`Cx::at_the_least`]). Of any other pair the
-    /// subject's branches empty by a part are left out ([`below_by_an_empty_part`]).
+    /// subject's branches are read at the most they hold ([`below_by_its_branches`]), where
+    /// one may be placed so, and the pair last whole ([`Self::is_below_as_it_is_written`]).
     fn below_by_its_difference(
         &self,
         other: &Schema,
         oracle: &dyn LeafRelations,
         defs: &[Schema],
     ) -> bool {
-        let at_the_least = || {
-            let budget = Budget::new(DECISION_BUDGET);
-            Cx::new(oracle, defs, &budget).at_the_least(other)
-        };
-        let reads_more = holds_a_meet(self)
-            || holds_a_meet(other)
-            || may_hold_an_object_of_no_kind(other)
-            || at_the_least().is_some();
-        let clauses = match self {
-            Schema::Union(members) => &members[..],
+        let reads_more =
+            holds_a_meet(self) || holds_a_meet(other) || may_hold_an_object_of_no_kind(other);
+        let budget = Budget::new(DECISION_BUDGET);
+        let least = Cx::new(oracle, defs, &budget).at_its_bound(other, Polarity::Narrow);
+        let holds_some = matches!(&least, Some(least) if *least != Schema::Nothing);
+        let may_be_placed = self
+            .branches()
+            .iter()
+            .any(Schema::may_be_placed_past_the_rules);
+        (reads_more || holds_some || may_be_placed)
+            && self.below_past_the_rules(
+                other,
+                least.as_ref(),
+                [reads_more, holds_some],
+                oracle,
+                defs,
+            )
+    }
+
+    /// The branches of this set: a union's members, and any other set alone.
+    fn branches(&self) -> &[Schema] {
+        match self {
+            Schema::Union(members) => members,
             _ => std::slice::from_ref(self),
-        };
-        if !reads_more {
-            return below_by_an_empty_part(clauses, other, oracle, defs);
         }
+    }
+
+    /// The readings of [`below_by_its_difference`](Self::below_by_its_difference): the
+    /// branches of the subject, the difference, and the pair whole. `least` is the least
+    /// `other` holds where that is another set, and `holds_some` whether it holds a value. The
+    /// branches are read where the difference `reads_more` than the pair in no way, a meet's
+    /// being read by the difference: over 72,000 drawn pairs they answer none beside it.
+    ///
+    /// Out of line, so a pair none of them is asked of pays for no frame that holds them.
+    #[inline(never)]
+    fn below_past_the_rules(
+        &self,
+        other: &Schema,
+        least: Option<&Schema>,
+        [reads_more, holds_some]: [bool; 2],
+        oracle: &dyn LeafRelations,
+        defs: &[Schema],
+    ) -> bool {
+        let clauses = self.branches();
+        let at_its_bounds = |clause: &Schema, budget: &Budget| {
+            let cx = &mut Cx::asked_further(oracle, defs, budget);
+            let most = cx.at_its_bound(clause, Polarity::Widen);
+            // The pair as it stands, which every reading before this one was asked of.
+            let was_asked = most.is_none() && !holds_some && std::ptr::eq(clause, self);
+            !was_asked
+                && most
+                    .as_ref()
+                    .unwrap_or(clause)
+                    .is_below_at_the_most(least.unwrap_or(other), cx)
+        };
         let conjuncts = match other {
             Schema::Intersection(conjuncts) => &conjuncts[..],
             _ => std::slice::from_ref(other),
         };
-        let is_empty = clauses.iter().all(|clause| {
+        let has_an_empty_difference = |clause: &Schema| {
             conjuncts.iter().all(|conjunct| {
                 Schema::meet_within([clause.clone(), conjunct.clone().complement()], defs)
                     .is_empty_with(oracle, defs)
             })
-        });
-        is_empty || self.below_the_least_it_holds(other, oracle, defs)
+        };
+        (!reads_more && below_by_its_branches(clauses, other, &at_its_bounds, oracle, defs))
+            || ((reads_more || holds_some)
+                && clauses.iter().all(|clause| {
+                    asked_distributed(|budget| at_its_bounds(clause, budget))
+                        || has_an_empty_difference(clause)
+                }))
+            || self.below_the_least_it_holds(other, oracle, defs)
+            || self.is_below_as_it_is_written(other, least, oracle, defs)
     }
 
     /// The set representation of the pair, then both deciders asked of its
@@ -3438,9 +3560,8 @@ impl Schema {
     /// ([`readings::a_meet_of_sequences_as_one`]), and a meet of sets or of mappings of
     /// one clause is read alike ([`readings::a_meet_of_containers_as_one`]). A
     /// refutation the one container reaches ([`one_container_below`])
-    /// stands on a value of it: `list[J] & ([] | list[str]) & Annotated[list[Any],
-    /// MinLen(1)]`, for `J` the JSON value, reads as neither empty nor inhabited as
-    /// written, and its one sequence holds `[""]`.
+    /// stands on a value of it: `set[str] & Annotated[set[Any], MinLen(1)]` reads as
+    /// neither empty nor inhabited as written, and its one set holds `{""}`.
     ///
     /// Read as a respelled meet is asked ([`a_meet_respelled_below`]): inside another's
     /// question with its steps, and outside one under an allowance of its own and on a
@@ -4257,6 +4378,16 @@ impl Schema {
                 return read;
             }
         }
+        // Two tables are compared whole, both ways, before the meet is asked below each
+        // constant of a long one: `n` askings that each read the meet's tables again.
+        if let Schema::Union(branches) = other
+            && branches.len() > SCANNED
+        {
+            let read = finite_meet_below(members, other, cx.oracle);
+            if read != Relation::Unknown {
+                return read;
+            }
+        }
         // Every placement here proves and none refutes: a member that is *not*
         // below the supertype says nothing about the meet, which is a smaller
         // set than that member. So a pair none of them places is handed to the
@@ -4941,7 +5072,8 @@ impl Schema {
     /// ([`read_by_length`](Self::read_by_length)): a refinement whose length is
     /// at most zero is the empty container, a sequence or a set shape holds one
     /// longer than a supertype's maximum, and a record's required fields alone
-    /// may be a length it refuses. Last because the pairs it reads are
+    /// may be a length it refuses; and a class under bounds holds a value a bound
+    /// gives, which the supertype refuses. Last because the pairs it reads are
     /// rare and every pair before them would pay for asking first: on the
     /// matrix workload, asked beside `shorter_than`, it cost 0.95% of the
     /// instructions, and asked here, 0.27%.
@@ -5031,6 +5163,13 @@ impl Schema {
                 ) {
                     self.read_by_length(other, cx)
                         .or_else(|| self.below_at_each_length(std::slice::from_ref(other), cx))
+                        .or_else(|| {
+                            if emptiness::holds_a_bound_outside(self, Some(other), cx) {
+                                Relation::Fails
+                            } else {
+                                Relation::Unknown
+                            }
+                        })
                 } else {
                     Relation::Unknown
                 }
@@ -5354,16 +5493,28 @@ thread_local! {
     static HELD: RefCell<Option<Held>> = const { RefCell::new(None) };
     /// The answers of the respelled meets the queries on this thread asked
     /// outside another's question ([`a_meet_respelled_below`]): by the query's
-    /// number, the address of the meet's members and the allowance the
-    /// question ran under, each supertype asked beside its answer. Held beside
-    /// the query for the reason [`Readings`] is, and by number; the members'
+    /// number, the address of the meet's members, the allowance the question ran
+    /// under and the head of the supertype asked ([`held::hash_by_the_head`]), so a meet
+    /// asked below each branch of a long union compares none of them with another. Held
+    /// beside the query for the reason [`Readings`] is, and by number; the members'
     /// storage is held, so no other meet's members are at that address while
     /// the answer stands; and emptied at [`READINGS_HELD`] entries.
     static ASKED_NARROWED: RefCell<AskedNarrowed> = RefCell::new(AskedNarrowed::default());
 }
 
 /// The table of [`ASKED_NARROWED`].
-type AskedNarrowed = FxHashMap<(u64, usize, u32), Vec<(Members, Schema, Relation)>>;
+type AskedNarrowed = FxHashMap<NarrowedKey, Vec<(Members, Schema, Relation)>>;
+
+/// Where an answer of [`ASKED_NARROWED`] is held.
+type NarrowedKey = (u64, usize, u32, u64);
+
+/// The place of `members` asked below `other` by `query` under the allowance `given`.
+fn narrowed_key(query: u64, members: &Members, given: u32, other: &Schema) -> NarrowedKey {
+    let mut head = FxHasher::default();
+    held::hash_by_the_head(other, &mut head);
+    let address = Arc::as_ptr(members).cast::<Schema>().addr();
+    (query, address, given, head.finish())
+}
 
 /// How far a query reads a goal its rules decline, each reading past the one before: a
 /// goal declined under one is asked again under a later one, and read back under an

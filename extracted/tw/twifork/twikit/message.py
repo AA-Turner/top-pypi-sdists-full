@@ -2,10 +2,28 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from . import errors
+
 if TYPE_CHECKING:
     from httpx import Response
 
     from .client.client import Client
+
+
+async def _partner_id(client: Client, *participants: str) -> str:
+    """
+    The other side of a one-to-one conversation for the current account.
+    Your own id for a conversation with yourself.
+    """
+    user_id = str(await client.user_id())
+    participants = [str(p) for p in participants]
+    if user_id not in participants:
+        # Kept from another account: a reply used to go out all the same, to
+        # the sender, in a conversation of its own with this account.
+        raise ValueError(
+            'The current account does not take part in this conversation.'
+        )
+    return next((p for p in participants if p != user_id), user_id)
 
 
 class Conversation:
@@ -89,7 +107,8 @@ class Conversation:
         # build a nonexistent one. Route by conversation type instead.
         if self.is_group:
             return await self._client.get_group_dm_history(self.id, max_id)
-        return await self._client.get_dm_history(self.partner_id, max_id)
+        partner_id = await _partner_id(self._client, *self.participant_ids)
+        return await self._client.get_dm_history(partner_id, max_id)
 
     def __repr__(self) -> str:
         return f'<Conversation id="{self.id}">'
@@ -113,8 +132,8 @@ class Message:
         The timestamp of the message.
     text : :class:`str`
         The text content of the message.
-    attachment : :class:`dict`
-        Attachment Information.
+    attachment : :class:`dict` | None
+        Attachment information, or None without an attachment.
     attachment_url : :class:`str` | None
         Direct media URL of the attachment. It is not publicly fetchable -
         use :func:`download_attachment`.
@@ -168,11 +187,14 @@ class Message:
         ------
         ValueError
             If the message has no attachment.
+        TwitterException
+            If the final download response is unsuccessful.
 
         Examples
         --------
         >>> data = await message.download_attachment()
-        >>> open('image.png', 'wb').write(data)
+        >>> with open('image.png', 'wb') as f:
+        ...     f.write(data)
         """
         url = self.attachment_url
         if url is None:
@@ -186,6 +208,15 @@ class Message:
         response = await self._client._send(
             'GET', url, headers=headers, follow_redirects=True
         )
+        status = response.status_code
+        if not response.is_success:
+            # The error page used to be handed over as the media.
+            error = {
+                400: errors.BadRequest, 401: errors.Unauthorized,
+                403: errors.Forbidden, 404: errors.NotFound,
+                408: errors.RequestTimeout, 429: errors.TooManyRequests,
+            }.get(status, errors.ServerError if response.is_server_error else errors.TwitterException)
+            raise error(f'Attachment unavailable ({status})', headers=response.headers)
         return response.content
 
     @property
@@ -226,15 +257,18 @@ class Message:
         :class:`Message`
             `Message` object containing information about the message sent.
 
+        Raises
+        ------
+        ValueError
+            If the client was switched to an account that neither sent nor
+            received this message. The same goes for the reactions.
+
         See Also
         --------
         Client.send_dm
         """
-        user_id = await self._client.user_id()
-        send_to = (
-            self.recipient_id
-            if user_id == self.sender_id else
-            self.sender_id
+        send_to = await _partner_id(
+            self._client, self.sender_id, self.recipient_id
         )
         return await self._client.send_dm(send_to, text, media_id, self.id)
 
@@ -252,13 +286,10 @@ class Message:
         :class:`httpx.Response`
             Response returned from twitter api.
         """
-        user_id = await self._client.user_id()
-        partner_id = (
-            self.recipient_id
-            if user_id == self.sender_id else
-            self.sender_id
+        partner_id = await _partner_id(
+            self._client, self.sender_id, self.recipient_id
         )
-        conversation_id = f'{partner_id}-{user_id}'
+        conversation_id = f'{partner_id}-{await self._client.user_id()}'
         return await self._client.add_reaction_to_message(
             self.id, conversation_id, emoji
         )
@@ -277,13 +308,10 @@ class Message:
         :class:`httpx.Response`
             Response returned from twitter api.
         """
-        user_id = await self._client.user_id()
-        partner_id = (
-            self.recipient_id
-            if user_id == self.sender_id else
-            self.sender_id
+        partner_id = await _partner_id(
+            self._client, self.sender_id, self.recipient_id
         )
-        conversation_id = f'{partner_id}-{user_id}'
+        conversation_id = f'{partner_id}-{await self._client.user_id()}'
         return await self._client.remove_reaction_from_message(
             self.id, conversation_id, emoji
         )

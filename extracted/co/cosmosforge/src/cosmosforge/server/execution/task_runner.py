@@ -10,6 +10,7 @@ from functools import partial
 from pathlib import Path
 
 from cosmosforge import config
+from cosmosforge.core.internal_analysis import EVIDENCE_CHECKS, MODEL_CHECKS
 from cosmosforge.core.environment.harbor_settings import DEFAULT_ROLLOUT_HARNESS, resolve_rollout_model
 from cosmosforge.core.evaluation import evaluate_task
 from cosmosforge.core.rollout import run_rollout
@@ -31,7 +32,7 @@ def execute(spec: dict) -> dict:
         target = spec["settings"].get("rollout_task_id", spec["task_id"])
         require_single_stage(store.find_task_payload(spec["owner"], target))
     if spec["settings"].get("k8s") or (
-            spec["kind"] == "eval" and not set(checks) & {"oracle-nop", "rubrics", "tbs-analyze", "trace-audit"}):
+            spec["kind"] == "eval" and not set(checks) & {"oracle-nop", *MODEL_CHECKS}):
         return _execute(spec)
     with execution_lease(), attempt_network(
             store.harbor_dir(spec["run_id"], spec["task_id"], spec["attempt_id"])):
@@ -53,14 +54,13 @@ def _execute(spec: dict, *, isolated: bool = True) -> dict:
     k8s = isolated and settings.get("k8s")
     mirrors = settings.get("mirrors", True)
     checks = settings.get("checks", [])
-    if review and {"tbs-analyze", "trace-audit"}.intersection(checks):
+    if review and set(checks).intersection(EVIDENCE_CHECKS):
         import tempfile
         from cosmosforge.core.internal_analysis.harbor import inputs
-        from cosmosforge.server.execution.tbs import prepare
+        from cosmosforge.server.execution.tbs import preparation_slot, prepare
         source = store.load_run_meta(run_id)["tbs_sources"][task_id]
-        with tempfile.TemporaryDirectory(prefix="cf-tbs-") as temp:
+        with tempfile.TemporaryDirectory(prefix="cf-analysis-") as temp:
             evidence = Path(temp) / "evidence"
-            from cosmosforge.server.execution.tbs import preparation_slot
             with preparation_slot():
                 prepare(owner, task_id, source, evidence, audit="trace-audit" in checks)
             with inputs(evidence):
@@ -125,8 +125,8 @@ def main() -> int:
         COSMOSFORGE_BUILD_JOB=spec["task_id"],
         COSMOSFORGE_BUILD_WORKLOAD=(
             "rollout" if spec["kind"] == "rollout" else
-            "trace-audit" if "trace-audit" in spec["settings"].get("checks", ()) else
-            "tbs-analyze" if "tbs-analyze" in spec["settings"].get("checks", ()) else "review"
+            next((name for name in reversed(EVIDENCE_CHECKS)
+                  if name in spec["settings"].get("checks", ())), "review")
         ),
     )
     path = result_path(spec["run_id"], spec["task_id"], spec["attempt_id"])

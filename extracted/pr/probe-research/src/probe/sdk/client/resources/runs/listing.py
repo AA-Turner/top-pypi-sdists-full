@@ -22,7 +22,9 @@ from ....values.tags import canonical_tags
 from ....delivery.transport.pages import iter_pages
 from ....delivery.transport.transport import Page
 from probe.sdk.routes import WriteOp, path_for
-from probe.sdk.client.resources.runs.ordering import DEFAULT_ORDER, OrderField, parse_run_order, sort_runs
+from probe.sdk.client.resources.runs.ordering import (
+    DEFAULT_ORDER, OrderField, RunOrder, get_creation_key, parse_run_order, sort_runs,
+)
 
 
 #: Rows per request when walking every run: the server's page cap (`app/core/http/pagination.py`).
@@ -208,9 +210,9 @@ class RunListingMixin:
         """Every run `list_runs` would list with these filters, page after page (200 a page unless ``limit``
         says otherwise), each page checked as `list_runs` checks it.
 
-        An ``order`` other than ``-created_at`` is not paged by the server, so this walks every matching
-        run newest first and sorts them here, as the server would (no value last, ``id`` breaks ties): it
-        LOADS EVERY MATCHING ROW before yielding the first (``view="light"`` keeps that small). A
+        Creation orders can stream. Activity can move between pages, so other orders need a local
+        sort (no value last, ``id`` breaks ties), which loads every matching row before yielding the
+        first (``view="light"`` keeps that small). A
         ``metric.<key>`` order asks for that key in ``latest_metrics``, so each row carries the value it
         sorted by; a ``config.<path>`` order reads full rows, since light ones carry no config.
 
@@ -233,14 +235,46 @@ class RunListingMixin:
         if "query" in parameters:
             rows = self._read_every_name_match(parameters)
         else:
-            rows = self._walk_run_pages(parameters | {"limit": limit or RUN_PAGE_LIMIT})
+            page_size = limit or RUN_PAGE_LIMIT
+            parameters["limit"] = page_size
+            # A wildcard resolves different keys for different page membership. Keep its newest-first walk.
+            if (
+                run_order is not None
+                and run_order.field is OrderField.CREATED_AT
+                and page_size <= RUN_PAGE_LIMIT
+                and not any(key.strip() == KEY_METRICS for key in latest_metrics or ())
+                and self.supports_feature(RUN_LIST_QUERY_FEATURE)
+            ):
+                yield from self._walk_oldest_first(parameters, run_order)
+                return
+            rows = self._walk_run_pages(parameters)
         if run_order is None:
             yield from rows
         else:
             yield from sort_runs(rows, run_order)
 
-    def _walk_run_pages(self, query: dict) -> Iterator[dict]:
-        for row in iter_pages(self.transport, RUNS, query):
+    def _walk_oldest_first(self, query: dict, order: RunOrder) -> Iterator[dict]:
+        """Read up to the initial newest key. New runs arriving during a long export cannot extend it."""
+        newest = self.transport.get_page(RUNS, params=query)
+        if newest.items and newest.next_cursor:
+            ordered = query | {"order": order.field.value}
+            first = self.transport.get_page(RUNS, params=ordered)
+            if first.next_cursor:
+                self._check_run_rows(newest.items, query)
+                end = get_creation_key(newest.items[0])
+                for row in self._walk_run_pages(ordered, first_page=first):
+                    key = get_creation_key(row)
+                    if key > end:  # The original newest run may have disappeared.
+                        return
+                    yield row
+                    if key == end:
+                        return
+                return
+        # An older server can rank just one page. Reuse the original page for the complete local sort.
+        yield from sort_runs(self._walk_run_pages(query, first_page=newest), order)
+
+    def _walk_run_pages(self, query: dict, *, first_page: Page | None = None) -> Iterator[dict]:
+        for row in iter_pages(self.transport, RUNS, query, first_page=first_page):
             self._check_run_rows([row], query)
             yield row
 

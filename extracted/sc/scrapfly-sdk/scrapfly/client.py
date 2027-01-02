@@ -47,16 +47,21 @@ def read_stream(streamed: Streamed, run: Optional[Callable[[Steps], Any]]) -> It
         streamed.response.close()
 
 
-def _is_read_timeout(error: BaseException) -> bool:
-    """A read that timed out: requests raises ReadTimeout while it waits for the headers, and a ConnectionError holding
-    urllib3's ReadTimeoutError while it reads the body."""
-    if isinstance(error, requests.ReadTimeout):
-        return True
+def _is_connect_error(error: BaseException) -> bool:
+    """Whether the connection to the API, or to the proxy in front of it, never opened, so that nothing was sent."""
+    if not isinstance(error, requests.ConnectionError) or not error.args:
+        return False
 
-    if isinstance(error, requests.ConnectionError) and error.args:
-        return isinstance(error.args[0], urllib3.exceptions.ReadTimeoutError)
+    failure = error.args[0]
+    if not isinstance(failure, urllib3.exceptions.MaxRetryError):
+        return False
 
-    return False
+    cause = failure.reason
+    if isinstance(cause, urllib3.exceptions.ProxyError):
+        cause = cause.original_error
+
+    # Its subclass NewConnectionError is a refused connection or an unknown host.
+    return isinstance(cause, urllib3.exceptions.ConnectTimeoutError)
 
 
 class ScrapflyClient(ScrapflyApi):
@@ -158,6 +163,16 @@ class ScrapflyClient(ScrapflyApi):
 
         return options
 
+    def _is_redirected(self, call: Call, options: Dict[str, Any], error: requests.RequestException) -> bool:
+        """Whether `error` is of an address `call` was redirected to: the call itself was sent."""
+        if error.request is None:
+            return False
+
+        session = self._sending_session or Session()
+        asked = session.prepare_request(requests.Request(call.method, call.url, params=options.get('params')))
+
+        return error.request.url != asked.url
+
     def _perform(self, step: Call | Sleep | Work) -> Any:
         if isinstance(step, Sleep):
             time.sleep(step.seconds)
@@ -176,7 +191,7 @@ class ScrapflyClient(ScrapflyApi):
             except (*NetworkError, requests.RequestException) as error:
                 retries = isinstance(error, NetworkError) and attempt + 1 < step.tries
 
-                if _is_read_timeout(error) and not step.retry_read_timeout:
+                if not step.repeatable and (not _is_connect_error(error) or self._is_redirected(step, options, error)):
                     retries = False
 
                 if retries:

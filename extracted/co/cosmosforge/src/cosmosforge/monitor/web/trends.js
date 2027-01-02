@@ -6,11 +6,12 @@ const workloads = [
   ["tbs-analyze", "TBS Analyze", "purple", "#9064df"],
   ["trace-audit", "Trace Audit", "audit", "#d97706"],
 ];
+const modelAttempts = workloads.map(([name]) => name === "review" ? "rubrics" : name);
 const supplierWorkload = ["supplier", "Supplier rollout", "", "#bb476c"];
 const workloadLabel = key => workloads.find(([value]) => value === key)?.[1] ?? key;
 const filters = {hours: 24, owner: "", workload: "", origin: "all"};
 const origins = {all: "Total", user: "User-side", cosmosforge: "CosmosForge-side", unresolved: "Needs review"};
-const palette = ["#456bf2", "#16acaa", "#9064df", "#ef9b39", "#ed6384", "#7c8da9"];
+const palette = ["#456bf2", "#16acaa", "#9064df", "#ef9b39", "#ed6384", "#7c8da9", "#378344"];
 const isHistorical = page => ["overview", "users", "trends", "resources", "builds"].includes(page.id);
 const interval = ({since, until}) => timestamp(since) + " – " + timestamp(until);
 const windowLabel = hours => hours >= 48 && hours % 24 === 0 ? hours / 24 + "d" : hours + "h";
@@ -46,7 +47,7 @@ function aggregate(history, includeSupplier = false) {
       for (const key of ["cancelled", "errors", "passed", "evaluated"]) add(key, row[key]);
     } else {
       add(row.kind, row.count);
-      if (["rollout", "rubrics", "tbs-analyze", "trace-audit"].includes(row.kind)) {
+      if (modelAttempts.includes(row.kind)) {
         add("trials", row.count);
         for (const key of ["priced", "observed", "output"]) add(key, row[key]);
         const cached = row.cached <= row.input ? row.cached : null;
@@ -443,7 +444,7 @@ function renderUsage(base = trendData && aggregate(trendData)) {
   toggle.checked = include;
   const model = include ? aggregate(trendData, true) : base;
   const {entries, sum, usageWorkloads} = model;
-  const attempts = ["rollout", "rubrics", "tbs-analyze", "trace-audit", "oracle", "nop"];
+  const attempts = [...modelAttempts, "oracle", "nop"];
   for (const bin of entries) {
     const missing = !attempts.some(key => bin[key] > 0);
     const zero = bin.partial || missing ? null : 0;

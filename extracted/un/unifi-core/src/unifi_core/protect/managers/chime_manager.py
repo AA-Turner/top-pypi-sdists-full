@@ -1,15 +1,8 @@
 """Chime management for UniFi Protect.
 
-Provides methods to list, update, and trigger UniFi Protect chime devices
-via the uiprotect bootstrap data.
-
-Key API surface on ``Chime``:
-- ``play(volume=None, repeat_times=None, ringtone_id=None, track_no=None)`` -- play chime tone
-- ``play_buzzer()`` -- play buzzer sound
-- ``set_volume(level)`` -- set speaker volume (deprecated, use set_volume_for_camera_public)
-- ``set_repeat_times(value)`` -- set repeat count (deprecated, use set_ring_settings_public)
-- ``ring_settings`` -- per-camera ring configuration
-- ``speaker_track_list`` -- available ringtones/tracks
+Provides methods to list, update, and trigger UniFi Protect chime devices.
+Their state and general settings are read and changed in the console's JSON;
+the ring settings of one camera go through the public API.
 """
 
 from __future__ import annotations
@@ -21,7 +14,14 @@ from uiprotect.exceptions import ClientError
 
 from unifi_core.exceptions import UniFiNotFoundError
 from unifi_core.protect.managers.connection_manager import ProtectConnectionManager, protect_api_key_remediation
-from unifi_core.protect.models.chimes import to_ring_setting_update
+from unifi_core.protect.managers.console_json import (
+    change_device,
+    device_summary,
+    iso_time,
+    read_device,
+    read_devices,
+)
+from unifi_core.protect.models.chimes import to_controller_update, to_ring_setting_update
 
 logger = logging.getLogger(__name__)
 
@@ -44,48 +44,45 @@ class ChimeManager:
             raise UniFiNotFoundError("chime", chime_id)
         return chime
 
+    async def _read_chime(self, chime_id: str) -> Dict[str, Any]:
+        """Read a chime uiprotect knows fresh from the NVR, as the console's own JSON."""
+        self._get_chime(chime_id)
+        return await read_device(self._cm.client, "chimes", chime_id)
+
     @staticmethod
-    def _format_chime_summary(chime) -> Dict[str, Any]:
+    def _with_ring_settings(chime: Dict[str, Any], field: str, value: int) -> Dict[str, Any]:
+        """Change a general setting, and the ring setting of each camera that had the same value."""
+        changes: Dict[str, Any] = {field: value}
+        rings = chime.get("ringSettings") or []
+        if any(ring.get(field) == chime.get(field) for ring in rings):
+            changes["ringSettings"] = [
+                {**ring, field: value} if ring.get(field) == chime.get(field) else ring for ring in rings
+            ]
+        return changes
+
+    @staticmethod
+    def _format_chime_summary(chime: Dict[str, Any]) -> Dict[str, Any]:
         """Format a chime into a summary dict with essential fields."""
-        # Ring settings per camera
-        ring_settings: List[Dict[str, Any]] = []
-        for rs in chime.ring_settings or []:
-            ring_settings.append(
-                {
-                    "camera_id": rs.camera_id,
-                    "volume": rs.volume,
-                    "repeat_times": rs.repeat_times,
-                    "ringtone_id": rs.ringtone_id,
-                    "track_no": rs.track_no,
-                }
-            )
-
-        # Available tracks
-        tracks: List[Dict[str, Any]] = []
-        for track in chime.speaker_track_list or []:
-            tracks.append(
-                {
-                    "track_no": track.track_no,
-                    "name": track.name,
-                    "state": track.state,
-                }
-            )
-
         return {
-            "id": chime.id,
-            "name": chime.name,
-            "type": str(chime.type),
-            "model": chime.market_name or str(chime.type),
-            "state": str(chime.state.value) if chime.state else None,
-            "is_connected": chime.is_connected,
-            "firmware_version": chime.firmware_version,
-            "last_seen": chime.last_seen.isoformat() if chime.last_seen else None,
-            "volume": chime.volume,
-            "last_ring": chime.last_ring.isoformat() if chime.last_ring else None,
-            "camera_ids": list(chime.camera_ids) if chime.camera_ids else [],
-            "repeat_times": chime.repeat_times,
-            "ring_settings": ring_settings,
-            "available_tracks": tracks,
+            **device_summary(chime),
+            "volume": chime.get("volume"),
+            "last_ring": iso_time(chime.get("lastRing")),
+            "camera_ids": chime.get("cameraIds") or [],
+            "repeat_times": chime.get("repeatTimes"),
+            "ring_settings": [
+                {
+                    "camera_id": setting.get("camera") or setting.get("cameraId"),
+                    "volume": setting.get("volume"),
+                    "repeat_times": setting.get("repeatTimes"),
+                    "ringtone_id": setting.get("ringtoneId"),
+                    "track_no": setting.get("trackNo"),
+                }
+                for setting in chime.get("ringSettings") or []
+            ],
+            "available_tracks": [
+                {"track_no": track.get("track_no"), "name": track.get("name"), "state": track.get("state")}
+                for track in chime.get("speakerTrackList") or []
+            ],
         }
 
     @staticmethod
@@ -209,8 +206,7 @@ class ChimeManager:
 
     async def list_chimes(self) -> List[Dict[str, Any]]:
         """Return all chimes as summary dicts."""
-        chimes = self._cm.client.bootstrap.chimes
-        return [self._format_chime_summary(chime) for chime in chimes.values()]
+        return [self._format_chime_summary(chime) for chime in await read_devices(self._cm.client, "chimes")]
 
     # ------------------------------------------------------------------
     # Mutation methods (preview / apply)
@@ -240,27 +236,28 @@ class ChimeManager:
                 "preserved_ring_settings": prepared["preserved_ring_settings"],
             }
 
-        chime = self._get_chime(chime_id)
+        settings = to_controller_update(settings)
+        chime = await self._read_chime(chime_id)
 
         current_state: Dict[str, Any] = {}
         proposed_changes: Dict[str, Any] = {}
 
         for key, value in settings.items():
             if key == "volume":
-                current_state["volume"] = chime.volume
+                current_state["volume"] = chime.get("volume")
                 proposed_changes["volume"] = value
             elif key == "repeat_times":
-                current_state["repeat_times"] = chime.repeat_times
+                current_state["repeat_times"] = chime.get("repeatTimes")
                 proposed_changes["repeat_times"] = value
             elif key == "name":
-                current_state["name"] = chime.name
+                current_state["name"] = chime.get("name")
                 proposed_changes["name"] = value
             else:
                 logger.warning("Unknown chime setting key: %s", key)
 
         return {
             "chime_id": chime_id,
-            "chime_name": chime.name,
+            "chime_name": chime.get("name"),
             "current_state": current_state,
             "proposed_changes": proposed_changes,
         }
@@ -298,30 +295,32 @@ class ChimeManager:
                 "updated_state": updated_state,
             }
 
-        chime = self._get_chime(chime_id)
+        settings = to_controller_update(settings)
+        chime = await self._read_chime(chime_id)
         applied: List[str] = []
         errors: List[str] = []
 
         for key, value in settings.items():
             try:
                 if key == "volume":
-                    await chime.set_volume(int(value))
-                    applied.append(f"volume={value}")
+                    changes = self._with_ring_settings(chime, "volume", value)
                 elif key == "repeat_times":
-                    await chime.set_repeat_times(int(value))
-                    applied.append(f"repeat_times={value}")
+                    changes = self._with_ring_settings(chime, "repeatTimes", value)
                 elif key == "name":
-                    await chime.set_name(str(value))
-                    applied.append(f"name={value}")
+                    changes = {"name": value}
                 else:
                     errors.append(f"Unknown setting: {key}")
+                    continue
+                await change_device(self._cm.client, "chimes", chime_id, changes)
+                chime |= changes
+                applied.append(f"{key}={value}")
             except Exception as exc:
                 logger.error("Error applying chime setting %s=%s: %s", key, value, exc, exc_info=True)
                 errors.append(f"{key}: {exc}")
 
         result: Dict[str, Any] = {
             "chime_id": chime_id,
-            "chime_name": chime.name,
+            "chime_name": chime.get("name"),
             "applied": applied,
         }
         if errors:
@@ -337,28 +336,19 @@ class ChimeManager:
     ) -> Dict[str, Any]:
         """Play the chime tone.
 
-        Uses the Chime.play() API to trigger the sound.
+        uiprotect fills a value left out with the one it last saw, so a single
+        given value is sent with the chime's current other one.
         """
         from unifi_core.protect.models._actions import TriggerChimeInput
 
         validated = TriggerChimeInput(chime_id=chime_id, volume=volume, repeat_times=repeat_times)
         chime_id = validated.chime_id
-        volume = validated.volume
-        repeat_times = validated.repeat_times
-        chime = self._get_chime(chime_id)
-
-        kwargs: Dict[str, Any] = {}
-        if volume is not None:
-            kwargs["volume"] = volume
-        if repeat_times is not None:
-            kwargs["repeat_times"] = repeat_times
-
-        await chime.play(**kwargs)
-
-        return {
-            "chime_id": chime_id,
-            "chime_name": chime.name,
-            "triggered": True,
-            "volume": volume if volume is not None else chime.volume,
-            "repeat_times": repeat_times if repeat_times is not None else chime.repeat_times,
+        chime = await self._read_chime(chime_id)
+        playback = {
+            "volume": chime.get("volume") if validated.volume is None else validated.volume,
+            "repeat_times": chime.get("repeatTimes") if validated.repeat_times is None else validated.repeat_times,
         }
+        as_configured = validated.volume is None and validated.repeat_times is None
+        await self._cm.client.play_speaker(chime_id, **({} if as_configured else playback))
+
+        return {"chime_id": chime_id, "chime_name": chime.get("name"), "triggered": True, **playback}

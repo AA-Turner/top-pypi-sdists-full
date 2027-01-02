@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 PyPDFForm provides Python APIs and CLI commands for working with PDF forms.
 
@@ -16,22 +15,23 @@ PyPDFForm aims to make PDF form automation straightforward whether it is used
 from Python code or from the command line.
 """
 
-__version__ = "7.3.0"
+__version__ = "8.0.0"
 
-from .lib.annotations import Annotations
-from .lib.assets.blank import BlankPage
-from .lib.cache import CacheControl
-from .lib.errors import (
+from ._lib.core.cache import CacheControl
+from ._lib.core.errors import (
     InvalidInputError,
     InvalidOperationError,
     OutputError,
     PyPDFFormError,
     UnsupportedFeatureError,
 )
-from .lib.middleware import Widgets
-from .lib.raw import RawElements
-from .lib.widgets import Fields
-from .lib.wrapper import PdfArray, PdfWrapper
+from ._lib.model.annotations import Annotations
+from ._lib.model.digital_signature import DigitalSignature
+from ._lib.model.fields import Fields
+from ._lib.model.raw import RawElements
+from ._lib.model.widgets import Widgets
+from ._lib.operations.blank import BlankPage
+from ._lib.wrapper.pdf_wrapper import PdfArray, PdfWrapper
 
 __all__ = [
     "PdfWrapper",
@@ -40,6 +40,7 @@ __all__ = [
     "Annotations",
     "Fields",
     "BlankPage",
+    "DigitalSignature",
     "RawElements",
     "Widgets",
     "PyPDFFormError",

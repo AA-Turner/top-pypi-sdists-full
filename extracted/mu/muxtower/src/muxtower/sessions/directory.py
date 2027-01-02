@@ -52,6 +52,7 @@ from muxtower.sessions.held_pictures import HeldPictures, PictureMissing, Pictur
 from muxtower.sessions.held_rows import sent_as
 from muxtower.sessions.images import ImageFile, read_shown
 from muxtower.sessions.left_running import STILL_RUNS
+from muxtower.sessions.limit_resume import LimitResuming
 from muxtower.sessions.linked_reading import LinkedReading
 from muxtower.sessions.linking import Linker, NoConversation
 from muxtower.sessions.live import ScreenState
@@ -60,6 +61,7 @@ from muxtower.sessions.media_reading import MediaReading
 from muxtower.sessions.merged import merged
 from muxtower.sessions.models import (
     AlsoWriting,
+    Continues,
     Conversation,
     FreshStartMessage,
     HeldInputDelivery,
@@ -89,6 +91,7 @@ from muxtower.sessions.ports import (
     TurnEndSource,
 )
 from muxtower.sessions.queued import NO_QUEUE, send_queued
+from muxtower.sessions.request_ids import check_expected
 from muxtower.sessions.service import SessionService
 from muxtower.sessions.shell_prefix import refuse, refuse_slash, session_prefixes
 from muxtower.sessions.skipping import NOT_FOR_SKIPPING, SKIPPED
@@ -99,7 +102,6 @@ from muxtower.sessions.turn_end import after_turn_end
 from muxtower.sessions.unseen import Unseen
 from muxtower.shared.directory import Sharing
 from muxtower.slash.service import parse as parse_slash
-from muxtower.sources.opencode.actions import ANSWERED_ELSEWHERE
 from muxtower.summaries.service import SummaryService
 from muxtower.teams.ports import Checkout, TeamRecord
 from muxtower.terminal.as_sent import as_sent
@@ -183,7 +185,7 @@ def at_prompt(session: Session) -> bool:
     return session.state in PROMPT_STATES or bool(session.pending and session.pending.kind == PANEL)
 
 
-class SessionDirectory(OwnerMarks, Sharing, MediaReading, LinkedReading):
+class SessionDirectory(OwnerMarks, Sharing, MediaReading, LinkedReading, LimitResuming):
     def __init__(
         self,
         local: SessionService,
@@ -231,7 +233,12 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading, LinkedReading):
         # Token usage (`tokens/`), set by the app: a session's context now, for its card; its detail, read here.
         self.token_context: Callable[[str], SessionContext | None] | None = None
         self.token_detail: Callable[[Session, str | None], SessionUsage] | None = None
+        # When a message last went to an agent's own server: its turn shows a moment later (`limit_resume.py`).
+        self.sent_to_server: dict[str, datetime] = {}
         self.quieting: Callable[[str], bool] = lambda _: False  # set by the app: a run with nothing new goes there
+        self.goes_on: Callable[[Session], Continues | None] | None = None  # set by the app: `limits_over.py`
+        # set by the app: whether what an agent shows of a usage limit just hit was read (`limit_rounds.py`)
+        self.limit_read: Callable[[Session], bool] = lambda _: True
         self.trigger_asks: Callable[[str], list[TriggerAsk]] | None = None  # set by the app: `triggers/`
         # set by the app: whether a Remote Control session can be continued in a terminal, and why not now
         self.continuing: Callable[[Session], tuple[bool, str | None]] | None = None
@@ -799,9 +806,15 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading, LinkedReading):
         else:
             self._send_input(session_id, body, fresh_start, sender, into_dialog, restricted)
 
+    def type_line(self, session_id: str, body: SendInput, begun: Callable[[], bool] | None = None) -> None:
+        """Under its input lock: a line of muxtower's own (`limit_resume.py`), which never answers a dialog. `begun`:
+        see `TerminalService.send`."""
+        self._send_input(session_id, body, False, Sender.TEAM, False, False, answers=False, begun=begun)
+
     def _send_input(
-        self, session_id: str, body: SendInput, fresh_start: bool, sender: Sender, into_dialog: bool, restricted: bool
-    ) -> None:
+        self, session_id: str, body: SendInput, fresh_start: bool, sender: Sender, into_dialog: bool, restricted: bool,
+        *, answers: bool = True, begun: Callable[[], bool] | None = None,
+    ) -> None:  # fmt: skip
         if not fresh_start and (starts := self.local.fresh_starts) is not None and starts.phase(session_id):
             raise Conflict(UNDER_WAY)
         session = self.get(session_id)
@@ -817,6 +830,8 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading, LinkedReading):
             raise Conflict(f"this session takes only these keys: {', '.join(keys)}")
         # Theirs, and no fresh start, nor what one of their devices sends through MCP (a script's may look the same).
         owners = sender in (Sender.OWNER, Sender.HELD) and not fresh_start and not restricted
+        if not answers and session.state in PROMPT_STATES:
+            raise Conflict(SHOWS_DIALOG)
         into_dialog = into_dialog or (session.state in PROMPT_STATES and (sender is Sender.OWNER or _is_told(session)))
         source = self.source_of(session_id)
         if body.images and not session.capabilities.images:
@@ -831,7 +846,15 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading, LinkedReading):
             # Its TUI runs its own commands (`slash_via_terminal`): typed in. Not awaited as a turn (/model,
             # /sessions start none). Messages after it are typed too until its server shows activity: it may
             # have switched session (/new, /sessions) without a word to the server.
-            self.terminal.send(session_id, body, sender, into_dialog=into_dialog, restricted=restricted)
+            self.terminal.send(
+                session_id,
+                body,
+                sender,
+                into_dialog=into_dialog,
+                restricted=restricted,
+                kept_once_sent=not answers,
+                begun=begun,
+            )
             linker.typed_slash(session_id)
         elif (
             linker is not None
@@ -842,24 +865,43 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading, LinkedReading):
             # and the TUI starts the session it shows (its link then hears of it). Not made over the API: that
             # session would not be the one the TUI shows, and showing it would mean driving the TUI's controls.
             # So too after a slash command, until its server says which session works (`via_terminal`).
-            self.terminal.send(session_id, body, sender, into_dialog=into_dialog, restricted=restricted)
+            self.terminal.send(
+                session_id,
+                body,
+                sender,
+                into_dialog=into_dialog,
+                restricted=restricted,
+                kept_once_sent=not answers,
+                begun=begun,
+            )
             linker.typed(session_id)
         elif linker is not None and body.text is not None:
             # A pane linked to its agent's own server: the message goes to the session it shows, whole.
             files = self.terminal.attachments.paths(session_id, body.attachments)
+            self._goes_to_server(session.id)
             linker.prompt(session_id, "".join(as_pasted(path) for path in files) + body.text, body.images)
         elif source is None and remote is not None and body.text is not None and session.capabilities.linked_thread:
             # A pane that is also a thread of its agent's shared server (Codex's app-server): the message goes
             # to the thread, whole (its files' paths ahead of the words).
             files = self.terminal.attachments.paths(session_id, body.attachments)
             text = "".join(as_pasted(path) for path in files) + body.text
+            self._goes_to_server(session.id)
             remote.send_text(session.remote_id or "", text, body.images)
         elif source is None:
             # A session in tmux here: typed (or pasted) into its pane. A Claude Code one also on Remote Control
             # included: sent over Remote Control, Claude Code (2.1.3xx) takes a message for one from another
             # Claude session, asks the owner to approve it, and tells the agent it is not from its user.
-            self.terminal.send(session_id, body, sender, into_dialog=into_dialog, restricted=restricted)
+            self.terminal.send(
+                session_id,
+                body,
+                sender,
+                into_dialog=into_dialog,
+                restricted=restricted,
+                kept_once_sent=not answers,
+                begun=begun,
+            )
         elif body.text is not None:
+            self._goes_to_server(session.id)
             source.send_text(session_id, body.text, body.images)  # a message is sent whole; `enter` is implied
         elif body.key is not None:
             source.send_key(session_id, body.key)
@@ -867,6 +909,10 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading, LinkedReading):
             self.local.owner_words.tapped(session_id)  # an answer, by its key
         if source is None and body.text is not None and body.enter and owners:
             self.local.owner_words.tapped(session_id)  # whatever the words: an agent may just have sent the same
+
+    def _goes_to_server(self, session_id: str) -> None:
+        """Before a message is passed to its agent's server: one without an answer may be in."""
+        self.sent_to_server[session_id] = self.local.owner_words.clock()
 
     def owner_wrote(self, session_id: str) -> None:
         """What the owner just sent there goes in under a head of muxtower's (a Todo item they hand over), which no
@@ -1879,13 +1925,12 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading, LinkedReading):
         return linker is None or linker.takes_message(session_id)
 
     def _expecting(self, session_id: str, expected: str | None) -> None:
-        """Conflict when the owner answered a request (`expected`, `PendingAction.request_id`) that is no longer
-        the one waiting; one with no id to compare is answered as before."""
-        if expected is None:
-            return
+        """The early look, by what is known now: RequestChanged when the owner answered a request (`expected`,
+        `PendingAction.request_id`) that is not the one waiting. Of a pane here the one that counts is made on the
+        screen read for the key (`ApprovalService`), also of whether anything waits at all."""
         pending = self.get(session_id).pending
-        if pending is not None and pending.request_id is not None and pending.request_id != expected:
-            raise Conflict(ANSWERED_ELSEWHERE)
+        if pending is not None or self.source_of(session_id) is not None:
+            check_expected(pending, expected)
 
     def approve(
         self, session_id: str, option: str | None, answers: Answers | None = None, expected: str | None = None,
@@ -1920,7 +1965,6 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading, LinkedReading):
             with self._input_lock(session_id):
                 if self.held(session_id):
                     self._observe_held_login(session_id)
-                self._expecting(session_id, expected)  # again: another prompt may have come up meanwhile
                 return self.approvals.approve(
                     session_id, option, answers=answers, typed=typed, expected=expected, restricted=restricted
                 )
@@ -2069,8 +2113,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading, LinkedReading):
             with self._input_lock(session_id):
                 if self.held(session_id):
                     self._observe_held_login(session_id)
-                self._expecting(session_id, expected)  # again: another prompt may have come up meanwhile
-                return self.approvals.deny(session_id)
+                return self.approvals.deny(session_id, expected)
         state = self._source_denies(source, session_id, expected, by_owner)
         return ApprovalResult(session_id=session_id, state=state, option=None)
 

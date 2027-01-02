@@ -1,6 +1,5 @@
 import datetime as dtm
 import types
-import typing as t
 from unittest import mock
 
 import pytest
@@ -64,7 +63,7 @@ from tests import errors
             errors.MixedError,
             frozenset(("name", "age", "note")),
             types.MappingProxyType(
-                dict(name=str, age=int, timestamp=dtm.datetime, my_type=str)
+                dict(name=str, age=int, timestamp=dtm.datetime, my_type=str),
             ),
             frozenset(("name", "age", "note", "timestamp", "my_type")),
             frozenset(("age", "timestamp", "my_type")),
@@ -80,11 +79,11 @@ from tests import errors
                     timestamp=dtm.datetime,
                     my_type=str,
                     surname=str,
-                    location=t.Tuple[float, float],
+                    location=tuple[float, float],
                     updated_at=dtm.datetime,
                     full_name=str,
                     box=dict,
-                )
+                ),
             ),
             frozenset(
                 (
@@ -98,7 +97,7 @@ from tests import errors
                     "updated_at",
                     "full_name",
                     "box",
-                )
+                ),
             ),
             frozenset(
                 (
@@ -108,7 +107,7 @@ from tests import errors
                     "location",
                     "updated_at",
                     "full_name",
-                )
+                ),
             ),
             types.MappingProxyType(dict(entity="The Entity")),
         ),

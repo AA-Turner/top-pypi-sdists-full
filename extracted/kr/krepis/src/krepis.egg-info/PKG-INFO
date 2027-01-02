@@ -1,7 +1,7 @@
 Metadata-Version: 2.4
 Name: krepis
-Version: 0.59.461
-Summary: krepis (Greek κρηπίς — the foundation a structure stands on): general-purpose Python primitives for production data and LLM pipelines on AWS — logging, SSM secrets, Telegram/SNS/Web Push alerts, bounded-backoff HTTP retry, S3 writer locks, the Anthropic payload chokepoint, LLM cost telemetry, trading-calendar/date helpers, and EC2-spot/SSM resilience.
+Version: 0.59.509
+Summary: krepis (Greek κρηπίς — the foundation a structure stands on): general-purpose Python primitives for production data and LLM pipelines on AWS — logging, SSM secrets, Telegram/SNS alerts, bounded-backoff HTTP retry, S3 writer locks, the Anthropic payload chokepoint, LLM cost telemetry, trading-calendar/date helpers, and EC2-spot/SSM resilience.
 Author: Brian McMahon
 License: MIT
 Project-URL: Homepage, https://github.com/nousergon/krepis
@@ -28,15 +28,13 @@ Provides-Extra: anthropic
 Requires-Dist: anthropic==0.112.0; extra == "anthropic"
 Provides-Extra: openai
 Requires-Dist: openai==3.51.0; extra == "openai"
-Provides-Extra: webpush
-Requires-Dist: pywebpush>=1.14; extra == "webpush"
 Provides-Extra: router-tools
 Requires-Dist: boto3>=1.41; extra == "router-tools"
 Requires-Dist: psutil>=6; extra == "router-tools"
 Requires-Dist: nousergon-lib>=0.124.150; extra == "router-tools"
 Provides-Extra: agent-slot-host
 Requires-Dist: nousergon-lib[github_app]>=0.124.566; extra == "agent-slot-host"
-Requires-Dist: psycopg2-binary>=2.9.10; extra == "agent-slot-host"
+Requires-Dist: psycopg[binary]>=3.3; extra == "agent-slot-host"
 Provides-Extra: dev
 Requires-Dist: krepis[anthropic]; extra == "dev"
 Requires-Dist: pytest>=7.0; extra == "dev"
@@ -46,7 +44,9 @@ Requires-Dist: pytest-xdist>=3.6; extra == "dev"
 Requires-Dist: pytest-impacted>=0.47.3; extra == "dev"
 Requires-Dist: moto>=5.0; extra == "dev"
 Requires-Dist: psutil>=6; extra == "dev"
-Requires-Dist: psycopg2-binary>=2.9.10; extra == "dev"
+Requires-Dist: ruff==0.17.1; extra == "dev"
+Requires-Dist: basedpyright==1.40.2; extra == "dev"
+Requires-Dist: psycopg[binary]>=3.3; extra == "dev"
 Requires-Dist: litellm<1.109,>=1.0; extra == "dev"
 Requires-Dist: jsonschema>=4.0; extra == "dev"
 Requires-Dist: exchange_calendars>=4.0; extra == "dev"
@@ -76,10 +76,8 @@ pip install krepis
 |---|---|
 | `logging` | Structured logging + the flow-doctor secret-seeding chokepoint |
 | `secrets` | SSM-backed secret resolution |
-| `secret_exec` | Starts a program with its SSM secrets in its environment: the same process, nothing on disk |
 | `alerts` | Telegram / SNS alert routing with S3-marker dedup (incl. CLI) |
 | `telegram` | Telegram transport |
-| `webpush` | Web Push (VAPID) transport — reaches an installed PWA/site regardless of tab state (`webpush` extra) |
 | `email_sender` | SES / SMTP email transport |
 | `http_retry` | Bounded-backoff HTTP retry with jitter |
 | `locks` | S3 conditional-PUT writer locks |
@@ -94,8 +92,8 @@ pip install krepis
 | `ssm_log_capture` | SSM run-command log capture |
 | `usage_pacing` | Linear-pace short-circuit against a rolling reset-window quota |
 | `host_jobs` | Renders the systemd units and timers of `llm_usage`, `router_calls`, `router_probes` and `edge_secrets` for `nousergon_lib.host_deploy` |
-| `llm_usage` | Daily LLM usage table, by app and model, from `router_calls` and `llm_trace.v1` rows, and its view in schema `console` (`agent-slot-host` extra) |
-| `router_calls` | Hourly copy of the router's calls from LiteLLM's spend log into one table of our own columns; it can then clear old ones there (`agent-slot-host` extra) |
+| `llm_usage` | Daily LLM usage table, by app and model, from `router_calls` and `llm_trace.v1` rows, and its views in schema `console`, one of them served calls by UTC day and provider (`agent-slot-host` extra) |
+| `router_calls` | Hourly copy of the router's calls, from LiteLLM's spend log, agentgateway's lines in the journal or both, into one table of our own columns; it can then clear old ones in LiteLLM's and check that the agents' sessions carried their operator's instructions; once a day `router_calls.traces` compares them with the stored trace files (`agent-slot-host` extra) |
 
 ### Agent slot defaults
 

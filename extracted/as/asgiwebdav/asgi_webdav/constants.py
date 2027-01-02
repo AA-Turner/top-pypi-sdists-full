@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Iterable
 from dataclasses import dataclass, field
@@ -18,6 +19,9 @@ from asgi_webdav.exceptions import DAVCodingError
 
 
 ASGIHeaders: TypeAlias = Iterable[tuple[bytes, bytes]]
+
+DAV_SYMLINK_RESOURCETYPE_NS = "https://github.com/rexzhang/asgi-webdav/ns"
+DAV_SYMLINK_CONTENT_TYPE = "application/x-symlink"
 
 
 class DAVUpperEnumAbc(StrEnum):
@@ -185,6 +189,48 @@ class DAVHeaders:
         return self.data.__repr__()
 
 
+_DAV_PATH_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+_WINDOWS_INVALID_PART_CHARS = frozenset('<>"|?*')
+_WINDOWS_RESERVED_DEVICE_NAMES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        "COM1",
+        "COM2",
+        "COM3",
+        "COM4",
+        "COM5",
+        "COM6",
+        "COM7",
+        "COM8",
+        "COM9",
+        "LPT1",
+        "LPT2",
+        "LPT3",
+        "LPT4",
+        "LPT5",
+        "LPT6",
+        "LPT7",
+        "LPT8",
+        "LPT9",
+        "COM¹",
+        "COM²",
+        "COM³",
+        "LPT¹",
+        "LPT²",
+        "LPT³",
+        "CONIN$",
+        "CONOUT$",
+    }
+)
+
+
+def _invalid_path_part_error(part: str) -> ValueError:
+    return ValueError(f"incorrect path value for DAVPath: {part!r}")
+
+
 class DAVPath:
     parts: list[str]
     parts_count: int
@@ -206,6 +252,17 @@ class DAVPath:
     def _raw_prefix(self) -> str:
         """self.raw + '/', for prefix matching; only used when parts_count > 0"""
         return self.raw + "/"
+
+    @classmethod
+    def validate_part(cls, part: str) -> None:
+        if (
+            len(part) == 0
+            or part.isspace()
+            or part in {".", ".."}
+            or "/" in part
+            or _DAV_PATH_CONTROL_CHAR_RE.search(part) is not None
+        ):
+            raise _invalid_path_part_error(part)
 
     def __init__(
         self,
@@ -239,9 +296,7 @@ class DAVPath:
         new_path = new_path.strip("/")
         new_parts: list[str] = list()
         for item in new_path.split("/"):
-            if len(item) == 0 or item.isspace() or item in {".", ".."}:
-                raise ValueError(f"incorrect path value for DAVPath: {path!r}")
-
+            type(self).validate_part(item)
             new_parts.append(item)
 
         self.parts = new_parts
@@ -249,7 +304,7 @@ class DAVPath:
 
     @cached_property
     def parent(self) -> DAVPath:
-        return DAVPath(
+        return type(self)(
             parts=self.parts[: self.parts_count - 1], count=self.parts_count - 1
         )
 
@@ -277,34 +332,32 @@ class DAVPath:
         if parent.parts_count == 0:
             return self
 
-        return DAVPath(
+        return type(self)(
             parts=self.parts[parent.parts_count :],
             count=self.parts_count - parent.parts_count,
         )
 
     def add_child(self, child: DAVPath | str) -> DAVPath:
         if isinstance(child, DAVPath):
-            return DAVPath(
+            if type(child) is not type(self):
+                for item in child.parts:
+                    self.validate_part(item)
+            return type(self)(
                 parts=self.parts + child.parts,
                 count=self.parts_count + child.parts_count,
             )
 
-        # fast path: a single, already-valid segment (e.g. a scandir entry
-        # name), same validation rules as __init__ applies per segment
-        if (
-            isinstance(child, str)
-            and len(child) > 0
-            and "/" not in child
-            and not child.isspace()
-            and child not in {".", ".."}
-        ):
-            return DAVPath(parts=self.parts + [child], count=self.parts_count + 1)
+        # fast path: a single, already-valid part (e.g. a scandir entry
+        # name), same validation rules as __init__ applies per part
+        if isinstance(child, str) and "/" not in child:
+            self.validate_part(child)
+            return type(self)(parts=self.parts + [child], count=self.parts_count + 1)
 
-        # multi-segment str (e.g. a quoted URL path) or invalid value:
+        # multi-part str (e.g. a quoted URL path) or invalid value:
         # full parsing keeps identical semantics and raises the same
         # ValueError as constructing a DAVPath from the string directly
-        child_dav_path = DAVPath(child)
-        return DAVPath(
+        child_dav_path = type(self)(child)
+        return type(self)(
             parts=self.parts + child_dav_path.parts,
             count=self.parts_count + child_dav_path.parts_count,
         )
@@ -335,6 +388,31 @@ class DAVPath:
 
     def __str__(self) -> str:
         return self.raw
+
+
+class DAVPathWindows(DAVPath):
+    @classmethod
+    def validate_part(cls, part: str) -> None:
+        super().validate_part(part)
+        if (
+            "\\" in part
+            or ":" in part
+            or part.endswith((".", " "))
+            or any(char in _WINDOWS_INVALID_PART_CHARS for char in part)
+        ):
+            raise _invalid_path_part_error(part)
+
+        base_name = part.partition(".")[0].rstrip(" ").upper()
+        if base_name in _WINDOWS_RESERVED_DEVICE_NAMES:
+            raise _invalid_path_part_error(part)
+
+
+def _select_dav_path_class(os_name: str = os.name) -> type[DAVPath]:
+    return DAVPathWindows if os_name == "nt" else DAVPath
+
+
+# Concrete DAVPath implementation selected for the current platform at import time.
+DAVPathImpl: type[DAVPath] = _select_dav_path_class()
 
 
 class DAVDepth(Enum):
@@ -554,6 +632,7 @@ class DAVLockObj:
 
     # expire
     timeout: int
+    namespace: str = ""
     _expire: float = field(init=False)
 
     @property
@@ -571,6 +650,7 @@ class DAVLockObj:
             token=self.token,
             scope=self.scope,
             timeout=timeout,
+            namespace=self.namespace,
         )
 
     def is_expired(self, now: float | None = None) -> bool:
@@ -607,6 +687,7 @@ class DAVLockObj:
                 self.token.hex,
                 self.scope.name,
                 self.timeout.__str__(),
+                self.namespace,
                 self._expire.__str__(),
             ]
         )
@@ -755,6 +836,7 @@ class DAVUser:
 
     admin: bool
     anonymous: bool = False
+    allow_home_dir: bool = True
 
     permissions_allow: list[str] = field(default_factory=list)
     permissions_deny: list[str] = field(default_factory=list)
@@ -792,6 +874,10 @@ class DAVUser:
 
     def check_paths_permission(self, paths: list[DAVPath]) -> bool:
         return all(self.check_path_permission(path) for path in paths)
+
+    @property
+    def is_unrestricted(self) -> bool:
+        return self._allow_all and not self._deny_patterns
 
     def __str__(self) -> str:
         return "{}, allow:{}, deny:{}".format(

@@ -5,7 +5,6 @@ Created on Jul 23, 2021
 '''
 from vsc.model.coverpoint_bin_model_base import CoverpointBinModelBase
 from vsc.model.wildcard_binspec import WildcardBinspec
-from vsc.impl.wildcard_bin_factory import WildcardBinFactory
 
 class CoverpointBinSingleWildcardModel(CoverpointBinModelBase):
     
@@ -26,24 +25,16 @@ class CoverpointBinSingleWildcardModel(CoverpointBinModelBase):
         return self.name
 
     def get_bin_range(self, bin_idx):
-        ranges = []
-        for spec in self.wildcard_binspec.specs:
-            ranges.extend(WildcardBinFactory.valmask2binlist(spec[0], spec[1]))
-        return tuple(ranges)
+        return tuple((r[0], r[1]) for r in self.wildcard_binspec.get_ranges().range_l)
 
     def sample(self):
-        val = int(self.cp.get_val())
-
-        # Process each value/mask pair
-        self.hit_bin_idx = -1        
-        for s in self.wildcard_binspec.specs:
-            if (val & s[1]) == s[0]:
-                self.hit_bin_idx = 0
-                self.cp.coverage_ev(
-                    self.bin_idx_base,
-                    self.bin_type)
-                break
-        
+        if int(self.cp.get_val()) in self.wildcard_binspec:
+            self.hit_bin_idx = 0
+            self.cp.coverage_ev(
+                self.bin_idx_base,
+                self.bin_type)
+        else:
+            self.hit_bin_idx = -1
         
     def accept(self, v):
         v.visit_coverpoint_bin_single_wildcard(self)

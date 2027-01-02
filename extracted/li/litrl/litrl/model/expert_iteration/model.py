@@ -55,7 +55,7 @@ class ExpertIteration(LitRLModule[ExpertIterationConfigSchema[EnvType]]):
     Expert Iteration (Anthony et al., 2017), inspired by AlphaGo.
     """
 
-    hub_version = 3
+    hub_version = 5
 
     def __init__(
         self,

@@ -184,6 +184,7 @@ fn build_datatype_segment_grammar(pgvector: bool) -> Matchable {
         Sequence::new(vec![
             one_of(vec![
                 Ref::keyword("DECIMAL").to_matchable(),
+                Ref::keyword("DEC").to_matchable(),
                 Ref::keyword("NUMERIC").to_matchable(),
             ])
             .to_matchable(),
@@ -197,16 +198,21 @@ fn build_datatype_segment_grammar(pgvector: bool) -> Matchable {
             Sequence::new(vec![
                 one_of(vec![
                     Ref::keyword("BPCHAR").to_matchable(),
-                    Ref::keyword("CHAR").to_matchable(),
                     Sequence::new(vec![
-                        Ref::keyword("CHAR").to_matchable(),
-                        Ref::keyword("VARYING").to_matchable(),
-                    ])
-                    .to_matchable(),
-                    Ref::keyword("CHARACTER").to_matchable(),
-                    Sequence::new(vec![
-                        Ref::keyword("CHARACTER").to_matchable(),
-                        Ref::keyword("VARYING").to_matchable(),
+                        one_of(vec![
+                            Ref::keyword("NCHAR").to_matchable(),
+                            Sequence::new(vec![
+                                Ref::keyword("NATIONAL").optional().to_matchable(),
+                                one_of(vec![
+                                    Ref::keyword("CHAR").to_matchable(),
+                                    Ref::keyword("CHARACTER").to_matchable(),
+                                ])
+                                .to_matchable(),
+                            ])
+                            .to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Ref::keyword("VARYING").optional().to_matchable(),
                     ])
                     .to_matchable(),
                     Ref::keyword("VARCHAR").to_matchable(),
@@ -422,6 +428,7 @@ fn table_constraint_body_grammar() -> Matchable {
                 .to_matchable(),
             ])
             .to_matchable(),
+            Ref::new("ConstraintEnforcementGrammar").to_matchable(),
             Sequence::new(vec![
                 Ref::keyword("NOT").to_matchable(),
                 Ref::keyword("VALID").to_matchable(),
@@ -593,6 +600,13 @@ pub fn raw_dialect() -> Dialect {
     postgres
         .sets_mut("unreserved_keywords")
         .retain(|keyword| !not_keywords.contains(keyword));
+    postgres
+        .sets_mut("cannot_be_type_keywords")
+        .extend(get_keywords(
+            &keywords,
+            "non-reserved-(cannot-be-function-or-type)",
+        ));
+
     // PostgreSQL 17 MERGE qualifiers; keep both usable as identifiers.
     postgres
         .sets_mut("unreserved_keywords")
@@ -789,6 +803,32 @@ pub fn raw_dialect() -> Dialect {
             .into(),
         ),
         (
+            // PostgreSQL 18 allows RETURNING to rename the OLD and NEW row references.
+            // https://www.postgresql.org/docs/18/sql-update.html
+            "ReturningOldNewAliasesGrammar".into(),
+            Sequence::new(vec![
+                Ref::keyword("WITH").to_matchable(),
+                Bracketed::new(vec![
+                    Delimited::new(vec![
+                        Sequence::new(vec![
+                            one_of(vec![
+                                Ref::keyword("OLD").to_matchable(),
+                                Ref::keyword("NEW").to_matchable(),
+                            ])
+                            .to_matchable(),
+                            Ref::keyword("AS").to_matchable(),
+                            Ref::new("SingleIdentifierGrammar").to_matchable(),
+                        ])
+                        .to_matchable(),
+                    ])
+                    .to_matchable(),
+                ])
+                .to_matchable(),
+            ])
+            .to_matchable()
+            .into(),
+        ),
+        (
             "IsClauseGrammar".into(),
             one_of(vec![
                 Ref::new("NullLiteralSegment").to_matchable(),
@@ -926,6 +966,20 @@ pub fn raw_dialect() -> Dialect {
                 .to_matchable()
                 .into(),
         ),
+        // A boolean option value: TRUE, ON or 1 enable the option, and FALSE, OFF
+        // or 0 disable it.
+        // https://www.postgresql.org/docs/current/sql-explain.html
+        (
+            "OptionBooleanGrammar".into(),
+            one_of(vec![
+                Ref::new("BooleanLiteralGrammar").to_matchable(),
+                Ref::keyword("ON").to_matchable(),
+                Ref::keyword("OFF").to_matchable(),
+                Ref::new("NumericLiteralSegment").to_matchable(),
+            ])
+            .to_matchable()
+            .into(),
+        ),
         (
             "DollarNumericLiteralSegment".into(),
             TypedParser::new(
@@ -1050,6 +1104,25 @@ pub fn raw_dialect() -> Dialect {
         (
             "ComparisonOperatorGrammar".into(),
             build_comparison_operator_grammar().into(),
+        ),
+        (
+            "DatatypeIdentifierSegment".into(),
+            SegmentGenerator::new(|dialect| {
+                // Known types have explicit productions. The generic fallback
+                // must reject PostgreSQL col_name_keywords unless quoted.
+                let blocked = dialect.sets("cannot_be_type_keywords");
+                let pattern = blocked.iter().sorted().join("|");
+                one_of(vec![
+                    RegexParser::new("[A-Z_][A-Z0-9_]*", SyntaxKind::DataTypeIdentifier)
+                        .anti_template(&format!("^(NOT|{pattern})$"))
+                        .to_matchable(),
+                    Ref::new("SingleIdentifierGrammar")
+                        .exclude(Ref::new("NakedIdentifierSegment"))
+                        .to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .into(),
         ),
         (
             "NakedIdentifierSegment".into(),
@@ -2667,10 +2740,7 @@ pub fn raw_dialect() -> Dialect {
                         .to_matchable(),
                     ])
                     .config(|this| {
-                        this.terminators = vec![
-                            Ref::new("LimitClauseSegment").to_matchable(),
-                            Ref::new("FrameClauseUnitGrammar").to_matchable(),
-                        ]
+                        this.terminators = vec![Ref::new("LimitClauseSegment").to_matchable()]
                     })
                     .to_matchable(),
                     MetaSegment::dedent().to_matchable(),
@@ -2784,7 +2854,9 @@ pub fn raw_dialect() -> Dialect {
         .config(|this| {
             this.terminators = vec![
                 Ref::keyword("INTO").to_matchable(),
-                Ref::keyword("FROM").to_matchable(),
+                Ref::keyword("FROM")
+                    .exclude(ansi::is_distinct_from_lookbehind())
+                    .to_matchable(),
                 Ref::keyword("WHERE").to_matchable(),
                 Sequence::new(vec![
                     Ref::keyword("ORDER").to_matchable(),
@@ -3241,13 +3313,26 @@ pub fn raw_dialect() -> Dialect {
                         Ref::keyword("VERBOSE").to_matchable(),
                         Ref::keyword("COSTS").to_matchable(),
                         Ref::keyword("SETTINGS").to_matchable(),
+                        Ref::keyword("GENERIC_PLAN").to_matchable(),
                         Ref::keyword("BUFFERS").to_matchable(),
                         Ref::keyword("WAL").to_matchable(),
                         Ref::keyword("TIMING").to_matchable(),
                         Ref::keyword("SUMMARY").to_matchable(),
+                        Ref::keyword("MEMORY").to_matchable(),
                     ])
                     .to_matchable(),
-                    Ref::new("BooleanLiteralGrammar").optional().to_matchable(),
+                    Ref::new("OptionBooleanGrammar").optional().to_matchable(),
+                ])
+                .to_matchable(),
+                Sequence::new(vec![
+                    Ref::keyword("SERIALIZE").to_matchable(),
+                    one_of(vec![
+                        Ref::keyword("NONE").to_matchable(),
+                        Ref::keyword("TEXT").to_matchable(),
+                        Ref::keyword("BINARY").to_matchable(),
+                    ])
+                    .config(|this| this.optional())
+                    .to_matchable(),
                 ])
                 .to_matchable(),
                 Sequence::new(vec![
@@ -4083,6 +4168,9 @@ pub fn raw_dialect() -> Dialect {
                         ])
                         .config(|this| this.optional())
                         .to_matchable(),
+                        Ref::new("ConstraintEnforcementGrammar")
+                            .optional()
+                            .to_matchable(),
                     ])
                     .to_matchable(),
                     Sequence::new(vec![
@@ -4182,6 +4270,17 @@ pub fn raw_dialect() -> Dialect {
                         Ref::keyword("SET").to_matchable(),
                         Ref::keyword("TABLESPACE").to_matchable(),
                         Ref::new("TablespaceReferenceSegment").to_matchable(),
+                    ])
+                    .to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("SET").to_matchable(),
+                        Ref::keyword("ACCESS").to_matchable(),
+                        Ref::keyword("METHOD").to_matchable(),
+                        one_of(vec![
+                            Ref::new("ParameterNameSegment").to_matchable(),
+                            Ref::keyword("DEFAULT").to_matchable(),
+                        ])
+                        .to_matchable(),
                     ])
                     .to_matchable(),
                     Sequence::new(vec![
@@ -5100,6 +5199,17 @@ pub fn raw_dialect() -> Dialect {
                     .to_matchable(),
                     Sequence::new(vec![
                         Ref::keyword("SET").to_matchable(),
+                        Ref::keyword("ACCESS").to_matchable(),
+                        Ref::keyword("METHOD").to_matchable(),
+                        one_of(vec![
+                            Ref::new("ParameterNameSegment").to_matchable(),
+                            Ref::keyword("DEFAULT").to_matchable(),
+                        ])
+                        .to_matchable(),
+                    ])
+                    .to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("SET").to_matchable(),
                         Bracketed::new(vec![
                             Delimited::new(vec![
                                 Sequence::new(vec![
@@ -5485,7 +5595,7 @@ pub fn raw_dialect() -> Dialect {
                         Sequence::new(vec![
                             Ref::keyword("ALLOW_CONNECTIONS").to_matchable(),
                             Ref::new("EqualsSegment").optional().to_matchable(),
-                            Ref::new("BooleanLiteralGrammar").to_matchable(),
+                            Ref::new("OptionBooleanGrammar").to_matchable(),
                         ])
                         .to_matchable(),
                         Sequence::new(vec![
@@ -5498,7 +5608,7 @@ pub fn raw_dialect() -> Dialect {
                         Sequence::new(vec![
                             Ref::keyword("IS_TEMPLATE").to_matchable(),
                             Ref::new("EqualsSegment").optional().to_matchable(),
-                            Ref::new("BooleanLiteralGrammar").to_matchable(),
+                            Ref::new("OptionBooleanGrammar").to_matchable(),
                         ])
                         .to_matchable(),
                     ])
@@ -5524,7 +5634,7 @@ pub fn raw_dialect() -> Dialect {
                         AnyNumberOf::new(vec![
                             Sequence::new(vec![
                                 Ref::keyword("ALLOW_CONNECTIONS").to_matchable(),
-                                Ref::new("BooleanLiteralGrammar").to_matchable(),
+                                Ref::new("OptionBooleanGrammar").to_matchable(),
                             ])
                             .to_matchable(),
                             Sequence::new(vec![
@@ -5535,7 +5645,7 @@ pub fn raw_dialect() -> Dialect {
                             .to_matchable(),
                             Sequence::new(vec![
                                 Ref::keyword("IS_TEMPLATE").to_matchable(),
-                                Ref::new("BooleanLiteralGrammar").to_matchable(),
+                                Ref::new("OptionBooleanGrammar").to_matchable(),
                             ])
                             .to_matchable(),
                         ])
@@ -5662,9 +5772,13 @@ pub fn raw_dialect() -> Dialect {
                                         Ref::keyword("DISABLE_PAGE_SKIPPING").to_matchable(),
                                         Ref::keyword("SKIP_LOCKED").to_matchable(),
                                         Ref::keyword("INDEX_CLEANUP").to_matchable(),
+                                        Ref::keyword("PROCESS_MAIN").to_matchable(),
                                         Ref::keyword("PROCESS_TOAST").to_matchable(),
                                         Ref::keyword("TRUNCATE").to_matchable(),
                                         Ref::keyword("PARALLEL").to_matchable(),
+                                        Ref::keyword("SKIP_DATABASE_STATS").to_matchable(),
+                                        Ref::keyword("ONLY_DATABASE_STATS").to_matchable(),
+                                        Ref::keyword("BUFFER_USAGE_LIMIT").to_matchable(),
                                     ])
                                     .to_matchable(),
                                     one_of(vec![
@@ -5685,7 +5799,9 @@ pub fn raw_dialect() -> Dialect {
                     .to_matchable(),
                     Delimited::new(vec![
                         Sequence::new(vec![
+                            Ref::keyword("ONLY").optional().to_matchable(),
                             Ref::new("TableReferenceSegment").to_matchable(),
+                            Ref::new("StarSegment").optional().to_matchable(),
                             Ref::new("BracketedColumnReferenceListGrammar")
                                 .optional()
                                 .to_matchable(),
@@ -5728,6 +5844,16 @@ pub fn raw_dialect() -> Dialect {
             .into(),
         ),
     ]);
+
+    postgres.add([(
+        "ConstraintEnforcementGrammar".into(),
+        Sequence::new(vec![
+            Ref::keyword("NOT").optional().to_matchable(),
+            Ref::keyword("ENFORCED").to_matchable(),
+        ])
+        .to_matchable()
+        .into(),
+    )]);
 
     postgres.replace_grammar(
         "ColumnConstraintSegment",
@@ -5876,6 +6002,9 @@ pub fn raw_dialect() -> Dialect {
             ])
             .config(|this| this.optional())
             .to_matchable(),
+            Ref::new("ConstraintEnforcementGrammar")
+                .optional()
+                .to_matchable(),
         ])
         .to_matchable(),
     );
@@ -6789,7 +6918,7 @@ pub fn raw_dialect() -> Dialect {
                     Delimited::new(vec![
                         Sequence::new(vec![
                             Ref::keyword("CONCURRENTLY").to_matchable(),
-                            Ref::new("BooleanLiteralGrammar").optional().to_matchable(),
+                            Ref::new("OptionBooleanGrammar").optional().to_matchable(),
                         ])
                         .to_matchable(),
                         Sequence::new(vec![
@@ -6799,7 +6928,7 @@ pub fn raw_dialect() -> Dialect {
                         .to_matchable(),
                         Sequence::new(vec![
                             Ref::keyword("VERBOSE").to_matchable(),
-                            Ref::new("BooleanLiteralGrammar").optional().to_matchable(),
+                            Ref::new("OptionBooleanGrammar").optional().to_matchable(),
                         ])
                         .to_matchable(),
                     ])
@@ -7145,17 +7274,31 @@ pub fn raw_dialect() -> Dialect {
         "AnalyzeStatementSegment".into(),
         NodeMatcher::new(SyntaxKind::AnalyzeStatement, |_| {
             {
-                let option = Sequence::new(vec![
-                    one_of(vec![
-                        Ref::keyword("VERBOSE").to_matchable(),
-                        Ref::keyword("SKIP_LOCKED").to_matchable(),
+                let option = one_of(vec![
+                    Sequence::new(vec![
+                        one_of(vec![
+                            Ref::keyword("VERBOSE").to_matchable(),
+                            Ref::keyword("SKIP_LOCKED").to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Ref::new("OptionBooleanGrammar").optional().to_matchable(),
                     ])
                     .to_matchable(),
-                    Ref::new("BooleanLiteralGrammar").optional().to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("BUFFER_USAGE_LIMIT").to_matchable(),
+                        one_of(vec![
+                            Ref::new("NumericLiteralSegment").to_matchable(),
+                            Ref::new("QuotedLiteralSegment").to_matchable(),
+                        ])
+                        .to_matchable(),
+                    ])
+                    .to_matchable(),
                 ]);
 
                 let tables_and_columns = Sequence::new(vec![
+                    Ref::keyword("ONLY").optional().to_matchable(),
                     Ref::new("TableReferenceSegment").to_matchable(),
+                    Ref::new("StarSegment").optional().to_matchable(),
                     Bracketed::new(vec![
                         Delimited::new(vec![Ref::new("ColumnReferenceSegment").to_matchable()])
                             .to_matchable(),
@@ -7867,6 +8010,9 @@ pub fn raw_dialect() -> Dialect {
             .to_matchable(),
             Sequence::new(vec![
                 Ref::keyword("RETURNING").to_matchable(),
+                Ref::new("ReturningOldNewAliasesGrammar")
+                    .optional()
+                    .to_matchable(),
                 MetaSegment::indent().to_matchable(),
                 one_of(vec![
                     Ref::new("StarSegment").to_matchable(),
@@ -7898,6 +8044,9 @@ pub fn raw_dialect() -> Dialect {
             Some(vec![
                 Sequence::new(vec![
                     Ref::keyword("RETURNING").to_matchable(),
+                    Ref::new("ReturningOldNewAliasesGrammar")
+                        .optional()
+                        .to_matchable(),
                     MetaSegment::indent().to_matchable(),
                     one_of(vec![
                         Ref::new("StarSegment").to_matchable(),
@@ -8610,7 +8759,7 @@ pub fn raw_dialect() -> Dialect {
                                 .to_matchable(),
                                 Sequence::new(vec![
                                     Ref::keyword("FREEZE").to_matchable(),
-                                    Ref::new("BooleanLiteralGrammar").optional().to_matchable(),
+                                    Ref::new("OptionBooleanGrammar").optional().to_matchable(),
                                 ])
                                 .to_matchable(),
                                 Sequence::new(vec![
@@ -8624,8 +8773,18 @@ pub fn raw_dialect() -> Dialect {
                                 ])
                                 .to_matchable(),
                                 Sequence::new(vec![
+                                    Ref::keyword("DEFAULT").to_matchable(),
+                                    Ref::new("QuotedLiteralSegment").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                Sequence::new(vec![
                                     Ref::keyword("HEADER").to_matchable(),
-                                    Ref::new("BooleanLiteralGrammar").optional().to_matchable(),
+                                    one_of(vec![
+                                        Ref::new("OptionBooleanGrammar").to_matchable(),
+                                        Ref::keyword("MATCH").to_matchable(),
+                                    ])
+                                    .config(|this| this.optional())
+                                    .to_matchable(),
                                 ])
                                 .to_matchable(),
                                 Sequence::new(vec![
@@ -8655,29 +8814,61 @@ pub fn raw_dialect() -> Dialect {
                                 .to_matchable(),
                                 Sequence::new(vec![
                                     Ref::keyword("FORCE_NOT_NULL").to_matchable(),
-                                    Bracketed::new(vec![
-                                        Delimited::new(vec![
-                                            Ref::new("ColumnReferenceSegment").to_matchable(),
+                                    one_of(vec![
+                                        Bracketed::new(vec![
+                                            Delimited::new(vec![
+                                                Ref::new("ColumnReferenceSegment").to_matchable(),
+                                            ])
+                                            .to_matchable(),
                                         ])
                                         .to_matchable(),
+                                        Ref::new("StarSegment").to_matchable(),
                                     ])
                                     .to_matchable(),
                                 ])
                                 .to_matchable(),
                                 Sequence::new(vec![
                                     Ref::keyword("FORCE_NULL").to_matchable(),
-                                    Bracketed::new(vec![
-                                        Delimited::new(vec![
-                                            Ref::new("ColumnReferenceSegment").to_matchable(),
+                                    one_of(vec![
+                                        Bracketed::new(vec![
+                                            Delimited::new(vec![
+                                                Ref::new("ColumnReferenceSegment").to_matchable(),
+                                            ])
+                                            .to_matchable(),
                                         ])
                                         .to_matchable(),
+                                        Ref::new("StarSegment").to_matchable(),
                                     ])
                                     .to_matchable(),
                                 ])
                                 .to_matchable(),
                                 Sequence::new(vec![
+                                    Ref::keyword("ON_ERROR").to_matchable(),
+                                    one_of(vec![
+                                        Ref::keyword("STOP").to_matchable(),
+                                        Ref::keyword("IGNORE").to_matchable(),
+                                    ])
+                                    .to_matchable(),
+                                ])
+                                .to_matchable(),
+                                Sequence::new(vec![
+                                    Ref::keyword("REJECT_LIMIT").to_matchable(),
+                                    Ref::new("NumericLiteralSegment").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                Sequence::new(vec![
                                     Ref::keyword("ENCODING").to_matchable(),
                                     Ref::new("QuotedLiteralSegment").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                Sequence::new(vec![
+                                    Ref::keyword("LOG_VERBOSITY").to_matchable(),
+                                    one_of(vec![
+                                        Ref::keyword("DEFAULT").to_matchable(),
+                                        Ref::keyword("VERBOSE").to_matchable(),
+                                        Ref::keyword("SILENT").to_matchable(),
+                                    ])
+                                    .to_matchable(),
                                 ])
                                 .to_matchable(),
                             ])
@@ -9147,6 +9338,9 @@ pub fn raw_dialect() -> Dialect {
             .to_matchable(),
             Sequence::new(vec![
                 Ref::keyword("RETURNING").to_matchable(),
+                Ref::new("ReturningOldNewAliasesGrammar")
+                    .optional()
+                    .to_matchable(),
                 MetaSegment::indent().to_matchable(),
                 one_of(vec![
                     Ref::new("StarSegment").to_matchable(),
@@ -9265,6 +9459,9 @@ pub fn raw_dialect() -> Dialect {
                     .to_matchable(),
                     Sequence::new(vec![
                         Ref::keyword("RETURNING").to_matchable(),
+                        Ref::new("ReturningOldNewAliasesGrammar")
+                            .optional()
+                            .to_matchable(),
                         MetaSegment::indent().to_matchable(),
                         one_of(vec![
                             Ref::new("StarSegment").to_matchable(),
@@ -9497,7 +9694,7 @@ pub fn raw_dialect() -> Dialect {
                                 Sequence::new(vec![
                                     Ref::keyword("DETERMINISTIC").to_matchable(),
                                     Ref::new("EqualsSegment").to_matchable(),
-                                    Ref::new("BooleanLiteralGrammar").to_matchable(),
+                                    Ref::new("OptionBooleanGrammar").to_matchable(),
                                 ])
                                 .to_matchable(),
                                 Sequence::new(vec![

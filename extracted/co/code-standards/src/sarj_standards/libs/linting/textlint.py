@@ -1368,7 +1368,10 @@ def _disabled_config_group_edit(path: Path, lines: Sequence[str], offsets: list[
             break
         last += 1
     comments = [_standalone_comment(path, line) for line in lines[first - 1 : last]]
-    active = {_commented_config_key(path, line.strip()): line for line in (*lines[first - 2 : first - 1], *lines[last : last + 1])}
+    active = {
+        _commented_config_key(path, line.strip()): line
+        for line in (*lines[first - 2 : first - 1], *lines[last : last + 1])
+    }
     if all(
         comment is not None
         and (key := _commented_config_key(path, comment.body)) is not None
@@ -3176,7 +3179,9 @@ def _inactive_config_run_leader(
         for line, body in run
         if _SARJ_SUPPRESSION_RE.match(body) is None and not _CONFIG_TOOL_DIRECTIVE_RE.match(body)
     ]
-    if not effective or any(_PROTECTED_RE.search(body) for _line, body in effective):
+    if all(body.startswith("NOTE:") for _line, body in effective) or any(
+        _PROTECTED_RE.search(body) for _line, body in effective
+    ):
         return None
     shaped = [line for line, body in effective if _commented_config_key(path, body) is not None]
     if len(shaped) != len(effective):

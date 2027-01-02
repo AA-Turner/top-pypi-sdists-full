@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: csp-toolkit
-Version: 0.9.0
+Version: 0.12.1
 Summary: Parse, analyze, generate, and find bypasses in Content Security Policy headers
 Project-URL: Homepage, https://chs.us/2026/03/csp-toolkit/
 Project-URL: Repository, https://github.com/sampsonc/csp_toolkit
@@ -13,8 +13,9 @@ Keywords: bug-bounty,content-security-policy,csp,security,web-security
 Classifier: Development Status :: 3 - Alpha
 Classifier: Topic :: Internet :: WWW/HTTP
 Classifier: Topic :: Security
-Requires-Python: >=3.11
+Requires-Python: >=3.11.5
 Requires-Dist: beautifulsoup4>=4.12
+Requires-Dist: certifi>=2026.10.19
 Requires-Dist: click>=8.0
 Requires-Dist: httpx>=0.27
 Requires-Dist: rich>=13.0
@@ -33,7 +34,7 @@ Description-Content-Type: text/markdown
 
 Parse, analyze, generate, and find bypasses in Content Security Policy headers.
 
-A Python library and CLI tool for security researchers and bug bounty hunters. Auto-generate CSPs by crawling a website, analyze policies with 23 weakness checks, find bypasses against a database of 79 domains (66 JSONP + 13 CDNs), score policies A+ to F, emit a hardened policy, ratchet CI gates against a baseline, diff policies, detect nonce reuse, and more.
+A Python library and CLI tool for security researchers and bug bounty hunters. Auto-generate CSPs by crawling a website, analyze policies with 29 weakness checks, find bypasses against a database of 49 domains (38 JSONP + 11 CDNs), score policies A+ to F, emit a hardened policy, ratchet CI gates against a baseline, diff policies, detect nonce reuse, and more.
 
 Background on why I built it and how the checks were chosen: [csp-toolkit: CSP Header Analysis at Scale](https://chs.us/2026/03/csp-toolkit/).
 
@@ -73,7 +74,7 @@ csp-toolkit analyze --min-grade B "script-src 'self'"
 csp-toolkit analyze -o sarif --output csp.sarif -f policy.txt
 ```
 
-Outputs a severity-sorted findings table and an A+ to F grade with numeric score (0-100).
+Outputs a severity-sorted findings table and an A+ to F grade with numeric score (0-100). A policy that lets an attacker run any script, such as one with `https:` or `'unsafe-inline'` in `script-src`, gets a D at best (69 points), however strict the rest of it is.
 
 **Exit codes:** `0` success, `1` runtime error, `2` usage error, `3` a `--fail-on` or `--min-grade`
 gate was violated. The distinct gate code lets CI tell a policy regression apart from a broken
@@ -123,9 +124,9 @@ csp-toolkit bypass --check-live "script-src 'self' *.googleapis.com"
 ```
 
 Checks whitelisted domains against known:
-- **JSONP endpoints** — 66 domains with concrete callback URLs
+- **JSONP endpoints** — 38 domains with concrete callback URLs
 - **CDN script gadgets** — AngularJS, Vue.js, Knockout, Lodash, Handlebars, Dojo, Mithril, jQuery, Ember, and more
-- **Arbitrary hosting platforms** — raw.githubusercontent.com, unpkg.com, codepen.io, vercel.app, netlify.app, etc.
+- **Arbitrary hosting platforms** — surge.sh, pages.dev, codepen.io, vercel.app, netlify.app, etc.
 - **Scheme abuse** — data: and blob: payloads
 - **Missing directive exploitation** — base-uri injection, form-action hijacking
 
@@ -174,7 +175,13 @@ csp-toolkit scan -f targets.txt
 # Export as CSV or JSON
 csp-toolkit scan -f targets.txt -o csv > results.csv
 csp-toolkit scan -f targets.txt -o json
+
+# Scan 20 hosts at once, waiting 2 seconds between URLs on the same host
+csp-toolkit scan -f targets.txt --concurrency 20 --host-delay 2
 ```
+
+Five hosts are scanned at once by default. URLs on the same host are always
+scanned one at a time. Use `--concurrency 1` to scan everything in sequence.
 
 ### `diff` — Compare two CSP policies
 
@@ -213,11 +220,18 @@ csp-toolkit monitor https://facebook.com https://github.com
 # From a file of URLs (run via cron)
 csp-toolkit monitor -f targets.txt
 
+# For cron or CI: JSON output, and exit 3 if a policy got weaker
+csp-toolkit monitor -f targets.txt -o json --fail-on-weakened
+
 # View snapshot history
 csp-toolkit history https://facebook.com
 ```
 
-Stores snapshots in `~/.csp-toolkit/snapshots/`. Alerts when policies are weakened, strengthened, or removed.
+Stores snapshots in `~/.csp-toolkit/snapshots/`. Alerts when policies are weakened, strengthened, or removed, or switch between enforced and Report-Only. A new nonce value is not reported as a change. When a site sends several enforced policies, they are combined first.
+
+With `--fail-on-weakened`, `monitor` exits `3` when an enforced policy got weaker,
+was removed, or became Report-Only, and `1` when a URL could not be checked. Each run
+compares against the previous one, so a weakened policy fails once, not on every run.
 
 ### `nonce-check` — Detect static nonce reuse
 
@@ -249,7 +263,7 @@ Checks if the `report-uri` / `report-to` endpoint is reachable and accepts CSP v
 
 ### `effective` — Combine stacked enforced CSP headers
 
-When a response sends multiple `Content-Security-Policy` headers, browsers enforce their **intersection**. This command approximates that by intersecting literal source lists per directive (with `default-src` fallback where applicable).
+When a response sends multiple `Content-Security-Policy` headers, browsers enforce their **intersection**. This command combines them by what each source matches, so `https:` and `https://cdn.example` give `https://cdn.example`, and follows each directive's fallback chain. When the exact intersection cannot be written as one policy, the result allows slightly more and a warning says so.
 
 ```bash
 # File: one CSP value per line (at least two non-empty lines)
@@ -503,7 +517,7 @@ csp = csp_toolkit.CSPBuilder.strict(nonce="abc123").build()
 result = csp_toolkit.fetch_csp("https://example.com")
 ```
 
-## Analyzer Checks (23)
+## Analyzer Checks (29)
 
 | Severity | Check |
 |----------|-------|
@@ -513,6 +527,7 @@ result = csp_toolkit.fetch_csp("https://example.com")
 | HIGH | `unsafe-eval` in script-src |
 | HIGH | `https:` scheme in script-src (allows any HTTPS origin) |
 | HIGH | Wildcard `*` in script-src/default-src |
+| HIGH | Other any-origin script sources (`http:`, `https://*`, `*:443`, `*.com`) |
 | HIGH | `blob:` URI in script-src |
 | HIGH | Missing object-src |
 | HIGH | `strict-dynamic` without nonce/hash |
@@ -525,19 +540,39 @@ result = csp_toolkit.fetch_csp("https://example.com")
 | MEDIUM | `data:` in object-src/frame-src/child-src |
 | MEDIUM | Missing worker-src inheriting a broader child-src |
 | MEDIUM | Meta-delivered policy specifying ignored directives |
+| MEDIUM | Misspelled directive name (`scrpt-src`); INFO if unrecognized but not close to a real one |
+| MEDIUM | Missing semicolon, so one directive swallows the next |
+| MEDIUM | Unquoted keyword, nonce, or hash (`self` instead of `'self'`) |
+| MEDIUM | Invalid quoted source (`'unsafe-inlin'`, a hash of the wrong length) |
+| MEDIUM | `'none'` listed with other sources |
+| MEDIUM | Duplicate directive with different values (ignored by browsers); INFO if identical |
 | LOW | `unsafe-inline` in style-src |
 | LOW | `http:` scheme sources |
 | LOW | IP address sources |
 | INFO | Report-Only mode |
 | INFO | Missing `require-trusted-types-for` |
-| INFO | Missing `navigate-to` |
 
 ## Bypass Database
 
-- **66 JSONP domains** (69 endpoints) — Google (10+), Facebook, Twitter, Yahoo, LinkedIn, Microsoft, GitHub, Wikipedia, Pinterest, Tumblr, Spotify, Vimeo, SoundCloud, Dailymotion, Reddit, WordPress, Bing, Stripe, reCAPTCHA, Cloudflare Turnstile, Mixpanel, Segment, Hotjar, Twitch, and more
-- **13 CDN domains** (31 gadgets) — cdnjs, jsDelivr, unpkg, googleapis, jQuery CDN, BootstrapCDN, BootCSS, Sina, StaticFile, Statically, gitcdn, RawGit, raw.githubusercontent.com
+- **38 JSONP domains** (39 endpoints) — Google (10+), Facebook, Yahoo, Microsoft, GitHub, Wikipedia, Pinterest, Tumblr, Vimeo, SoundCloud, Dailymotion, WordPress, Bing, reCAPTCHA, Cloudflare Turnstile, Mixpanel, Segment, Hotjar, and more
+- **11 CDN domains** (29 gadgets) — cdnjs, jsDelivr, unpkg, googleapis, jQuery CDN, BootstrapCDN, BootCSS, Sina, StaticFile, Statically, gitcdn
 - **Gadget libraries** — AngularJS template injection, Vue.js template injection, Knockout.js data-bind, Lodash/Underscore template RCE, Handlebars prototype pollution, Dojo/Ember template injection, jQuery selector XSS, jQuery UI dialog XSS
-- **18+ arbitrary hosting domains** — raw.githubusercontent.com, codepen.io, jsfiddle.net, surge.sh, netlify.app, vercel.app, pages.dev, workers.dev, and more
+- **14 arbitrary hosting domains** — codepen.io, jsfiddle.net, surge.sh, netlify.app, vercel.app, pages.dev, workers.dev, and more
+
+A source with a path, such as `https://cdnjs.cloudflare.com/ajax/libs/`, is reported when the path still allows a known endpoint or gadget. A source pinned to one safe file is not.
+
+Each JSONP and gadget finding says when its database entry was last checked and whether it worked. "Not confirmed" does not prove an entry is dead, because some need an API key and some sites refuse automated requests. A monthly workflow reports changes, and maintainers can run the check by hand:
+
+```bash
+# Report only
+python tools/check_bypass_db.py
+
+# Also record the results used in findings
+python tools/check_bypass_db.py --update
+
+# Only check entries you just added
+python tools/check_bypass_db.py --missing --update
+```
 
 ## GitHub Action
 
@@ -623,7 +658,7 @@ A Chrome extension that shows a CSP grade badge on every page you visit.
 2. Enable "Developer mode"
 3. Click "Load unpacked" and select the `browser-extension/` directory
 
-The badge shows the CSP grade (A+ to F) with color coding. Click it to see the full findings list, score, and raw CSP header. All analysis runs locally — no network requests.
+The badge shows the CSP grade (A+ to F) with color coding. Click it to see the full findings list, score, and raw CSP header. It runs the same checks and scoring as `analyze`. When a page sends several policies, it shows the strictest one. All analysis runs locally — no network requests.
 
 ## Nuclei Templates
 

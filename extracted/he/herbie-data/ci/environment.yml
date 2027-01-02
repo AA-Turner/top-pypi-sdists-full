@@ -21,6 +21,7 @@ dependencies:
   - pandas
   - pyproj
   - requests
+  - narwhals
   - scikit-learn
   - toml
   - xarray
@@ -33,3 +34,4 @@ dependencies:
   # Testing
   - pytest
   - pytest-cov
+  - pytest-xdist

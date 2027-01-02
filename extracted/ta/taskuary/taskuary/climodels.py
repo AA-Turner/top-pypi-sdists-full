@@ -39,6 +39,9 @@ STATIC = {'claude': [{'id': m, 'label': m, 'desc': '', 'efforts': [], 'default_e
           'kimi': [{'id': m, 'label': m, 'desc': 'Provisioned by Kimi /login',
                     'efforts': [], 'default_effort': ''} for m in (
                         'kimi-code/kimi-for-coding', 'kimi-code/k3', 'kimi-code/kimi-for-coding-highspeed')],
+          # Grok Build 1.0.46's own list, as its session/new offers it
+          'grok': [{'id': 'grok-4.6', 'label': 'Grok 4.6', 'desc': '', 'efforts': ['low', 'medium', 'high', 'xhigh'], 'default_effort': 'high'},
+                   {'id': 'grok-4.5', 'label': 'Grok 4.5', 'desc': '', 'efforts': ['low', 'medium', 'high'], 'default_effort': 'high'}],
           # Cursor's available set is plan-dependent. These are the CLI's documented portable
           # choices; `auto` remains valid as its account-aware router when a named model is not.
           'cursor-agent': [{'id': m, 'label': m, 'desc': '', 'efforts': [], 'default_effort': ''}
@@ -91,18 +94,33 @@ def parse_devin_models(text: str) -> list:
     return out
 
 
+def grok_models() -> list:
+    """What Grok keeps of the models its account has (models_cache.json in its home), its own words and efforts: a model one account has and another
+    does not is on no built-in list (the owner, 2027-01-01: "i only seer grok 4.6 in the drop down"). Read off disk in the home its agents sign
+    in to: `grok models` run as him was refused the agents' sign-in, and the built-in list stood in for an account that had 4.7."""
+    home = _homes('grok', Path(os.environ.get('GROK_HOME') or Path.home() / '.grok'))[0]
+    try: kept = json.loads((home / 'models_cache.json').read_text(encoding='utf-8'))['models']
+    except (OSError, ValueError, KeyError, TypeError): return []
+    out = []
+    for k, v in kept.items():
+        i = v.get('info') or {}
+        if i.get('hidden'): continue
+        out.append({'id': k, 'label': i.get('name') or k, 'desc': '', 'efforts': [e['value'] for e in i.get('reasoning_efforts') or () if e.get('value')][::-1], 'default_effort': i.get('reasoning_effort') or ''})
+    return out
+
+
 _DEVIN: dict = {}           # the devin binary -> what its `models list` said, as the kept lists' clock last asked it (refresh)
 
 
 def refresh() -> None:
     """The lists a CLI only gives by being run, asked again - on the kept lists' clock (keptlists), never on a request: Devin's `models list`
     started inside the rail's and the agents' reads took 11-20 s of a restart's first page (the owner, 2026-12-08)."""
-    if not (exe := pathcache.which('devin') or ''): return
-    try:
-        from . import spawn
-        p = spawn.run([exe, 'models', 'list'], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=20)
-        if p.returncode == 0 and (got := parse_devin_models((p.stdout or '') + '\n' + (p.stderr or ''))): _DEVIN[exe] = got
-    except Exception: pass         # ...a list it would not give leaves the last one, or the built-in one
+    from . import spawn
+    if exe := pathcache.which('devin') or '':
+        try:
+            p = spawn.run([exe, 'models', 'list'], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=20)
+            if p.returncode == 0 and (got := parse_devin_models((p.stdout or '') + '\n' + (p.stderr or ''))): _DEVIN[exe] = got
+        except Exception: pass         # ...a list it would not give leaves the last one, or the built-in one
 
 
 def devin_models() -> list:
@@ -157,6 +175,12 @@ def _parsed(path: Path, parse):
     return copy.deepcopy(hit[1])
 
 
+def _homes(cli: str, his: Path) -> list:
+    "Where this CLI keeps its lists: the agents' own home first, whose sign-in it is there, then his terminal's - one signed in only through Taskuary has no other."
+    from . import sandbox
+    return [*([sandbox.agent_home() / cli] if sandbox.own_home(cli) else []), his]
+
+
 def claude_home() -> Path: return Path(os.getenv('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
 
 
@@ -191,7 +215,7 @@ def claude_models() -> list:
     only from settings.json - and every Assistant turn ran on sonnet's default HIGH (2026-09-25).
     """
     best, models = -1.0, []
-    for p in sorted(claude_home().glob('cache/model-catalog/*.json')):
+    for p in [p for h in _homes('claude', claude_home()) for p in sorted(h.glob('cache/model-catalog/*.json'))]:
         when, found = _parsed(p, _claude_catalog) or (0.0, [])
         if found and when >= best: best, models = when, found
     seen = {m['id'] for m in models}
@@ -213,7 +237,7 @@ def _codex_cache(p: Path) -> list:
 
 def codex_models() -> list:
     """The /model list, as Codex cached it: visible models by priority, each with its reasoning levels."""
-    return _parsed(codex_home() / 'models_cache.json', _codex_cache) or []
+    return next((got for h in _homes('codex', codex_home()) if (got := _parsed(h / 'models_cache.json', _codex_cache))), [])
 
 
 def _codex_cfg(p: Path) -> dict:
@@ -280,6 +304,8 @@ def _catalog(cli: str) -> dict:
         models = devin_models()
         return {'models': models, 'current': {}, 'source': 'devin models list' if _DEVIN.get(pathcache.which('devin') or '') else 'built-in',
                 'choices': [m['id'] for m in models]}
+    if cli == 'grok' and (models := grok_models()):
+        return {'models': models, 'current': {}, 'source': "Grok's own list", 'choices': [m['id'] for m in models]}
     if cli in ('qwen', 'kimi'):
         models, current, source = _configured_models(cli)
         if not models: models, source = STATIC[cli], 'built-in'
@@ -305,6 +331,7 @@ def effort_args(cli: str, effort: str) -> list:
     if not effort: return []
     if cli == 'codex': return ['-c', f'model_reasoning_effort={effort}']
     if cli == 'claude': return ['--effort', effort]
+    if cli == 'grok': return ['--reasoning-effort', effort]
     return []
 
 

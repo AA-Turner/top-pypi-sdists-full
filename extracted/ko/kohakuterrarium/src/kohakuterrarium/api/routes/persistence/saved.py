@@ -69,9 +69,6 @@ from kohakuterrarium.errors import SessionLockedError
 from kohakuterrarium.laboratory._internal.client import RequestTimeoutError
 from kohakuterrarium.hosting.node_stopped import NodeStoppedError
 from kohakuterrarium.session.machines.holder import MIRROR_FOLDER
-from kohakuterrarium.session.readonly.metadata import read_session_meta
-from kohakuterrarium.session.readonly.target import SUCCESSOR_KEY
-from kohakuterrarium.session.store.records.guests import GUESTS, guests_in
 from kohakuterrarium.studio.node.sessions.letting_go import let_go
 from kohakuterrarium.studio.persistence.deletion import Deletion, joined_into
 from kohakuterrarium.studio.persistence.files.leftovers import (
@@ -84,6 +81,7 @@ from kohakuterrarium.studio.persistence.files.old import (
     find_old_files,
 )
 from kohakuterrarium.studio.persistence.given_names import show_given
+from kohakuterrarium.studio.persistence.recently_deleted.guests import guests_of
 from kohakuterrarium.studio.persistence.resume.one_at_a_time import one_end
 from kohakuterrarium.studio.persistence.projects import (
     annotate_rows,
@@ -130,6 +128,7 @@ from kohakuterrarium.terrarium.service.node.link import NodeLostError
 from kohakuterrarium.utils.config_dir import config_dir
 from kohakuterrarium.utils.deferred import deferred
 from kohakuterrarium.utils.logging import get_logger
+from kohakuterrarium.utils.platform.disk_room import tells_full
 from kohakuterrarium.utils.moment import moment
 
 _BUD_COPIES = "kohakuterrarium.studio.persistence.files.bud_copies"
@@ -592,20 +591,24 @@ async def delete_session(
     session_name: str,
     artifacts: bool = False,
     team: bool = False,
+    for_good: bool = False,
     service: Any = Depends(get_service),
     folders: SessionFolders = Depends(get_session_folders),
     user: User | None = Depends(get_optional_user),
 ):
     """Delete every file belonging to one logical saved session.
 
-    Versioned and rollback files are removed together. The name is the exact one.
-    A session that is still running is stopped first so its writer lock is
-    released before the file family is detached. With ``artifacts`` its pictures,
-    videos and other files go too, unless another session may show them, and its
-    desktops. The copies on the machines that ran it go now, or when the machine
-    is back. The sessions that were joined into it are deleted too, and with ``team``
-    those that are one with it on other machines, which the list shows as one row. A
-    start or a resume that still goes on is ended.
+    For the days that are set it can come back whole: ``aside`` is the ``id`` that
+    ``POST /deleted/restore`` takes, and the copies on other machines stay; ``frees`` is
+    the room that its end would give, when the disk is short. With 0 days or ``for_good`` it goes for good at once: with ``artifacts`` its pictures, videos and other files
+    too, unless another session may show them, and its desktops; the copies on the
+    machines that ran it go now, or when the machine is back.
+
+    Versioned and rollback files go together. The name is the exact one. A session that
+    is still running is stopped first so its writer lock is released before the file
+    family is detached. The sessions that were joined into it are deleted too, and with
+    ``team`` those that are one with it on other machines, which the list shows as one
+    row. A start or a resume that still goes on is ended.
     """
     session_dir = await run_in_persistence_executor(folders.folder_of, session_name)
     names = await session_names(session_name, team, session_dir, service, folders)
@@ -618,6 +621,7 @@ async def delete_session(
         artifacts,
         joined=joined,
         user_id=user_id_of(user),
+        for_good=for_good,
     )
 
 
@@ -635,19 +639,29 @@ async def delete_named(
     *,
     joined: Iterable[str] = (),
     user_id: int | None = None,
+    for_good: bool = False,
 ) -> dict[str, Any]:
     """Delete the sessions ``names``, listed as ``session_name``, after their resumes.
 
     ``shared`` says that another session may show their files, when that is known. The
-    marks that the user has on them go too. The answer names those of them that were
-    ``joined`` into the others.
+    marks that the user has on them go too when they are gone for good. The answer names
+    those of them that were ``joined`` into the others.
     """
     files = await run_in_persistence_executor(_files_of, names, session_dir)
     async with one_end(*files, how="deleted"):
         done = await _delete(
-            session_name, names, session_dir, files, service, artifacts, shared
+            session_name,
+            names,
+            session_dir,
+            files,
+            service,
+            artifacts,
+            shared,
+            joined=list(joined),
+            for_good=for_good,
         )
-    await run_in_persistence_executor(forget_marks, names, user_id=user_id)
+    if not done["aside"]:
+        await run_in_persistence_executor(forget_marks, names, user_id=user_id)
     return done | {"joined": list(joined)}
 
 
@@ -664,21 +678,6 @@ async def _once_free(
     return await delete()
 
 
-def _guests_of(files: list[Path]) -> set[str]:
-    """The agents outside KT whose place goes with these files (requires blocking)."""
-    guests: set[str] = set()
-    for path in filter(Path.exists, files):
-        try:
-            meta = read_session_meta(path, keys=(GUESTS, SUCCESSOR_KEY))
-        except Exception as error:  # noqa: BLE001 - a damaged file is deleted too
-            logger.warning("Its guests are not known", path=str(path), error=str(error))
-            continue
-        # Those of a file that a merge replaced sit in the merged session.
-        if not meta.get(SUCCESSOR_KEY):
-            guests |= {*guests_in(meta)}
-    return guests
-
-
 async def _delete(
     session_name: str,
     names: list[str],
@@ -687,6 +686,9 @@ async def _delete(
     service: Any,
     artifacts: bool,
     shared: bool | None,
+    *,
+    joined: Collection[str],
+    for_good: bool,
 ) -> dict[str, Any]:
     """Delete the sessions ``names`` with their ``files``, which nobody resumes meanwhile."""
     guests: set[str] = set()
@@ -695,13 +697,15 @@ async def _delete(
         # A resume may have made a newer file of it meanwhile.
         now = await run_in_persistence_executor(_files_of, names, session_dir)
         await _free(list(dict.fromkeys([*files, *now])), service)
-        guests.update(await run_in_persistence_executor(_guests_of, now))
+        guests.update(await run_in_persistence_executor(guests_of, now))
         return await delete_team(
             service,
             names,
             session_dir,
             artifacts=artifacts,
             shared=shared,
+            joined=joined,
+            for_good=for_good,
             run=run_in_persistence_executor,
         )
 
@@ -713,6 +717,8 @@ async def _delete(
         # The page says it in the language of the user.
         raise HTTPException(status_code=409, detail=str(e)) from e
     except OSError as e:
+        if tells_full(e):
+            raise
         # An open SQLite or WAL handle makes deletion a transient resource
         # conflict rather than an internal server failure.
         raise HTTPException(
@@ -729,6 +735,7 @@ async def _delete(
         raise HTTPException(
             status_code=404, detail=f"Session not found: {session_name}"
         )
+    # An agent that waits in it hears at once that it is gone, also while it can come back.
     if guests:
         await run_in_persistence_executor(LinkKeys().forget, *guests)
     # A deleted session must not keep a live row: the history list reads those
@@ -749,6 +756,8 @@ async def _delete(
         "files": [p.name for p in deleted_paths],
         "artifacts": done.artifacts,
         "desks_left": done.desks_left,
+        "aside": done.aside,
+        "frees": done.frees,
         "node": ", ".join(waiting or dict.fromkeys(copy.node for copy in done.workers)),
         "node_waits": bool(waiting),
     }

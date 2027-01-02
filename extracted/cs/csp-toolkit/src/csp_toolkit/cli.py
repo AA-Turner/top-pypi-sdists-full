@@ -7,6 +7,7 @@ import sys
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
@@ -30,7 +31,14 @@ from .probes import (
     check_header_injection,
     detect_nonce_reuse,
 )
-from .tracker import check_evolution, load_history
+from .tracker import (
+    EvolutionAlert,
+    Snapshot,
+    check_evolution,
+    evolution_status,
+    evolution_to_json,
+    load_history,
+)
 from .output import (
     format_explanation,
     format_harden_result,
@@ -41,7 +49,7 @@ from .output import (
     format_policy_summary,
     format_security_headers,
 )
-from .parser import parse
+from .parser import parse, parse_list
 from .violations import (
     ai_enhance_violations,
     build_patched_csp,
@@ -410,53 +418,89 @@ def analyze_cmd(
 ):
     """Analyze a CSP header for weaknesses."""
     raw = _read_csp_input(csp, file_path)
-    policy = parse(raw, report_only=report_only)
+    policies = parse_list(raw, report_only=report_only)
+    if not policies:
+        policies = [parse(raw, report_only=report_only)]
 
-    findings = analyze(policy)
-    grade, score = score_policy(policy)
+    analyzed: list[tuple[Policy, list, str, int]] = []
+    for policy in policies:
+        findings = analyze(policy)
+        grade, score = score_policy(policy)
+        analyzed.append((policy, findings, grade, score))
 
-    baseline = _resolve_baseline(baseline_path, update_baseline_flag, targets={POLICY_KEY: policy})
+    baseline_targets = {
+        (POLICY_KEY if index == 0 else f"{POLICY_KEY}#{index + 1}"): policy
+        for index, (policy, _findings, _grade, _score) in enumerate(analyzed)
+    }
+    baseline = _resolve_baseline(baseline_path, update_baseline_flag, targets=baseline_targets)
     if update_baseline_flag:
         return
 
+    pooled = [finding for _policy, findings, _grade, _score in analyzed for finding in findings]
+
     if fmt in ("json-v1", "sarif"):
-        _output_findings(findings, fmt, stable_json_tool="csp_analyze", output_path=output_path)
+        _output_findings(pooled, fmt, stable_json_tool="csp_analyze", output_path=output_path)
+        gate_failed = False
+        for index, (policy, findings, grade, _score) in enumerate(analyzed):
+            key = POLICY_KEY if index == 0 else f"{POLICY_KEY}#{index + 1}"
+            label = "" if len(analyzed) == 1 else f"policy #{index + 1}"
+            if _gate_policy(
+                policy,
+                findings,
+                fail_on=fail_on,
+                min_grade=min_grade,
+                grade=grade,
+                label=label,
+                baseline=baseline,
+                baseline_key=key,
+            ):
+                gate_failed = True
+        if gate_failed:
+            sys.exit(GATE_EXIT_CODE)
+        return
+
+    for index, (policy, findings, grade, score) in enumerate(analyzed):
+        if index:
+            console.print()
+        if len(analyzed) > 1:
+            console.print(f"[bold]Policy #{index + 1}[/bold]")
+        console.print()
+        format_policy_summary(policy, console)
+        console.print()
+
+        # Machine-readable findings are pooled below when several policies share one input.
+        if len(analyzed) == 1 or fmt not in ("json",):
+            _output_findings(findings, fmt, stable_json_tool="csp_analyze", output_path=output_path)
+
+        if fmt != "json":
+            format_grade(grade, score, console)
+
+            counts = {}
+            for f in findings:
+                counts[f.severity.value] = counts.get(f.severity.value, 0) + 1
+            if counts:
+                parts = [f"{v} {k}" for k, v in counts.items()]
+                console.print(f"[bold]Total: {len(findings)} findings[/bold] ({', '.join(parts)})")
+
+    if len(analyzed) > 1 and fmt == "json":
+        _output_findings(pooled, fmt, stable_json_tool="csp_analyze", output_path=output_path)
+
+    gate_failed = False
+    for index, (policy, findings, grade, _score) in enumerate(analyzed):
+        key = POLICY_KEY if index == 0 else f"{POLICY_KEY}#{index + 1}"
+        label = "" if len(analyzed) == 1 else f"policy #{index + 1}"
         if _gate_policy(
             policy,
             findings,
             fail_on=fail_on,
             min_grade=min_grade,
             grade=grade,
+            label=label,
             baseline=baseline,
+            baseline_key=key,
         ):
-            sys.exit(GATE_EXIT_CODE)
-        return
-
-    console.print()
-    format_policy_summary(policy, console)
-    console.print()
-
-    _output_findings(findings, fmt, stable_json_tool="csp_analyze", output_path=output_path)
-
-    # Grade and summary
-    if fmt != "json":
-        format_grade(grade, score, console)
-
-        counts = {}
-        for f in findings:
-            counts[f.severity.value] = counts.get(f.severity.value, 0) + 1
-        if counts:
-            parts = [f"{v} {k}" for k, v in counts.items()]
-            console.print(f"[bold]Total: {len(findings)} findings[/bold] ({', '.join(parts)})")
-
-    if _gate_policy(
-        policy,
-        findings,
-        fail_on=fail_on,
-        min_grade=min_grade,
-        grade=grade,
-        baseline=baseline,
-    ):
+            gate_failed = True
+    if gate_failed:
         sys.exit(GATE_EXIT_CODE)
 
 
@@ -782,9 +826,11 @@ def bypass_cmd(
 ):
     """Find potential CSP bypasses."""
     raw = _read_csp_input(csp, file_path)
-    policy = parse(raw)
+    policies = parse_list(raw) or [parse(raw)]
 
-    findings = find_bypasses(policy, check_live=check_live, probe_delay=probe_delay)
+    findings = []
+    for policy in policies:
+        findings.extend(find_bypasses(policy, check_live=check_live, probe_delay=probe_delay))
     _output_findings(findings, fmt, stable_json_tool="csp_bypass")
 
     if fmt not in ("json", "json-v1", "sarif"):
@@ -842,8 +888,29 @@ def generate(preset: str, add_source: tuple[str, ...], fmt: str, nonce: str | No
 @click.option("--format", "-o", "fmt", type=click.Choice(["table", "csv", "json"]), default="table")
 @click.option("--no-verify-ssl", is_flag=True, help="Skip SSL certificate verification")
 @click.option("--timeout", type=float, default=10.0, help="HTTP timeout per request (seconds)")
+@click.option(
+    "--concurrency",
+    "-c",
+    type=click.IntRange(1, 50),
+    default=5,
+    show_default=True,
+    help="Hosts to scan at once. Each host only gets one request at a time.",
+)
+@click.option(
+    "--host-delay",
+    type=click.FloatRange(min=0),
+    default=0.0,
+    show_default=True,
+    help="Seconds to wait between requests to the same host",
+)
 def scan(
-    urls: tuple[str, ...], file_path: str | None, fmt: str, no_verify_ssl: bool, timeout: float
+    urls: tuple[str, ...],
+    file_path: str | None,
+    fmt: str,
+    no_verify_ssl: bool,
+    timeout: float,
+    concurrency: int,
+    host_delay: float,
 ):
     """Scan multiple URLs and rank by CSP weakness.
 
@@ -862,9 +929,16 @@ def scan(
         click.echo("Error: provide URLs as arguments or via --file", err=True)
         sys.exit(1)
 
-    console.print(f"[bold]Scanning {len(url_list)} URLs...[/bold]\n")
+    if fmt == "table":
+        console.print(f"[bold]Scanning {len(url_list)} URLs...[/bold]\n")
 
-    results = scan_urls(url_list, timeout=timeout, verify_ssl=not no_verify_ssl)
+    results = scan_urls(
+        url_list,
+        timeout=timeout,
+        verify_ssl=not no_verify_ssl,
+        concurrency=concurrency,
+        host_delay=host_delay,
+    )
 
     if fmt == "csv":
         click.echo(results_to_csv(results))
@@ -1054,7 +1128,8 @@ def subdomains(domain: str, prefixes: str | None, fmt: str, no_verify_ssl: bool,
     """
     prefix_list = prefixes.split(",") if prefixes else None
 
-    console.print(f"[bold]Checking subdomains of {domain}...[/bold]\n")
+    if fmt == "table":
+        console.print(f"[bold]Checking subdomains of {domain}...[/bold]\n")
 
     results = check_subdomains(
         domain,
@@ -1063,7 +1138,7 @@ def subdomains(domain: str, prefixes: str | None, fmt: str, no_verify_ssl: bool,
         verify_ssl=not no_verify_ssl,
     )
 
-    if not results:
+    if not results and fmt == "table":
         console.print("[yellow]No reachable subdomains found.[/yellow]")
         return
 
@@ -1145,7 +1220,15 @@ def subdomains(domain: str, prefixes: str | None, fmt: str, no_verify_ssl: bool,
 @click.argument("urls", nargs=-1)
 @click.option("--file", "-f", "file_path", help="Read URLs from file (one per line)")
 @click.option("--timeout", type=float, default=10.0)
-def monitor(urls: tuple[str, ...], file_path: str | None, timeout: float):
+@click.option("--format", "-o", "fmt", type=click.Choice(["table", "json"]), default="table")
+@click.option(
+    "--fail-on-weakened",
+    is_flag=True,
+    help="Exit 3 if an enforced policy got weaker or was removed, or 1 if a URL could not be checked",
+)
+def monitor(
+    urls: tuple[str, ...], file_path: str | None, timeout: float, fmt: str, fail_on_weakened: bool
+):
     """Track CSP changes over time. Run periodically to detect policy evolution.
 
     Stores snapshots in ~/.csp-toolkit/snapshots/ and alerts on changes.
@@ -1164,12 +1247,31 @@ def monitor(urls: tuple[str, ...], file_path: str | None, timeout: float):
 
     results = check_evolution(url_list, timeout=timeout)
 
+    if fmt == "json":
+        click.echo(evolution_to_json(results))
+    else:
+        _print_evolution(results)
+
+    if fail_on_weakened:
+        if any(alert is not None and alert.is_regression for _, alert in results):
+            sys.exit(GATE_EXIT_CODE)
+        if any(evolution_status(snap, alert) == "error" for snap, alert in results):
+            sys.exit(1)
+
+
+def _print_evolution(results: list[tuple[Snapshot, EvolutionAlert | None]]) -> None:
     for snap, alert in results:
-        if alert is None:
-            console.print(f"[red]Error checking {snap.url}[/red]")
+        if snap.error is not None:
+            console.print(f"[red]Error checking {snap.url}:[/red] {escape(snap.error)}")
             continue
 
         grade_color = _GRADE_COLORS.get(snap.grade, "white")
+
+        if alert is None:
+            console.print(
+                f"[dim]No change[/dim] {snap.url}: [{grade_color}]{snap.grade} ({snap.score})[/{grade_color}]"
+            )
+            continue
 
         if alert.alert_type == "new" and alert.old_snapshot is alert.new_snapshot:
             console.print(
@@ -1196,10 +1298,15 @@ def monitor(urls: tuple[str, ...], file_path: str | None, timeout: float):
             console.print(
                 f"[yellow]CHANGED[/yellow] {snap.url}: {old.grade}({old.score}) → [{grade_color}]{snap.grade}({snap.score})[/{grade_color}]"
             )
-        else:
+        elif alert.alert_type == "new":
             console.print(
-                f"[dim]No change[/dim] {snap.url}: [{grade_color}]{snap.grade} ({snap.score})[/{grade_color}]"
+                f"[bold green]CSP ADDED[/bold green] {snap.url}: [{grade_color}]{snap.grade} ({snap.score})[/{grade_color}]"
             )
+
+        old = alert.old_snapshot
+        if old.csp_raw and snap.csp_raw and old.report_only != snap.report_only:
+            mode = "Report-Only (not enforced)" if snap.report_only else "enforced"
+            console.print(f"    policy is now {mode}")
 
 
 @main.command("history")
@@ -1669,21 +1776,23 @@ def auto(
             )
 
     if (auto_nonce or nonce) and (resources.inline_scripts or resources.inline_styles):
-        nonce_val = (
-            resources.inline_scripts[0].nonce
-            if resources.inline_scripts
-            else (resources.inline_styles[0].nonce if resources.inline_styles else None)
-        )
-        if nonce_val:
-            console.print(f"\n[bold]Nonce value:[/bold] {nonce_val}")
+        script_nonce = resources.inline_scripts[0].nonce if resources.inline_scripts else None
+        style_nonce = resources.inline_styles[0].nonce if resources.inline_styles else None
+        shown = script_nonce or style_nonce
+        if shown:
+            if script_nonce and style_nonce and script_nonce != style_nonce:
+                console.print(f"\n[bold]Script nonce:[/bold] {script_nonce}")
+                console.print(f"[bold]Style nonce:[/bold] {style_nonce}")
+            else:
+                console.print(f"\n[bold]Nonce value:[/bold] {shown}")
             console.print("[bold]Add this attribute to your inline tags:[/bold]")
-            if resources.inline_scripts:
+            if resources.inline_scripts and script_nonce:
                 console.print(
-                    f'  [cyan]<script nonce="{nonce_val}">[/cyan] — {len(resources.inline_scripts)} inline script(s)'
+                    f'  [cyan]<script nonce="{script_nonce}">[/cyan] — {len(resources.inline_scripts)} inline script(s)'
                 )
-            if resources.inline_styles:
+            if resources.inline_styles and style_nonce:
                 console.print(
-                    f'  [cyan]<style nonce="{nonce_val}">[/cyan] — {len(resources.inline_styles)} inline style(s)'
+                    f'  [cyan]<style nonce="{style_nonce}">[/cyan] — {len(resources.inline_styles)} inline style(s)'
                 )
 
     # Warnings when using unsafe-inline

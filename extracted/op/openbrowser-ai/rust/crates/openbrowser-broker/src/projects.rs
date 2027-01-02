@@ -17,7 +17,7 @@ use std::fs;
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Read, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
 
 pub const SKIP_DIRS: [&str; 8] = [
@@ -30,11 +30,6 @@ pub const SKIP_DIRS: [&str; 8] = [
     ".next",
     ".worktrees",
 ];
-
-pub const MAX_SNAPSHOTS_PER_PROJECT: usize = 20;
-pub const MAX_NOTE_TITLE_CHARS: usize = 200;
-pub const MAX_NOTE_BODY_CHARS: usize = 200_000;
-pub const MAX_SNAPSHOT_LABEL_CHARS: usize = 200;
 
 const GIT_SAFE_GLOBAL_ARGS: [&str; 11] = [
     "--no-pager",
@@ -73,26 +68,6 @@ pub struct WorktreeRecord {
     pub pushed: bool,
     pub pr_url: Option<String>,
     pub created_at_ms: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SnapshotRecord {
-    pub snapshot_id: String,
-    pub project_id: String,
-    pub label: String,
-    pub files: BTreeMap<String, String>, // relpath -> content
-    pub digest_sha256: String,
-    pub created_at_ms: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NoteRecord {
-    pub note_id: String,
-    pub project_id: Option<String>,
-    pub title: String,
-    pub body: String,
-    pub sha256: String,
-    pub updated_at_ms: i64,
 }
 
 /// EX31: Separate bounded caches so links, issues, workflow runs, and checks never overwrite each other.
@@ -242,13 +217,9 @@ pub fn run_git_write(plan: &GitWritePlan) -> Result<Value, String> {
 pub struct ProjectManager {
     pub default_root: PathBuf,
     projects_path: PathBuf,
-    notes_path: PathBuf,
-    snapshots_path: PathBuf,
     links_path: PathBuf,
     pub archives_dir: PathBuf,
     pub projects: BTreeMap<String, ProjectRecord>,
-    pub notes: BTreeMap<String, NoteRecord>,
-    pub snapshots: BTreeMap<String, SnapshotRecord>,
     pub links_caches: LinksCaches,
 }
 
@@ -838,76 +809,37 @@ pub fn resolve_allowlisted_editor(editor: &str, search_path: &str) -> Option<Pat
     None
 }
 
-fn normalize_optional_project_ref(raw: Option<&str>) -> Option<&str> {
-    raw.map(str::trim).filter(|value| !value.is_empty())
-}
+/// Attempts for spawning an allowlisted editor before giving up on a busy binary.
+const EDITOR_SPAWN_ATTEMPTS: u32 = 200;
+/// Delay between attempts while the editor executable is briefly open for writing.
+const EDITOR_SPAWN_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(10);
 
-fn safe_restore_target(root: &Path, relative: &str) -> Result<PathBuf, String> {
-    let clean = validate_contained_relative_path(relative)?;
-    if clean.split('/').any(|segment| segment == ".git") {
-        return Err("path_traversal_save: snapshot restore cannot write inside .git".into());
-    }
-    let target = root.join(&clean);
-    let mut cursor = root.to_path_buf();
-    for component in Path::new(&clean).components() {
-        cursor.push(component.as_os_str());
-        match fs::symlink_metadata(&cursor) {
-            Ok(meta) => {
-                if meta.file_type().is_symlink() {
-                    return Err(
-                        "symlink_escape_save: snapshot restore target traverses a symlink".into(),
-                    );
-                }
+/// Launches an allowlisted editor without a shell.
+///
+/// Linux `execve` returns `ExecutableFileBusy` (ETXTBSY) while any process that
+/// forked during an editor update still holds the inherited write handle. That
+/// child closes it on its own `execve`, so retry briefly instead of failing.
+fn spawn_editor(executable: &Path, target_path: &Path) -> Result<Child, std::io::Error> {
+    let mut attempts = 0;
+    loop {
+        attempts += 1;
+        let mut command = Command::new(executable);
+        command
+            .arg(target_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            Err(error)
+                if error.kind() == ErrorKind::ExecutableFileBusy
+                    && attempts < EDITOR_SPAWN_ATTEMPTS =>
+            {
+                std::thread::sleep(EDITOR_SPAWN_RETRY_DELAY);
             }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
-            Err(err) => return Err(err.to_string()),
+            Err(error) => return Err(error),
         }
     }
-    if let Ok(meta) = fs::symlink_metadata(&target) {
-        if meta.file_type().is_symlink() {
-            return Err("symlink_escape_save: snapshot restore target is a symlink".into());
-        }
-        let canon = target.real_path().map_err(|e| e.to_string())?;
-        if !canon.starts_with(root) {
-            return Err("symlink_escape_save: snapshot restore target escapes project root".into());
-        }
-    } else if let Some(parent) = target.parent() {
-        if let Some(existing) = parent.ancestors().find(|candidate| candidate.exists()) {
-            let canon = existing.real_path().map_err(|e| e.to_string())?;
-            if !canon.starts_with(root) {
-                return Err(
-                    "symlink_escape_save: snapshot restore parent escapes project root".into(),
-                );
-            }
-        }
-    }
-    Ok(target)
-}
-
-pub fn prune_snapshots_for_project(
-    snapshots: &mut BTreeMap<String, SnapshotRecord>,
-    project_id: &str,
-    keep_id: &str,
-    limit: usize,
-) -> Vec<String> {
-    let keep = limit.max(1);
-    let mut ids: Vec<(i64, String)> = snapshots
-        .values()
-        .filter(|snapshot| snapshot.project_id == project_id && snapshot.snapshot_id != keep_id)
-        .map(|snapshot| (snapshot.created_at_ms, snapshot.snapshot_id.clone()))
-        .collect();
-    let allowed_old = keep.saturating_sub(1);
-    if ids.len() <= allowed_old {
-        return Vec::new();
-    }
-    ids.sort();
-    let excess = ids.len() - allowed_old;
-    let mut pruned = Vec::with_capacity(excess);
-    for (_, id) in ids.into_iter().take(excess) {
-        snapshots.remove(&id);
-        pruned.push(id);
-    }
-    pruned
 }
 
 #[cfg(test)]
@@ -973,20 +905,128 @@ fn with_git_unavailable<T>(run: impl FnOnce() -> T) -> T {
     }
 }
 
+/// Remove folders created for a file create that did not finish. Each folder
+/// is removed only when it is still empty, in reverse creation order.
+fn rollback_created_dirs(created: &[PathBuf]) {
+    for dir in created.iter().rev() {
+        let _ = fs::remove_dir(dir);
+    }
+}
+
+/// Resolve the parent folder of an approved editor file create, creating the
+/// folders that are missing inside the resolved project root.
+///
+/// Every existing segment is checked after symlink resolution: a link that
+/// leaves the root is refused, a file or broken link where a folder belongs is
+/// a `folder_conflict`, and a traversal segment is refused before any folder
+/// is created. Returns the file name, the resolved parent folder, and the
+/// folders this call created in creation order so a failed create can undo
+/// them.
+fn ensure_editor_create_parent(
+    root_real: &Path,
+    clean_rel: &str,
+) -> Result<(String, PathBuf, Vec<PathBuf>), String> {
+    let mut created: Vec<PathBuf> = Vec::new();
+    match ensure_editor_create_parent_inner(root_real, clean_rel, &mut created) {
+        Ok((file_name, parent)) => Ok((file_name, parent, created)),
+        Err(error) => {
+            rollback_created_dirs(&created);
+            Err(error)
+        }
+    }
+}
+
+/// Inner walk for `ensure_editor_create_parent`. Every early return leaves the
+/// rollback to the wrapper, so a created folder never survives a refusal or a
+/// later failure.
+fn ensure_editor_create_parent_inner(
+    root_real: &Path,
+    clean_rel: &str,
+    created: &mut Vec<PathBuf>,
+) -> Result<(String, PathBuf), String> {
+    let mut parts: Vec<&str> = clean_rel.split('/').collect();
+    let file_name = parts.pop().unwrap_or("");
+    if file_name.is_empty() || file_name == "." || file_name == ".." {
+        return Err("file_name_missing: a file path needs a file name".into());
+    }
+    let mut cur = root_real.to_path_buf();
+    for segment in parts {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." {
+            return Err("path_traversal_save: parent traversal '..' is forbidden".into());
+        }
+        let next = cur.join(segment);
+        let mut retried = false;
+        loop {
+            match fs::symlink_metadata(&next) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() {
+                        let resolved = next.real_path().map_err(|_| {
+                            format!("folder_conflict: {segment} is a broken link, not a folder")
+                        })?;
+                        if !resolved.is_dir() {
+                            return Err(format!("folder_conflict: {segment} is not a folder"));
+                        }
+                        if !resolved.starts_with(root_real) {
+                            return Err("permission_denied: path escapes project root".into());
+                        }
+                        cur = resolved;
+                    } else if meta.is_dir() {
+                        let resolved = next
+                            .real_path()
+                            .map_err(|error| format!("folder_not_found: {error}"))?;
+                        if !resolved.starts_with(root_real) {
+                            return Err("permission_denied: path escapes project root".into());
+                        }
+                        cur = resolved;
+                    } else {
+                        return Err(format!("folder_conflict: {segment} is not a folder"));
+                    }
+                    break;
+                }
+                Err(error) if error.kind() == ErrorKind::NotFound => match fs::create_dir(&next) {
+                    Ok(()) => {
+                        let resolved = next.real_path().unwrap_or_else(|_| next.clone());
+                        if !resolved.starts_with(root_real) || !resolved.is_dir() {
+                            let _ = fs::remove_dir(&next);
+                            return Err("permission_denied: path escapes project root".into());
+                        }
+                        created.push(next.clone());
+                        cur = resolved;
+                        break;
+                    }
+                    Err(create_error)
+                        if create_error.kind() == ErrorKind::AlreadyExists && !retried =>
+                    {
+                        retried = true;
+                    }
+                    Err(create_error) => {
+                        return Err(format!(
+                            "folder_create_failed: could not create folder {segment}: {create_error}"
+                        ));
+                    }
+                },
+                Err(error) => {
+                    return Err(format!("folder_not_found: {error}"));
+                }
+            }
+        }
+    }
+    Ok((file_name.to_string(), cur))
+}
+
 impl ProjectManager {
     pub fn open(default_root: PathBuf, data_dir: &Path) -> Result<Self, String> {
         ensure_private_dir(data_dir)?;
         let projects_path = data_dir.join("projects.json");
-        let notes_path = data_dir.join("notes.json");
-        let snapshots_path = data_dir.join("snapshots.json");
         let links_path = data_dir.join("links.json");
         let archives_dir = data_dir.join("archives");
 
         // An empty broker has no project: the person chooses or creates one in the setup.
         let projects: BTreeMap<String, ProjectRecord> = read_state(&projects_path)?;
 
-        let notes = read_state(&notes_path)?;
-        let snapshots = read_state(&snapshots_path)?;
         let links_caches = read_versioned(&links_path)
             .ok()
             .and_then(|(_, v)| v)
@@ -1007,13 +1047,9 @@ impl ProjectManager {
         Ok(Self {
             default_root,
             projects_path,
-            notes_path,
-            snapshots_path,
             links_path,
             archives_dir,
             projects,
-            notes,
-            snapshots,
             links_caches,
         })
     }
@@ -1022,18 +1058,6 @@ impl ProjectManager {
         write_versioned(
             &self.projects_path,
             &serde_json::to_value(&self.projects).map_err(|e| e.to_string())?,
-        )
-    }
-    fn save_notes(&self) -> Result<(), String> {
-        write_versioned(
-            &self.notes_path,
-            &serde_json::to_value(&self.notes).map_err(|e| e.to_string())?,
-        )
-    }
-    fn save_snapshots(&self) -> Result<(), String> {
-        write_versioned(
-            &self.snapshots_path,
-            &serde_json::to_value(&self.snapshots).map_err(|e| e.to_string())?,
         )
     }
     fn save_links_caches(&self) -> Result<(), String> {
@@ -1235,12 +1259,7 @@ impl ProjectManager {
         if !target_path.is_dir() {
             return Err("editor_target_missing: selected workspace path is not a directory".into());
         }
-        let mut child = Command::new(&executable)
-            .arg(&target_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
+        let mut child = spawn_editor(&executable, &target_path)
             .map_err(|err| format!("editor_spawn_failed: {err}"))?;
         let pid = child.id();
         // Reap the launcher so a CLI editor that hands off to a GUI process never leaves a zombie.
@@ -2166,20 +2185,6 @@ impl ProjectManager {
         Ok(rec)
     }
 
-    /// Flat `git ls-files` listing used by snapshots; secret-named files are always excluded.
-    pub fn list_files(
-        &self,
-        project_id: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<String>, String> {
-        let project = self.resolve_project(project_id)?;
-        let root = Path::new(&project.path);
-        let mut files = git_names(root, &["ls-files", "-z"]).unwrap_or_default();
-        files.retain(|name| !is_secret_filename(name));
-        files.truncate(limit.clamp(1, 2000));
-        Ok(files)
-    }
-
     /// The answer to `project.files`: `{root, path, entries: [{name, path, type, bytes}], truncated}`.
     pub fn list_files_entries(
         &self,
@@ -2373,30 +2378,35 @@ impl ProjectManager {
             );
         }
         let root = self.resolve_target_cwd(project_id, worktree_id)?;
-        let target = root.join(&clean_rel);
-        let parent = target
-            .parent()
-            .ok_or_else(|| "permission_denied: path has no parent folder".to_string())?;
-        let parent_real = parent
-            .real_path()
-            .map_err(|_| "folder_not_found: parent folder does not exist".to_string())?;
         let root_real = root
             .real_path()
             .map_err(|_| "folder_missing: project folder does not exist".to_string())?;
-        if !parent_real.starts_with(&root_real) {
-            return Err("permission_denied: path escapes project root".into());
-        }
+        let (file_name, parent_real, created_dirs) =
+            ensure_editor_create_parent(&root_real, &clean_rel)?;
+        let target = parent_real.join(&file_name);
         if fs::symlink_metadata(&target).is_ok() {
+            rollback_created_dirs(&created_dirs);
             return Err("file_exists: a file or folder with this path already exists".into());
         }
-        let mut handle = OpenOptions::new()
+        let mut handle = match OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&target)
-            .map_err(|e| format!("could not create file: {e}"))?;
+        {
+            Ok(handle) => handle,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                rollback_created_dirs(&created_dirs);
+                return Err("file_exists: a file or folder with this path already exists".into());
+            }
+            Err(error) => {
+                rollback_created_dirs(&created_dirs);
+                return Err(format!("could not create file: {error}"));
+            }
+        };
         if let Err(error) = handle.write_all(content.as_bytes()) {
             drop(handle);
             let _ = fs::remove_file(&target);
+            rollback_created_dirs(&created_dirs);
             return Err(format!("could not write file: {error}"));
         }
         let next_sha = sha256_hex(content.as_bytes());
@@ -3053,383 +3063,6 @@ impl ProjectManager {
         let _ = self.save_links_caches();
         envelope
     }
-
-    // --- EX33 Notes & Snapshots ---
-
-    pub fn list_notes(&self, project_id: Option<&str>) -> Result<Vec<NoteRecord>, String> {
-        let filter = match normalize_optional_project_ref(project_id) {
-            Some(raw) => Some(self.resolve_project(Some(raw))?.id.clone()),
-            None => None,
-        };
-        let mut notes: Vec<NoteRecord> = self
-            .notes
-            .values()
-            .filter(|note| {
-                filter
-                    .as_deref()
-                    .map(|pid| note.project_id.as_deref() == Some(pid))
-                    .unwrap_or(true)
-            })
-            .cloned()
-            .collect();
-        notes.sort_by(|a, b| {
-            b.updated_at_ms
-                .cmp(&a.updated_at_ms)
-                .then_with(|| a.note_id.cmp(&b.note_id))
-        });
-        Ok(notes)
-    }
-
-    pub fn save_note(
-        &mut self,
-        note_id: Option<String>,
-        project_id: Option<String>,
-        title: String,
-        body: String,
-    ) -> Result<NoteRecord, String> {
-        let title = title.trim().to_string();
-        if title.chars().count() > MAX_NOTE_TITLE_CHARS {
-            return Err(format!(
-                "note title exceeds {MAX_NOTE_TITLE_CHARS} characters"
-            ));
-        }
-        if body.chars().count() > MAX_NOTE_BODY_CHARS {
-            return Err(format!(
-                "note body exceeds {MAX_NOTE_BODY_CHARS} characters"
-            ));
-        }
-        if title.is_empty() && body.trim().is_empty() {
-            return Err("note title or body is required".into());
-        }
-        let requested_project = match normalize_optional_project_ref(project_id.as_deref()) {
-            Some(raw) => Some(self.resolve_project(Some(raw))?.id.clone()),
-            None => None,
-        };
-        let resolved_title = if title.is_empty() {
-            "Untitled note".to_string()
-        } else {
-            title
-        };
-        if let Some(id) = note_id {
-            let existing = self
-                .notes
-                .get(&id)
-                .ok_or_else(|| "note_not_found: unknown note_id".to_string())?;
-            if let Some(existing_project) = existing.project_id.as_deref() {
-                if requested_project.as_deref() != Some(existing_project) {
-                    return Err(
-                        "workspace_mismatch: note update requires the matching workspace id".into(),
-                    );
-                }
-            }
-            let effective_project = existing.project_id.clone().or(requested_project);
-            let rec = NoteRecord {
-                note_id: id.clone(),
-                project_id: effective_project,
-                title: resolved_title,
-                sha256: sha256_hex(body.as_bytes()),
-                body,
-                updated_at_ms: now_ms(),
-            };
-            self.notes.insert(id, rec.clone());
-            self.save_notes()?;
-            return Ok(rec);
-        }
-        let id = new_id();
-        let rec = NoteRecord {
-            note_id: id.clone(),
-            project_id: requested_project,
-            title: resolved_title,
-            sha256: sha256_hex(body.as_bytes()),
-            body,
-            updated_at_ms: now_ms(),
-        };
-        self.notes.insert(id, rec.clone());
-        self.save_notes()?;
-        Ok(rec)
-    }
-
-    pub fn delete_note(
-        &mut self,
-        note_id: &str,
-        project_id: Option<&str>,
-        explicit_approval: bool,
-    ) -> Result<Value, String> {
-        if !explicit_approval {
-            return Err(
-                "save_without_approval: deleting a note requires explicit confirmation".into(),
-            );
-        }
-        let note = self
-            .notes
-            .get(note_id)
-            .cloned()
-            .ok_or_else(|| "note_not_found: unknown note_id".to_string())?;
-        let requested_project = match normalize_optional_project_ref(project_id) {
-            Some(raw) => Some(self.resolve_project(Some(raw))?.id.clone()),
-            None => None,
-        };
-        if requested_project != note.project_id {
-            return Err(
-                "workspace_mismatch: note delete requires the matching workspace id".into(),
-            );
-        }
-        self.notes.remove(note_id);
-        self.save_notes()?;
-        Ok(json!({
-            "deleted": true,
-            "note_id": note.note_id,
-            "project_id": note.project_id,
-            "sha256": note.sha256,
-            "deleted_at_ms": now_ms(),
-        }))
-    }
-
-    pub fn create_snapshot(
-        &mut self,
-        project_id: Option<&str>,
-        label: &str,
-        snapshots_enabled: bool,
-    ) -> Result<(SnapshotRecord, Vec<String>), String> {
-        if !snapshots_enabled {
-            return Err(
-                "snapshots_disabled: enable snapshots in Settings before creating one".into(),
-            );
-        }
-        let (project_id, project_path) = {
-            let project = self.resolve_project(project_id)?;
-            let root = existing_folder(&project.path)?;
-            (project.id.clone(), root)
-        };
-        let label = label.trim();
-        if label.chars().count() > MAX_SNAPSHOT_LABEL_CHARS {
-            return Err(format!(
-                "snapshot label exceeds {MAX_SNAPSHOT_LABEL_CHARS} characters"
-            ));
-        }
-        let label = if label.is_empty() {
-            "Snapshot".to_string()
-        } else {
-            label.to_string()
-        };
-        let files_list = self.list_files(Some(&project_id), 100)?;
-        let root = Path::new(&project_path);
-        let mut captured = BTreeMap::new();
-        for rel in files_list.into_iter().take(25) {
-            let Ok(clean) = validate_contained_relative_path(&rel) else {
-                continue;
-            };
-            if is_secret_filename(&clean) {
-                continue;
-            }
-            let Ok(target) = safe_restore_target(root, &clean) else {
-                continue;
-            };
-            let Ok(meta) = fs::symlink_metadata(&target) else {
-                continue;
-            };
-            if !meta.file_type().is_file() || meta.len() > 64 * 1024 {
-                continue;
-            }
-            if let Ok(bytes) = fs::read(&target) {
-                if bytes.len() <= 64 * 1024 {
-                    if let Ok(text) = String::from_utf8(bytes) {
-                        captured.insert(clean, text);
-                    }
-                }
-            }
-        }
-        let digest = sha256_hex(
-            serde_json::to_string(&captured)
-                .unwrap_or_default()
-                .as_bytes(),
-        );
-        let snap = SnapshotRecord {
-            snapshot_id: new_id(),
-            project_id: project_id.clone(),
-            label,
-            files: captured,
-            digest_sha256: digest,
-            created_at_ms: now_ms(),
-        };
-        self.snapshots
-            .insert(snap.snapshot_id.clone(), snap.clone());
-        let pruned = prune_snapshots_for_project(
-            &mut self.snapshots,
-            &project_id,
-            &snap.snapshot_id,
-            MAX_SNAPSHOTS_PER_PROJECT,
-        );
-        self.save_snapshots()?;
-        Ok((snap, pruned))
-    }
-
-    pub fn list_snapshots(&self, project_id: Option<&str>) -> Result<Vec<Value>, String> {
-        let filter = match normalize_optional_project_ref(project_id) {
-            Some(raw) => Some(self.resolve_project(Some(raw))?.id.clone()),
-            None => None,
-        };
-        let mut snapshots: Vec<&SnapshotRecord> = self
-            .snapshots
-            .values()
-            .filter(|snapshot| {
-                filter
-                    .as_deref()
-                    .map(|pid| snapshot.project_id == pid)
-                    .unwrap_or(true)
-            })
-            .collect();
-        snapshots.sort_by(|a, b| {
-            b.created_at_ms
-                .cmp(&a.created_at_ms)
-                .then_with(|| a.snapshot_id.cmp(&b.snapshot_id))
-        });
-        Ok(snapshots
-            .into_iter()
-            .map(|s| {
-                json!({
-                    "snapshot_id": s.snapshot_id,
-                    "project_id": s.project_id,
-                    "label": s.label,
-                    "file_count": s.files.len(),
-                    "digest_sha256": s.digest_sha256,
-                    "created_at_ms": s.created_at_ms,
-                })
-            })
-            .collect())
-    }
-
-    pub fn delete_snapshot(
-        &mut self,
-        snapshot_id: &str,
-        project_id: Option<&str>,
-        explicit_approval: bool,
-    ) -> Result<Value, String> {
-        if !explicit_approval {
-            return Err(
-                "save_without_approval: deleting a snapshot requires explicit confirmation".into(),
-            );
-        }
-        let snapshot = self
-            .snapshots
-            .get(snapshot_id)
-            .cloned()
-            .ok_or_else(|| "snapshot_not_found: unknown snapshot_id".to_string())?;
-        let requested_project = match normalize_optional_project_ref(project_id) {
-            Some(raw) => Some(self.resolve_project(Some(raw))?.id.clone()),
-            None => None,
-        };
-        if requested_project.as_deref() != Some(snapshot.project_id.as_str()) {
-            return Err(
-                "workspace_mismatch: snapshot delete requires the matching workspace id".into(),
-            );
-        }
-        self.snapshots.remove(snapshot_id);
-        self.save_snapshots()?;
-        Ok(json!({
-            "deleted": true,
-            "snapshot_id": snapshot.snapshot_id,
-            "project_id": snapshot.project_id,
-            "label": snapshot.label,
-            "digest_sha256": snapshot.digest_sha256,
-            "deleted_at_ms": now_ms(),
-        }))
-    }
-
-    pub fn restore_snapshot(
-        &self,
-        snapshot_id: &str,
-        project_id: Option<&str>,
-        explicit_approval: bool,
-        snapshots_enabled: bool,
-    ) -> Result<Value, String> {
-        if !snapshots_enabled {
-            return Err(
-                "snapshots_disabled: enable snapshots in Settings before restoring one".into(),
-            );
-        }
-        if !explicit_approval {
-            return Err(
-                "save_without_approval: restoring a snapshot requires write approval".into(),
-            );
-        }
-        let snap = self
-            .snapshots
-            .get(snapshot_id)
-            .ok_or_else(|| "snapshot_not_found: unknown snapshot_id".to_string())?;
-        let requested_project = match normalize_optional_project_ref(project_id) {
-            Some(raw) => Some(self.resolve_project(Some(raw))?.id.clone()),
-            None => None,
-        };
-        if requested_project.as_deref() != Some(snap.project_id.as_str()) {
-            return Err(
-                "workspace_mismatch: snapshot restore requires the matching workspace id".into(),
-            );
-        }
-        let project = self.resolve_project(Some(&snap.project_id))?;
-        let root = existing_folder(&project.path)?;
-        let mut planned: Vec<(PathBuf, &str)> = Vec::new();
-        for (rel, content) in &snap.files {
-            let clean = validate_contained_relative_path(rel)?;
-            if is_secret_filename(&clean) {
-                continue;
-            }
-            let target = safe_restore_target(&root, &clean)?;
-            if let Ok(meta) = fs::symlink_metadata(&target) {
-                if meta.file_type().is_symlink() {
-                    return Err("symlink_escape_save: snapshot restore target is a symlink".into());
-                }
-                if meta.is_dir() {
-                    return Err("invalid_request: snapshot restore target is a directory".into());
-                }
-                if let Ok(bytes) = fs::read(&target) {
-                    if String::from_utf8(bytes).is_err() {
-                        continue;
-                    }
-                }
-            }
-            planned.push((target, content.as_str()));
-        }
-        let mut restored = 0usize;
-        for (target, content) in planned {
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            fs::write(&target, content.as_bytes()).map_err(|e| e.to_string())?;
-            restored += 1;
-        }
-        Ok(json!({
-            "snapshot_id": snap.snapshot_id,
-            "project_id": snap.project_id,
-            "restored_files": restored,
-            "digest_sha256": snap.digest_sha256,
-        }))
-    }
-
-    /// EX31: Bounded local listening ports discovery + links/checks cache.
-    pub fn list_local_ports(&self) -> Value {
-        let out = Command::new("lsof")
-            .args(["-nP", "-iTCP", "-sTCP:LISTEN"])
-            .output();
-        let mut ports = Vec::new();
-        if let Ok(o) = out {
-            for line in String::from_utf8_lossy(&o.stdout).lines().skip(1).take(64) {
-                let parts: Vec<&str> = line.split_whitespace().collect();
-                if parts.len() >= 9 {
-                    ports.push(json!({
-                        "command": parts[0],
-                        "pid": parts[1],
-                        "address": parts[parts.len() - 2],
-                    }));
-                }
-            }
-        }
-        json!({
-            "ports": ports,
-            "fetched_at_ms": now_ms(),
-            "stale": false,
-        })
-    }
 }
 
 #[cfg(test)]
@@ -3628,207 +3261,6 @@ mod tests {
     }
 
     #[test]
-    fn notes_enforce_workspace_binding_and_confirmation() {
-        let root = std::env::temp_dir().join(format!("ob-notes-scope-{}", new_id()));
-        let repo_a = root.join("repo-a");
-        let repo_b = root.join("repo-b");
-        fs::create_dir_all(&repo_a).unwrap();
-        fs::create_dir_all(&repo_b).unwrap();
-        let mut manager = ProjectManager::open(repo_a.clone(), &root.join("data")).unwrap();
-        add_project(&mut manager, &repo_a);
-        let added_b = manager
-            .add_source_commit(&json!({
-                "source_kind": "local_folder",
-                "target": repo_b.to_string_lossy(),
-                "confirmed": true,
-            }))
-            .unwrap();
-        let rec = manager
-            .save_note(
-                None,
-                Some("default".into()),
-                "Scoped note".into(),
-                "first body".into(),
-            )
-            .unwrap();
-        assert_eq!(rec.project_id.as_deref(), Some("default"));
-        let mismatch = manager
-            .save_note(
-                Some(rec.note_id.clone()),
-                Some(added_b.id.clone()),
-                "Wrong".into(),
-                "body".into(),
-            )
-            .unwrap_err();
-        assert!(mismatch.contains("workspace_mismatch"), "{mismatch}");
-        let unapproved = manager
-            .delete_note(&rec.note_id, Some("default"), false)
-            .unwrap_err();
-        assert!(unapproved.contains("save_without_approval"), "{unapproved}");
-        let wrong_workspace = manager
-            .delete_note(&rec.note_id, Some(&added_b.id), true)
-            .unwrap_err();
-        assert!(
-            wrong_workspace.contains("workspace_mismatch"),
-            "{wrong_workspace}"
-        );
-        assert_eq!(manager.list_notes(Some("default")).unwrap().len(), 1);
-        assert!(manager.list_notes(Some(&added_b.id)).unwrap().is_empty());
-        let deleted = manager
-            .delete_note(&rec.note_id, Some("default"), true)
-            .unwrap();
-        assert_eq!(deleted["deleted"], true);
-        let reloaded = ProjectManager::open(repo_a, &root.join("data")).unwrap();
-        assert!(reloaded.notes.is_empty());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn snapshot_retention_keeps_newest_twenty_per_project() {
-        let root = std::env::temp_dir().join(format!("ob-snapshot-retention-{}", new_id()));
-        let repo = root.join("repo");
-        fs::create_dir_all(&repo).unwrap();
-        let mut manager = ProjectManager::open(repo.clone(), &root.join("data")).unwrap();
-        add_project(&mut manager, &repo);
-        for index in 1..=20 {
-            let id = format!("snap-{index:02}");
-            manager.snapshots.insert(
-                id.clone(),
-                SnapshotRecord {
-                    snapshot_id: id,
-                    project_id: "default".into(),
-                    label: format!("old {index}"),
-                    files: BTreeMap::new(),
-                    digest_sha256: "digest".into(),
-                    created_at_ms: index,
-                },
-            );
-        }
-        manager.snapshots.insert(
-            "other-project".into(),
-            SnapshotRecord {
-                snapshot_id: "other-project".into(),
-                project_id: "other".into(),
-                label: "other".into(),
-                files: BTreeMap::new(),
-                digest_sha256: "digest".into(),
-                created_at_ms: 0,
-            },
-        );
-        let (created, pruned) = manager
-            .create_snapshot(Some("default"), "newest", true)
-            .unwrap();
-        assert_eq!(pruned, vec!["snap-01".to_string()]);
-        assert_eq!(
-            manager
-                .snapshots
-                .values()
-                .filter(|item| item.project_id == "default")
-                .count(),
-            20
-        );
-        assert!(manager.snapshots.contains_key(&created.snapshot_id));
-        assert!(manager.snapshots.contains_key("other-project"));
-        let listed = manager.list_snapshots(Some("default")).unwrap();
-        assert_eq!(listed.len(), 20);
-        assert_eq!(listed[0]["snapshot_id"], created.snapshot_id);
-        assert_eq!(listed.last().unwrap()["snapshot_id"], "snap-02");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn snapshot_delete_restore_and_enablement_contracts() {
-        let root = std::env::temp_dir().join(format!("ob-snapshot-contract-{}", new_id()));
-        let repo = root.join("repo");
-        fs::create_dir_all(&repo).unwrap();
-        fs::write(repo.join("README.md"), "v2\n").unwrap();
-        let mut manager = ProjectManager::open(repo.clone(), &root.join("data")).unwrap();
-        add_project(&mut manager, &repo);
-        let disabled = manager
-            .create_snapshot(Some("default"), "blocked", false)
-            .unwrap_err();
-        assert!(disabled.contains("snapshots_disabled"), "{disabled}");
-        let mut files = BTreeMap::new();
-        files.insert("README.md".to_string(), "v1\n".to_string());
-        manager.snapshots.insert(
-            "snap-1".into(),
-            SnapshotRecord {
-                snapshot_id: "snap-1".into(),
-                project_id: "default".into(),
-                label: "before edit".into(),
-                files,
-                digest_sha256: "digest".into(),
-                created_at_ms: 1,
-            },
-        );
-        let off = manager
-            .restore_snapshot("snap-1", Some("default"), true, false)
-            .unwrap_err();
-        assert!(off.contains("snapshots_disabled"), "{off}");
-        let unapproved = manager
-            .restore_snapshot("snap-1", Some("default"), false, true)
-            .unwrap_err();
-        assert!(unapproved.contains("save_without_approval"), "{unapproved}");
-        let wrong_workspace = manager
-            .restore_snapshot("snap-1", None, true, true)
-            .unwrap_err();
-        assert!(
-            wrong_workspace.contains("workspace_mismatch"),
-            "{wrong_workspace}"
-        );
-        let restored = manager
-            .restore_snapshot("snap-1", Some("default"), true, true)
-            .unwrap();
-        assert_eq!(restored["restored_files"], 1);
-        assert_eq!(fs::read_to_string(repo.join("README.md")).unwrap(), "v1\n");
-        let delete_unapproved = manager
-            .delete_snapshot("snap-1", Some("default"), false)
-            .unwrap_err();
-        assert!(
-            delete_unapproved.contains("save_without_approval"),
-            "{delete_unapproved}"
-        );
-        let delete_wrong = manager.delete_snapshot("snap-1", None, true).unwrap_err();
-        assert!(
-            delete_wrong.contains("workspace_mismatch"),
-            "{delete_wrong}"
-        );
-        let deleted = manager
-            .delete_snapshot("snap-1", Some("default"), true)
-            .unwrap();
-        assert_eq!(deleted["deleted"], true);
-        assert!(manager
-            .delete_snapshot("snap-1", Some("default"), true)
-            .unwrap_err()
-            .contains("snapshot_not_found"));
-
-        let outside = root.join("outside");
-        fs::create_dir_all(&outside).unwrap();
-        platform::link_dir(&outside, &repo.join("link")).unwrap();
-        {
-            let mut escape_files = BTreeMap::new();
-            escape_files.insert("link/escape.txt".to_string(), "bad\n".to_string());
-            manager.snapshots.insert(
-                "snap-escape".into(),
-                SnapshotRecord {
-                    snapshot_id: "snap-escape".into(),
-                    project_id: "default".into(),
-                    label: "escape".into(),
-                    files: escape_files,
-                    digest_sha256: "digest".into(),
-                    created_at_ms: 2,
-                },
-            );
-            let escaped = manager
-                .restore_snapshot("snap-escape", Some("default"), true, true)
-                .unwrap_err();
-            assert!(escaped.contains("symlink_escape_save"), "{escaped}");
-            assert!(!outside.join("escape.txt").exists());
-        }
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn editor_write_requires_approval_conflict_and_containment() {
         let root = std::env::temp_dir().join(format!("ob-editor-write-{}", new_id()));
         let repo = root.join("repo");
@@ -3943,13 +3375,28 @@ mod tests {
             .create_file(Some("default"), None, ".env", "SECRET=1\n", true)
             .unwrap_err();
         assert!(secret.contains("permission_denied"), "{secret}");
-        let missing_parent = manager
-            .create_file(Some("default"), None, "missing/new.md", "bad\n", true)
+        let nested = manager
+            .create_file(Some("default"), None, "notes/plan.md", "nested\n", true)
+            .unwrap();
+        assert_eq!(nested["state"], "created");
+        assert_eq!(nested["path"], "notes/plan.md");
+        assert!(repo.join("notes").is_dir());
+        assert_eq!(
+            fs::read_to_string(repo.join("notes/plan.md")).unwrap(),
+            "nested\n"
+        );
+        let nested_secret = manager
+            .create_file(Some("default"), None, "notes/.env", "SECRET=1\n", true)
             .unwrap_err();
         assert!(
-            missing_parent.contains("folder_not_found"),
-            "{missing_parent}"
+            nested_secret.contains("permission_denied"),
+            "{nested_secret}"
         );
+        assert!(!repo.join("notes/.env").exists());
+        let trailing = manager
+            .create_file(Some("default"), None, "notes/", "bad\n", true)
+            .unwrap_err();
+        assert!(trailing.contains("file_name_missing"), "{trailing}");
 
         let sha = sha256_hex(b"hello\n");
         let unapproved_delete = manager
@@ -4000,100 +3447,94 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_retention_protects_new_snapshot_on_timestamp_tie() {
-        let mut snapshots = BTreeMap::new();
-        for index in 0..20 {
-            let id = format!("a-{index:02}");
-            snapshots.insert(
-                id.clone(),
-                SnapshotRecord {
-                    snapshot_id: id,
-                    project_id: "default".into(),
-                    label: "old".into(),
-                    files: BTreeMap::new(),
-                    digest_sha256: "digest".into(),
-                    created_at_ms: 100,
-                },
-            );
-        }
-        snapshots.insert(
-            "z-protected".into(),
-            SnapshotRecord {
-                snapshot_id: "z-protected".into(),
-                project_id: "default".into(),
-                label: "new".into(),
-                files: BTreeMap::new(),
-                digest_sha256: "digest".into(),
-                created_at_ms: 100,
-            },
-        );
-        let pruned = prune_snapshots_for_project(&mut snapshots, "default", "z-protected", 20);
-        assert_eq!(pruned, vec!["a-00".to_string()]);
-        assert!(snapshots.contains_key("z-protected"));
-        assert_eq!(snapshots.len(), 20);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn snapshot_capture_skips_symlinks_and_restore_preflights_all_targets() {
-        let root = std::env::temp_dir().join(format!("ob-snapshot-containment-{}", new_id()));
+    fn editor_create_parents_stay_inside_the_root() {
+        let root = std::env::temp_dir().join(format!("ob-editor-create-parents-{}", new_id()));
         let repo = root.join("repo");
         fs::create_dir_all(&repo).unwrap();
-        fs::write(repo.join("README.md"), "inside\n").unwrap();
-        let outside = root.join("outside.txt");
-        fs::write(&outside, "outside-sensitive\n").unwrap();
-        platform::copy_link(&outside, &repo.join("escape.txt")).unwrap();
-        git_write_cmd(&repo, &["init", "-q", "-b", "main"]).unwrap();
-        git_write_cmd(&repo, &["add", "README.md", "escape.txt"]).unwrap();
-        git_write_cmd(
-            &repo,
-            &[
-                "-c",
-                "user.name=OpenBrowser Test",
-                "-c",
-                "user.email=test@openbrowser.invalid",
-                "commit",
-                "-q",
-                "-m",
-                "seed",
-            ],
-        )
-        .unwrap();
+        fs::write(repo.join("existing.md"), "exists\n").unwrap();
         let mut manager = ProjectManager::open(repo.clone(), &root.join("data")).unwrap();
         add_project(&mut manager, &repo);
-        let (snap, _) = manager
-            .create_snapshot(Some("default"), "capture", true)
-            .unwrap();
-        assert!(snap.files.contains_key("README.md"));
-        assert!(!snap.files.contains_key("escape.txt"));
 
-        let outside_dir = root.join("outside-dir");
-        fs::create_dir_all(&outside_dir).unwrap();
-        platform::copy_link(&outside_dir, &repo.join("link")).unwrap();
-        let mut files = BTreeMap::new();
-        files.insert(
-            "a-good.txt".to_string(),
-            "should not be written\n".to_string(),
+        let deep = manager
+            .create_file(Some("default"), None, "a/b/c/deep.md", "deep\n", true)
+            .unwrap();
+        assert_eq!(deep["state"], "created");
+        assert_eq!(
+            fs::read_to_string(repo.join("a/b/c/deep.md")).unwrap(),
+            "deep\n"
         );
-        files.insert("link/escape.txt".to_string(), "bad\n".to_string());
-        manager.snapshots.insert(
-            "snap-atomic".into(),
-            SnapshotRecord {
-                snapshot_id: "snap-atomic".into(),
-                project_id: "default".into(),
-                label: "atomic".into(),
-                files,
-                digest_sha256: "digest".into(),
-                created_at_ms: 1,
-            },
-        );
-        let escaped = manager
-            .restore_snapshot("snap-atomic", Some("default"), true, true)
+
+        let conflict = manager
+            .create_file(Some("default"), None, "existing.md/child.md", "bad\n", true)
             .unwrap_err();
-        assert!(escaped.contains("symlink_escape_save"), "{escaped}");
-        assert!(!repo.join("a-good.txt").exists());
-        assert!(!outside_dir.join("escape.txt").exists());
+        assert!(conflict.contains("folder_conflict"), "{conflict}");
+        assert!(!repo.join("existing.md/child.md").exists());
+
+        #[cfg(unix)]
+        {
+            platform::copy_link(&root.join("absent"), &repo.join("broken")).unwrap();
+            let broken = manager
+                .create_file(Some("default"), None, "broken/child.md", "bad\n", true)
+                .unwrap_err();
+            assert!(broken.contains("folder_conflict"), "{broken}");
+
+            let outside_dir = root.join("outside");
+            fs::create_dir_all(&outside_dir).unwrap();
+            platform::copy_link(&outside_dir, &repo.join("outside-link")).unwrap();
+            let escape = manager
+                .create_file(
+                    Some("default"),
+                    None,
+                    "outside-link/new/child.md",
+                    "bad\n",
+                    true,
+                )
+                .unwrap_err();
+            assert!(escape.contains("permission_denied"), "{escape}");
+            assert!(!outside_dir.join("new").exists());
+            assert!(!outside_dir.join("new/child.md").exists());
+
+            fs::create_dir_all(repo.join("inside")).unwrap();
+            platform::copy_link(&repo.join("inside"), &repo.join("inside-link")).unwrap();
+            let contained = manager
+                .create_file(
+                    Some("default"),
+                    None,
+                    "inside-link/child.md",
+                    "inside\n",
+                    true,
+                )
+                .unwrap();
+            assert_eq!(contained["state"], "created");
+            assert_eq!(
+                fs::read_to_string(repo.join("inside/child.md")).unwrap(),
+                "inside\n"
+            );
+
+            platform::copy_link(&repo.join("existing.md"), &repo.join("file-link")).unwrap();
+            let file_link = manager
+                .create_file(Some("default"), None, "file-link/child.md", "bad\n", true)
+                .unwrap_err();
+            assert!(file_link.contains("folder_conflict"), "{file_link}");
+        }
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rollback_removes_created_dirs_in_reverse_and_keeps_non_empty() {
+        let root = std::env::temp_dir().join(format!("ob-rollback-dirs-{}", new_id()));
+        let a = root.join("a");
+        let b = a.join("b");
+        fs::create_dir_all(&b).unwrap();
+        rollback_created_dirs(&[a.clone(), b.clone()]);
+        assert!(!b.exists(), "empty leaf folder removed");
+        assert!(!a.exists(), "emptied parent folder removed");
+        let d = root.join("d");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("keep.txt"), "x\n").unwrap();
+        rollback_created_dirs(std::slice::from_ref(&d));
+        assert!(d.exists(), "non-empty folder kept");
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -4479,6 +3920,77 @@ mod tests {
             assert_eq!(target, wt_path_text);
         }
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn open_editor_waits_out_a_busy_editor_binary() {
+        use std::io::BufRead;
+        let root = std::env::temp_dir().join(format!("ob-editor-busy-{}", new_id()));
+        let repo = root.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        git_write_cmd(&repo, &["init", "-q", "-b", "main"]).unwrap();
+        fs::write(repo.join("README.md"), "main\n").unwrap();
+        git_write_cmd(&repo, &["add", "README.md"]).unwrap();
+        git_write_cmd(
+            &repo,
+            &[
+                "-c",
+                "user.name=OpenBrowser Test",
+                "-c",
+                "user.email=test@openbrowser.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "seed",
+            ],
+        )
+        .unwrap();
+        let mut manager = ProjectManager::open(repo.clone(), &root.join("data")).unwrap();
+        add_project(&mut manager, &repo);
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let editor = bin.join("code");
+        let marker = root.join("editor-target.txt");
+        let marker_s = marker.to_string_lossy().replace('\'', "'\"'\"'");
+        fs::write(
+            &editor,
+            format!("#!/bin/sh\nprintf '%s' \"$1\" > '{}'\n", marker_s),
+        )
+        .unwrap();
+        platform::make_executable(&editor);
+        // Hold the fresh script open for writing: Linux execve answers ETXTBSY
+        // until every write handle on the file closes.
+        let mut holder = Command::new("sh")
+            .args(["-c", "exec 3>>\"$1\"; echo ready; sleep 0.2", "sh"])
+            .arg(&editor)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut ready = String::new();
+        std::io::BufReader::new(holder.stdout.take().unwrap())
+            .read_line(&mut ready)
+            .unwrap();
+        assert_eq!(ready.trim(), "ready");
+        let opened = manager
+            .open_editor(Some("default"), None, "code", &bin.to_string_lossy())
+            .unwrap();
+        assert_eq!(opened["spawned"], true);
+        let mut target = String::new();
+        for _ in 0..80 {
+            if let Ok(content) = fs::read_to_string(&marker) {
+                if !content.is_empty() {
+                    target = content;
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(target, repo.real_path().unwrap().to_string_lossy());
+        holder.wait().unwrap();
         let _ = fs::remove_dir_all(&root);
     }
 

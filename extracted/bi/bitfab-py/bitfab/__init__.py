@@ -13,7 +13,11 @@ from bitfab.assertion_status import (
     StatusFields,
 )
 from bitfab.assertions import (
+    AssertionJitter,
+    AssertionPage,
     AssertionsClient,
+    AssertionSort,
+    ListedAssertion,
     ScenarioAssertionsResult,
     ScenarioAssertionsUpdate,
 )
@@ -283,10 +287,13 @@ __all__ = [
     "AssertionGenerationError",
     "AssertionGenerationStatus",
     "AssertionGenerationTimeoutError",
+    "AssertionJitter",
     "AssertionKind",
     "AssertionLabelEvidence",
+    "AssertionPage",
     "AssertionRewrite",
     "AssertionRewriteStatus",
+    "AssertionSort",
     "AssertionStatus",
     "AssertionVerdict",
     "AssertionVerdictEvidence",
@@ -356,6 +363,7 @@ __all__ = [
     "LabelStatus",
     "LabelUpdate",
     "LabelsClient",
+    "ListedAssertion",
     "ListedSpan",
     "MixedTracingError",
     "MockOverride",

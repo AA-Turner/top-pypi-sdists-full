@@ -464,6 +464,15 @@ class CoordinateOut(BaseModel):
     last_seen_at: AwareDatetime = Field(..., title='Last Seen At')
 
 
+class CurrentComputerOut(BaseModel):
+    """
+    The identity header and the caller's live row, when one matched.
+    """
+
+    device_instance_id: str | None = Field(None, title='Device Instance Id')
+    id: UUID | None = Field(None, title='Id')
+
+
 class DatasetPinRef(BaseModel):
     """
     A dataset (or eval set), pinned for every run in the project.
@@ -970,6 +979,18 @@ class InputMatchOut(BaseModel):
     written_path: str | None = Field(None, title='Written Path')
 
 
+class InstallationCapabilitiesOut(BaseModel):
+    """
+    Only the fields the installer needs to identify a settled report.
+    """
+
+    auto_update: AutoUpdate = Field(..., title='Auto Update')
+    capture: Capture1 = Field(..., title='Capture')
+    reported_at: AwareDatetime = Field(..., title='Reported At')
+    schema_version: Literal[2] = Field(2, title='Schema Version')
+    tracking: Tracking = Field(..., title='Tracking')
+
+
 class InstallationCaptureOut(BaseModel):
     created_at: AwareDatetime = Field(..., title='Created At')
     device_id: str = Field(..., title='Device Id')
@@ -979,6 +1000,23 @@ class InstallationCaptureOut(BaseModel):
     os: str | None = Field(None, title='Os')
     source: str = Field(..., title='Source')
     state: str | None = Field('authorized', title='State')
+
+
+class InstallationReportOut(BaseModel):
+    capabilities: InstallationCapabilitiesOut | None = None
+    id: UUID = Field(..., title='Id')
+    name: str = Field(..., title='Name')
+
+
+class InstallationReportTimeOut(BaseModel):
+    """
+    The first poll compares only times, even for machines that have never reported.
+    """
+
+    capabilities_reported_at: AwareDatetime | None = Field(
+        None, title='Capabilities Reported At'
+    )
+    id: UUID = Field(..., title='Id')
 
 
 class IntentOut(BaseModel):
@@ -3542,7 +3580,9 @@ class TokenCreated(BaseModel):
     clients: list[ObservedClientOut] | None = Field(None, title='Clients')
     created_at: AwareDatetime = Field(..., title='Created At')
     expires_at: AwareDatetime | None = Field(None, title='Expires At')
+    expiry_group_size: int | None = Field(None, title='Expiry Group Size')
     id: UUID = Field(..., title='Id')
+    is_expired: bool | None = Field(None, title='Is Expired')
     last_used_at: AwareDatetime | None = Field(None, title='Last Used At')
     minted_by_token_id: UUID | None = Field(None, title='Minted By Token Id')
     name: str = Field(..., title='Name')
@@ -3560,7 +3600,9 @@ class TokenOut(BaseModel):
     clients: list[ObservedClientOut] | None = Field(None, title='Clients')
     created_at: AwareDatetime = Field(..., title='Created At')
     expires_at: AwareDatetime | None = Field(None, title='Expires At')
+    expiry_group_size: int | None = Field(None, title='Expiry Group Size')
     id: UUID = Field(..., title='Id')
+    is_expired: bool | None = Field(None, title='Is Expired')
     last_used_at: AwareDatetime | None = Field(None, title='Last Used At')
     minted_by_token_id: UUID | None = Field(None, title='Minted By Token Id')
     name: str = Field(..., title='Name')
@@ -4087,9 +4129,9 @@ class ClientCapabilitiesOut(BaseModel):
     transcript_state: TranscriptState | None = None
 
 
-class ClientMessage(BaseModel):
+class ClientMessageOut(BaseModel):
     """
-    One message from the server: a stable id, the code clients key on, and the sentence to show.
+    One message as a client is sent it: a stable id, the code clients key on, and the sentence to show.
 
     `message_id` names the message (several share a `code`: every minimum-version check answers
     `client_too_old`); `text` is the server's current sentence: one Probe set for now, or the default.
@@ -5208,7 +5250,7 @@ class RunRefusalOut(BaseModel):
     first_at: AwareDatetime | None = Field(None, title='First At')
     kind: str = Field(..., title='Kind')
     last_at: AwareDatetime | None = Field(None, title='Last At')
-    message: ClientMessage
+    message: ClientMessageOut
     messages: int = Field(..., title='Messages')
     note: str | None = Field(None, title='Note')
     points: int = Field(..., title='Points')
@@ -5652,8 +5694,15 @@ class ClientInstallationOut(BaseModel):
 
 
 class ClientInstallationsOut(BaseModel):
+    current_computer: CurrentComputerOut | None = None
     installations: list[ClientInstallationOut] = Field(..., title='Installations')
     onboarding: InstallationOnboardingOut | None = None
+    report_baseline: list[InstallationReportTimeOut] | None = Field(
+        None, title='Report Baseline'
+    )
+    report_revision: str | None = Field(None, title='Report Revision')
+    reports: list[InstallationReportOut] | None = Field(None, title='Reports')
+    sdk_key_issuers: list[UUID] | None = Field(None, title='Sdk Key Issuers')
     standalone_captures: list[InstallationCaptureOut] = Field(
         ..., title='Standalone Captures'
     )

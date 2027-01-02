@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: oc-box
-Version: 2.0.347
+Version: 2.0.383
 Summary: Persistent rootless Podman development environments for mainline OpenCode
 Author-email: Paulo Dias <paulo.miguel.dias@gmail.com>
 License-Expression: GPL-3.0-or-later

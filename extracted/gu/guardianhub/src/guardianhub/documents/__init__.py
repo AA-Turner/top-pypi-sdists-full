@@ -11,13 +11,13 @@ from guardianhub.documents.models import (
     IndexReport, IndexStatus, IndexVersion, IngestMode, IngestRequest, SearchMode, SearchQuery, SearchResult,
     SourceKind, SourceSpec,
 )
-from guardianhub.documents.profile import CorpusConfig, FacetSpec, builtin_profiles, load_corpus, load_profile
+from guardianhub.documents.profile import CorpusConfig, FacetRule, FacetSpec, builtin_profiles, load_corpus, load_profile
 from guardianhub.documents.pipeline import DocumentRuntime
 from guardianhub.documents.retrieval import HybridRetriever, NoLiveIndex
 
 __all__ = [
     "Answer", "Block", "BlockKind", "Chunk", "Citation", "CorpusConfig", "CrawlReport", "DocumentRecord",
-    "DocumentRuntime", "DocumentStatus", "Embedding", "FacetSpec", "FetchedPage", "Hit", "HybridRetriever",
+    "DocumentRuntime", "DocumentStatus", "Embedding", "FacetRule", "FacetSpec", "FetchedPage", "Hit", "HybridRetriever",
     "IndexReport", "IndexStatus", "IndexVersion", "IngestMode", "IngestRequest", "NoLiveIndex", "SearchMode",
     "SearchQuery", "SearchResult", "SourceKind", "SourceSpec", "builtin_profiles", "load_corpus", "load_profile",
 ]

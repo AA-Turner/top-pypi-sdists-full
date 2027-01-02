@@ -1,4 +1,5 @@
 import re
+from typing import assert_type
 
 import pytest
 
@@ -25,6 +26,7 @@ from xdsl.ir import (
     Operation,
     Region,
     SSAValue,
+    SSAValues,
 )
 from xdsl.irdl import (
     IRDLOperation,
@@ -484,7 +486,7 @@ def test_op_operands_indexing():
     assert op.operands[0] == val1
     assert op.operands[1] == val2
     assert op.operands[-1] == val2
-    assert op.operands[0:2] == (val1, val2)
+    assert assert_type(op.operands[0:2], SSAValues) == (val1, val2)
 
     op.operands[0] = val2
     op.verify()
@@ -865,6 +867,20 @@ def test_split_block_args():
 
     arg_types = new_block.arg_types
     assert arg_types == (i32, i64)
+
+
+def test_region_clone_into_nonempty_destination():
+    producer = test.TestOp(result_types=[i32])
+    user = test.TestOp(operands=[producer])
+    source = Region(Block([user, producer]))
+    existing = test.TestOp()
+    dest = Region(Block([existing]))
+
+    source.clone_into(dest)
+
+    assert not existing.operands
+    cloned_user, cloned_producer = dest.blocks[1].ops
+    assert cloned_user.operands[0] is cloned_producer.results[0]
 
 
 def test_region_clone_into_circular_blocks():

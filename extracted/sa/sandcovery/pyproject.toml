@@ -1,6 +1,6 @@
 [project]
 name = "sandcovery"
-version = "0.55.2"
+version = "0.55.4"
 description = "Unified sandbox API and OpenRouter for sandboxes (ComputeSDK alternative): one Python API for E2B, Daytona and Modal with failover."
 readme = "README.md"
 license = "MIT"

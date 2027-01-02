@@ -1,22 +1,22 @@
 [build-system]
-requires = ["uv_build>=0.11.7,<0.12"]
+requires = ["uv_build>=0.11.7,<0.15"]
 build-backend = "uv_build"
 
 [project]
 name = "demoji"
-version = "2.0.0"
+version = "2.1.0"
 description = "Accurately remove and replace emojis in text strings"
 readme = "README.md"
-license = "Apache-2.0"
+license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.10,<3.15"
-authors = [
-    { name = "Brad Solomon" },
+requires-python = ">=3.10,<3.16"
+keywords = [
+    "emoji",
+    "emojis",
+    "nlp",
+    "natural language processing",
+    "unicode",
 ]
-maintainers = [
-    { name = "Brad Solomon" },
-]
-keywords = ["emoji", "emojis", "nlp", "natural language processing", "unicode"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
@@ -32,8 +32,15 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Implementation :: CPython",
 ]
+
+[[project.authors]]
+name = "Brad Solomon"
+
+[[project.maintainers]]
+name = "Brad Solomon"
 
 [project.urls]
 Homepage = "https://github.com/bsolomon1124/demoji"
@@ -80,36 +87,48 @@ exclude_also = [
 [tool.ruff]
 line-length = 88
 target-version = "py310"
-src = ["src", "tests", "scripts"]
+src = [
+    "src",
+    "tests",
+    "scripts",
+]
 
 [tool.ruff.lint]
 select = [
-    "E",    # pycodestyle errors
-    "W",    # pycodestyle warnings
-    "F",    # pyflakes
-    "I",    # isort
-    "B",    # flake8-bugbear
-    "UP",   # pyupgrade
-    "SIM",  # flake8-simplify
-    "C4",   # flake8-comprehensions
-    "PIE",  # flake8-pie
-    "PT",   # flake8-pytest-style
-    "RET",  # flake8-return
-    "RUF",  # ruff-specific
-    "TID",  # flake8-tidy-imports
-    "ICN",  # flake8-import-conventions
-    "N",    # pep8-naming
-    "PTH",  # flake8-use-pathlib
+    "E",
+    "W",
+    "F",
+    "I",
+    "B",
+    "UP",
+    "SIM",
+    "C4",
+    "PIE",
+    "PT",
+    "RET",
+    "RUF",
+    "TID",
+    "ICN",
+    "N",
+    "PTH",
 ]
-ignore = [
-    "E501",   # handled by formatter
-]
+ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["E501", "UP031", "SIM300", "N802", "RUF001"]
+"tests/*" = [
+    "E501",
+    "UP031",
+    "SIM300",
+    "N802",
+    "RUF001",
+]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
 
 [tool.ty.src]
-include = ["src", "tests", "scripts"]
+include = [
+    "src",
+    "tests",
+    "scripts",
+]

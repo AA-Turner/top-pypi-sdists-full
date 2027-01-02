@@ -362,6 +362,7 @@ def guard_function(
     def wrap(function: Callable[..., Any]) -> Callable[..., Any]:
         chosen = guard or SDK_GUARD
         keywords = _get_accepted_keywords(function) if chosen.should_obey_strict else None
+        needed = _get_needed(function)
 
         # One frame, the call inline: a warning's stacklevel inside reaches one frame further than before.
         @functools.wraps(function)
@@ -386,7 +387,7 @@ def guard_function(
                     except Exception as exc:  # noqa: BLE001 -- a value refused before anything was sent: dropped
                         if is_creating:
                             stop_if_critical(exc)
-                        if not _should_retry_without(what, kwargs, exc, chosen):
+                        if not _should_retry_without(what, kwargs, exc, chosen, needed):
                             raise
             except Exception as exc:  # noqa: BLE001 -- fail open: a Probe error never stops training
                 if not chosen.should_swallow(exc, is_creating=is_creating):
@@ -430,6 +431,15 @@ def _get_named(parameters: Any) -> frozenset[str]:
     return frozenset(p.name for p in parameters if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY))
 
 
+def _get_needed(function: Callable[..., Any]) -> frozenset[str]:
+    """The names ``function`` cannot be called without."""
+    try:
+        parameters = inspect.signature(function).parameters.values()
+    except (TypeError, ValueError):
+        return frozenset()
+    return _get_named(p for p in parameters if p.default is p.empty)
+
+
 def _get_accepted_keywords(function: Callable[..., Any]) -> Any:
     """What the guard drops against: ``function``'s keyword names; for a forwarder (`mark_forwarder`) its own and its
     target's, as a reader of the call's arguments when the target is chosen per call. None: it takes any."""
@@ -455,11 +465,11 @@ def _join_forwarded(own: frozenset[str], read_target: Callable[..., Any], *args:
     return None if target is None else own | frozenset(target)
 
 
-def _should_retry_without(what: str, kwargs: dict, exc: Exception, chosen: Guard) -> bool:
+def _should_retry_without(what: str, kwargs: dict, exc: Exception, chosen: Guard, needed: Collection[str]) -> bool:
     """Whether a keyword argument refused before anything was sent (`errors.BadArgument`) caused ``exc`` and is now
     dropped from ``kwargs`` with a warning (Revision 5): the call runs again without it. Only for guards that obey
-    `PROBE_STRICT`."""
-    if not chosen.should_obey_strict or not kwargs or is_stopping(exc):
+    `PROBE_STRICT`, and never one the call needs (``needed``)."""
+    if not chosen.should_obey_strict or not kwargs or is_stopping(exc) or getattr(exc, "argument", None) in needed:
         return False
     from .arguments import drop_bad_argument
 

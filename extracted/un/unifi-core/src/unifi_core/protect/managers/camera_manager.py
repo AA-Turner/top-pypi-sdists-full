@@ -1,7 +1,8 @@
 """Camera management for UniFi Protect.
 
 Provides methods to query camera state, fetch snapshots, manage streams,
-update settings, and control PTZ functions via the pyunifiprotect bootstrap data.
+update settings, and control PTZ functions. Camera state is read and changed in
+the console's JSON; uiprotect serves media and the public API.
 """
 
 from __future__ import annotations
@@ -9,14 +10,24 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from uiprotect.data.types import IRLEDMode, PublicHdrMode, RecordingMode
+from uiprotect.data.types import PublicHdrMode, RecordingMode
 from uiprotect.exceptions import NotAuthorized
 
 from unifi_core.exceptions import UniFiNotFoundError, UniFiOperationError, UniFiPermissionError
 from unifi_core.protect.managers.connection_manager import ProtectConnectionManager, protect_api_key_remediation
+from unifi_core.protect.managers.console_json import (
+    change_device,
+    change_public_device,
+    iso_time,
+    read_device,
+    read_devices,
+    section,
+    video_range,
+)
 from unifi_core.protect.models.cameras import normalize_hdr_mode, to_controller_update
 
 logger = logging.getLogger(__name__)
@@ -24,6 +35,7 @@ logger = logging.getLogger(__name__)
 PTZ_MIN_SPEED = -1000
 PTZ_MAX_SPEED = 1000
 PTZ_MAX_DURATION_MS = 5000
+IR_LED_MODES = ("auto", "on", "off", "autoFilterOnly", "manual", "custom", "customFilterOnly")
 
 # Public kind -> raw camera key. Read raw: uiprotect models zones but not
 # lines or loiter zones.
@@ -33,9 +45,41 @@ DETECTION_AREA_KINDS = {
     "loiter_zone": "smartDetectLoiterZones",
 }
 
+# How many of a camera's newest detections the analytics read looks through for
+# the last one of each kind. A busy console needs seconds to find 100.
+RECENT_DETECTIONS = 20
+_OBJECT_DETECTION_EVENTS = ["smartDetectZone", "smartDetectLine", "smartDetectLoiterZone"]
+_AUDIO_DETECTION_EVENT = "smartAudioDetect"
+# Detection type in the console's JSON -> key in ``currently_detected``.
+_CURRENT_DETECTION_KEYS = {
+    "person": "person",
+    "vehicle": "vehicle",
+    "animal": "animal",
+    "package": "package",
+    "face": "face",
+    "licensePlate": "license_plate",
+}
+# Settings the console takes as part of the camera -> the fields each one sends.
+_CAMERA_FIELDS: Dict[str, Callable[[Any], Dict[str, Any]]] = {
+    "ir_led_mode": lambda value: {"ispSettings": {"irLedMode": value}},
+    "mic_enabled": lambda value: {"isMicEnabled": bool(value)},
+    "status_light_on": lambda value: {"ledSettings": {"isEnabled": bool(value)}},
+    "speaker_volume": lambda value: {"speakerSettings": {"speakerVolume": int(value)}},
+    "name": lambda value: {"name": str(value)},
+    "motion_detection": lambda value: {"recordingSettings": {"enableMotionDetection": bool(value)}},
+}
+# Setting -> the feature flag a camera needs for it, and what to say without it.
+_NEEDED_FEATURES = {
+    "hdr_mode": ("hasHdr", "Cannot update HDR: this camera does not support HDR"),
+    "mic_volume": ("hasMic", "Cannot update microphone volume: this camera has no microphone"),
+    "ir_led_mode": ("hasLedIr", "Cannot update the infrared mode: this camera has no infrared LED"),
+    "status_light_on": ("hasLedStatus", "Cannot update the status light: this camera has none"),
+    "speaker_volume": ("hasSpeaker", "Cannot update speaker volume: this camera has no speaker"),
+}
+
 
 class CameraManager:
-    """Reads and mutates camera data from the Protect NVR bootstrap."""
+    """Reads and changes cameras of one Protect console."""
 
     def __init__(self, connection_manager: ProtectConnectionManager) -> None:
         self._cm = connection_manager
@@ -52,18 +96,10 @@ class CameraManager:
             raise UniFiNotFoundError("camera", camera_id)
         return camera
 
-    @staticmethod
-    def _is_ptz(camera) -> bool:
-        return (
-            bool(camera.feature_flags.is_ptz)
-            if camera.feature_flags and hasattr(camera.feature_flags, "is_ptz")
-            else False
-        )
-
-    def _get_ptz_camera(self, camera_id: str):
-        camera = self._get_camera(camera_id)
-        if not self._is_ptz(camera):
-            raise ValueError(f"Camera {camera_id} ({camera.name}) does not support PTZ")
+    async def _read_ptz_camera(self, camera_id: str) -> Dict[str, Any]:
+        camera = await self._read_raw_camera(camera_id)
+        if not section(camera, "featureFlags").get("isPtz"):
+            raise ValueError(f"Camera {camera_id} ({camera.get('name')}) does not support PTZ")
         return camera
 
     @staticmethod
@@ -101,23 +137,19 @@ class CameraManager:
         return {"command": payload, "controller_response": result}
 
     @staticmethod
-    def _format_camera_summary(camera) -> Dict[str, Any]:
+    def _format_camera_summary(camera: Dict[str, Any]) -> Dict[str, Any]:
         """Format a camera into a summary dict with essential fields."""
-        recording_mode = None
-        if camera.recording_settings:
-            recording_mode = str(camera.recording_settings.mode.value)
-
         return {
-            "id": camera.id,
-            "name": camera.name,
-            "type": str(camera.type),
-            "model": camera.market_name or str(camera.type),
-            "state": str(camera.state.value) if camera.state else None,
-            "is_connected": camera.is_connected,
-            "last_seen": camera.last_seen.isoformat() if camera.last_seen else None,
-            "recording_mode": recording_mode,
-            "is_recording": camera.is_recording,
-            "is_ptz": CameraManager._is_ptz(camera),
+            "id": camera["id"],
+            "name": camera.get("name"),
+            "type": camera.get("type"),
+            "model": camera.get("marketName") or camera.get("type"),
+            "state": camera.get("state"),
+            "is_connected": camera.get("isConnected"),
+            "last_seen": iso_time(camera.get("lastSeen")),
+            "recording_mode": section(camera, "recordingSettings").get("mode"),
+            "is_recording": camera.get("isRecording"),
+            "is_ptz": bool(section(camera, "featureFlags").get("isPtz")),
         }
 
     # ------------------------------------------------------------------
@@ -126,71 +158,48 @@ class CameraManager:
 
     async def list_cameras(self) -> List[Dict[str, Any]]:
         """Return all cameras as summary dicts."""
-        cameras = self._cm.client.bootstrap.cameras
-        return [self._format_camera_summary(cam) for cam in cameras.values()]
+        return [self._format_camera_summary(camera) for camera in await read_devices(self._cm.client, "cameras")]
 
     async def get_camera(self, camera_id: str) -> Dict[str, Any]:
         """Return detailed information for a single camera."""
-        camera = self._get_camera(camera_id)
+        camera = await self._read_raw_camera(camera_id)
+        isp = section(camera, "ispSettings")
+        uptime_ms = camera.get("uptime")
 
-        summary = self._format_camera_summary(camera)
-
-        # ISP settings
-        isp = camera.isp_settings
-        ir_led_mode = str(isp.ir_led_mode.value) if isp and isp.ir_led_mode else None
-        hdr_mode_value = None
-        if isp and isp.hdr_mode is not None:
-            hdr_mode_value = str(isp.hdr_mode.value)
-
-        # Channel info
-        channels = []
-        for ch in camera.channels:
-            channels.append(
+        return {
+            **self._format_camera_summary(camera),
+            "firmware_version": camera.get("firmwareVersion"),
+            "ip_address": camera.get("host"),
+            "mac": camera.get("mac"),
+            "up_since": iso_time(camera.get("upSince")),
+            "uptime_seconds": int(uptime_ms) // 1000 if uptime_ms else None,
+            "mic_enabled": camera.get("isMicEnabled"),
+            "mic_volume": camera.get("micVolume"),
+            "status_light_enabled": section(camera, "ledSettings").get("isEnabled"),
+            "ir_led_mode": isp.get("irLedMode"),
+            "hdr_mode": isp.get("hdrMode"),
+            "video_mode": camera.get("videoMode"),
+            "is_dark": camera.get("isDark"),
+            "is_motion_detected": camera.get("isMotionDetected"),
+            "last_motion": iso_time(camera.get("lastMotion")),
+            "smart_detect_types": section(camera, "smartDetectSettings").get("objectTypes") or [],
+            "channels": [
                 {
-                    "id": ch.id,
-                    "name": ch.name,
-                    "enabled": ch.enabled,
-                    "is_rtsp_enabled": ch.is_rtsp_enabled,
-                    "width": ch.width,
-                    "height": ch.height,
-                    "fps": ch.fps,
-                    "bitrate": ch.bitrate,
+                    "id": channel.get("id"),
+                    "name": channel.get("name"),
+                    "enabled": channel.get("enabled"),
+                    "is_rtsp_enabled": channel.get("isRtspEnabled"),
+                    "width": channel.get("width"),
+                    "height": channel.get("height"),
+                    "fps": channel.get("fps"),
+                    "bitrate": channel.get("bitrate"),
                 }
-            )
-
-        # Smart detection info
-        smart_detect_types = []
-        if camera.smart_detect_settings and camera.smart_detect_settings.object_types:
-            smart_detect_types = [str(t.value) for t in camera.smart_detect_settings.object_types]
-
-        # Feature flags for capabilities
-        is_ptz = self._is_ptz(camera)
-
-        detail = {
-            **summary,
-            "firmware_version": camera.firmware_version,
-            "ip_address": str(camera.host) if camera.host else None,
-            "mac": camera.mac,
-            "up_since": camera.up_since.isoformat() if camera.up_since else None,
-            "uptime_seconds": int(camera.uptime.total_seconds()) if camera.uptime else None,
-            "mic_enabled": camera.is_mic_enabled,
-            "mic_volume": camera.mic_volume,
-            "status_light_enabled": camera.led_settings.is_enabled if camera.led_settings else None,
-            "ir_led_mode": ir_led_mode,
-            "hdr_mode": hdr_mode_value,
-            "video_mode": str(camera.video_mode.value) if camera.video_mode else None,
-            "is_dark": camera.is_dark,
-            "is_motion_detected": camera.is_motion_detected,
-            "last_motion": camera.last_motion.isoformat() if camera.last_motion else None,
-            "smart_detect_types": smart_detect_types,
-            "is_ptz": is_ptz,
-            "channels": channels,
-            "has_speaker": camera.has_speaker,
-            "has_wifi": camera.has_wifi,
-            "speaker_volume": camera.speaker_settings.volume if camera.speaker_settings else None,
+                for channel in camera.get("channels") or []
+            ],
+            "has_speaker": camera.get("hasSpeaker"),
+            "has_wifi": camera.get("hasWifi"),
+            "speaker_volume": section(camera, "speakerSettings").get("volume"),
         }
-
-        return detail
 
     async def get_snapshot(
         self,
@@ -231,7 +240,7 @@ class CameraManager:
 
         if high_quality is not None:
             self._cm.require_public_api_key("fetch a public API snapshot")
-            return await self._get_public_api_snapshot(camera, camera_id, high_quality)
+            return await self._get_public_api_snapshot(camera_id, high_quality)
 
         snapshot = await camera.get_snapshot(width=width, height=height)
         if snapshot is None:
@@ -262,7 +271,7 @@ class CameraManager:
             )
         return snapshot
 
-    async def _get_public_api_snapshot(self, camera, camera_id: str, high_quality: bool) -> bytes:
+    async def _get_public_api_snapshot(self, camera_id: str, high_quality: bool) -> bytes:
         """Fetch a live snapshot via the public API, raising a specific error on failure.
 
         uiprotect sends this request with ``raise_exception=False``, so a
@@ -272,7 +281,7 @@ class CameraManager:
         """
         remediation = protect_api_key_remediation(getattr(self._cm, "tls_env_prefix", None))
         try:
-            snapshot = await camera.get_public_api_snapshot(high_quality=high_quality)
+            snapshot = await self._cm.client.get_public_api_camera_snapshot(camera_id, high_quality=high_quality)
         except NotAuthorized:
             raise UniFiPermissionError(
                 f"The Protect public API refused the snapshot request for camera {camera_id} "
@@ -284,7 +293,7 @@ class CameraManager:
             ) from None
         if snapshot:
             return snapshot
-        if high_quality and not getattr(camera.feature_flags, "support_full_hd_snapshot", False):
+        if high_quality and await self._lacks_full_hd_snapshots(camera_id):
             raise UniFiOperationError(
                 f"Public API snapshot for camera {camera_id} returned no image. The camera does not "
                 "report full-HD snapshot support; use high_quality=false, or omit high_quality for "
@@ -297,32 +306,41 @@ class CameraManager:
             f"(all of these come back with no image). {remediation}"
         )
 
+    async def _lacks_full_hd_snapshots(self, camera_id: str) -> bool:
+        """Whether the camera says so; a failed read must not replace the error it would only add detail to."""
+        try:
+            return not section(await self._read_raw_camera(camera_id), "featureFlags").get("supportFullHdSnapshot")
+        except Exception:
+            return False
+
     async def get_camera_streams(self, camera_id: str) -> Dict[str, Any]:
         """Extract RTSP/RTSPS stream information from camera channels.
 
         Returns channel-based stream info. For RTSPS URLs via public API,
         the camera must have RTSP enabled on the desired channel.
         """
-        camera = self._get_camera(camera_id)
+        camera = await self._read_raw_camera(camera_id)
 
         streams: Dict[str, Any] = {}
-        for ch in camera.channels:
-            if ch.is_rtsp_enabled and ch.rtsp_alias:
-                streams[ch.name] = {
-                    "channel_id": ch.id,
-                    "enabled": ch.enabled,
-                    "rtsp_alias": ch.rtsp_alias,
-                    **self._rtsp_stream_urls(ch.rtsp_alias),
-                    "width": ch.width,
-                    "height": ch.height,
-                    "fps": ch.fps,
-                    "bitrate": ch.bitrate,
+        for channel in camera.get("channels") or []:
+            alias = channel.get("rtspAlias")
+            if channel.get("isRtspEnabled") and alias:
+                streams[channel.get("name")] = {
+                    "channel_id": channel.get("id"),
+                    "enabled": channel.get("enabled"),
+                    "rtsp_alias": alias,
+                    **self._rtsp_stream_urls(alias),
+                    "width": channel.get("width"),
+                    "height": channel.get("height"),
+                    "fps": channel.get("fps"),
+                    "bitrate": channel.get("bitrate"),
                 }
 
         # Also try to get RTSPS streams from the public API if available
         rtsps_info: Dict[str, Any] = {}
         try:
-            rtsps = await camera.get_rtsps_streams()
+            self._cm.require_public_api_key("read RTSPS streams")
+            rtsps = await self._cm.client.get_camera_rtsps_streams(camera_id)
             if rtsps:
                 for quality in rtsps.get_active_stream_qualities():
                     url = rtsps.get_stream_url(quality)
@@ -333,114 +351,104 @@ class CameraManager:
 
         return {
             "camera_id": camera_id,
-            "camera_name": camera.name,
+            "camera_name": camera.get("name"),
             "channels": streams,
             "rtsps_streams": rtsps_info,
         }
 
+    async def _recent_detections(self, camera_id: str) -> List[Dict[str, Any]]:
+        """The camera's newest smart detections, newest first."""
+        return await self._cm.client.api_request_list(
+            "events",
+            params={
+                "orderDirection": "DESC",
+                "limit": RECENT_DETECTIONS,
+                "withoutDescriptions": "true",
+                "types": [*_OBJECT_DETECTION_EVENTS, _AUDIO_DETECTION_EVENT],
+                "cameras": [camera_id],
+            },
+        )
+
     async def get_camera_analytics(self, camera_id: str) -> Dict[str, Any]:
         """Get motion/smart detection analytics for a camera.
 
-        Returns current detection state and last-detected timestamps.
-        Full analytics history is not available via pyunifiprotect;
-        use the events API for historical data.
+        Returns the current detection state and when each kind of object and
+        sound was last detected, from the camera's newest detections. Use the
+        events API for historical data.
         """
-        camera = self._get_camera(camera_id)
+        camera, recent = await asyncio.gather(self._read_raw_camera(camera_id), self._recent_detections(camera_id))
 
-        # Current detection state
-        detections: Dict[str, Any] = {
-            "is_motion_detected": camera.is_motion_detected,
-            "is_smart_detected": camera.is_smart_detected,
-            "last_motion": camera.last_motion.isoformat() if camera.last_motion else None,
-        }
+        last_objects: Dict[str, str | None] = {}
+        last_sounds: Dict[str, str | None] = {}
+        ongoing: Dict[str, bool] = {}
+        for event in recent:
+            last_seen = last_sounds if event.get("type") == _AUDIO_DETECTION_EVENT else last_objects
+            for kind in event.get("smartDetectTypes") or []:
+                last_seen.setdefault(kind, iso_time(event.get("start")))
+                # Only the newest event of a kind counts: the console leaves some older ones open.
+                ongoing.setdefault(kind, event.get("end") is None)
+        detecting = bool(camera.get("isSmartDetected"))
+        # A full page may leave out an older detection that is still going on.
+        unseen = None if detecting and len(recent) >= RECENT_DETECTIONS else False
 
-        # Smart detection details
-        smart_detects: Dict[str, str] = {}
-        if camera.last_smart_detects:
-            for detect_type, timestamp in camera.last_smart_detects.items():
-                smart_detects[str(detect_type.value)] = timestamp.isoformat()
-
-        smart_audio_detects: Dict[str, str] = {}
-        if camera.last_smart_audio_detects:
-            for detect_type, timestamp in camera.last_smart_audio_detects.items():
-                smart_audio_detects[str(detect_type.value)] = timestamp.isoformat()
-
-        # Current smart detection boolean flags
-        detection_flags: Dict[str, bool] = {
-            "person": camera.is_person_currently_detected,
-            "vehicle": camera.is_vehicle_currently_detected,
-            "animal": camera.is_animal_currently_detected,
-        }
-
-        # Additional detection types if supported
-        for attr, label in [
-            ("is_package_currently_detected", "package"),
-            ("is_face_currently_detected", "face"),
-            ("is_license_plate_currently_detected", "license_plate"),
-        ]:
-            if hasattr(camera, attr):
-                detection_flags[label] = getattr(camera, attr)
-
-        # Motion zones count
-        motion_zone_count = len(camera.motion_zones) if camera.motion_zones else 0
-        smart_zone_count = len(camera.smart_detect_zones) if camera.smart_detect_zones else 0
-
-        # Recording stats from camera stats if available
         stats_info: Dict[str, Any] = {}
-        if camera.stats:
-            stats = camera.stats
-            if hasattr(stats, "video") and stats.video:
-                video = stats.video
-                stats_info["video"] = {
-                    "recording_start": video.recording_start.isoformat()
-                    if hasattr(video, "recording_start") and video.recording_start
-                    else None,
-                    "recording_end": video.recording_end.isoformat()
-                    if hasattr(video, "recording_end") and video.recording_end
-                    else None,
-                    "timelapse_start": video.timelapse_start.isoformat()
-                    if hasattr(video, "timelapse_start") and video.timelapse_start
-                    else None,
-                    "timelapse_end": video.timelapse_end.isoformat()
-                    if hasattr(video, "timelapse_end") and video.timelapse_end
-                    else None,
-                }
-            if hasattr(stats, "storage") and stats.storage:
-                stats_info["storage_used_bytes"] = stats.storage.used if hasattr(stats.storage, "used") else None
+        video = video_range(camera)
+        if video:
+            stats_info["video"] = video
+        storage = section(section(camera, "stats"), "storage")
+        if storage:
+            stats_info["storage_used_bytes"] = storage.get("used")
 
         return {
             "camera_id": camera_id,
-            "camera_name": camera.name,
-            "detections": detections,
-            "smart_detects": smart_detects,
-            "smart_audio_detects": smart_audio_detects,
-            "currently_detected": detection_flags,
-            "motion_zone_count": motion_zone_count,
-            "smart_detect_zone_count": smart_zone_count,
+            "camera_name": camera.get("name"),
+            "detections": {
+                "is_motion_detected": camera.get("isMotionDetected"),
+                "is_smart_detected": camera.get("isSmartDetected"),
+                "last_motion": iso_time(camera.get("lastMotion")),
+            },
+            "smart_detects": last_objects,
+            "smart_audio_detects": last_sounds,
+            "currently_detected": {
+                key: detecting and ongoing.get(kind, unseen) for kind, key in _CURRENT_DETECTION_KEYS.items()
+            },
+            "motion_zone_count": len(camera.get("motionZones") or []),
+            "smart_detect_zone_count": len(camera.get("smartDetectZones") or []),
             "stats": stats_info,
-            "note": "For historical event data, use the events API tools.",
+            "note": (
+                f"Last detections come from the camera's newest {RECENT_DETECTIONS} smart detections. "
+                "A current detection is null when they cannot tell. "
+                "For historical event data, use the events API tools."
+            ),
         }
 
     # ------------------------------------------------------------------
     # Mutation methods
     # ------------------------------------------------------------------
 
-    async def _validate_settings(self, camera, settings: Dict[str, Any]) -> Dict[str, Any]:
+    async def _validate_settings(self, camera: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str, Any]:
         settings = to_controller_update(settings)
         if not settings:
             raise ValueError("No supported camera settings provided")
-        if "ir_led_mode" in settings:
-            IRLEDMode(settings["ir_led_mode"])
-        if "hdr_mode" in settings and not camera.feature_flags.has_hdr:
-            raise ValueError("Cannot update HDR: this camera does not support HDR")
-        if "mic_volume" in settings and not camera.feature_flags.has_mic:
-            raise ValueError("Cannot update microphone volume: this camera has no microphone")
+        if settings.get("ir_led_mode", "auto") not in IR_LED_MODES:
+            raise ValueError(f"ir_led_mode is not an infrared mode. Use one of: {', '.join(IR_LED_MODES)}")
+        features = section(camera, "featureFlags")
+        for setting, (feature, problem) in _NEEDED_FEATURES.items():
+            if setting in settings and not features.get(feature):
+                raise ValueError(problem)
+        if "motion_detection" in settings:
+            self._require_own_recording_settings(camera, "motion detection")
         if settings.keys() & {"hdr_mode", "mic_volume"}:
             self._cm.require_public_api_key("update camera HDR or microphone volume")
             await self._cm.validate_public_id_portability(
                 resource_type="cameras", bootstrap_collection="cameras", public_list_method="get_cameras_public"
             )
         return settings
+
+    @staticmethod
+    def _require_own_recording_settings(camera: Dict[str, Any], what: str) -> None:
+        if camera.get("useGlobal"):
+            raise ValueError(f"Cannot update {what}: this camera follows the console-wide recording settings")
 
     async def update_camera_settings(self, camera_id: str, settings: Dict[str, Any]) -> Dict[str, Any]:
         """Update camera settings. Returns dict with current and proposed state.
@@ -455,7 +463,7 @@ class CameraManager:
         - name: str
         - motion_detection: bool
         """
-        camera = self._get_camera(camera_id)
+        camera = await self._read_raw_camera(camera_id)
         settings = await self._validate_settings(camera, settings)
 
         current_state: Dict[str, Any] = {}
@@ -463,14 +471,14 @@ class CameraManager:
 
         for key, value in settings.items():
             if key == "ir_led_mode":
-                current_state["ir_led_mode"] = str(camera.isp_settings.ir_led_mode.value)
+                current_state["ir_led_mode"] = section(camera, "ispSettings").get("irLedMode")
                 proposed_changes["ir_led_mode"] = value
             elif key == "hdr_mode":
-                current_isp_hdr = camera.isp_settings.hdr_mode
+                current_isp_hdr = section(camera, "ispSettings").get("hdrMode")
                 current_state["hdr_mode"] = (
                     "off"
-                    if not camera.hdr_mode
-                    else normalize_hdr_mode(current_isp_hdr.value)
+                    if not camera.get("hdrMode")
+                    else normalize_hdr_mode(current_isp_hdr)
                     if current_isp_hdr
                     else None
                 )
@@ -478,84 +486,66 @@ class CameraManager:
                 # (and rejects invalid values before confirmation).
                 proposed_changes["hdr_mode"] = normalize_hdr_mode(value)
             elif key == "mic_enabled":
-                current_state["mic_enabled"] = camera.is_mic_enabled
+                current_state["mic_enabled"] = camera.get("isMicEnabled")
                 proposed_changes["mic_enabled"] = value
             elif key == "mic_volume":
-                current_state["mic_volume"] = camera.mic_volume
+                current_state["mic_volume"] = camera.get("micVolume")
                 proposed_changes["mic_volume"] = value
             elif key == "status_light_on":
-                current_state["status_light_on"] = camera.led_settings.is_enabled if camera.led_settings else None
+                current_state["status_light_on"] = section(camera, "ledSettings").get("isEnabled")
                 proposed_changes["status_light_on"] = value
             elif key == "speaker_volume":
-                current_vol = camera.speaker_settings.volume if camera.speaker_settings else None
-                current_state["speaker_volume"] = current_vol
+                current_state["speaker_volume"] = section(camera, "speakerSettings").get("speakerVolume")
                 proposed_changes["speaker_volume"] = value
             elif key == "name":
-                current_state["name"] = camera.name
+                current_state["name"] = camera.get("name")
                 proposed_changes["name"] = value
             elif key == "motion_detection":
-                current_state["motion_detection"] = camera.is_motion_detection_on
+                recording = section(camera, "recordingSettings")
+                current_state["motion_detection"] = (
+                    recording.get("mode") != RecordingMode.NEVER.value
+                    and recording.get("enableMotionDetection") is not False
+                )
                 proposed_changes["motion_detection"] = value
             else:
                 logger.warning("Unknown camera setting key: %s", key)
 
         return {
             "camera_id": camera_id,
-            "camera_name": camera.name,
+            "camera_name": camera.get("name"),
             "current_state": current_state,
             "proposed_changes": proposed_changes,
         }
 
     async def apply_camera_settings(self, camera_id: str, settings: Dict[str, Any]) -> Dict[str, Any]:
-        """Apply camera settings after confirmation.
-
-        Calls the appropriate pyunifiprotect setter methods.
-        """
-        camera = self._get_camera(camera_id)
+        """Apply camera settings after confirmation, one request per setting."""
+        camera = await self._read_raw_camera(camera_id)
         settings = await self._validate_settings(camera, settings)
+        name = camera.get("name")
         applied: List[str] = []
         errors: List[str] = []
 
         for key, value in settings.items():
             try:
-                if key == "ir_led_mode":
-                    mode = IRLEDMode(value)
-                    await camera.set_ir_led_model(mode)
-                    applied.append(f"ir_led_mode={value}")
-                elif key == "hdr_mode":
-                    mode = normalize_hdr_mode(value)
-                    await camera.set_hdr_mode_public(PublicHdrMode.ON if mode == "always" else PublicHdrMode(mode))
-                    applied.append(f"hdr_mode={mode}")
-                elif key == "mic_enabled":
-                    # Microphone enablement remains a separate session-auth setting.
-                    data_before = camera.dict_with_excludes()
-                    camera.is_mic_enabled = value
-                    await camera.save_device(data_before)
-                    applied.append(f"mic_enabled={value}")
+                if key == "hdr_mode":
+                    mode = PublicHdrMode.ON if value == "always" else PublicHdrMode(value)
+                    await change_public_device(self._cm.client, "cameras", camera_id, {"hdrType": mode.value})
                 elif key == "mic_volume":
-                    await camera.set_mic_volume_public(value)
-                    applied.append(f"mic_volume={value}")
-                elif key == "status_light_on":
-                    await camera.set_status_light(bool(value))
-                    applied.append(f"status_light_on={value}")
-                elif key == "speaker_volume":
-                    await camera.set_speaker_volume(int(value))
-                    applied.append(f"speaker_volume={value}")
-                elif key == "name":
-                    await camera.set_name(str(value))
-                    applied.append(f"name={value}")
-                elif key == "motion_detection":
-                    await camera.set_motion_detection(bool(value))
-                    applied.append(f"motion_detection={value}")
+                    await change_public_device(self._cm.client, "cameras", camera_id, {"micVolume": value})
+                elif key in _CAMERA_FIELDS:
+                    await change_device(self._cm.client, "cameras", camera_id, _CAMERA_FIELDS[key](value))
+                    name = value if key == "name" else name
                 else:
                     errors.append(f"Unknown setting: {key}")
+                    continue
+                applied.append(f"{key}={value}")
             except Exception as exc:
                 logger.error("Failed to apply camera setting %s (%s)", key, type(exc).__name__)
                 errors.append(f"{key}: {exc}")
 
         result: Dict[str, Any] = {
             "camera_id": camera_id,
-            "camera_name": camera.name,
+            "camera_name": name,
             "applied": applied,
         }
         if errors:
@@ -565,43 +555,43 @@ class CameraManager:
 
     async def toggle_recording(self, camera_id: str, enabled: bool) -> Dict[str, Any]:
         """Return current and proposed recording state for preview."""
-        camera = self._get_camera(camera_id)
-        current_mode = str(camera.recording_settings.mode.value) if camera.recording_settings else "unknown"
+        camera = await self._read_raw_camera(camera_id)
+        self._require_own_recording_settings(camera, "recording")
+        current_mode = section(camera, "recordingSettings").get("mode") or "unknown"
         proposed_mode = RecordingMode.ALWAYS.value if enabled else RecordingMode.NEVER.value
 
         return {
             "camera_id": camera_id,
-            "camera_name": camera.name,
+            "camera_name": camera.get("name"),
             "current_recording_mode": current_mode,
             "proposed_recording_mode": proposed_mode,
-            "is_recording": camera.is_recording,
+            "is_recording": camera.get("isRecording"),
         }
 
     async def apply_toggle_recording(self, camera_id: str, enabled: bool) -> Dict[str, Any]:
         """Apply recording mode change after confirmation."""
-        camera = self._get_camera(camera_id)
+        camera = await self._read_raw_camera(camera_id)
+        self._require_own_recording_settings(camera, "recording")
         mode = RecordingMode.ALWAYS if enabled else RecordingMode.NEVER
-        await camera.set_recording_mode(mode)
+        await change_device(self._cm.client, "cameras", camera_id, {"recordingSettings": {"mode": mode.value}})
         return {
             "camera_id": camera_id,
-            "camera_name": camera.name,
+            "camera_name": camera.get("name"),
             "recording_mode": mode.value,
             "enabled": enabled,
         }
 
     @staticmethod
-    def _get_rtsp_channel(camera: Any, quality: str) -> Any:
-        """Return the camera channel matching a quality name (high/medium/low).
-
-        Channels are named "High"/"Medium"/"Low" on the controller; match
-        case-insensitively and raise an actionable error otherwise.
-        """
-        wanted = quality.strip().lower()
-        for channel in camera.channels or []:
-            if channel.name and channel.name.lower() == wanted:
+    def _find_channel(camera: Dict[str, Any], quality: str) -> Dict[str, Any]:
+        """Return the camera channel with a quality name (high/medium/low), ignoring case."""
+        named = [channel for channel in camera.get("channels") or [] if channel.get("name")]
+        for channel in named:
+            if channel["name"].lower() == quality.strip().lower():
                 return channel
-        available = ", ".join(c.name for c in (camera.channels or []) if c.name)
-        raise ValueError(f"quality is not one of this camera's channels. Available channels: {available}")
+        raise ValueError(
+            "quality is not one of this camera's channels. "
+            f"Available channels: {', '.join(channel['name'] for channel in named)}"
+        )
 
     def _rtsp_stream_urls(self, alias: str) -> Dict[str, str]:
         """Build the RTSPS/RTSP URLs for a channel alias from the NVR host."""
@@ -613,44 +603,44 @@ class CameraManager:
 
     async def toggle_rtsp(self, camera_id: str, enabled: bool, quality: str = "high") -> Dict[str, Any]:
         """Return current and proposed RTSP state for a channel (preview)."""
-        camera = self._get_camera(camera_id)
-        channel = self._get_rtsp_channel(camera, quality)
+        camera = await self._read_raw_camera(camera_id)
+        channel = self._find_channel(camera, quality)
         return {
             "camera_id": camera_id,
-            "camera_name": camera.name,
+            "camera_name": camera.get("name"),
             "quality": quality,
-            "channel_name": channel.name,
-            "current_rtsp_enabled": channel.is_rtsp_enabled,
+            "channel_name": channel["name"],
+            "current_rtsp_enabled": channel.get("isRtspEnabled"),
             "proposed_rtsp_enabled": enabled,
         }
 
     async def apply_toggle_rtsp(self, camera_id: str, enabled: bool, quality: str = "high") -> Dict[str, Any]:
         """Enable or disable RTSP publishing on a channel after confirmation.
 
-        Mutates ``channel.is_rtsp_enabled`` and persists via the diff-based
-        ``save_device`` flow (the same pattern used for ``mic_enabled``). The
-        controller assigns ``rtsp_alias`` server-side when RTSP is first
-        enabled; the resulting stream URLs are returned (and redacted at the
-        tool boundary).
+        Protect replaces the whole channel list on write, so the camera is read
+        fresh and the list sent back with this one value changed. The controller
+        assigns the alias when RTSP is first enabled, so the camera is read
+        again for the resulting stream URLs (redacted at the tool boundary).
         """
-        camera = self._get_camera(camera_id)
-        channel = self._get_rtsp_channel(camera, quality)
+        camera = await self._read_raw_camera(camera_id)
+        channel = self._find_channel(camera, quality)
 
-        if channel.is_rtsp_enabled != enabled:
-            data_before = camera.dict_with_excludes()
-            channel.is_rtsp_enabled = enabled
-            await camera.save_device(data_before)
+        if bool(channel.get("isRtspEnabled")) != enabled:
+            channel["isRtspEnabled"] = enabled
+            await change_device(self._cm.client, "cameras", camera_id, {"channels": camera["channels"]})
+            channel = self._find_channel(await self._read_raw_camera(camera_id), quality)
 
         result: Dict[str, Any] = {
             "camera_id": camera_id,
-            "camera_name": camera.name,
+            "camera_name": camera.get("name"),
             "quality": quality,
-            "channel_name": channel.name,
-            "rtsp_enabled": channel.is_rtsp_enabled,
+            "channel_name": channel["name"],
+            "rtsp_enabled": channel.get("isRtspEnabled"),
         }
-        if channel.is_rtsp_enabled and channel.rtsp_alias:
-            result["rtsp_alias"] = channel.rtsp_alias
-            result.update(self._rtsp_stream_urls(channel.rtsp_alias))
+        alias = channel.get("rtspAlias")
+        if channel.get("isRtspEnabled") and alias:
+            result["rtsp_alias"] = alias
+            result.update(self._rtsp_stream_urls(alias))
         return result
 
     # ------------------------------------------------------------------
@@ -658,16 +648,9 @@ class CameraManager:
     # ------------------------------------------------------------------
 
     async def _read_raw_camera(self, camera_id: str) -> Dict[str, Any]:
-        """Read the camera fresh from the NVR as a raw dict.
-
-        uiprotect has no model for crossing lines and its bootstrap cache can
-        be stale after a write, so detection areas are always read from the NVR.
-        """
+        """Read a camera uiprotect knows fresh from the NVR, as the console's own JSON."""
         self._get_camera(camera_id)
-        raw = await self._cm.client.api_request(f"cameras/{camera_id}", method="get")
-        if not isinstance(raw, dict):
-            raise RuntimeError(f"Unexpected response reading camera {camera_id}")
-        return raw
+        return await read_device(self._cm.client, "cameras", camera_id)
 
     @staticmethod
     def _find_detection_area(raw: Dict[str, Any], kind: str, area_id: str) -> Dict[str, Any]:
@@ -762,7 +745,7 @@ class CameraManager:
         for item in expected:
             if str(item.get("id")) == area_id:
                 item["name"] = name
-        await self._cm.client.api_request(f"cameras/{camera_id}", method="patch", json={key: expected})
+        await change_device(self._cm.client, "cameras", camera_id, {key: expected})
 
         after = (await self._read_raw_camera(camera_id)).get(key) or []
         problems = self._diff_detection_areas(expected, after)
@@ -791,27 +774,19 @@ class CameraManager:
         return problems
 
     async def ptz_goto_preset(self, camera_id: str, preset_slot: int) -> Dict[str, Any]:
-        """Move a PTZ camera to a named preset position.
-
-        Uses the public API ptz_goto_preset_public method.
-        """
-        camera = self._get_camera(camera_id)
-
-        # Verify camera is PTZ capable
-        self._get_ptz_camera(camera_id)
-
-        # Fetch available presets for validation
-        presets = await camera.get_ptz_presets()
+        """Move a PTZ camera to a named preset position through the public API."""
+        camera = await self._read_ptz_camera(camera_id)
+        presets = await self._cm.client.get_presets_ptz_camera(camera_id)
         preset_slots = [p.slot for p in presets] if presets else []
 
         if preset_slots and preset_slot not in preset_slots:
             raise ValueError(f"Preset slot {preset_slot} not found. Available slots: {preset_slots}")
 
-        await camera.ptz_goto_preset_public(slot=preset_slot)
+        await self._cm.client.ptz_goto_preset_public(camera_id, slot=preset_slot)
 
         return {
             "camera_id": camera_id,
-            "camera_name": camera.name,
+            "camera_name": camera.get("name"),
             "preset_slot": preset_slot,
             "available_presets": [{"slot": p.slot, "name": p.name, "id": p.id} for p in (presets or [])],
         }
@@ -820,14 +795,14 @@ class CameraManager:
         self, camera_id: str, pan: Optional[float] = None, tilt: Optional[float] = None, duration_ms: int = 250
     ) -> Dict[str, Any]:
         """Move a PTZ camera using the Protect continuous movement API."""
-        camera = self._get_ptz_camera(camera_id)
+        camera = await self._read_ptz_camera(camera_id)
         x = self._validate_ptz_speed(pan, "pan")
         y = self._validate_ptz_speed(tilt, "tilt")
         duration = self._validate_ptz_duration(duration_ms)
 
         result: Dict[str, Any] = {
             "camera_id": camera_id,
-            "camera_name": camera.name,
+            "camera_name": camera.get("name"),
             "movement": {"pan": x, "tilt": y, "duration_ms": duration},
         }
 
@@ -839,14 +814,14 @@ class CameraManager:
 
     async def ptz_zoom(self, camera_id: str, zoom_speed: int = 0, duration_ms: int = 250) -> Dict[str, Any]:
         """Zoom a PTZ camera using the Protect continuous movement API."""
-        camera = self._get_ptz_camera(camera_id)
+        camera = await self._read_ptz_camera(camera_id)
         z = self._validate_ptz_speed(zoom_speed, "zoom_speed")
         duration = self._validate_ptz_duration(duration_ms)
 
         command = await self._send_ptz_continuous(camera_id, x=0, y=0, z=z, duration_ms=duration)
         return {
             "camera_id": camera_id,
-            "camera_name": camera.name,
+            "camera_name": camera.get("name"),
             "movement": {"zoom_speed": z, "duration_ms": duration},
             "controller_response": command["controller_response"],
             "actions_taken": [f"zoom_speed={z}", f"duration_ms={duration}"],
@@ -854,21 +829,21 @@ class CameraManager:
 
     async def reboot_camera(self, camera_id: str) -> Dict[str, Any]:
         """Return camera info for reboot preview."""
-        camera = self._get_camera(camera_id)
+        camera = await self._read_raw_camera(camera_id)
         return {
             "camera_id": camera_id,
-            "camera_name": camera.name,
-            "state": str(camera.state.value) if camera.state else None,
-            "is_connected": camera.is_connected,
-            "firmware_version": camera.firmware_version,
+            "camera_name": camera.get("name"),
+            "state": camera.get("state"),
+            "is_connected": camera.get("isConnected"),
+            "firmware_version": camera.get("firmwareVersion"),
         }
 
     async def apply_reboot_camera(self, camera_id: str) -> Dict[str, Any]:
         """Execute camera reboot after confirmation."""
-        camera = self._get_camera(camera_id)
-        await camera.reboot()
+        camera = await self._read_raw_camera(camera_id)
+        await self._cm.client.api_request_raw(f"cameras/{camera_id}/reboot", method="post")
         return {
             "camera_id": camera_id,
-            "camera_name": camera.name,
+            "camera_name": camera.get("name"),
             "status": "reboot_initiated",
         }

@@ -19,6 +19,13 @@ def check_super(sblk):
     return True
 
 
+def check_entry_name(name):
+    """Raise ValueError if the directory entry name (bytes) is invalid."""
+    # unsquashfs.c -> check_name
+    if name in (b'', b'.', b'..') or b'/' in name or b'\0' in name:
+        raise ValueError("invalid directory entry name: {!r}".format(name))
+
+
 def _find_superblocks(stream, size=1024**2):
     stream.seek(0)
     indexes = set()

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 from typing_extensions import Literal
 
 import httpx
+
+from ._utils import is_mapping
 
 __all__ = [
     "BadRequestError",
@@ -37,6 +40,12 @@ class APIError(DodoPaymentsError):
     If there was no response associated with this error then it will be `None`.
     """
 
+    code: str | None = None
+    """The code of the API error, for example `"NOT_FOUND"`.
+
+    It is `None` if the response has no code.
+    """
+
     def __init__(self, message: str, request: httpx.Request, *, body: object | None) -> None:  # noqa: ARG002
         super().__init__(message)
         self.request = request
@@ -54,7 +63,26 @@ class APIResponseValidationError(APIError):
         self.status_code = response.status_code
 
 
-class APIWebhookValidationError(APIError):
+if TYPE_CHECKING:
+    from standardwebhooks import WebhookVerificationError
+else:
+    try:
+        from standardwebhooks import WebhookVerificationError
+    except ImportError:  # the extra for webhooks is not installed
+        WebhookVerificationError = Exception
+
+
+class APIWebhookValidationError(DodoPaymentsError, WebhookVerificationError):
+    """
+    Raised when a webhook does not have a valid signature, or when its timestamp is too old or too new.
+    """
+
+    pass
+
+
+class WebhookKeyError(DodoPaymentsError, ValueError):
+    """Raised when the key to verify a webhook is missing or not valid."""
+
     pass
 
 
@@ -68,6 +96,8 @@ class APIStatusError(APIError):
         super().__init__(message, response.request, body=body)
         self.response = response
         self.status_code = response.status_code
+        code = body.get("code") if is_mapping(body) else None
+        self.code = code if isinstance(code, str) else None
 
 
 class APIConnectionError(APIError):

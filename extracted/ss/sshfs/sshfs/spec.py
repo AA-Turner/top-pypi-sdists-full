@@ -1,10 +1,11 @@
 import asyncio
+import errno
 import os
 import posixpath
-import stat
 import weakref
 from contextlib import AsyncExitStack, suppress
 from datetime import UTC, datetime
+from glob import has_magic
 
 import asyncssh
 from asyncssh.sftp import (
@@ -22,12 +23,13 @@ from fsspec.asyn import (
 )
 from fsspec.utils import infer_storage_options, stringify_path
 
-from sshfs.file import SSHFile
+from sshfs.file import BufferedSSHFile, SSHFile
 from sshfs.pools import SFTPSoftChannelPool
 from sshfs.utils import (
     READ_BLOCK_SIZE,
     WRITE_BLOCK_SIZE,
     as_progress_handler,
+    open_on_channel,
     wrap_exceptions,
 )
 
@@ -37,6 +39,13 @@ async_methods.append("_mv")
 # and the rest (generally 8) for SFTP.
 _SHELL_CHANNELS = 2
 _DEFAULT_MAX_SESSIONS = 10
+
+# SFTP v4 and later don't send the file type in the permissions
+_FILE_TYPES = {
+    asyncssh.FILEXFER_TYPE_DIRECTORY: "directory",
+    asyncssh.FILEXFER_TYPE_REGULAR: "file",
+    asyncssh.FILEXFER_TYPE_SYMLINK: "link",
+}
 
 
 def _quote(path):
@@ -236,18 +245,9 @@ class SSHFileSystem(AsyncFileSystem):
         return self._client
 
     def _decode_attributes(self, attributes):
-        if stat.S_ISDIR(attributes.permissions):
-            kind = "directory"
-        elif stat.S_ISREG(attributes.permissions):
-            kind = "file"
-        elif stat.S_ISLNK(attributes.permissions):
-            kind = "link"
-        else:
-            kind = "unknown"
-
         return {
             "size": attributes.size,
-            "type": kind,
+            "type": _FILE_TYPES.get(attributes.type, "unknown"),
             "gid": attributes.gid,
             "uid": attributes.uid,
             "time": (
@@ -312,8 +312,12 @@ class SSHFileSystem(AsyncFileSystem):
         rpath,
         block_size=WRITE_BLOCK_SIZE,
         callback=None,
+        mode="overwrite",
+        follow_symlinks=True,
         **kwargs,
     ):
+        """Upload a local file. With follow_symlinks=False, a symlink is
+        copied as a symlink, instead of the file that it points to."""
         rpath = self._strip_protocol(rpath)
 
         async def put(channel):
@@ -322,8 +326,25 @@ class SSHFileSystem(AsyncFileSystem):
                 rpath,
                 block_size=block_size,
                 progress_handler=as_progress_handler(callback),
+                follow_symlinks=follow_symlinks,
             )
 
+        async def create(channel):
+            with open(lpath, "rb") as local:
+                if callback:
+                    callback.set_size(os.fstat(local.fileno()).st_size)
+                async with await open_on_channel(
+                    channel, rpath, "xb", block_size=block_size
+                ) as remote:
+                    while data := local.read(16 * 2**20):
+                        await remote.write(data)
+                        if callback:
+                            callback.relative_update(len(data))
+
+        # The server never replaces a file with a symlink
+        copy_link = not follow_symlinks and os.path.islink(lpath)
+        if mode == "create" and not copy_link:
+            put = create
         await self._upload(rpath, put)
 
     @wrap_exceptions
@@ -338,6 +359,7 @@ class SSHFileSystem(AsyncFileSystem):
                     rpath,
                     block_size=block_size,
                     progress_handler=as_progress_handler(callback),
+                    follow_symlinks=True,
                 )
             except (SFTPFailure, SFTPFileIsADirectory):
                 # fsspec's recursive get passes directories too
@@ -430,14 +452,45 @@ class SSHFileSystem(AsyncFileSystem):
 
     rmdir = sync_wrapper(_rmdir)
 
+    async def _rm_targets(self, path, recursive):
+        """Return {path: is_dir} for everything that rm(path) deletes."""
+        # An existing "photo[1].jpg" is a file name, not a pattern
+        if (
+            isinstance(path, bytes)
+            or not has_magic(path)
+            or await self._exists(path)
+        ):
+            return {path: await self._isdir(path)}
+
+        matches = await self._glob(path, detail=True)
+        if not matches:
+            raise FileNotFoundError(
+                errno.ENOENT, os.strerror(errno.ENOENT), path
+            )
+
+        targets = {}
+        trees = ()
+        for name, info in matches.items():
+            # rmtree deletes what is inside a matched directory
+            if name.startswith(trees):
+                continue
+            targets[name] = info["type"] == "directory"
+            if recursive and targets[name]:
+                trees += (name + "/",)
+        return targets
+
     async def _rm(self, path, recursive=False, **kwargs):
         path = self._strip_protocol(path)
         if isinstance(path, (str, bytes)):
             path = [path]
 
-        coros = []
+        targets = {}
         for sub_path in path:
-            if await self._isdir(sub_path):
+            targets.update(await self._rm_targets(sub_path, recursive))
+
+        coros = []
+        for sub_path, is_dir in targets.items():
+            if is_dir:
                 coro = self._rmdir(sub_path, recursive, **kwargs)
             else:
                 coro = self._rm_file(sub_path)
@@ -527,25 +580,33 @@ class SSHFileSystem(AsyncFileSystem):
             root = "."
         return super().get_mapper(root, *args, **kwargs)
 
-    def _open(self, path, *args, **kwargs):
+    def _open(self, path, mode="rb", **kwargs):
         path = self._strip_protocol(path)
-        return SSHFile(self, path, *args, **kwargs)
+        file = SSHFile(self, path, mode, **kwargs)
+        return BufferedSSHFile(file) if mode == "rb" else file
 
     @wrap_exceptions
-    async def _cat_file(self, path, **kwargs):
-        """Asynchronously fetch the contents of a file"""
+    async def _cat_file(self, path, start=None, end=None, **kwargs):
+        """Asynchronously fetch the bytes content[start:end] of a file"""
         path = self._strip_protocol(path)
-        async with self._pool.get() as channel:
-            async with channel.open(path, "rb") as f:
+        async with self._pool.get() as channel, channel.open(path, "rb") as f:
+            if start is None and end is None:
                 return await f.read()
+            # Reads past the end of a growing file can return NUL bytes
+            size = (await f.stat()).size
+            start, end, _ = slice(start, end).indices(size)
+            return await f.read(end - start, start) if start < end else b""
 
     @wrap_exceptions
-    async def _pipe_file(self, path, data, chunksize=50 * 2**20, **kwargs):
+    async def _pipe_file(
+        self, path, data, chunksize=50 * 2**20, mode="overwrite", **kwargs
+    ):
         """Asynchronously writes the given data to a remote file in chunks."""
         path = self._strip_protocol(path)
 
         async def pipe(channel):
-            async with channel.open(path, "wb") as f:
+            file_mode = "xb" if mode == "create" else "wb"
+            async with await open_on_channel(channel, path, file_mode) as f:
                 for i in range(0, len(data), chunksize):
                     chunk = data[i : i + chunksize]
                     await f.write(chunk)

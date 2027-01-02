@@ -19,6 +19,7 @@ from skylos.deadcode._reachability_bindings import (
     FunctionNode,
     ModuleInfo,
     ScopeBindings,
+    _push_non_leaf_children,
     argument_nodes,
     bound_names,
     default_expressions,
@@ -41,6 +42,7 @@ from skylos.deadcode._reachability_graph import (
 )
 
 _EXPORT_LIST = "__all__"
+_WORD_RE = re.compile(r"\w+")
 _STORING_METHODS = {
     "add",
     "append",
@@ -268,33 +270,35 @@ def _is_standalone_docstring(node: ast.stmt) -> bool:
     )
 
 
-def _module_reads_docstrings(tree: ast.Module) -> bool:
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and node.id in _DOCSTRING_READERS:
-            return True
-        if isinstance(node, ast.Attribute) and node.attr in _DOCSTRING_READERS:
-            return True
-        if isinstance(node, ast.alias) and node.name in _DOCSTRING_READERS:
-            return True
-    return False
+def _module_flag_token(node: ast.AST) -> tuple[str | None, bool]:
+    if isinstance(node, ast.Name):
+        return node.id, isinstance(node.ctx, ast.Load)
+    if isinstance(node, ast.Attribute):
+        return node.attr, True
+    if isinstance(node, ast.alias):
+        return node.name, True
+    return None, False
 
 
-def _module_has_dynamic_lookup(tree: ast.Module) -> bool:
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Name)
-            and isinstance(node.ctx, ast.Load)
-            and node.id in _DYNAMIC_CLASS_STRING_LOOKUPS
-        ):
-            return True
-        if (
-            isinstance(node, ast.Attribute)
-            and node.attr in _DYNAMIC_CLASS_STRING_LOOKUPS
-        ):
-            return True
-        if isinstance(node, ast.alias) and node.name in _DYNAMIC_CLASS_STRING_LOOKUPS:
-            return True
-    return False
+def _scan_module_flags(tree: ast.Module) -> tuple[bool, bool]:
+    reads_docstrings = False
+    has_dynamic_lookup = False
+    stack: list[ast.AST] = [tree]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Constant):
+            continue
+        token, checks_dynamic = _module_flag_token(node)
+        if token is not None:
+            reads_docstrings = reads_docstrings or token in _DOCSTRING_READERS
+            has_dynamic_lookup = has_dynamic_lookup or (
+                checks_dynamic and token in _DYNAMIC_CLASS_STRING_LOOKUPS
+            )
+            if reads_docstrings and has_dynamic_lookup:
+                return True, True
+        if not isinstance(node, (ast.Name, ast.alias)):
+            _push_non_leaf_children(node, stack)
+    return reads_docstrings, has_dynamic_lookup
 
 
 def _decorator_leaf(decorator: ast.expr) -> str | None:
@@ -356,6 +360,7 @@ class SourceVisitor(ast.NodeVisitor):
         module: ModuleInfo,
         *,
         ignored_load_sites=frozenset(),
+        display_sites=frozenset(),
     ) -> None:
         self.index = index
         self.graph = graph
@@ -366,21 +371,28 @@ class SourceVisitor(ast.NodeVisitor):
         self.proven_context = True
         self.outside_consumer = False
         self.ignored_load_sites = ignored_load_sites
+        self.display_sites = display_sites
+        self._has_classes = bool(index.classes)
         self.attribute_names = self._attribute_assignments(module.tree.body, {})
         self._external_containers: set[ast.AST] = set()
-        self._reads_docstrings = _module_reads_docstrings(module.tree)
-        self._has_dynamic_lookup = _module_has_dynamic_lookup(module.tree)
+        self._reads_docstrings, self._has_dynamic_lookup = _scan_module_flags(
+            module.tree
+        )
         self._enclosing_class_key: str | None = None
         self._monkeypatch_names: set[str] = self._collect_monkeypatch_names(
             module.tree.body, set()
         )
 
     def _protect_binding(
-        self, binding: Binding | None, *, retain_class: bool = False
+        self,
+        binding: Binding | None,
+        *,
+        retain_class: bool = False,
+        display_only: bool = False,
     ) -> None:
         targets = self.index.escaped_symbols(binding)
         self.graph.protect(targets, self.owner)
-        if self.outside_consumer:
+        if self.outside_consumer and not display_only:
             self.graph.spelled_targets.update(targets)
         if binding and (
             binding[0] == "instance" or (binding[0] == CLASS_BINDING and retain_class)
@@ -421,13 +433,20 @@ class SourceVisitor(ast.NodeVisitor):
         # comprehensions, boolean expressions, and callbacks all escape their
         # possible receiver constituents when the whole value escapes.
         pending = [expression]
+        ignored = self.ignored_load_sites
+        index = self.index
+        module = self.module
+        local = self.local
         while pending:
             part = pending.pop()
-            if isinstance(part, ast.Name) and (
-                part.lineno, part.col_offset
-            ) in self.ignored_load_sites:
+            part_type = type(part)
+            if part_type is ast.Constant:
                 continue
-            binding = self.index.resolve(part, self.module, self.local)
+            if part_type is ast.Name and ignored and (
+                part.lineno, part.col_offset
+            ) in ignored:
+                continue
+            binding = index.resolve(part, module, local)
             if self.outside_consumer:
                 self._record_external_container(part)
             unbound_method = self._unbound_method(part)
@@ -440,37 +459,61 @@ class SourceVisitor(ast.NodeVisitor):
                     self.graph.external_container_members.update(
                         self.index.escaped_symbols(binding)
                     )
-                self._protect_binding(binding, retain_class=retain_class)
+                # Restrict only the actual display argument. Constructor
+                # arguments and other uses keep their normal escape evidence.
+                display_only = (
+                    bool(self.display_sites)
+                    and part is expression
+                    and (
+                        self.module.path,
+                        getattr(part, "lineno", None),
+                        getattr(part, "col_offset", None),
+                    )
+                    in self.display_sites
+                )
+                self._protect_binding(
+                    binding, retain_class=retain_class, display_only=display_only
+                )
             if isinstance(part, ast.Call):
                 # Calling a method does not by itself pass its receiver as the
                 # returned value. Its body records any actual receiver return.
                 # A bounded builtin lookup does not hand its receiver to
                 # arbitrary code. Protect only the possible attribute values
                 # when the call is visited, including a supplied default.
-                start = 1 if self._getattr_receiver(part) is not None else 0
+                start = (
+                    1
+                    if isinstance(part.func, ast.Name)
+                    and part.func.id == "getattr"
+                    and self._getattr_receiver(part) is not None
+                    else 0
+                )
                 pending.extend(part.args[start:])
-                pending.extend(kw.value for kw in part.keywords)
-            elif not isinstance(part, ast.Attribute):
-                pending.extend(ast.iter_child_nodes(part))
+                if part.keywords:
+                    pending.extend(kw.value for kw in part.keywords)
+            elif part_type is not ast.Attribute and part_type is not ast.Name:
+                _push_non_leaf_children(part, pending)
 
     def _binding_is_ambiguous(self, name: str) -> bool:
-        return self.index.resolve(ast.Name(id=name), self.module, self.local) is None
+        return self.index.resolve_name(name, self.module, self.local) is None
 
     def visit_Constant(self, node: ast.Constant) -> None:
-        if not isinstance(node.value, str) or (
-            node.lineno, node.col_offset
-        ) in self.ignored_load_sites:
+        value = node.value
+        if not isinstance(value, str) or (
+            self.ignored_load_sites
+            and (node.lineno, node.col_offset) in self.ignored_load_sites
+        ):
             return
-        if len(node.value) > 65_536:
+        if len(value) > 65_536:
             self._opaque()
             self.graph.unread_text = True
             self.graph.references[self.module.path, node.lineno].append(
                 SourceReference("*", None, self.owner)
             )
             return
-        for name in set(re.findall(r"\w+", node.value)):
+        words = (value,) if value.isidentifier() else set(_WORD_RE.findall(value))
+        for name in words:
             if self._has_dynamic_lookup:
-                binding = self.index.resolve(ast.Name(id=name), self.module, self.local)
+                binding = self.index.resolve_name(name, self.module, self.local)
                 if binding and binding[0] in RECEIVER_BINDINGS:
                     self._protect_binding(binding)
             if name in self.index.by_simple_name:
@@ -501,6 +544,26 @@ class SourceVisitor(ast.NodeVisitor):
             ):
                 self._protect_binding(binding)
 
+    def _mismatched_private_method(self, class_key: str, name: str) -> str | None:
+        """A missing lookup cannot call a declaration bound under a different key."""
+        if not name.startswith("__") or name.endswith("__"):
+            return None
+        info = self.index.classes.get(class_key)
+        if info is None:
+            return None
+        declared = namespace_name(info.node.name, name)
+        if declared == name or declared == namespace_name(
+            getattr(self.local, "class_name", ""), name
+        ):
+            return None
+        key = info.methods.get(declared)
+        if key is None:
+            return None
+        candidate = self.index.candidates.get(key)
+        if candidate is not None and candidate.simple_name == name:
+            return key
+        return None
+
     def _visit_attribute_load(
         self, node: ast.Attribute, base: Binding | None
     ) -> None:
@@ -510,6 +573,9 @@ class SourceVisitor(ast.NodeVisitor):
         missing_plain_instance_attr = (
             binding is None and base is not None and base[0] == INSTANCE_BINDING
         )
+        excluded_target = None
+        if missing_plain_instance_attr and base is not None and self.proven_context:
+            excluded_target = self._mismatched_private_method(base[1], node.attr)
         self.graph.record(
             self.index,
             self.module,
@@ -519,6 +585,7 @@ class SourceVisitor(ast.NodeVisitor):
             owner=self.owner,
             protect_unresolved=not missing_plain_instance_attr,
             proven=self.proven_context,
+            excluded_target=excluded_target,
         )
         if missing_plain_instance_attr and base is not None:
             subclass_targets = self.index.subclass_methods(base[1], node.attr)
@@ -1410,9 +1477,10 @@ class SourceVisitor(ast.NodeVisitor):
 
     def visit_Return(self, node: ast.Return | ast.Yield | ast.YieldFrom) -> None:
         if node.value is not None:
-            self.outside_consumer = self._owner_is_module_api()
-            self._protect_value(node.value)
-            self.outside_consumer = False
+            if self._has_classes:
+                self.outside_consumer = self._owner_is_module_api()
+                self._protect_value(node.value)
+                self.outside_consumer = False
             self.visit(node.value)
 
     def _owner_is_module_api(self) -> bool:
@@ -1434,17 +1502,22 @@ class SourceVisitor(ast.NodeVisitor):
     visit_YieldFrom = visit_Return
 
     def visit_List(self, node: ast.List | ast.Tuple | ast.Set) -> None:
-        for item in node.elts:
-            self._protect_value(item, retain_class=False)
+        if self._has_classes:
+            for item in node.elts:
+                self._protect_value(item, retain_class=False)
         self.generic_visit(node)
 
     visit_Tuple = visit_List
     visit_Set = visit_List
 
     def visit_Dict(self, node: ast.Dict) -> None:
-        for item in [*node.keys, *node.values]:
-            if item is not None:
-                self._protect_value(item, retain_class=False)
+        if self._has_classes:
+            for item in node.keys:
+                if item is not None:
+                    self._protect_value(item, retain_class=False)
+            for item in node.values:
+                if item is not None:
+                    self._protect_value(item, retain_class=False)
         self.generic_visit(node)
 
     def visit_Assign(self, node: ast.Assign) -> None:
@@ -1454,7 +1527,7 @@ class SourceVisitor(ast.NodeVisitor):
             for target in node.targets
         ):
             self._check_exports(node.value)
-        if self._receiver_assignment(node.targets, node.value):
+        if self._has_classes and self._receiver_assignment(node.targets, node.value):
             return
         self.generic_visit(node)
 
@@ -1488,7 +1561,7 @@ class SourceVisitor(ast.NodeVisitor):
     def visit_AnnAssign(self, node: ast.AnnAssign | ast.AugAssign) -> None:
         if isinstance(node.target, ast.Name) and node.target.id == _EXPORT_LIST:
             self._check_exports(node.value)
-        if isinstance(node, ast.AnnAssign) and self._receiver_assignment(
+        if self._has_classes and isinstance(node, ast.AnnAssign) and self._receiver_assignment(
             [node.target], node.value
         ):
             if node.annotation is not None:

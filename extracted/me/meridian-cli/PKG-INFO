@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: meridian-cli
-Version: 0.46.9
+Version: 0.46.12
 Summary: Orchestrate CLI + MCP server for multi-model agent workflows
 Project-URL: Homepage, https://github.com/haowjy/meridian-cli
 Project-URL: Repository, https://github.com/haowjy/meridian-cli
@@ -27,7 +27,7 @@ Requires-Dist: fastapi>=0.115
 Requires-Dist: markdown-it-py>=4.0
 Requires-Dist: mars-agents==0.57.3
 Requires-Dist: mcp<2,>=1.0
-Requires-Dist: meridian-sync==0.46.9; sys_platform != 'win32'
+Requires-Dist: meridian-sync==0.46.12; sys_platform != 'win32'
 Requires-Dist: pathspec>=1.1.0
 Requires-Dist: prompt-toolkit<4,>=3.0
 Requires-Dist: psutil>=7.2.2

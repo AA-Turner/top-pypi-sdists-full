@@ -5,12 +5,12 @@ the SoCo class.
 
 PLEASE TAKE NOTE: All of these unit tests are designed to run on a sonos
 system without interfering with normal service. This means that they will not
-raise the volume or leave the player in another state than it started in. They
-have been made this way, since sonos is developed by volunteers, that in all
-likelihood does not have a dedicated test system, so the tests must be able to
-run on an ordinary system without annoying the neighboors and it should return
-to its original state because those same developers will likely want to listen
-to music while coding, without having it interrupted at every unit test.
+raise the volume, and will leave the player in the same state as it started in.
+They have been made this way since SoCo is developed by volunteers who in all
+likelihood do not have a dedicated test system, so the tests must be able to
+run on an ordinary system without annoying the neighbors, and the system should
+return to its original state because those same developers will likely want to
+listen to music while coding, without having it interrupted at every unit test.
 PLEASE RESPECT THIS.
 """
 
@@ -47,13 +47,13 @@ def init(**kwargs):
     transport_info = SOCO.get_current_transport_info()
     if transport_info["current_transport_state"] != "PLAYING":
         raise SoCoUnitTestInitError(
-            "Unit tests on the SoCo class must be run " "with the sonos unit playing"
+            "Unit tests on the SoCo class must be run with the sonos unit playing"
         )
 
 
 def get_state():
     """Utility function to get the entire playing state before the unit tests
-    starts to change it."""
+    start to change it."""
     state = {
         "queue": SOCO.get_queue(0, 1000),
         "current_track_info": SOCO.get_current_track_info(),
@@ -76,7 +76,7 @@ def set_state(state):
 
 
 def wait(interval=0.1):
-    """Convinience function to adjust sleep interval for all tests."""
+    """Convenience function to adjust sleep interval for all tests."""
     time.sleep(interval)
 
 
@@ -109,7 +109,7 @@ class Volume(unittest.TestCase):
         self.valid_values = range(101)
 
     def test_get_and_set(self):
-        """Tests if the set functionlity works when given valid arguments."""
+        """Tests if the set functionality works when given valid arguments."""
         old = SOCO.volume
         self.assertIn(old, self.valid_values, NOT_IN_RANGE)
         if old == self.valid_values[0]:
@@ -156,7 +156,7 @@ class Bass(unittest.TestCase):
         self.valid_values = range(-10, 11)
 
     def test_get_and_set(self):
-        """Tests if the set functionlity works when given valid arguments."""
+        """Tests if the set functionality works when given valid arguments."""
         old = SOCO.bass
         self.assertIn(old, self.valid_values, NOT_IN_RANGE)
         # Values on the boundaries of the valid equivalence partition
@@ -183,14 +183,14 @@ class Bass(unittest.TestCase):
 
 
 class Treble(unittest.TestCase):
-    """Unit tests for the treble method This class implements a full boundary
+    """Unit tests for the treble method. This class implements a full boundary
     value test."""
 
     def setUp(self):  # pylint: disable-msg=C0103
         self.valid_values = range(-10, 11)
 
     def test_get_and_set(self):
-        """Tests if the set functionlity works when given valid arguments."""
+        """Tests if the set functionality works when given valid arguments."""
         old = SOCO.treble
         self.assertIn(old, self.valid_values, NOT_IN_RANGE)
         # Values on the boundaries of the valid equivalence partition
@@ -224,10 +224,13 @@ class GetCurrentTrackInfo(unittest.TestCase):
         # the test_get doc string
         self.info_keys = sorted(
             [
+                "account_serial",
+                "service_id",
                 "album",
                 "artist",
                 "title",
                 "uri",
+                "metadata",
                 "playlist_position",
                 "duration",
                 "album_art",
@@ -236,9 +239,9 @@ class GetCurrentTrackInfo(unittest.TestCase):
         )
 
     def test_get(self):
-        """Test is the return value is a dictinary and contains the following
-        keys: album, artist, title, uri, playlist_position, duration,
-        album_art and position
+        """Test if the return value is a dictionary and contains the following
+        keys: account_serial, service_id, album, artist, title, uri, metadata,
+        playlist_position, duration, album_art and position
         """
         info = SOCO.get_current_track_info()
         self.assertIsInstance(info, dict, "Returned info is not a dict")
@@ -281,7 +284,7 @@ class GetQueue(unittest.TestCase):
         )
 
     def test_get(self):
-        """Tests is return value is a list of dictionaries and if each of
+        """Tests if return value is a list of dictionaries and if each of
         the dictionaries contain the keys: album, artist, uri, album_art and
         title
         """
@@ -322,8 +325,9 @@ class GetCurrentTransportInfo(unittest.TestCase):
         self.assertEqual(
             self.transport_info_keys,
             sorted(transport_info.keys()),
-            "The keys in the speaker info dict are not the "
-            "expected ones: {}".format(self.transport_info_keys),
+            "The keys in the speaker info dict are not the expected ones: {}".format(
+                self.transport_info_keys
+            ),
         )
         for key, value in transport_info.items():
             self.assertIsNotNone(
@@ -366,9 +370,9 @@ class GetSpeakerInfo(unittest.TestCase):
         self.assertEqual(
             self.info_keys,
             sorted(speaker_info.keys()),
-            "The "
-            "keys in speaker info are not the expected ones: {}"
-            "".format(self.info_keys),
+            "The keys in speaker info are not the expected ones: {}".format(
+                self.info_keys
+            ),
         )
         for key, value in speaker_info.items():
             self.assertIsNotNone(
@@ -377,15 +381,6 @@ class GetSpeakerInfo(unittest.TestCase):
                 "which indicate that no value was found for "
                 "it".format(key),
             )
-
-
-# class GetSpeakersIp(unittest.TestCase):
-# """ Unit tests for the get_speakers_ip method """
-
-# TODO: Awaits https://github.com/rahims/SoCo/issues/26
-
-# def test(self):
-# print SOCO.get_speakers_ip()
 
 
 class Pause(unittest.TestCase):
@@ -397,7 +392,7 @@ class Pause(unittest.TestCase):
         wait(1)
         new = SOCO.get_current_transport_info()["current_transport_state"]
         self.assertEqual(
-            new, "PAUSED_PLAYBACK", "State after pause is not " '"PAUSED_PLAYBACK"'
+            new, "PAUSED_PLAYBACK", 'State after pause is not "PAUSED_PLAYBACK"'
         )
         SOCO.play()
         wait(1)
@@ -426,13 +421,13 @@ class Play(unittest.TestCase):
         wait(1)
         on_pause = SOCO.get_current_transport_info()["current_transport_state"]
         self.assertEqual(
-            on_pause, "PAUSED_PLAYBACK", "State after pause is " 'not "PAUSED_PLAYBACK"'
+            on_pause, "PAUSED_PLAYBACK", 'State after pause is not "PAUSED_PLAYBACK"'
         )
         SOCO.play()
         wait(1)
         on_play = SOCO.get_current_transport_info()["current_transport_state"]
         self.assertEqual(
-            on_play, "PLAYING", "State after play is not " '"PAUSED_PLAYBACK"'
+            on_play, "PLAYING", 'State after play is not "PAUSED_PLAYBACK"'
         )
 
 
@@ -440,10 +435,10 @@ class Mute(unittest.TestCase):
     """Unit test for the mute method."""
 
     def test(self):
-        """Tests of the mute method works."""
+        """Tests if the mute method works."""
         old = SOCO.mute
         self.assertEqual(
-            old, 0, "The unit should not be muted when running " "the unit tests"
+            old, 0, "The unit should not be muted when running the unit tests"
         )
         SOCO.mute = True
         wait()
@@ -466,12 +461,12 @@ class RemoveFromQueue(unittest.TestCase):
         self.assertNotEqual(
             old_queue,
             new_queue,
-            "No difference between " "queues before and after removing the last item",
+            "No difference between queues before and after removing the last item",
         )
         self.assertEqual(
             len(new_queue),
             len(old_queue) - 1,
-            "The length of " "queue after removing a track is not length before - " "1",
+            "The length of queue after removing a track is not length before - 1",
         )
         # Clean up
         SOCO.add_to_queue(track_to_remove["uri"])

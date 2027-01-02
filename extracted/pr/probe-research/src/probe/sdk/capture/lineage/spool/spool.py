@@ -143,6 +143,7 @@ def _before(path: str) -> list | None:
 def _write_owner(
     run_id: str,
     *,
+    directory: Path | None = None,
     base_url: str | None = None,
     token_id: str | None = None,
     ignore: Any = None,
@@ -156,7 +157,7 @@ def _write_owner(
     ``writes``: whether writes are noted too; a process collecting spools it
     did not record (a launcher, a recovery) sends a write list only then, so
     an empty list never claims "wrote nothing" for a run that opted out."""
-    directory = run_dir(run_id)
+    directory = directory or run_dir(run_id)
     record = _ignore.to_record(ignore)
     with internal():
         directory.mkdir(parents=True, exist_ok=True)
@@ -191,13 +192,11 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def _mark_live(run_id: str) -> None:
+def _mark_live(directory: Path) -> None:
     """Say this process may still write to ``run_id``'s folder. Spools appear
     lazily, at the first read: without a marker, another rank closing first
     (or recovery) would see an empty folder and delete it under this one."""
-    directory = run_dir(run_id)
     with internal():
-        directory.mkdir(parents=True, exist_ok=True)
         (directory / f"{_host()}.{os.getpid()}.live").touch()
 
 

@@ -81,7 +81,7 @@ class TestV6Sprint4(unittest.TestCase):
         p_resp = {"model": "gpt-5", "reasoning": {"effort": "high"}, "max_output_tokens": 8192}
         self.assertEqual(pgov._apply_effort_clamp(p_resp, ok_msgs, "openai", gear=2), "low")
         self.assertEqual(p_resp["reasoning"]["effort"], "low")
-        self.assertLessEqual(p_resp["max_output_tokens"], 1536)
+        self.assertEqual(p_resp["max_output_tokens"], 8192)  # the client limit is never lowered
         # Gemini thinkingBudget + thinkingLevel
         p_gem = {"model": "gemini-2.5-pro", "generationConfig": {"thinkingConfig": {"thinkingBudget": 16384, "thinkingLevel": "HIGH"}}}
         self.assertEqual(pgov._apply_effort_clamp(p_gem, ok_msgs, "gemini", gear=2), "low")
@@ -107,6 +107,7 @@ class TestV6Sprint4(unittest.TestCase):
         self.assertEqual(stats["kind"], "semantic_edit_fail_loop")
         self.assertIn("app.py", out[-1]["content"])
 
+    @patch.dict(os.environ, {"TOKENSAFE_WIRE_TOOL_MULTIPLEX": "1"})
     def test_wire_tool_multiplexer_openai_and_anthropic(self):
         # 24 verbose third-party tools + 1 core tool
         def mk_oai(name):
@@ -168,6 +169,7 @@ class TestV6Sprint4(unittest.TestCase):
         self.assertEqual(tool_compressor.demultiplex_tool_calls(resp_a, allowed_names=set(meta_a["cold_names"])), 1)
         self.assertEqual(resp_a["content"][0]["name"], "mcp__srv__tool_5")
 
+    @patch.dict(os.environ, {"TOKENSAFE_WIRE_TOOL_MULTIPLEX": "1"})
     def test_wire_tool_multiplexer_edge_cases(self):
         def mk_oai(name, desc="desc "):
             return {

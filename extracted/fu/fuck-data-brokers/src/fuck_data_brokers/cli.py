@@ -8,7 +8,7 @@ from contextlib import contextmanager, suppress
 from collections.abc import Iterator, Sequence
 from typing import Any
 
-from . import commands, errors, kinds, mcp_server, menu, prompts, regions, registry, replies, roster, simplelogin, storage, tracker
+from . import advocacy, commands, errors, kinds, mcp_server, menu, prompts, regions, registry, replies, roster, simplelogin, storage, tracker
 from .shapes import State
 
 
@@ -22,6 +22,7 @@ def whole_number(text: str) -> int:
 
 # Every command: its name, what it does, and what it takes.
 COMMANDS: list[tuple[str, str, list[tuple[str, dict[str, Any]]]]] = [
+    ('advocate', 'write to your representative and track replies', []),
     ('optout', 'print a blank opt-out to copy and edit, without a profile or any sending', [
         ('region', dict(choices=['cn', 'hk', 'mo', 'tw', 'general'], help='mainland China, Hong Kong, Macao, Taiwan, or general if unsure which law applies')),
         ('--lang', dict(choices=['zh-Hans', 'zh-Hant', 'en', 'pt'], help='defaults to Simplified Chinese for cn, Traditional Chinese for hk/mo/tw, English for general. Portuguese for mo/general')),
@@ -66,6 +67,7 @@ COMMANDS: list[tuple[str, str, list[tuple[str, dict[str, Any]]]]] = [
     ('chase', 'reminders and complaint routes', []), ('share', 'print what you taught it, with nothing about you in it, to post as an issue', []),
     ('teach', 'it misread a reply: tell it what a few words meant, and it reads the next one itself', [('kind', {}), ('phrase', {})]),
     ('auto', 'the whole routine in one command; put it on a schedule', [('--limit', dict(type=whole_number, default=20, help='how many new letters each run (default 20)')), ('--send', dict(action='store_true', help='also send using configured mail credentials')), ('--inbox', dict(action='store_true', help='also read replies from your mailbox'))]),
+    ('mailcheck', 'check mailbox sign-in without sending or reading mail', []),
     ('inbox', 'read the brokers\' replies straight from your own mailbox; it only looks unless sort is on', []),
     ('sort', 'file broker mail into folders by request status: off unless you turn it on', [('switch', dict(nargs='?', default='', choices=['', 'on', 'off'])), ('--folder', dict(default='', metavar='NAME', help='parent folder name, default Data brokers'))]),
     ('update', 'which version this is, and how to get a newer one; it changes nothing itself', []),
@@ -122,6 +124,9 @@ def run_cli(argv: Sequence[str] | None = None) -> int | None:
             reconfigure(errors='replace')
     if args.command != 'mcp':  # it reads the bytes itself
         prompts.read_pipes_as_utf8()
+    if args.command == 'advocate':
+        with regional_output({}, force=True):
+            return commands.attempt(advocacy.do_advocate)
     if args.command in (None, 'mcp', 'update-list'):
         return menu.menu() if not args.command else mcp_server.mcp_serve() if args.command == 'mcp' else commands.do_update_list(args)
     if args.command in ('update', 'password'):  # touch no state
@@ -154,6 +159,8 @@ def regional_output(state: State, force: bool = False) -> Iterator[None]:
 
 def run_command(args: argparse.Namespace) -> int:
     state = storage.load()
+    if args.command == 'mailcheck':  # no broker list refresh or state save
+        return commands.attempt(lambda: commands.do_mailcheck(state))
     if args.command == 'optout-all':
         with regional_output(state, force=True):
             return commands.attempt(lambda: commands.do_optout_all(state, args.preview, args.everyone))

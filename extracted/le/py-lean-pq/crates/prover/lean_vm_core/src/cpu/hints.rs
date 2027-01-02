@@ -5,13 +5,15 @@ use primitives::field::{F64, g_pow};
 
 pub use isa::{BitsDest, RHint};
 
-/// The cells a provable run can address, which the [`GPow`] index covers: a memory of `2^29`
-/// cells would overflow the `2^30` stack with its three columns, so no larger one can be committed.
+/// The cells a provable run can address, which the [`GPow`] index covers: a memory commits four columns of its size,
+/// so one of this many cells fills the largest stack alone.
 pub(crate) const MAX_CELLS: u32 = 1 << (verifier::MAX_STACKED_LOG - 2);
 
-/// The exponents the [`GPow`] table can cover: an address below [`MAX_CELLS`], or a `pc` (a return
-/// target `pc + 2` too) of a bytecode a stack commits, below `2^30`.
+/// The exponents the [`GPow`] table can cover, this one included: an address below [`MAX_CELLS`], the end of an
+/// allocation that reaches it, or a `pc` of a bytecode a stack commits, below `2^30`.
 pub(crate) const MAX_INDEX: usize = 1 << verifier::MAX_LOG_BYTECODE;
+
+const _: () = assert!(MAX_CELLS as usize <= MAX_INDEX);
 
 /// The powers `g^k` paired with a reverse index `g^k ↦ k`, both grown on demand
 /// (recursion depth, and so the address range, is unbounded).
@@ -157,7 +159,7 @@ impl GPow {
 
     #[cold]
     fn extend(&mut self, upto: usize) {
-        assert!(upto < MAX_INDEX, "address space overflow (program too large)");
+        assert!(upto <= MAX_INDEX, "address space overflow (program too large)");
         let step = g_pow(STRIDE);
         for j in self.strides.len()..=upto / STRIDE {
             let p = self.strides[j - 1] * step;
@@ -166,14 +168,15 @@ impl GPow {
         }
     }
 
-    /// Announce that `g^k` may come back for inversion, because the interpreter
+    /// `g^k`, announced: it may come back for inversion, because the interpreter
     /// is about to store it in memory as an address. Covers `k` first. Idempotent.
-    pub fn note(&mut self, k: usize) {
+    pub fn note(&mut self, k: usize) -> F64 {
         self.grow_to(k);
         let x = self.pow(k);
         if self.index.find(x).is_none() {
             self.index.insert(x, k as u32);
         }
+        x
     }
 
     /// The discrete log of `x`, if it is a g-power below `MAX_CELLS`, covering it.
@@ -283,8 +286,8 @@ mod tests {
         assert_eq!(g.log(F64::ZERO), None);
     }
 
-    /// An announced exponent at or past the bound is refused, so a return target past `MAX_CELLS`
-    /// never reads as an address.
+    /// An announced exponent at or past the bound is refused, so an address past the bytecode
+    /// never reads as a jump target.
     #[test]
     fn log_below_refuses_exponents_past_its_bound() {
         let mut g = GPow::new(200);

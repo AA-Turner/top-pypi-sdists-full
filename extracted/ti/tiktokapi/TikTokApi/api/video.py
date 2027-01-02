@@ -2,18 +2,25 @@ from __future__ import annotations
 
 import builtins
 import json
+from collections.abc import Mapping
 from datetime import datetime
 from typing import TYPE_CHECKING, AsyncIterator, ClassVar, Optional, Union
 
 import httpx
 import requests
 from playwright.async_api import Error as PlaywrightError
+from requests.utils import select_proxy
 
 from .. import _secrets
 from ..exceptions import InvalidResponseException
 from ..helpers import (
-    _count_empty_page,
+    _clean_proxy,
     _get_data,
+    _hiding_certificate_warnings,
+    _httpx_proxy,
+    _Pages,
+    _request_options,
+    _socks_session,
     extract_video_id_from_url,
     requests_cookie_to_playwright_cookie,
 )
@@ -24,6 +31,16 @@ if TYPE_CHECKING:
     from .hashtag import Hashtag
     from .sound import Sound
     from .user import User
+
+
+def _get_proxy_and_limit(session, kwargs):
+    if kwargs.get("proxy") is not None:
+        return _clean_proxy(kwargs["proxy"]), {}
+    proxy = getattr(session, "proxy", None)
+    proxy = _clean_proxy(proxy if isinstance(proxy, (str, Mapping)) else None)
+    if proxy and getattr(session, "_ignore_https_errors", False) is True:
+        proxy = {**proxy, "ignore_https_errors": True}
+    return proxy, {"timeout": (30, 60)} if proxy.get("server") else {}
 
 
 class Video:
@@ -72,12 +89,11 @@ class Video:
             self.__extract_from_data()
         elif url is not None:
             i, session = self.parent._get_session(**kwargs)
-            proxy = (
-                kwargs.get("proxy")
-                if kwargs.get("proxy") is not None
-                else session.proxy
-            )
-            with _secrets.hiding_secrets(session.headers, proxy):
+            proxy, _ = _get_proxy_and_limit(session, kwargs)
+            with (
+                _secrets.hiding_secrets(session.headers, proxy),
+                _hiding_certificate_warnings(proxy),
+            ):
                 self.id = extract_video_id_from_url(
                     url, headers=session.headers, proxy=proxy
                 )
@@ -108,14 +124,20 @@ class Video:
         i, session = self.parent._get_session(**kwargs)
         if getattr(session, "_died", False):
             i, session = await self.parent._pick_session(**kwargs)
-        proxy = (
-            kwargs.get("proxy") if kwargs.get("proxy") is not None else session.proxy
-        )
+        proxy, limit = _get_proxy_and_limit(session, kwargs)
         if self.url is None:
             raise TypeError("To call video.info() you need to set the video's url.")
 
-        with _secrets.hiding_secrets(session.headers, proxy):
-            r = requests.get(self.url, headers=session.headers, proxies=proxy)
+        with (
+            _secrets.hiding_secrets(session.headers, proxy),
+            _hiding_certificate_warnings(proxy),
+        ):
+            r = (_socks_session(proxy) or requests).get(
+                self.url,
+                headers=session.headers,
+                **_request_options(proxy),
+                **limit,
+            )
         if r.status_code != 200:
             raise InvalidResponseException(
                 r.text, "TikTok returned an invalid response.", error_code=r.status_code
@@ -235,6 +257,7 @@ class Video:
         i, session = self.parent._get_session(**kwargs)
         if getattr(session, "_died", False):
             i, session = await self.parent._pick_session(**kwargs)
+        proxy, limit = _get_proxy_and_limit(session, kwargs)
         video_data = self.as_dict.get("video", {})
         downloadAddr = video_data.get("downloadAddr") or video_data.get("playAddr")
 
@@ -250,18 +273,44 @@ class Video:
         if stream:
 
             async def stream_bytes():
-                with _secrets.hiding_secrets(h, cookies):
-                    async with httpx.AsyncClient() as client:
+                with _secrets.hiding_secrets(h, cookies, proxy):
+                    proxies = _request_options(proxy)["proxies"]
+                    if (select_proxy(downloadAddr, proxies) or "").startswith("socks4"):
+                        yield await self.bytes(
+                            session_index=i, proxy=kwargs.get("proxy")
+                        )
+                        return
+                    httpx_proxy = _httpx_proxy(downloadAddr, proxy)
+                    async with httpx.AsyncClient(
+                        transport=httpx.AsyncHTTPTransport(
+                            verify=not proxy.get("ignore_https_errors"),
+                            proxy=httpx_proxy,
+                        )
+                        if httpx_proxy
+                        else None,
+                        cookies=cookies,
+                        follow_redirects=True,
+                        timeout=30,
+                    ) as client:
                         async with client.stream(
-                            "GET", downloadAddr, headers=h, cookies=cookies
+                            "GET", downloadAddr, headers=h
                         ) as response:
                             async for chunk in response.aiter_bytes():
                                 yield chunk
 
             return stream_bytes()
         else:
-            with _secrets.hiding_secrets(h, cookies):
-                resp = requests.get(downloadAddr, headers=h, cookies=cookies)
+            with (
+                _secrets.hiding_secrets(h, cookies, proxy),
+                _hiding_certificate_warnings(proxy),
+            ):
+                resp = (_socks_session(proxy) or requests).get(
+                    downloadAddr,
+                    headers=h,
+                    cookies=cookies,
+                    **(_request_options(proxy) if proxy else {}),
+                    **limit,
+                )
             return resp.content
 
     def __extract_from_data(self) -> None:
@@ -322,13 +371,12 @@ class Video:
                 async for comment in api.video(id='7041997751718137094').comments():
                     print(comment.text)
         """
-        found = 0
-        empty_pages = 0
-        while found < count:
+        pages = _Pages(count, cursor)
+        while pages.wants_more():
             params = {
                 "aweme_id": self.id,
                 "count": 20,
-                "cursor": cursor,
+                "cursor": pages.cursor,
             }
 
             resp = await self.parent.make_request(
@@ -338,24 +386,8 @@ class Video:
                 session_index=kwargs.get("session_index"),
             )
 
-            if resp is None:
-                raise InvalidResponseException(
-                    resp, "TikTok returned an invalid response."
-                )
-
-            items = _get_data(resp, "comments", found) or []
-            for video in items:
+            for video in pages.read(resp, "comments", "has_more"):
                 yield self.parent.comment(data=video, video_id=self.id)
-                found += 1
-                if found >= count:
-                    return
-
-            if not found or not resp.get("has_more", False):
-                return
-
-            empty_pages = 0 if items else _count_empty_page(resp, empty_pages, found)
-
-            cursor = resp.get("cursor")
 
     async def related_videos(
         self, count: int = 30, cursor: int = 0, **kwargs

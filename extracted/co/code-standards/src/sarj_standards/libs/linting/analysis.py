@@ -54,7 +54,7 @@ from .result_cache import (
     file_identity,
     notice_outcomes,
 )
-from .runner import SKILL_TEXT_RULES, GroupedPaths, NativePackage, group_paths
+from .runner import KOTLIN_TEXT_RULES, SKILL_TEXT_RULES, GroupedPaths, NativePackage, group_paths
 
 
 _MILLISECONDS_PER_SECOND = 1_000
@@ -80,9 +80,11 @@ _AGENT_INSTRUCTION_BUDGET_FINGERPRINT_ANCHOR = "Keep agent instructions within 1
 _LINE_REFERENCE = re.compile(r"(\bline |(?:\.(?:py|[cm]?tsx?)|<path>):)\d+")
 _LINE_REFERENCE_RULES = frozenset(
     {
+        ("oxlint", "@sarj/no-duplicate-module-constant"),
         ("oxlint", "@sarj/no-duplicate-module-function"),
         ("oxlint", "@sarj/no-duplicate-type-declaration"),
         ("oxlint", "@sarj/no-redeclared-zod-brand"),
+        ("oxlint", "@sarj/prefer-shared-zod-constraint"),
         ("sarj-python-lint", "duplicate-module-helper"),
         ("sarj-python-lint", "duplicate-pytest-fixture-params"),
         ("sarj-python-lint", "no-duplicate-dunder-all-entry"),
@@ -137,11 +139,24 @@ _FORMER_MESSAGES: Final[Mapping[str, str]] = {
         "This bare `<div>` has no attributes and wraps a single JSX element. Remove the redundant wrapper node or add "
         "the layout/semantic attributes it requires."
     ),
+    "oxlint:@sarj/no-raw-content-type-comparison": (
+        "HTTP `Content-Type` headers can include optional whitespace and parameters such as `; charset=utf-8`. "
+        'Extract, trim, and lowercase the media type first (`(contentType ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? ""`), '
+        "or match with a case-insensitive regular expression allowing optional whitespace before `;` "
+        "(e.g. `/^application\\/json(?:\\s*;|$)/i`)."
+    ),
     "oxlint:@sarj/no-silent-zod-recovery": (
         "Rows that fail this safeParse vanish from the list, so a producer change hides real records. Parse with "
         "`z.array(RowSchema)` and fail the page, or keep each failed row as an explicit unreadable entry."
     ),
+    "oxlint:@sarj/no-split-sql-writes": (
+        "Each of these SQL writes commits alone, so a failure between them leaves half of the change. Send them "
+        "together: `batch([...])` on D1, a transaction elsewhere."
+    ),
     "oxlint:@sarj/require-camelcase-properties": "Property `{name}` must use camelCase outside an external contract.",
+    "sarj-iac-lint:no-increase-over-log-metric": (
+        "increase() over a log-based user metric returns nothing on a sparse series; use sum_over_time instead"
+    ),
     "sarj-iac-lint:prefer-terraform-data": (
         "null_resource needs the hashicorp/null provider; use the built-in terraform_data with triggers_replace and a "
         "moved block"
@@ -177,11 +192,19 @@ _FORMER_WORDING: Final[Mapping[str, tuple[str, str]]] = {
         "give each selected expression an alias and read `result.named_results()`.",
         "let the driver match columns by name, for example with `class_row(Model)`.",
     ),
+    "sarj-python-lint:no-unimplemented-test-double": (
+        (
+            "let the code under test take a small role Protocol the double implements fully, or use "
+            "create_autospec(Contract, instance=True, spec_set=True) and assert the other methods were not called."
+        ),
+        "use create_autospec(Contract, instance=True, spec_set=True) and configure the methods the test uses.",
+    ),
 }
 _ADDED_TEXT: Final[Mapping[str, str]] = {
     "oxlint:@sarj/no-silent-zod-recovery": " Check deployed values first",
     "sarj-iac-lint:no-authoritative-iam": ". Destroying it ",
     "sarj-iac-lint:no-ignored-declared-attribute": ". Read the plan ",
+    "sarj-iac-lint:no-terraform-comments": " A Semgrep directive ",
     "sarj-iac-lint:no-string-absence-sentinel": " Change every caller and reader together:",
     "sarj-iac-lint:require-cloud-sql-encrypted-connections": ". First ",
     "sarj-iac-lint:require-namespace-pod-security-level": ". If pods already run there, ",
@@ -198,7 +221,7 @@ _RATCHET_SEARCH_SPAN = 10_000
 _REPLACED_PORT_EVIDENCE = "is typed directly by production classes and replaced in tests by a subclass or mock spec"
 _MAX_FORMER_PORT_CONSUMERS = 40
 _MAX_FORMER_PORT_DOUBLES = 10
-_IAC_PROJECT_RULES = frozenset(
+IAC_PROJECT_RULES: Final = frozenset(
     {
         "no-dead-environment-input",
         "no-delayed-module-reads",
@@ -426,7 +449,7 @@ def _collect_native_reports(
     overlap_outputs = (
         not revision_only
         and not routed.iac
-        and (iac_rule_ids is None or not _IAC_PROJECT_RULES.isdisjoint(iac_rule_ids))
+        and (iac_rule_ids is None or not IAC_PROJECT_RULES.isdisjoint(iac_rule_ids))
     )
     pool_context = (
         ThreadPoolExecutor(
@@ -585,7 +608,9 @@ def baseline_alternates(diagnostic: Diagnostic) -> Iterator[str]:
         name = diagnostic.message.partition("`")[2].partition("`")[0]
         yield diagnostic_fingerprint(diagnostic, anchor=former.replace("{name}", name))
     if (reworded := _FORMER_WORDING.get(rule)) is not None and reworded[0] in diagnostic.message:
-        yield diagnostic_fingerprint(diagnostic, anchor=diagnostic.message.replace(*reworded))
+        worded = replace(diagnostic, message=diagnostic.message.replace(*reworded))
+        yield diagnostic_fingerprint(worded, anchor=worded.message)
+        yield from baseline_alternates(worded)
     if rule == "sarj-python-lint:require-port-for-service" and _REPLACED_PORT_EVIDENCE in diagnostic.message:
         doubles = range(_MAX_FORMER_PORT_DOUBLES + 1)
         for consumers, subclasses, mocks in product(range(1, _MAX_FORMER_PORT_CONSUMERS + 1), doubles, doubles):
@@ -1034,10 +1059,16 @@ def _text_report(
     rule_ids: frozenset[str] | None = None,
     use_cache: bool = True,
 ) -> ToolReport | None:
-    skill_rules = SKILL_TEXT_RULES if rule_ids is None else SKILL_TEXT_RULES & rule_ids
+    skill_rules, kotlin_rules = (
+        rules if rule_ids is None else rules & rule_ids for rules in (SKILL_TEXT_RULES, KOTLIN_TEXT_RULES)
+    )
     batches = tuple(
         (files, rules)
-        for files, rules in ((grouped.text, rule_ids), (grouped.skills, skill_rules))
+        for files, rules in (
+            (grouped.text, rule_ids),
+            (grouped.skills, skill_rules),
+            (grouped.kotlin, kotlin_rules),
+        )
         if files and rules != frozenset()
     )
     if not batches:
@@ -1242,13 +1273,13 @@ def _iac_contracts(root: Path, *, staged: bool, enabled: bool, has_sources: bool
 def _iac_outputs_report(
     root: Path, *, staged: bool, rule_ids: frozenset[str] | None, revision_only: bool = False
 ) -> ToolReport | None:
-    if revision_only or (rule_ids is not None and _IAC_PROJECT_RULES.isdisjoint(rule_ids)):
+    if revision_only or (rule_ids is not None and IAC_PROJECT_RULES.isdisjoint(rule_ids)):
         return None
     try:
         return _iac_project_report(
             root,
             staged=staged,
-            rule_ids=_IAC_PROJECT_RULES if rule_ids is None else _IAC_PROJECT_RULES & rule_ids,
+            rule_ids=IAC_PROJECT_RULES if rule_ids is None else IAC_PROJECT_RULES & rule_ids,
             required=rule_ids is not None,
         )
     except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] -- incomplete consumer evidence must fail this analysis without erasing other engines.
@@ -1257,7 +1288,7 @@ def _iac_outputs_report(
 
 
 def _iac_file_rules(rule_ids: frozenset[str] | None) -> frozenset[str] | None:
-    return None if rule_ids is None else rule_ids - _IAC_PROJECT_RULES
+    return None if rule_ids is None else rule_ids - IAC_PROJECT_RULES
 
 
 def _iac_project_report(root: Path, *, staged: bool, rule_ids: frozenset[str], required: bool) -> ToolReport | None:

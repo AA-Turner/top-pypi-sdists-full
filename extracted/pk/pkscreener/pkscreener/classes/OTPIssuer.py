@@ -29,6 +29,7 @@ All side effects (reading/committing the metadata, publishing the PDF, issuing a
 passed in as callables, so the decision logic runs without a network or database.
 """
 from pkscreener.classes import OTPMetadata as meta
+from pkscreener.classes import OTPKeyRefresh
 
 REUSED, ISSUED, FREE_ISSUED, EXTENDED, FAILED = "reused", "issued", "free", "extended", "failed"
 
@@ -115,9 +116,24 @@ def data_keys_for_model(model, db_manager=None):
 
 
 
+KEYRING_DAYS = 90  # calendar days of paid keys carried in the plan PDF = how far back historical analysis can go
+
+
+def data_keyring_for_model(model, db_manager=None, days=KEYRING_DAYS):
+    """``{keyDate: paidKey}`` for the last ``days`` days; only paid models get one (historical intraday)."""
+    try:
+        if not meta.is_paid_model(model):
+            return {}
+        from PKDevTools.classes.DBManager import DBManager
+        db = db_manager or DBManager()
+        return db.getRecentPaidKeys(days) or {}
+    except Exception:
+        return {}
+
+
 # --------------------------------------------------------------------------- real dependencies
 def default_deps(token, issue_free_otp, owner="pkjmesra", repo="PKScreener", branch="SubData",
-                 claim_for=None, data_keys_for=None):
+                 claim_for=None, data_keys_for=None, keyring_for=None):
     """Wire ``resolve_otp`` to GitHub: metadata via the contents API, PDFs via the SafeGitHubCommitter.
 
     ``claim_for(userid, model, plan_valid_until)`` returns the signed plan claim to embed in the PDF
@@ -165,8 +181,33 @@ def default_deps(token, issue_free_otp, owner="pkjmesra", repo="PKScreener", bra
             kwargs["baseDataKey"] = base_key
         if paid_key:
             kwargs["paidDataKey"] = paid_key
-        created = PKPikey.createFile(str(userid), str(otp), str(userid), **kwargs)
+        try:
+            keyring = (keyring_for or data_keyring_for_model)(model) if paid_key else {}
+        except Exception:
+            keyring = {}
+        # A paid PDF without its paid key or 90-day ring would open the account but not its history:
+        # refuse it, keep the previous PDF, and let the next run try again.
+        problem = OTPKeyRefresh.paid_keys_problem(model, base_key, paid_key, keyring)
+        if problem:
+            print(f"[OTP] Not publishing the PDF of user {userid}: {problem}. Retrying on the next run.")
+            return False
+        created = False
+        if keyring:
+            try:
+                created = PKPikey.createFile(str(userid), str(otp), str(userid), paidKeyring=keyring, **kwargs)
+            except TypeError:  # older PKDevTools without keyring support
+                created = False
         if not created:
+            created = PKPikey.createFile(str(userid), str(otp), str(userid), **kwargs)
+        if not created:
+            return False
+        # Read the file back with its OTP before it is committed: only what was written may be published.
+        found_base, found_paid = PKPikey.readDataKeys(str(userid), str(otp))
+        found_ring = (PKPikey.readPaidKeyring(str(userid), str(otp)) if hasattr(PKPikey, "readPaidKeyring") else {}) or {}
+        reason = OTPKeyRefresh.verify_created(model, (base_key, paid_key, keyring), (found_base, found_paid, found_ring))
+        if reason:
+            PKPikey.removeSavedFile(str(userid))
+            print(f"[OTP] Not publishing the PDF of user {userid}: {reason}. Retrying on the next run.")
             return False
         path = PKPikey.savedFilePath(str(userid))
         res = SafeGitHubCommitter(token, owner).commit_large_binary_file(

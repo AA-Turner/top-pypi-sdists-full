@@ -15,6 +15,7 @@ from asgi_webdav.constants import (
     DAVCreationDatePrecision,
     DAVDepth,
     DAVPath,
+    DAVPathWindows,
     DAVRangeType,
     DAVRequestRange,
     DAVResponseContentRange,
@@ -22,6 +23,7 @@ from asgi_webdav.constants import (
     DAVUser,
 )
 from asgi_webdav.exceptions import (
+    DAVException,
     DAVExceptionPropfindFiniteDepth,
     DAVExceptionProviderInitFailed,
 )
@@ -31,6 +33,7 @@ from asgi_webdav.property import (
     PropfindMode,
     PropfindPolicy,
 )
+from asgi_webdav.provider import webhdfs as webhdfs_module
 from asgi_webdav.provider.webhdfs import (
     FileStatus,
     WebHDFSProvider,
@@ -403,36 +406,29 @@ def test_get_url() -> None:
         read_only=False,
         ignore_property_extra=False,
     )
-    url = root._get_url_path(path=DAVPath("/new_folder/file.txt"), user_name=None)
+    with pytest.raises(DAVException):
+        root._get_url_path(path=DAVPath("/new_folder/file.txt"), user_name=None)
     user_url = root._get_url_path(path=DAVPath("/new_folder/file.txt"), user_name="me")
-    url_2 = root._get_url_path(path=DAVPath("/new_folder/file#1.txt"), user_name=None)
     user_url_2 = root._get_url_path(
         path=DAVPath("/new_folder/file#1.txt"), user_name="me"
     )
-    assert url == DAVPath("/new_folder/file.txt")
     assert user_url == DAVPath("/user/me/new_folder/file.txt")
-    assert url_2 == DAVPath("/new_folder/file%231.txt")
     assert user_url_2 == DAVPath("/user/me/new_folder/file%231.txt")
-    root_2 = WebHDFSProvider(
+
+    shared = WebHDFSProvider(
         config=Config(),
         prefix=DAVPath(),
         uri="http://my_domain.com:9870/webhdfs/v1",
-        home_dir=True,
+        home_dir=False,
         read_only=False,
         ignore_property_extra=False,
     )
-    url_3 = root_2._get_url_path(path=DAVPath("/new_folder/file.txt"), user_name=None)
-    user_url_3 = root_2._get_url_path(
-        path=DAVPath("/new_folder/file.txt"), user_name="me"
-    )
-    url_4 = root_2._get_url_path(path=DAVPath("/new_folder/file#1.txt"), user_name=None)
-    user_url_4 = root_2._get_url_path(
-        path=DAVPath("/new_folder/file#1.txt"), user_name="me"
-    )
-    assert url_3 == DAVPath("/new_folder/file.txt")
-    assert user_url_3 == DAVPath("/user/me/new_folder/file.txt")
-    assert url_4 == DAVPath("/new_folder/file%231.txt")
-    assert user_url_4 == DAVPath("/user/me/new_folder/file%231.txt")
+    assert shared._get_url_path(
+        path=DAVPath("/new_folder/file.txt"), user_name=None
+    ) == DAVPath("/new_folder/file.txt")
+    assert shared._get_url_path(
+        path=DAVPath("/new_folder/file#1.txt"), user_name=None
+    ) == DAVPath("/new_folder/file%231.txt")
 
 
 @pytest.mark.asyncio
@@ -1220,6 +1216,76 @@ async def test_get_dav_property_d1_infinity_lists_children(
     assert dav_properties[dir_path].is_collection
 
 
+async def test_get_dav_property_d1_infinity_skips_invalid_child_path(
+    mock_provider: WebHDFSProvider,
+    fake_request: DAVRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(webhdfs_module, "DAVPathImpl", DAVPathWindows)
+    mock_provider.client.get = AsyncMock(  # type: ignore[method-assign]
+        return_value=_ok_response(
+            {
+                "FileStatuses": {
+                    "FileStatus": [
+                        {
+                            "pathSuffix": "bad\\name",
+                            "type": "FILE",
+                            "length": 1,
+                            "modificationTime": 1000,
+                        },
+                        {
+                            "pathSuffix": "good.txt",
+                            "type": "FILE",
+                            "length": 2,
+                            "modificationTime": 2000,
+                        },
+                    ]
+                }
+            }
+        )
+    )
+
+    dav_properties: dict[DAVPath, DAVProperty] = {}
+    await mock_provider._get_dav_property_d1_infinity(
+        dav_properties=dav_properties,
+        request=fake_request,
+        url_path=cast(type[DAVPath], getattr(webhdfs_module, "DAVPathImpl"))(
+            "/user/testuser/folder"
+        ),
+        infinity=False,
+    )
+
+    assert set(dav_properties) == {DAVPathWindows("/user/testuser/folder/good.txt")}
+
+
+def test_get_url_path_uses_platform_impl(
+    mock_provider: WebHDFSProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(webhdfs_module, "DAVPathImpl", DAVPathWindows)
+
+    shared_provider = WebHDFSProvider(
+        uri="http://fake-hdfs:9870/webhdfs/v1",
+        config=mock_provider.config,
+        home_dir=False,
+        prefix="",
+        read_only=False,
+        ignore_property_extra=False,
+    )
+    shared_path = shared_provider._get_url_path(DAVPath("/file"), None)
+    assert isinstance(shared_path, DAVPathWindows)
+    assert shared_path.raw == "/file"
+
+    home_path = mock_provider._get_url_path(DAVPath("/file"), "alice")
+    assert isinstance(home_path, DAVPathWindows)
+    assert home_path.raw == "/user/alice/file"
+
+    with pytest.raises(DAVException):
+        mock_provider._get_url_path(DAVPath("/file"), None)
+
+    with pytest.raises(ValueError):
+        shared_provider._get_url_path(DAVPath("/CON"), None)
+
+
 async def test_do_propfind_depth_one_lists_children(
     mock_provider: WebHDFSProvider, fake_request: DAVRequest
 ) -> None:
@@ -1570,3 +1636,81 @@ async def test_create_dav_property_obj_extra_policy(
     prop = await mock_provider._create_dav_property_obj(fake_request, path, status)
     assert prop.extra_data == {}
     assert prop.extra_not_found == [("urn:x", "author")]
+
+
+def _tree_permission_request(
+    method: str,
+    username: str,
+    permissions: list[str],
+    *,
+    anonymous: bool = False,
+) -> DAVRequest:
+    headers = {"destination": "/dst"} if method == "MOVE" else None
+    request = create_dav_request_object(method=method, path="/file", headers=headers)
+    request.lock_ifs = []
+    request.update_distribute_info(DAVPath("/"))
+    request.user = DAVUser(username, "", permissions, False, anonymous=anonymous)
+    return request
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["DELETE", "MOVE"])
+async def test_tree_permission_fails_closed_for_restricted_non_home_dir(
+    mock_provider: WebHDFSProvider, method: str
+) -> None:
+    mock_provider.home_dir = False
+    mock_provider.prefix = DAVPath("/")
+    client_mock = cast(Any, mock_provider.client)
+    if method == "DELETE":
+        admin_status = 204
+        do_call = mock_provider.do_delete
+    else:
+        admin_status = 201
+        do_call = mock_provider.do_move
+
+    restricted = _tree_permission_request(method, "restricted", ["+^/allowed"])
+    response = await do_call(restricted)
+    assert response.status == 403
+    client_mock.delete.assert_not_awaited()
+    client_mock.put.assert_not_awaited()
+
+    anonymous = _tree_permission_request(
+        method, "anonymous", ["+^/allowed"], anonymous=True
+    )
+    response = await do_call(anonymous)
+    assert response.status == 401
+    client_mock.delete.assert_not_awaited()
+    client_mock.put.assert_not_awaited()
+
+    provider_method = AsyncMock(return_value=admin_status)
+    if method == "DELETE":
+        mock_provider._do_delete = provider_method  # type: ignore[method-assign]
+    else:
+        mock_provider._do_move = provider_method  # type: ignore[method-assign]
+    admin = _tree_permission_request(method, "admin", ["+"])
+    response = await do_call(admin)
+    assert response.status == admin_status
+    provider_method.assert_awaited_once()
+    assert await mock_provider.check_tree_permission(admin)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["DELETE", "MOVE"])
+async def test_tree_permission_keeps_home_dir_behavior(
+    mock_provider: WebHDFSProvider, method: str
+) -> None:
+    mock_provider.home_dir = True
+    mock_provider.prefix = DAVPath("/")
+    request = _tree_permission_request(method, "restricted", ["+^/allowed"])
+    if method == "DELETE":
+        provider_method = AsyncMock(return_value=204)
+        mock_provider._do_delete = provider_method  # type: ignore[method-assign]
+        response = await mock_provider.do_delete(request)
+        expected = 204
+    else:
+        provider_method = AsyncMock(return_value=201)
+        mock_provider._do_move = provider_method  # type: ignore[method-assign]
+        response = await mock_provider.do_move(request)
+        expected = 201
+    assert response.status == expected
+    provider_method.assert_awaited_once()

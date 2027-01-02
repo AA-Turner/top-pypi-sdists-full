@@ -326,8 +326,14 @@ class TagRunner:
         return True
 
     def _open_tab(self, tree: EtreeElement) -> bool:
-        """Open a tab."""
-        _ = tree
+        """Open a tab.
+
+        In paragraph properties, `w:tab` elements inside a `w:tabs` element define the
+        positions of the tab stops. These are not tab characters.
+        """
+        parent = tree.getparent()
+        if parent is not None and get_prefixed_tag(parent) == "w:tabs":
+            return False
         self.tables.insert_text_as_new_run("\t")
         return True
 
@@ -361,8 +367,10 @@ class TagRunner:
         this_tr = this_tbl[-1]
 
         # vertical merge. copy cell above. These will already exist as Par instances
-        # with no text.
-        if do_merge and pr.get("vMerge", "Not None") is None and len(this_tbl) > 1:
+        # with no text. Word writes `<w:vMerge/>` for these cells. Other applications
+        # write the default value: `<w:vMerge w:val="continue"/>`.
+        is_continued = pr.get("vMerge", "Not merged") in {None, "continue"}
+        if do_merge and is_continued and len(this_tbl) > 1:
             self.tables.set_caret(tree_depth)
             prev_tr = this_tbl[-2]
             tc_idx = len(this_tr) - 1

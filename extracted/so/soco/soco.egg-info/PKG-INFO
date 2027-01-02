@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: soco
-Version: 0.33.4
+Version: 0.34.1
 Summary: SoCo (Sonos Controller) is a simple library to control Sonos speakers.
 Author-email: The SoCo-Team <python-soco@googlegroups.com>
 License-Expression: MIT
@@ -44,12 +44,10 @@ Requires-Dist: pytest>=2.5; extra == "testing"
 Requires-Dist: pytest-asyncio; extra == "testing"
 Requires-Dist: aiohttp; extra == "testing"
 Requires-Dist: graphviz; extra == "testing"
-Requires-Dist: flake8; extra == "testing"
 Requires-Dist: pylint; extra == "testing"
-Requires-Dist: coveralls; extra == "testing"
-Requires-Dist: pytest-cov<2.6.0; extra == "testing"
+Requires-Dist: ruff==0.17.8; extra == "testing"
+Requires-Dist: pytest-cov; extra == "testing"
 Requires-Dist: wheel; extra == "testing"
-Requires-Dist: black>=24.4.0; python_version >= "3.10" and extra == "testing"
 Requires-Dist: requests-mock; extra == "testing"
 Requires-Dist: twine; extra == "testing"
 Requires-Dist: build; extra == "testing"
@@ -91,7 +89,7 @@ Use pip:
 ``pip install soco``
 
 
-SoCo depends on a number of Python packages. If you use pip to install Soco,
+SoCo depends on a number of Python packages. If you use pip to install SoCo,
 the dependencies will be installed automatically for you. If not, you can inspect
 the requirements in the `requirements.txt <https://github.com/SoCo/SoCo/blob/master/requirements.txt>`_
 file.
@@ -251,7 +249,7 @@ Related Projects
 ----------------
 
 **Socos** is a command line tool for controlling Sonos devices. It is developed
-in conjunction with Soco, but in a `separate repository <https://github.com/SoCo/socos>`_.
+in conjunction with SoCo, but in a `separate repository <https://github.com/SoCo/socos>`_.
 
 **SoCo-CLI** (`soco-cli <https://github.com/avantrec/soco-cli>`_) is a powerful and
 fully-featured command line tool suitable for use in scripts, scheduled tasks, etc. It

@@ -13,11 +13,11 @@ import logging
 from functools import partial
 
 import authcaptureproxy
-from authcaptureproxy.examples.amazon_waf import AmazonWAFInterceptor
 from bs4 import BeautifulSoup
 from yarl import URL
 
 from alexapy.alexalogin import AlexaLogin
+from alexapy.amazon_waf import AmazonWAFInterceptor
 from alexapy.helpers import hide_email, hide_password
 
 _LOGGER = logging.getLogger(__name__)

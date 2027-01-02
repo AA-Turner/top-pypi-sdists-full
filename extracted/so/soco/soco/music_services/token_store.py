@@ -6,8 +6,9 @@ which saves the tokens in a config file.
 
 """
 
-from os import path, makedirs
 import json
+from os import makedirs, path
+
 import appdirs
 
 
@@ -43,6 +44,8 @@ class JsonFileTokenStore(TokenStoreBase):
         """Instantiate instance variables
 
         Args:
+            filepath (str): The path of the JSON file in which to store the
+                tokens.
             token_collection (str): The name of the token collection to use. This may be
                 used to store different token collections for different client programs.
 

@@ -68,6 +68,19 @@ fn server_initialize_result() -> InitializeResult {
     }
 }
 
+/// Byte offsets of LSP line starts, including the empty line after a final terminator.
+fn line_starts(text: &str) -> impl Iterator<Item = usize> + '_ {
+    let breaks = text
+        .bytes()
+        .enumerate()
+        .filter_map(move |(offset, byte)| match byte {
+            b'\n' => Some(offset + 1),
+            b'\r' if text.as_bytes().get(offset + 1) != Some(&b'\n') => Some(offset + 1),
+            _ => None,
+        });
+    std::iter::once(0).chain(breaks)
+}
+
 pub struct LanguageServer {
     linter: Linter,
     send_diagnostics_callback: Box<dyn Fn(PublishDiagnosticsParams)>,
@@ -104,9 +117,11 @@ impl Wasm {
     }
 
     #[wasm_bindgen(js_name = updateConfig)]
-    pub fn update_config(&mut self, source: &str) {
-        *self.0.linter.config_mut() = FluffConfig::from_source(source, None);
+    pub fn update_config(&mut self, source: &str) -> Result<(), String> {
+        *self.0.linter.config_mut() =
+            FluffConfig::try_from_source(source, None).map_err(|err| err.value)?;
         self.0.recheck_files();
+        Ok(())
     }
 
     #[wasm_bindgen(js_name = onInitialize)]
@@ -217,19 +232,19 @@ impl LanguageServer {
         }
     }
 
-    fn format(&mut self, uri: Uri) -> Vec<lsp_types::TextEdit> {
+    fn format(&self, uri: Uri) -> Vec<lsp_types::TextEdit> {
         if self.is_ignored(&uri) {
             return Vec::new();
         }
 
-        let text = self.documents.get(&uri).cloned().unwrap();
+        let text = self.documents.get(&uri).unwrap();
         let filename = file_uri_to_path(&uri).map(|path| path.to_string_lossy().to_string());
-        let new_text = self.format_source(&text, filename);
-        self.documents.insert(uri.clone(), new_text.clone());
-        Self::build_edits(new_text)
+        // The client may discard the edits. Only didChange confirms the new text.
+        let new_text = self.format_source(text, filename);
+        Self::build_edits(text, new_text)
     }
 
-    fn format_source(&mut self, source: &str, filename: Option<String>) -> String {
+    fn format_source(&self, source: &str, filename: Option<String>) -> String {
         match self.linter.lint_string(source, filename, true) {
             Ok(tree) => tree.fix_string(),
             Err(e) => {
@@ -239,14 +254,17 @@ impl LanguageServer {
         }
     }
 
-    fn build_edits(new_text: String) -> Vec<lsp_types::TextEdit> {
+    fn build_edits(old_text: &str, new_text: String) -> Vec<lsp_types::TextEdit> {
         let start_position = Position {
             line: 0,
             character: 0,
         };
+        // The range has to cover the document being replaced. The formatted text
+        // can be shorter, which would leave the end of the old document behind.
+        let (last_line, start) = line_starts(old_text).enumerate().last().unwrap_or_default();
         let end_position = Position {
-            line: new_text.lines().count() as u32,
-            character: new_text.chars().count() as u32,
+            line: last_line as u32,
+            character: old_text[start..].encode_utf16().count() as u32,
         };
 
         vec![lsp_types::TextEdit {
@@ -330,6 +348,8 @@ impl LanguageServer {
             }
         };
 
+        // The parser omits a leading BOM. In the editor it occupies one UTF-16 unit.
+        let has_bom = result.newline_map().has_bom();
         let diagnostics = result
             .into_violations()
             .into_iter()
@@ -337,7 +357,8 @@ impl LanguageServer {
                 let range = {
                     let pos = Position::new(
                         (violation.line_no as u32).saturating_sub(1),
-                        (violation.line_pos as u32).saturating_sub(1),
+                        (violation.line_pos as u32).saturating_sub(1)
+                            + u32::from(has_bom && violation.line_no == 1),
                     );
                     lsp_types::Range::new(pos, pos)
                 };
@@ -713,6 +734,25 @@ mod tests {
     }
 
     #[test]
+    fn diagnostics_use_document_columns_after_a_bom() {
+        let root = TempRoot::new();
+        fs::write(
+            root.path.join(".sqruff"),
+            "[sqruff]\ndialect = ansi\nrules = CP01\n",
+        )
+        .unwrap();
+        let (lsp, diagnostics) = diagnostics_lsp(&root.path);
+        let path = root.path.join("query.sql");
+        let sql = "\u{feff}SELECT a from foo\n";
+        fs::write(&path, sql).unwrap();
+        lsp.check_file(path_to_uri(&path), sql);
+        let messages = diagnostics.lock().unwrap();
+        let violations = &messages.last().unwrap().diagnostics;
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].range.start, Position::new(0, 10));
+    }
+
+    #[test]
     fn documents_use_nested_and_other_workspace_configs() {
         let root = TempRoot::new();
         let other = TempRoot::new();
@@ -869,6 +909,36 @@ mod tests {
     }
 
     #[test]
+    fn formatting_waits_for_the_client_to_apply_edits() {
+        let root = TempRoot::new();
+        fs::write(
+            root.path.join(".sqruff"),
+            "[sqruff]\ndialect = ansi\nrules = LT01\n",
+        )
+        .unwrap();
+        let path = root.path.join("query.sql");
+        let sql = "SELECT  1";
+        fs::write(&path, sql).unwrap();
+        let uri = path_to_uri(&path);
+        let (mut lsp, _) = diagnostics_lsp(&root.path);
+        lsp.documents.insert(uri.clone(), sql.to_string());
+
+        let first = lsp.format(uri.clone());
+        assert_eq!(first[0].new_text, "SELECT 1");
+        assert_eq!(lsp.documents[&uri], sql);
+        assert_eq!(lsp.format(uri.clone()), first);
+
+        lsp.on_notification(
+            DidChangeTextDocument::METHOD,
+            serde_json::json!({
+                "textDocument": { "uri": uri, "version": 2 },
+                "contentChanges": [{ "text": "SELECT 1" }]
+            }),
+        );
+        assert_eq!(lsp.documents[&uri], "SELECT 1");
+    }
+
+    #[test]
     fn formats_parenthesized_duckdb_interval_and_handles_next_request() {
         const SOURCE: &str = "select\n  case\n    when a is null\n      or b <= c + interval (3) month\n      then 1\n  end as y\nfrom t\n";
         const EXPECTED: &str = "select\n    case\n        when\n            a is null\n            or b <= c + interval (3) month\n            then 1\n    end as y\nfrom t\n";
@@ -899,6 +969,22 @@ mod tests {
                 serde_json::from_value(response.response_result.unwrap()).unwrap();
             assert_eq!(edits.len(), 1);
             assert_eq!(edits[0].new_text, EXPECTED);
+        }
+    }
+
+    #[test]
+    fn formatting_edit_covers_the_original_document() {
+        for (old_text, end) in [
+            ("SELECT 1\n\n\n", Position::new(3, 0)),
+            ("SELECT 1\r\n\r\n", Position::new(2, 0)),
+            ("SELECT 1\r\r", Position::new(2, 0)),
+            ("SELECT 1\nSELECT '😀'", Position::new(1, 11)),
+        ] {
+            let edits = LanguageServer::build_edits(old_text, "SELECT 1\n".to_string());
+
+            assert_eq!(edits.len(), 1);
+            assert_eq!(edits[0].range.start, Position::new(0, 0));
+            assert_eq!(edits[0].range.end, end, "{old_text:?}");
         }
     }
 

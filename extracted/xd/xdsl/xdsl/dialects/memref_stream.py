@@ -22,6 +22,7 @@ from xdsl.dialects.builtin import (
     IntAttr,
     IntegerAttr,
     IntegerType,
+    MemRefElementTypeInterface,
     MemRefType,
     StringAttr,
 )
@@ -308,7 +309,7 @@ class StreamingRegionOp(IRDLOperation):
 
     body = region_def("single_block")
 
-    irdl_options = (AttrSizedOperandSegments(as_property=True),)
+    irdl_options = (AttrSizedOperandSegments(),)
 
     traits = traits_def(NoTerminator())
 
@@ -489,7 +490,7 @@ class GenericOp(IRDLOperation):
 
     traits = traits_def(GenericOpHasCanonicalizationPatternsTrait())
 
-    irdl_options = (AttrSizedOperandSegments(as_property=True),)
+    irdl_options = (AttrSizedOperandSegments(),)
 
     def __init__(
         self,
@@ -933,7 +934,7 @@ class YieldOp(AbstractYieldOperation[Attribute]):
 class FillOp(IRDLOperation):
     name = "memref_stream.fill"
 
-    T: ClassVar = VarConstraint("T", AnyAttr())
+    T: ClassVar = VarConstraint.get("T", MemRefElementTypeInterface)
 
     memref = operand_def(MemRefType.constr(T))
     value = operand_def(T)

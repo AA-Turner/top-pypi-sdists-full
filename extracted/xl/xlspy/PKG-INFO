@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: xlspy
-Version: 1.5.0
+Version: 1.6.0
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
@@ -63,8 +63,10 @@ Style the result with charts, tables, formatting, and cell notes — all from Py
 **2.5 million cells in under a second, as XLSB.**
 
 Times are medians of three runs. The Windows row was measured with xlspy 1.4.0
-on Python 3.14.2 (2026-12-16); xlspy 1.5.0 adds pandas integration without
-changing these core streaming paths. WSL2 and macOS rows are historical xlspy
+on Python 3.14.2 (2026-12-16); xlspy 1.5.0 added pandas integration and
+xlspy 1.6.0 adds pivot "show values as" calculations, deeper loaded-chart
+editing and external-link repointing, without changing these core streaming
+paths. WSL2 and macOS rows are historical xlspy
 0.14.0 measurements on Python 3.14 (2026-11-05), so cross-platform differences
 are indicative, not a controlled hardware comparison.
 

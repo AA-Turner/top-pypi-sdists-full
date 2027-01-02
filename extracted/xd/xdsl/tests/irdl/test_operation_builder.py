@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+from itertools import accumulate, pairwise
+from typing import assert_type
 
 import pytest
 
@@ -15,6 +17,10 @@ from xdsl.irdl import (
     AttrSizedSuccessorSegments,
     IRDLOperation,
     SameVariadicOperandSize,
+    SameVariadicRegionSize,
+    SameVariadicResultSize,
+    SameVariadicSuccessorSize,
+    VarIRConstruct,
     attr_def,
     irdl_op_definition,
     operand_def,
@@ -36,6 +42,7 @@ from xdsl.irdl import (
 )
 from xdsl.traits import IsTerminator
 from xdsl.utils.exceptions import VerifyException
+from xdsl.utils.test_value import create_ssa_value
 
 ################################################################################
 #                                 Results                                      #
@@ -108,175 +115,6 @@ def test_var_result_builder():
     )
 
 
-@irdl_op_definition
-class TwoVarResultOp(IRDLOperation):
-    name = "test.two_var_result_op"
-
-    res1 = var_result_def(StringAttr)
-    res2 = var_result_def(StringAttr)
-    irdl_options = (AttrSizedResultSegments(),)
-
-
-def test_two_var_result_builder():
-    op = TwoVarResultOp.build(
-        result_types=[
-            [StringAttr("0"), StringAttr("1")],
-            [StringAttr("2"), StringAttr("3")],
-        ]
-    )
-    op.verify()
-    assert op.result_types == (
-        StringAttr("0"),
-        StringAttr("1"),
-        StringAttr("2"),
-        StringAttr("3"),
-    )
-
-    assert op.attributes[
-        AttrSizedResultSegments.attribute_name
-    ] == DenseArrayBase.from_list(i32, [2, 2])
-
-
-def test_two_var_result_builder2():
-    op = TwoVarResultOp.build(
-        result_types=[
-            [StringAttr("0")],
-            [StringAttr("1"), StringAttr("2"), StringAttr("3")],
-        ]
-    )
-    op.verify()
-    assert op.result_types == (
-        StringAttr("0"),
-        StringAttr("1"),
-        StringAttr("2"),
-        StringAttr("3"),
-    )
-    assert op.attributes[
-        AttrSizedResultSegments.attribute_name
-    ] == DenseArrayBase.from_list(i32, [1, 3])
-
-
-def test_two_var_result_verifier_rejects_invalid_segment_sizes():
-    op = TwoVarResultOp.create(
-        result_types=[StringAttr("0"), StringAttr("1")],
-        attributes={
-            AttrSizedResultSegments.attribute_name: DenseArrayBase.from_list(
-                i32, [1, 2]
-            )
-        },
-    )
-    with pytest.raises(
-        VerifyException,
-        match=re.escape(
-            "result count (2) does not match with the total size (3) specified in "
-            "attribute 'resultSegmentSizes'"
-        ),
-    ):
-        op.verify()
-
-
-def test_two_var_result_verifier_rejects_negative_segment_sizes():
-    op = TwoVarResultOp.create(
-        result_types=[StringAttr("0"), StringAttr("1")],
-        attributes={
-            AttrSizedResultSegments.attribute_name: DenseArrayBase.from_list(
-                i32, [-1, 3]
-            )
-        },
-    )
-    with pytest.raises(
-        VerifyException,
-        match=re.escape("'resultSegmentSizes' attribute cannot have negative elements"),
-    ):
-        op.verify()
-
-
-def test_two_var_result_verifier_rejects_wrong_number_of_segment_sizes():
-    op = TwoVarResultOp.create(
-        result_types=[StringAttr("0")],
-        attributes={
-            AttrSizedResultSegments.attribute_name: DenseArrayBase.from_list(i32, [1])
-        },
-    )
-    with pytest.raises(
-        VerifyException,
-        match=re.escape("expected 2 values in resultSegmentSizes, but got 1"),
-    ):
-        op.verify()
-
-
-def test_optional_result_verifier_rejects_invalid_segment_size():
-    op = OptionalAndVariadicResultOp.create(
-        result_types=[StringAttr("0"), StringAttr("1")],
-        attributes={
-            AttrSizedResultSegments.attribute_name: DenseArrayBase.from_list(
-                i32, [2, 0]
-            )
-        },
-    )
-    with pytest.raises(
-        VerifyException,
-        match=re.escape("expected 0 or 1 values for opt_res, but got 2"),
-    ):
-        op.verify()
-
-
-def test_required_result_verifier_rejects_invalid_segment_size():
-    op = MixedResultOp.create(
-        result_types=[StringAttr("0"), StringAttr("1")],
-        attributes={
-            AttrSizedResultSegments.attribute_name: DenseArrayBase.from_list(
-                i32, [0, 0, 2]
-            )
-        },
-    )
-    with pytest.raises(
-        VerifyException, match=re.escape("expected 1 value for res2, but got 0")
-    ):
-        op.verify()
-
-
-@irdl_op_definition
-class MixedResultOp(IRDLOperation):
-    name = "test.mixed"
-
-    res1 = var_result_def(StringAttr)
-    res2 = result_def(StringAttr)
-    res3 = var_result_def(StringAttr)
-    irdl_options = (AttrSizedResultSegments(),)
-
-
-@irdl_op_definition
-class OptionalAndVariadicResultOp(IRDLOperation):
-    name = "test.optional_and_variadic_result_op"
-
-    opt_res = opt_result_def(StringAttr)
-    var_res = var_result_def(StringAttr)
-    irdl_options = (AttrSizedResultSegments(),)
-
-
-def test_var_mixed_builder():
-    op = MixedResultOp.build(
-        result_types=[
-            [StringAttr("0"), StringAttr("1")],
-            StringAttr("2"),
-            [StringAttr("3"), StringAttr("4")],
-        ]
-    )
-    op.verify()
-    assert op.result_types == (
-        StringAttr("0"),
-        StringAttr("1"),
-        StringAttr("2"),
-        StringAttr("3"),
-        StringAttr("4"),
-    )
-
-    assert op.attributes[
-        AttrSizedResultSegments.attribute_name
-    ] == DenseArrayBase.from_list(i32, [2, 1, 2])
-
-
 ################################################################################
 #                                 Operands                                     #
 ################################################################################
@@ -312,7 +150,7 @@ def test_operand_builder_exception():
 class OptOperandOp(IRDLOperation):
     name = "test.opt_operand_op"
 
-    res = opt_operand_def(StringAttr)
+    operand = opt_operand_def(StringAttr)
 
 
 def test_opt_operand_builder():
@@ -323,6 +161,8 @@ def test_opt_operand_builder():
     op2.verify()
     assert [operand for operand in op1.operands] == [op.res]
     assert len(op2.operands) == 0
+    assert op1.operand is op.res
+    assert op2.operand is None
 
 
 def test_opt_operand_builder_two_args():
@@ -332,7 +172,7 @@ def test_opt_operand_builder_two_args():
         match=(
             re.escape(
                 "Error in test.opt_operand_op builder: optional VarIRConstruct.OPERAND 0 "
-                "'res' expects a list of size at most 1 or None, but got a list of size 2"
+                "'operand' expects a list of size at most 1 or None, but got a list of size 2"
             )
         ),
     ):
@@ -354,175 +194,6 @@ def test_var_operand_builder():
 
 
 @irdl_op_definition
-class TwoVarOperandOp(IRDLOperation):
-    name = "test.two_var_operand_op"
-
-    res1 = var_operand_def(StringAttr)
-    res2 = var_operand_def(StringAttr)
-    irdl_options = (AttrSizedOperandSegments(),)
-
-
-# Define a similar operation with the segment sizes as a property to test this case
-@irdl_op_definition
-class TwoVarOperandPropOp(IRDLOperation):
-    name = "test.two_var_operand_op"
-
-    res1 = var_operand_def(StringAttr)
-    res2 = var_operand_def(StringAttr)
-    irdl_options = (AttrSizedOperandSegments(as_property=True),)
-
-
-def test_two_var_operand_builder():
-    op1 = ResultOp.build(result_types=[StringAttr("0")])
-    op2 = TwoVarOperandOp.build(operands=[[op1, op1], [op1, op1]])
-    op2.verify()
-    assert tuple(op2.operands) == (op1.res, op1.res, op1.res, op1.res)
-    assert op2.attributes[
-        AttrSizedOperandSegments.attribute_name
-    ] == DenseArrayBase.from_list(i32, [2, 2])
-
-
-def test_two_var_operand_builder2():
-    op1 = ResultOp.build(result_types=[StringAttr("0")])
-    op2 = TwoVarOperandOp.build(operands=[[op1], [op1, op1, op1]])
-    op2.verify()
-    assert tuple(op2.operands) == (op1.res, op1.res, op1.res, op1.res)
-    assert op2.attributes[
-        AttrSizedOperandSegments.attribute_name
-    ] == DenseArrayBase.from_list(i32, [1, 3])
-
-
-def test_two_var_operand_verifier_rejects_invalid_segment_sizes():
-    op1 = ResultOp.build(result_types=[StringAttr("0")])
-    op = TwoVarOperandOp.create(
-        operands=[op1.res, op1.res],
-        attributes={
-            AttrSizedOperandSegments.attribute_name: DenseArrayBase.from_list(
-                i32, [1, 2]
-            )
-        },
-    )
-    with pytest.raises(
-        VerifyException,
-        match=re.escape(
-            "operand count (2) does not match with the total size (3) specified in "
-            "attribute 'operandSegmentSizes'"
-        ),
-    ):
-        op.verify()
-
-
-def test_two_var_operand_verifier_rejects_negative_segment_sizes():
-    op1 = ResultOp.build(result_types=[StringAttr("0")])
-    op = TwoVarOperandOp.create(
-        operands=[op1.res, op1.res],
-        attributes={
-            AttrSizedOperandSegments.attribute_name: DenseArrayBase.from_list(
-                i32, [-1, 3]
-            )
-        },
-    )
-    with pytest.raises(
-        VerifyException,
-        match=re.escape(
-            "'operandSegmentSizes' attribute cannot have negative elements"
-        ),
-    ):
-        op.verify()
-
-
-def test_two_var_operand_verifier_rejects_wrong_number_of_segment_sizes():
-    op1 = ResultOp.build(result_types=[StringAttr("0")])
-    op = TwoVarOperandOp.create(
-        operands=[op1.res, op1.res],
-        attributes={
-            AttrSizedOperandSegments.attribute_name: DenseArrayBase.from_list(i32, [2])
-        },
-    )
-    with pytest.raises(
-        VerifyException,
-        match=re.escape("expected 2 values in operandSegmentSizes, but got 1"),
-    ):
-        op.verify()
-
-
-def test_two_var_operand_verifier_rejects_too_many_segment_sizes():
-    op1 = ResultOp.build(result_types=[StringAttr("0")])
-    op = TwoVarOperandOp.create(
-        operands=[op1.res, op1.res],
-        attributes={
-            AttrSizedOperandSegments.attribute_name: DenseArrayBase.from_list(
-                i32, [1, 1, 0]
-            )
-        },
-    )
-    with pytest.raises(
-        VerifyException,
-        match=re.escape("expected 2 values in operandSegmentSizes, but got 3"),
-    ):
-        op.verify()
-
-
-def test_two_var_operand_prop_verifier_rejects_negative_segment_sizes():
-    op1 = ResultOp.build(result_types=[StringAttr("0")])
-    op = TwoVarOperandPropOp.create(
-        operands=[op1.res, op1.res],
-        properties={
-            AttrSizedOperandSegments.attribute_name: DenseArrayBase.from_list(
-                i32, [-1, 3]
-            )
-        },
-    )
-    with pytest.raises(
-        VerifyException,
-        match=re.escape(
-            "'operandSegmentSizes' attribute cannot have negative elements"
-        ),
-    ):
-        op.verify()
-
-
-def test_two_var_operand_prop_verifier_rejects_invalid_segment_total():
-    op1 = ResultOp.build(result_types=[StringAttr("0")])
-    op = TwoVarOperandPropOp.create(
-        operands=[op1.res, op1.res],
-        properties={
-            AttrSizedOperandSegments.attribute_name: DenseArrayBase.from_list(
-                i32, [1, 2]
-            )
-        },
-    )
-    with pytest.raises(
-        VerifyException,
-        match=re.escape(
-            "operand count (2) does not match with the total size (3) specified in "
-            "attribute 'operandSegmentSizes'"
-        ),
-    ):
-        op.verify()
-
-
-def test_two_var_operand_prop_builder():
-    op1 = ResultOp.build(result_types=[StringAttr("0")])
-    op2 = TwoVarOperandPropOp.build(operands=[[op1, op1], [op1, op1]])
-    op2.verify()
-    assert tuple(op2.operands) == (op1.res, op1.res, op1.res, op1.res)
-    assert op2.properties[
-        AttrSizedOperandSegments.attribute_name
-    ] == DenseArrayBase.from_list(i32, [2, 2])
-
-
-def test_two_var_operand_prop_builder2():
-    op1 = ResultOp.build(result_types=[StringAttr("0")])
-    op2 = TwoVarOperandPropOp.build(operands=[[op1], [op1, op1, op1]])
-    op2.verify()
-    assert tuple(op2.operands) == (op1.res, op1.res, op1.res, op1.res)
-    assert op2.properties[
-        AttrSizedOperandSegments.attribute_name
-    ] == DenseArrayBase.from_list(i32, [1, 3])
-
-
-@irdl_op_definition
 class SameSizeVarOperandOp(IRDLOperation):
     name = "test.same_size_var_operand_op"
 
@@ -533,13 +204,18 @@ class SameSizeVarOperandOp(IRDLOperation):
 
 
 def test_same_size_operand_builder():
-    op1 = ResultOp.build(result_types=[StringAttr("0")]).res
-    op2 = SameSizeVarOperandOp.build(operands=[[op1, op1], op1, [op1, op1]])
-    op2.verify()
-    assert tuple(op2.operands) == (op1, op1, op1, op1, op1)
-    op2 = SameSizeVarOperandOp.create(operands=[op1, op1, op1, op1, op1])
-    op2.verify()
-    assert (op2.var1, op2.op1, op2.var2) == ((op1, op1), op1, (op1, op1))
+    operands = tuple(create_ssa_value(i32) for _ in range(5))
+    groups = (operands[:2], operands[2], operands[3:])
+    built = SameSizeVarOperandOp.build(operands=groups)
+    built.verify()
+    assert tuple(built.operands) == operands
+
+    op = SameSizeVarOperandOp.create(operands=operands)
+    op.verify()
+    assert (op.var1, op.op1, op.var2) == groups
+
+    empty = SameSizeVarOperandOp.build(operands=[[], operands[2], []])
+    assert (empty.var1, empty.op1, empty.var2) == ((), operands[2], ())
 
 
 def test_same_size_operand_builder2():
@@ -728,6 +404,17 @@ def test_opt_sbregion_one_block():
     assert len(op1.region.blocks) == 1
     assert op2.region is None
 
+    with pytest.raises(VerifyException, match="expected a single block, but got 0"):
+        OptSBRegionOp.build(regions=[[Region()]]).verify()
+
+    with pytest.raises(
+        VerifyException,
+        match=re.escape(
+            "Region 'region' at position 0 expected a single block, but got 2 blocks"
+        ),
+    ):
+        OptSBRegionOp.build(regions=[[Region([Block(), Block()])]]).verify()
+
 
 @irdl_op_definition
 class VarRegionOp(IRDLOperation):
@@ -754,46 +441,23 @@ def test_var_sbregion_one_block():
     op1 = VarSBRegionOp.build(regions=[[[Block([TestTermOp.create()])]]])
     op2 = VarSBRegionOp.build(regions=[[Region(), [Block(), Block()]]])
     op1.verify()
-    # op2 would not verify - here we are testing that building works regardless of verification
     assert len(op1.regs) == 1
     assert len(op2.regs) == 2
     assert len(op2.regs[0].blocks) == 0
     assert len(op2.regs[1].blocks) == 2
+    with pytest.raises(VerifyException, match="expected a single block, but got 0"):
+        op2.verify()
 
-
-@irdl_op_definition
-class TwoVarRegionOp(IRDLOperation):
-    name = "test.two_var_region_op"
-
-    res1 = var_region_def()
-    res2 = var_region_def()
-    irdl_options = (AttrSizedRegionSegments(),)
-
-
-def test_two_var_region_builder():
-    region1 = Region()
-    region2 = Region()
-    region3 = Region()
-    region4 = Region()
-    op2 = TwoVarRegionOp.build(regions=[[region1, region2], [region3, region4]])
-    op2.verify()
-    assert op2.regions == (region1, region2, region3, region4)
-    assert op2.attributes[
-        AttrSizedRegionSegments.attribute_name
-    ] == DenseArrayBase.from_list(i32, [2, 2])
-
-
-def test_two_var_operand_builder3():
-    region1 = Region()
-    region2 = Region()
-    region3 = Region()
-    region4 = Region()
-    op2 = TwoVarRegionOp.build(regions=[[region1], [region2, region3, region4]])
-    op2.verify()
-    assert op2.regions == (region1, region2, region3, region4)
-    assert op2.attributes[
-        AttrSizedRegionSegments.attribute_name
-    ] == DenseArrayBase.from_list(i32, [1, 3])
+    op3 = VarSBRegionOp.build(
+        regions=[[[Block([TestTermOp.create()])], [Block(), Block()]]]
+    )
+    with pytest.raises(
+        VerifyException,
+        match=re.escape(
+            "Region 'regs[1]' at position 1 expected a single block, but got 2 blocks"
+        ),
+    ):
+        op3.verify()
 
 
 ################################################################################
@@ -820,6 +484,7 @@ def test_successor_op_successor():
     _ = Region([block0, block1])
 
     op.verify()
+    assert op.successor is block0
     assert len(op.successors) == 1
 
 
@@ -872,61 +537,168 @@ def test_var_successor_builder():
 
     op.verify()
     assert len(op.successors) == 3
+    assert assert_type(op.successor, tuple[Block, ...]) == (block0, block0, block0)
 
 
-@irdl_op_definition
-class TwoVarSuccessorOp(IRDLOperation):
-    name = "test.two_var_successor_op"
-
-    res1 = var_successor_def()
-    res2 = var_successor_def()
-    irdl_options = (AttrSizedSuccessorSegments(),)
-
-    traits = traits_def(IsTerminator())
+################################################################################
+#                               Segment sizes                                  #
+################################################################################
 
 
-def test_two_var_successor_builder():
-    """
-    Test operation from IRDL operation definition can have variadic successors
-    along with their sizes as an attribute
-    """
-    block1 = Block()
-    block2 = Block()
-    block3 = Block()
-    block4 = Block()
+def test_same_size_optional_and_variadic():
+    """Optional fields count towards the same-size requirement for each kind."""
 
-    op2 = TwoVarSuccessorOp.build(successors=[[block1, block2], [block3, block4]])
-    block0 = Block([op2])
+    @irdl_op_definition
+    class SameVariadicOp(IRDLOperation):
+        name = "test.same_size"
+        opt_operand = opt_operand_def()
+        var_operand = var_operand_def()
+        opt_result = opt_result_def()
+        var_result = var_result_def()
+        opt_region = opt_region_def()
+        var_region = var_region_def()
+        opt_successor = opt_successor_def()
+        var_successor = var_successor_def()
+        irdl_options = (
+            SameVariadicOperandSize(),
+            SameVariadicResultSize(),
+            SameVariadicRegionSize(),
+            SameVariadicSuccessorSize(),
+        )
+        traits = traits_def(IsTerminator())
 
-    _ = Region([block0, block1, block2, block3, block4])
+    empty = SameVariadicOp.create()
+    empty.verify()
+    assert empty.opt_operand is None
+    assert empty.opt_result is None
+    assert empty.opt_region is None
+    assert empty.opt_successor is None
+    assert not empty.var_operand
+    assert not empty.var_result
+    assert not empty.var_region
+    assert not empty.var_successor
 
-    op2.verify()
-    assert tuple(op2.successors) == (block1, block2, block3, block4)
-    assert op2.attributes[
-        AttrSizedSuccessorSegments.attribute_name
-    ] == DenseArrayBase.from_list(i32, [2, 2])
+    operands = (create_ssa_value(i32), create_ssa_value(i32))
+    regions = (Region(), Region())
+    successors = (Block(), Block())
+    op = SameVariadicOp.build(
+        operands=operands,
+        result_types=[i32, i32],
+        regions=regions,
+        successors=successors,
+    )
+    _ = Region([Block([op]), *successors])
+    op.verify()
+    assert (op.opt_operand, *op.var_operand) == operands
+    assert (op.opt_result, *op.var_result) == op.results
+    assert (op.opt_region, *op.var_region) == regions
+    assert (op.opt_successor, *op.var_successor) == successors
 
 
-def test_two_var_successor_builder2():
-    """
-    Test operation from IRDL operation definition can have variadic successors
-    along with their sizes as an attribute
-    """
-    block1 = Block()
-    block2 = Block()
-    block3 = Block()
-    block4 = Block()
+@pytest.mark.parametrize("as_property", [True, False])
+@pytest.mark.parametrize("var_ir_construct", VarIRConstruct)
+def test_irdl_segment_sizes_builder(
+    as_property: bool, var_ir_construct: VarIRConstruct
+):
+    """Check that the builder preserves order and records each segment size."""
+    match var_ir_construct:
+        case VarIRConstruct.OPERAND:
+            required_def = operand_def()
+            optional_def = opt_operand_def()
+            variadic_def = var_operand_def()
+            option_type = AttrSizedOperandSegments
+            key = "operandSegmentSizes"
+        case VarIRConstruct.RESULT:
+            required_def = result_def()
+            optional_def = opt_result_def()
+            variadic_def = var_result_def()
+            option_type = AttrSizedResultSegments
+            key = "resultSegmentSizes"
+        case VarIRConstruct.REGION:
+            required_def = region_def()
+            optional_def = opt_region_def()
+            variadic_def = var_region_def()
+            option_type = AttrSizedRegionSegments
+            key = "regionSegmentSizes"
+        case VarIRConstruct.SUCCESSOR:
+            required_def = successor_def()
+            optional_def = opt_successor_def()
+            variadic_def = var_successor_def()
+            option_type = AttrSizedSuccessorSegments
+            key = "successorSegmentSizes"
 
-    op2 = TwoVarSuccessorOp.build(successors=[[block1], [block2, block3, block4]])
-    block0 = Block([op2])
+    if as_property:
+        option = option_type()
+    else:
+        with pytest.deprecated_call(match="as_property"):
+            option = option_type(as_property=False)  # pyright: ignore[reportDeprecated]
 
-    _ = Region([block0, block1, block2, block3, block4])
+    @irdl_op_definition
+    class TestOp(IRDLOperation):
+        name = "test.op"
 
-    op2.verify()
-    assert tuple(op2.successors) == (block1, block2, block3, block4)
-    assert op2.attributes[
-        AttrSizedSuccessorSegments.attribute_name
-    ] == DenseArrayBase.from_list(i32, [1, 3])
+        first = variadic_def
+        required = required_def
+        optional = optional_def
+        last = variadic_def
+
+        irdl_options = (option,)
+        traits = traits_def(IsTerminator())
+
+    @irdl_op_definition
+    class TwoVariadicOp(IRDLOperation):
+        name = "test.two_variadic"
+
+        first = variadic_def
+        last = variadic_def
+
+        irdl_options = (option,)
+        traits = traits_def(IsTerminator())
+
+    @irdl_op_definition
+    class MixedOp(IRDLOperation):
+        name = "test.mixed"
+
+        first = variadic_def
+        required = required_def
+        last = variadic_def
+
+        irdl_options = (option,)
+        traits = traits_def(IsTerminator())
+
+    for op_type, sizes in (
+        (TwoVariadicOp, (2, 2)),
+        (TwoVariadicOp, (1, 3)),
+        (MixedOp, (2, 1, 2)),
+        (TestOp, (0, 1, 0, 2)),
+        (TestOp, (1, 1, 1, 0)),
+    ):
+        count = sum(sizes)
+        slices = [slice(a, b) for a, b in pairwise(accumulate(sizes, initial=0))]
+        match var_ir_construct:
+            case VarIRConstruct.OPERAND:
+                operands = tuple(create_ssa_value(i32) for _ in range(count))
+                producers = tuple(value.op for value in operands)
+                built = op_type.build(operands=[producers[s] for s in slices])
+                assert tuple(built.operands) == operands
+            case VarIRConstruct.RESULT:
+                result_types = tuple(StringAttr(str(i)) for i in range(count))
+                built = op_type.build(result_types=[result_types[s] for s in slices])
+                assert built.result_types == result_types
+            case VarIRConstruct.REGION:
+                regions = tuple(Region() for _ in range(count))
+                built = op_type.build(regions=[regions[s] for s in slices])
+                assert built.regions == regions
+            case VarIRConstruct.SUCCESSOR:
+                successors = tuple(Block() for _ in range(count))
+                built = op_type.build(successors=[successors[s] for s in slices])
+                _ = Region([Block([built]), *successors])
+                assert tuple(built.successors) == successors
+
+        built.verify()
+        expected = {key: DenseArrayBase.from_list(i32, sizes)}
+        assert built.properties == (expected if as_property else {})
+        assert built.attributes == ({} if as_property else expected)
 
 
 ################################################################################

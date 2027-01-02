@@ -355,26 +355,6 @@ def maybe_coerce_boolean(val: str | None) -> bool | None:
     return coerce_boolean(val)
 
 
-def removeprefix(string: str, prefix: str) -> str:
-    """Remove a prefix from a string.
-
-    Backport of `str.removeprefix` for Python < 3.9
-    """
-    if string.startswith(prefix):
-        return string[len(prefix) :]
-    return string
-
-
-def removesuffix(string: str, suffix: str) -> str:
-    """Remove a suffix from a string.
-
-    Backport of `str.removesuffix` for Python < 3.9
-    """
-    if string.endswith(suffix):
-        return string[: -len(suffix)]
-    return string
-
-
 def file_from_path(path: str) -> FileTypes:
     contents = Path(path).read_bytes()
     file_name = os.path.basename(path)
@@ -383,9 +363,10 @@ def file_from_path(path: str) -> FileTypes:
 
 def get_required_header(headers: HeadersLike, header: str) -> str:
     lower_header = header.lower()
-    if is_mapping_t(headers):
-        header_mapping: Mapping[str, str | Omit] = headers
-        for k, v in header_mapping.items():
+    # as an `object`, because mypy narrows the `HeadersLike` union to `Never`
+    untyped_headers: object = headers
+    if is_mapping(untyped_headers):
+        for k, v in untyped_headers.items():
             if k.lower() == lower_header and isinstance(v, str):
                 return v
 

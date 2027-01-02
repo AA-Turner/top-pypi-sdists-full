@@ -62,6 +62,7 @@ from .rna_candidates import (
     write_rna_candidates,
 )
 from .variant_library_counts import VariantLibraryCounts
+from .variant_nomination import validate_skip_non_coding_bam_fetch
 
 PHASING_CALIBRATION_SCHEMA = "isovar.phasing_calibration.v1"
 PHASING_CALIBRATION_FALLBACK_POLICY = "floor_with_phasing_error_rate"
@@ -648,13 +649,15 @@ class IsovarRunConfig:
     phasing_error_rates: Mapping[Any, tuple[float, float]] | None = None
     sv_source_profile: str = DEFAULT_SV_SOURCE_PROFILE
     sv_options: Mapping[str, Any] | None = None
-    decompression_threads: int = NUM_RNA_DECOMPRESSION_THREADS
+    decompression_threads: int | str = NUM_RNA_DECOMPRESSION_THREADS
     num_workers: int = DEFAULT_NUM_WORKERS
     germline_window_bp: int | None = DEFAULT_GERMLINE_WINDOW_BP
     germline_overlap: str = DEFAULT_GERMLINE_OVERLAP
     dna_annotation_options: DNAAnnotationOptions | None = None
+    skip_non_coding_bam_fetch: bool = False
 
     def __post_init__(self) -> None:
+        validate_skip_non_coding_bam_fetch(self.skip_non_coding_bam_fetch)
         if not isinstance(self.filter_thresholds, MappingProxyType):
             object.__setattr__(
                 self,
@@ -736,6 +739,8 @@ class IsovarRunConfig:
             "germline_window_bp": self.germline_window_bp,
             "germline_overlap": self.germline_overlap,
         }
+        if self.skip_non_coding_bam_fetch:
+            meta["skip_non_coding_bam_fetch"] = True
         if catalog_scopes:
             meta["nc_orf_catalog"] = catalog_scopes
         return meta
@@ -763,6 +768,8 @@ class IsovarRunConfig:
             "germline_window_bp": self.germline_window_bp,
             "germline_overlap": self.germline_overlap,
         }
+        if self.skip_non_coding_bam_fetch:
+            kwargs["skip_non_coding_bam_fetch"] = True
         if self.dna_annotation_options is not None:
             kwargs["dna_annotation_options"] = self.dna_annotation_options
         return kwargs
@@ -808,6 +815,7 @@ class IsovarRunConfig:
                 args, "num_rna_decompression_threads", NUM_RNA_DECOMPRESSION_THREADS
             ),
             num_workers=getattr(args, "num_workers", DEFAULT_NUM_WORKERS),
+            skip_non_coding_bam_fetch=getattr(args, "skip_non_coding_bam_fetch", False),
             germline_window_bp=germline_window,
             germline_overlap=getattr(args, "germline_overlap", DEFAULT_GERMLINE_OVERLAP),
             dna_annotation_options=dna_options if has_dna_override else None,

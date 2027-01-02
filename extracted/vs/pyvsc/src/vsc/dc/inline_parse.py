@@ -20,7 +20,8 @@ import types
 from .constraint_ir import ConstraintProgram, IRHost, IRHostFor, IRRange
 from .constraint_parser import _MAX_UNROLL, ConstraintParseError, _Parser
 
-# Opcodes that call __enter__ for a ``with`` item.
+# Opcodes that call __enter__ for a ``with`` item, up to Python 3.13. Python 3.14
+# has none: it loads __enter__ with LOAD_SPECIAL, then calls it with CALL.
 _WITH_OPS = frozenset(("BEFORE_WITH", "SETUP_WITH"))
 
 
@@ -115,14 +116,16 @@ def _with_instrs(code):
     ``with`` item."""
     out = []
     line = None
+    entering = False                # the last instruction loaded __enter__ (3.14)
     for ins in dis.get_instructions(code):
         pos = getattr(ins, "positions", None)
         if pos is not None and pos.lineno is not None:
             line = pos.lineno
         elif ins.starts_line is not None and not isinstance(ins.starts_line, bool):
             line = ins.starts_line
-        if ins.opname in _WITH_OPS:
+        if ins.opname in _WITH_OPS or (entering and ins.opname == "CALL"):
             out.append((ins.offset, line))
+        entering = ins.opname == "LOAD_SPECIAL" and ins.argrepr == "__enter__"
     return out
 
 

@@ -20,6 +20,7 @@ from kohakuterrarium.hosting.desktop_launch import (
 )
 from kohakuterrarium.hosting.ending import END_SECONDS
 from kohakuterrarium.serving.desktop.attention import expose_desktop_attention
+from kohakuterrarium.serving.desktop.callers import only_own_page
 from kohakuterrarium.serving.desktop.chrome import configure_desktop_chrome
 from kohakuterrarium.serving.desktop.links import AppLinks
 from kohakuterrarium.serving.desktop.palette import BACKGROUND, FOREGROUND
@@ -43,7 +44,7 @@ from kohakuterrarium.utils.logging import configure_utf8_stdio, get_logger
 from kohakuterrarium.utils.process.interpreter import (
     is_briefcase_runtime as _is_briefcase_runtime,
 )
-from kohakuterrarium.utils.process.interpreter import python_command
+from kohakuterrarium.utils.process.interpreter import own_module, python_command
 from kohakuterrarium.utils.process.limits import lift_process_limits
 from kohakuterrarium.utils.process.startup_trace import mark as mark_startup
 
@@ -197,8 +198,7 @@ def launch_desktop_app(port: int = 8001, log_level: str = "INFO", terminal: Any 
         return None
     cmd = [
         *python_command(),
-        "-m",
-        "kohakuterrarium.serving.desktop.desktop",
+        *own_module("kohakuterrarium.serving.desktop.desktop"),
         "--port",
         str(port),
         "--log-level",
@@ -231,8 +231,7 @@ def _start_subprocess_server(
 ):
     cmd = [
         *python_command(),
-        "-m",
-        "kohakuterrarium.serving.desktop.server",
+        *own_module("kohakuterrarium.serving.desktop.server"),
         "--port",
         str(port),
         "--log-level",
@@ -438,6 +437,7 @@ def run_desktop_app(port: int = 8001, log_level: str = "INFO") -> None:
     )
     expose_desktop_attention(window)
     links = AppLinks(window)
+    only_own_page(webview, window, links)
     links.attach()
     Pictures(window, webview).attach()
     closing = Closing(window)

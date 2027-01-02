@@ -3,7 +3,7 @@ page lays out its sections (twin: app/runs/telemetry/charts). Layouts are behind
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any
 from urllib.parse import quote
 
@@ -235,13 +235,13 @@ def _is_own_row(row: dict, anchor: dict[str, str], key: str) -> bool:
 def to_key_metrics(items: Sequence[str], kind: str = "model") -> list[dict[str, str]]:
     """A script's pinned metrics (``probe.init(key_metrics=...)``, T32): ``[kind:]key`` each, deduped in order, 1 to
     12. Refused here, before any request, so a typo opens nothing."""
-    if isinstance(items, str):
-        raise errors.ValidationError("key_metrics is a list of metric names, e.g. ['train/loss', 'eval/loss']")
+    if isinstance(items, str) or not isinstance(items, Iterable):
+        raise _refuse_key_metrics("key_metrics is a list of metric names, e.g. ['train/loss', 'eval/loss']")
     pairs = list({tuple(_to_metric_pair(item, kind).items()): None for item in items})
     if not pairs:
-        raise errors.ValidationError("key_metrics names no metric: pass the names your script logs")
+        raise _refuse_key_metrics("key_metrics names no metric: pass the names your script logs")
     if len(pairs) > MAX_KEY_METRICS:
-        raise errors.ValidationError(f"a run type has at most {MAX_KEY_METRICS} key metrics")
+        raise _refuse_key_metrics(f"a run type has at most {MAX_KEY_METRICS} key metrics")
     return [dict(pair) for pair in pairs]
 
 
@@ -250,8 +250,13 @@ def _to_metric_pair(item: str, default_kind: str) -> dict[str, str]:
     if not sep:
         kind, key = default_kind, str(item)
     if not key:
-        raise errors.ValidationError(f"{item!r} is not a metric: use key or kind:key")
+        raise _refuse_key_metrics(f"{item!r} is not a metric: use key or kind:key")
     return {"kind": kind, "key": key}
+
+
+def _refuse_key_metrics(why: str) -> errors.BadArgument:
+    """`probe.init()` drops the argument with a warning and the run still records."""
+    return errors.BadArgument(why, argument="key_metrics")
 
 
 class ChartsResource(Resource):

@@ -13,6 +13,7 @@ from nab.config.ladder import (
     Origin,
     SourceKind,
 )
+from nab.config.lock_plans import LockPlan
 from nab.config.model import (
     NabProjectConfig,
     _option_label,
@@ -76,12 +77,12 @@ class TestDefaults:
 class TestTopLevelKeys:
     def test_unknown_key_rejected(self, tmp_path: Path) -> None:
         path = write_pyproject(tmp_path, '[tool.nab]\nbogus = "x"\n')
-        with pytest.raises(ConfigError, match="unknown \\[tool.nab\\] keys"):
+        with pytest.raises(ConfigError, match=r"unknown \[tool\.nab\] keys"):
             read_pyproject_config(path)
 
     def test_tool_nab_must_be_table(self, tmp_path: Path) -> None:
         path = write_pyproject(tmp_path, '[tool]\nnab = "a string, not a table"\n')
-        with pytest.raises(ConfigError, match="\\[tool.nab\\] must be a table"):
+        with pytest.raises(ConfigError, match=r"\[tool\.nab\] must be a table"):
             read_pyproject_config(path)
 
     def test_invalid_toml_rejected(self, tmp_path: Path) -> None:
@@ -125,7 +126,7 @@ class TestTopLevelKeys:
         denied = PermissionError(errno.EACCES, "Permission denied", str(path))
         with (
             patch.object(Path, "open", side_effect=denied),
-            pytest.raises(ConfigError, match="cannot read .*Permission denied"),
+            pytest.raises(ConfigError, match=r"cannot read .*Permission denied"),
         ):
             read_pyproject_config(path)
 
@@ -167,7 +168,7 @@ class TestTopLevelKeys:
         # fail loud as unknown [tool.nab] keys rather than being silently
         # ignored.
         path = write_pyproject(tmp_path, f'[tool.nab]\n{removed_key} = "x"\n')
-        with pytest.raises(ConfigError, match="unknown \\[tool.nab\\] keys"):
+        with pytest.raises(ConfigError, match=r"unknown \[tool\.nab\] keys"):
             read_pyproject_config(path)
 
 
@@ -206,7 +207,7 @@ class TestConstraints:
         )
         with pytest.raises(
             ConfigError,
-            match="constraints\\[0\\] cannot have extras: httpx\\[http2\\]>=0.27",
+            match=r"constraints\[0\] cannot have extras: httpx\[http2\]>=0\.27",
         ):
             read_pyproject_config(path)
 
@@ -544,6 +545,45 @@ class TestUploadedPriorTo:
         anchor = datetime(2024, 1, 5, tzinfo=timezone.utc)
         config = read_pyproject_config(path, anchor=anchor)
         assert config.uploaded_prior_to == datetime(2024, 1, 1, tzinfo=timezone.utc)
+
+    def test_prepared_plan_duration_uses_each_project_anchor(
+        self, tmp_path: Path
+    ) -> None:
+        path = write_pyproject(tmp_path, '[tool.nab]\nuploaded-prior-to = "P1D"\n')
+        plan = LockPlan.read(
+            "docs", {"docs": {"settings": {"uploaded-prior-to": "P4D"}}}
+        )
+        settings = plan.settings_layer(path)
+        anchor = datetime(2024, 1, 5, tzinfo=timezone.utc)
+
+        original = read_pyproject_config(path, anchor=anchor, plan_settings=settings)
+        later = read_pyproject_config(
+            path, anchor=anchor + timedelta(days=1), plan_settings=settings
+        )
+        overridden = read_pyproject_config(
+            path,
+            anchor=anchor,
+            plan_settings=settings,
+            cli_overrides={"uploaded-prior-to": "P2D"},
+        )
+
+        assert original.uploaded_prior_to == anchor - timedelta(days=4)
+        assert later.uploaded_prior_to == anchor - timedelta(days=3)
+        assert overridden.uploaded_prior_to == anchor - timedelta(days=2)
+        assert settings.values["uploaded-prior-to"] == "P4D"
+
+    def test_prepared_plan_duration_cannot_precede_year_one(
+        self, tmp_path: Path
+    ) -> None:
+        path = write_pyproject(tmp_path, "")
+        plan = LockPlan.read(
+            "docs", {"docs": {"settings": {"uploaded-prior-to": "P1D"}}}
+        )
+        settings = plan.settings_layer(path)
+        anchor = datetime(1, 1, 1, tzinfo=timezone.utc)
+
+        with pytest.raises(SourceConfigError, match="duration is too large"):
+            read_pyproject_config(path, anchor=anchor, plan_settings=settings)
 
     def test_duration_zero_days(self, tmp_path: Path) -> None:
         path = write_pyproject(tmp_path, '[tool.nab]\nuploaded-prior-to = "P0D"\n')
@@ -926,7 +966,7 @@ class TestAssumeUniversalDeps:
     def test_non_boolean_is_rejected(self, tmp_path: Path, surface: str) -> None:
         path = write_pyproject(tmp_path, surface + "assume-universal-deps = 1\n")
 
-        with pytest.raises(ConfigError, match="assume-universal-deps.*boolean"):
+        with pytest.raises(ConfigError, match=r"assume-universal-deps.*boolean"):
             read_pyproject_config(path)
 
     @pytest.mark.parametrize("right", ["true", "false"])
@@ -942,7 +982,7 @@ class TestAssumeUniversalDeps:
         )
 
         with pytest.raises(
-            ConfigError, match="assume-universal-deps.*overlapping versions"
+            ConfigError, match=r"assume-universal-deps.*overlapping versions"
         ):
             read_pyproject_config(path)
 

@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "marin-zephyr"
-version = "0.2.590.dev53147639098"
+version = "0.2.594.dev53300372845"
 description = "Lightweight dataset library for distributed data processing"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
 dependencies = [
-    "marin-iris==0.2.590.dev53147639098",
-    "marin-rigging==0.2.590.dev53147639098",
-    "marin-fray==0.2.590.dev53147639098",
+    "marin-iris==0.2.594.dev53300372845",
+    "marin-rigging==0.2.594.dev53300372845",
+    "marin-fray==0.2.594.dev53300372845",
     "click>=8.0",
     "cloudpickle>=3.0",
     "humanfriendly>=10.0",

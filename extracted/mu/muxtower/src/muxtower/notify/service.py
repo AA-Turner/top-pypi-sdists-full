@@ -3,7 +3,7 @@ import hashlib
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Container, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from itertools import count
@@ -12,14 +12,28 @@ from typing import Any, Literal, cast, get_args
 from muxtower.errors import Unauthorized
 from muxtower.infra.bus import OF_RUN, EventBus
 from muxtower.notify.models import MAX_PUSH_BYTES, MAX_PUSHED, PushPayload, Subscribe, Subscription
-from muxtower.notify.ports import PushSender, ShownStore, StoredSubscription, SubscriptionRepository
-from muxtower.notify.text import attention_text, done_text, interrupted_text, login_expired_text
-from muxtower.runtimes.models import AgentState
+from muxtower.notify.ports import (
+    PushSender,
+    Reached,
+    SendResult,
+    ShownStore,
+    StoredSubscription,
+    SubscriptionRepository,
+)
+from muxtower.notify.text import (
+    STILL,
+    attention_text,
+    done_text,
+    interrupted_text,
+    limits_over_text,
+    login_expired_text,
+)
+from muxtower.runtimes.models import APPROVABLE_STATES, AgentState
 from muxtower.security.models import FailureKind
 from muxtower.sessions.directory import SessionDirectory
-from muxtower.sessions.failures import episode
+from muxtower.sessions.failures import TOLD_AGAIN, episode
 from muxtower.sessions.fresh_failures import Failed
-from muxtower.sessions.models import NotifyLevel, Session, SessionRole
+from muxtower.sessions.models import LimitWait, NotifyLevel, Session, SessionRole
 
 logger = logging.getLogger("muxtower.push")
 
@@ -42,10 +56,15 @@ NoticeKind = Literal[
     "ended",
     "team_trust",
     "undelivered",
+    "limit_over",
 ]
 NOTICES: frozenset[str] = frozenset(get_args(NoticeKind))
 # Whether a notice of the daemon's own is settled: (what it is about, after `kind:`; when it was shown, epoch s).
 NoticeSettled = Callable[[str, float], bool]
+
+
+def _failed_at(session: Session) -> datetime | None:
+    return session.pending.error.since if session.pending and session.pending.error else None
 
 
 def notice_key(
@@ -54,6 +73,7 @@ def notice_key(
     inbox_item: int | None = None,
     plan_account: str | None = None,
     session_id: str | None = None,
+    computer: str | None = None,
 ) -> str:
     """The key a notice of the daemon's own is remembered and named under: the tag the app shows it under,
     after the daemon's ref (`pushTag`), as a session's is its id. An older app closes it by that tag too."""
@@ -65,6 +85,8 @@ def notice_key(
         return f"plan_usage:{plan_account}"
     if kind in ("fresh_start", "ended", "team_trust", "undelivered") and session_id:
         return f"{kind}:{session_id}"
+    if kind == "limit_over" and computer:  # also where it names a session: one per computer
+        return f"limit_over:{computer}"
     return kind
 
 
@@ -104,6 +126,13 @@ class PushService:
         self._starts: dict[int, set[str]] = {}
         self._start_ids = count()
         self._parked: set[str] = set()
+        # Whether a session's limit is over and it has not gone on, also of one that is not listed (`limits_over.py`).
+        self.still_over: Callable[[str], bool] = lambda _sid: False
+        # What its computer says of a usage limit its agent may wait out (`limit_rounds.py`). None: as any failure.
+        self.limit_word: Callable[[Session], LimitWait | None] = lambda _session: None
+        self._left_out: set[str] = set()  # sessions whose failure was not told for that
+        self._told_of: dict[str, datetime | None] = {}  # the last failure told of each, by when it happened
+        self._resumes: dict[str, datetime] = {}  # the failure the owner asked to be resumed after, of each
         self._failed: dict[str, str] = {}  # the failure last told of a session, until a turn ends well (`episode`)
 
     def subscribe(self, body: Subscribe, device: str, still: Callable[[], bool]) -> Subscription:
@@ -150,16 +179,113 @@ class PushService:
                 self._parked.add(session_id)
                 return 0
         view = self.sessions.find(session_id)
-        if view is None or not view.needs_attention or view.notify == NotifyLevel.OFF:
+        if view is None or not view.needs_attention:
             return 0
-        failed = episode(view)
+        return self._tell_attention(view)
+
+    def _tell_attention(self, view: Session) -> int:
+        if view.notify == NotifyLevel.OFF:
+            return 0
+        failed, word, since = episode(view), self.limit_word(view), _failed_at(view)
+        if word in ("looking", "waits"):
+            self.left_out(view.id)
+            return 0
+        if word in ("stale", "cancelled"):
+            return 0  # told as over; the owner did it
         with self._lock:
-            if failed is not None and self._failed.get(session_id) == failed:
-                return 0  # it tried again and failed the same way
+            if word == "stopped":  # not "the same again": by whether this very failure was told
+                again = since is not None and self._told_of.get(view.id) == since
+            else:
+                again = failed is not None and self._failed.get(view.id) == failed  # it tried again and failed the same
+                again = again and not self._is_next(view.id, since)
             if failed is not None:
-                self._failed[session_id] = failed
+                self._failed[view.id], self._told_of[view.id] = failed, since
+            if again:
+                return 0
+            self._resumes.pop(view.id, None)
         title, body = attention_text(view)
         return self._send(view, "attention", title, body, lambda sub: view.state in sub.states)
+
+    def resumes(self, session_id: str, failed_since: datetime) -> None:
+        """The owner asked to resume it after this failure: the next one is told, the same or not."""
+        with self._lock:
+            self._resumes[session_id] = failed_since
+
+    def _is_next(self, session_id: str, since: datetime | None) -> bool:
+        asked = self._resumes.get(session_id)
+        # The hub's rounds say `resumes` for as long as its row is there: the next failure may have been told before.
+        told = self._told_of.get(session_id) == since
+        return asked is not None and since is not None and not told and since - asked > TOLD_AGAIN
+
+    def left_out(self, session_id: str) -> None:
+        with self._lock:
+            self._left_out.add(session_id)
+
+    def notify_left_out(self, standing: Container[str]) -> None:
+        """Those not told of are looked at again: the word on them may have changed, or the time to wait for one is
+        over. `standing`: sessions whose wait is kept though they are not listed."""
+        with self._lock:
+            waiting = list(self._left_out)
+        for session_id in waiting:
+            view = self.sessions.find(session_id)
+            if view is None:
+                stays = session_id in standing
+            elif view.state == AgentState.ERROR:
+                stays = self.limit_word(view) in ("looking", "waits")
+            else:  # a dialog over it ends nothing (`limits_over.py`)
+                stays = view.state in APPROVABLE_STATES or view.state == AgentState.UNKNOWN
+            if stays:
+                continue
+            with self._lock:
+                self._left_out.discard(session_id)
+            if view is not None and view.state == AgentState.ERROR:
+                self._tell_attention(view)  # also of one whose computer left since
+
+    def notify_over(self, session_id: str, word: str = "over") -> int:
+        """Its usage limit is over and it has not gone on by itself: as its failure is told, once (`limits_over.py`).
+        `word`: why, of one the owner asked to resume (`Telling.words`)."""
+        view = self.sessions.find(session_id)
+        if view is None or view.notify == NotifyLevel.OFF:
+            return 0
+        with self._lock:
+            self._told_of[session_id] = _failed_at(view)
+        title, body = (
+            (view.name, STILL[word])
+            if word in STILL
+            else limits_over_text([view.name], "", offline=False, late=word == "late")
+        )
+        return self._send(view, "attention", title, body, lambda sub: AgentState.ERROR in sub.states)
+
+    def notify_limits_over(
+        self,
+        computer: str,
+        label: str,
+        sessions: Sequence[tuple[str, str]],
+        offline: bool,
+        at: datetime,
+        late: Container[str] = (),
+    ) -> int:
+        """The same of a computer's sessions (id, name) together: one push, where it is offline or just back. On each
+        device without those muted there. Its key is the computer's also where it names a session: else it would take
+        the place of that session's own. `late`: those over too long ago to be resumed.
+        `at`: when it counts as shown (`LimitsOver.settled`)."""
+        checked_at, key = time.time(), notice_key("limit_over", computer=computer)
+        told: dict[str, list[str]] = {}
+        for sub in self._paired():
+            heard = [(sid, name) for sid, name in sessions if sid not in sub.muted]
+            if not heard or AgentState.ERROR not in sub.states:
+                continue
+            all_late = all(sid in late for sid, _ in heard)
+            title, body = limits_over_text([name for _, name in heard], label, offline, all_late)
+            payload = PushPayload(
+                client_ref=sub.client_ref, daemon_name=self.daemon_name, sent_at=checked_at, kind="limit_over",
+                session_id=heard[0][0] if len(heard) == 1 else None, computer=computer, title=title[:80], body=body,
+            )  # fmt: skip
+            if self._deliver(sub, payload, self._settled(sub.id, checked_at, key)) == "sent":
+                told[sub.id] = payload.settled
+        if told:
+            self._sent(told, key, at.timestamp())
+        return len(told)
 
     def notify_done(self, session_id: str, of_run: bool = False) -> int:
         """A session finished a turn: to devices that take finished turns (`done`), for a session set to all.
@@ -172,6 +298,7 @@ class PushService:
         if view is None or view.state != AgentState.ERROR:
             with self._lock:
                 self._failed.pop(session_id, None)
+                self._told_of.pop(session_id, None)
         if view is None or view.needs_attention or view.state == AgentState.BUSY or not self._tells_done(view, of_run):
             return 0
         title, body = done_text(view)
@@ -202,6 +329,13 @@ class PushService:
         """A trigger's news (its event, or trouble with it): to every device; its newest replaces its last."""
         return self._to_all("trigger", f"Trigger {name}"[:80], body[:MAX_PUSHED], trigger=name)
 
+    def notify_reminder(self, name: str, body: str, due: str | None) -> Reached:
+        """A trigger's single push (`triggers/reminders.py`), `due`: when, of one that goes out late."""
+        late = f", due {due}" if due else ""
+        title = f"Trigger {name}"[: 80 - len(late)] + late
+        took, doubt = self._tell("trigger", title, body[:MAX_PUSHED], trigger=name)
+        return Reached(took, doubt, len(self._paired()))
+
     def notify_trigger_approval(self, name: str, title: str, body: str, session_id: str | None = None) -> int:
         """An agent made a trigger that waits for the owner's approval: to every device, one per trigger, opening
         the session that made it (`session_id`), where it is approved; it goes once the owner approved or rejected
@@ -223,6 +357,14 @@ class PushService:
         self, kind: NoticeKind, title: str, body: str, trigger: str | None = None, inbox_item: int | None = None,
         plan_account: str | None = None, session_id: str | None = None,
     ) -> int:  # fmt: skip
+        return self._tell(kind, title, body, trigger, inbox_item, plan_account, session_id)[0]
+
+    def _tell(
+        self, kind: NoticeKind, title: str, body: str, trigger: str | None = None, inbox_item: int | None = None,
+        plan_account: str | None = None, session_id: str | None = None,
+    ) -> tuple[int, int]:  # fmt: skip
+        """To every device: how many took it, and of how many others that is not known."""
+        doubt = 0
         checked_at = time.time()
         key = notice_key(kind, trigger, inbox_item, plan_account, session_id)
         told: dict[str, list[str]] = {}
@@ -239,14 +381,16 @@ class PushService:
                 inbox_item=inbox_item,
                 plan_account=plan_account,
             )
-            if self._deliver(sub, payload, self._settled(sub.id, checked_at, key)):
+            went = self._deliver(sub, payload, self._settled(sub.id, checked_at, key))
+            if went == "sent":
                 told[sub.id] = payload.settled
+            doubt += went == "unknown"
         if told:
             # Remembered as shown, like a session's, until it settles (`self.notices`) and a push names it.
             self._sent(told, key, checked_at)
             if key != kind:  # an older app shows it under the kind's own tag: that goes once it settles too
                 self._sent({sub_id: [] for sub_id in told}, kind, checked_at)
-        return len(told)
+        return len(told), doubt
 
     def notify_fresh_start_failed(self, session_id: str, failed: Failed) -> int:
         """A fresh start of a session did not get as far as its handover (`sessions/fresh_start.py`): to every
@@ -332,7 +476,7 @@ class PushService:
                 client_ref=sub.client_ref, daemon_name=self.daemon_name, sent_at=checked_at, session_id=view.id,
                 session_name=view.name, state=view.state, kind=kind, title=title[:80], body=body[:300],
             )  # fmt: skip
-            if self._deliver(sub, payload, self._settled(sub.id, checked_at, view.id)):
+            if self._deliver(sub, payload, self._settled(sub.id, checked_at, view.id)) == "sent":
                 told[sub.id] = payload.settled
                 logger.info(
                     "pushed %s of %s to %s (%s); settled named: %s", kind, view.id, sub.device or "?", sub.id[:8],
@@ -356,17 +500,17 @@ class PushService:
                     retry.pop(key, None)
             self._save()
 
-    def _deliver(self, sub: StoredSubscription, payload: PushPayload, settled: list[str]) -> bool:
+    def _deliver(self, sub: StoredSubscription, payload: PushPayload, settled: list[str]) -> SendResult:
         wire = payload.fit_settled(settled)
         if len(wire.encode()) > MAX_PUSH_BYTES:
             logger.warning("push to subscription %s exceeds the payload budget", sub.id)
-            return False
+            return "refused"
         if payload.kind == "clear" and not payload.settled:
-            return False
+            return "refused"
         result = self.sender.send(sub, wire)
         if result == "gone":
             self.repo.delete(sub.id)
-        return result == "sent"
+        return result
 
     def _mark_clear_sent(self, sub_id: str, settled: list[str], checked_at: float) -> None:
         """Under the lock: keep notifications recorded while this clear was in flight."""
@@ -434,7 +578,7 @@ class PushService:
                 client_ref=sub.client_ref, daemon_name=self.daemon_name, sent_at=checked_at,
                 kind="clear", title="", body="",
             )  # fmt: skip
-            if not self._deliver(sub, payload, settled):
+            if self._deliver(sub, payload, settled) != "sent":
                 continue
             told += 1
             count, names = f"{len(payload.settled)} of {len(shown)}", _safe(payload.settled)
@@ -455,7 +599,9 @@ class PushService:
                 logger.exception("could not tell whether the %s notice is settled", kind)
                 return False
         view = self.sessions.find(key)
-        return view is None or not (view.unread or view.needs_attention)
+        if view is None:  # not listed is not gone on
+            return not self.still_over(key)
+        return not (view.unread or view.needs_you)
 
     async def _finished(self, session_id: str, of_run: bool = False) -> None:
         try:

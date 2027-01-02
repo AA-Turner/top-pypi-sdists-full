@@ -14,6 +14,7 @@ use std::iter::FromIterator;
     strum_macros::IntoStaticStr,
     strum_macros::EnumString,
     strum_macros::EnumIter,
+    strum_macros::EnumCount,
     Hash,
     PartialOrd,
     Ord,
@@ -104,6 +105,7 @@ pub enum SyntaxKind {
     AlterSecurityPolicyStatement,
     AlterSequenceOptionsSegment,
     AlterSequenceStatement,
+    AlterSessionPolicyStatement,
     AlterSessionSetStatement,
     AlterSessionStatement,
     AlterSessionUnsetClause,
@@ -113,6 +115,7 @@ pub enum SyntaxKind {
     AlterStageStatement,
     AlterStatisticsStatement,
     AlterStorageIntegrationStatement,
+    AlterStorageLifecyclePolicyStatement,
     AlterStreamStatement,
     AlterStreamlitStatement,
     AlterSubscription,
@@ -216,6 +219,7 @@ pub enum SyntaxKind {
     CallWithAnonymousProcedure,
     Caret,
     CaseExpression,
+    CaseStatement,
     CastExpression,
     CastingOperator,
     CatalogReference,
@@ -224,10 +228,12 @@ pub enum SyntaxKind {
     ChainedFunctionCall,
     ChangesClause,
     CharacterSet,
+    CharacterSetIntroducer,
     CharacteristicStatement,
     CheckConstraintGrammar,
     CheckOptionClause,
     CheckTableStatement,
+    CheckpointStatement,
     ChecksumTableStatement,
     ClearCache,
     CloseCursorStatement,
@@ -276,6 +282,7 @@ pub enum SyntaxKind {
     ComparisonOperator,
     CompatibilityLevel,
     CompositeValueExpansion,
+    CompoundStatement,
     CompoundTriggerStatement,
     CompressionType,
     ComputeStatsStatement,
@@ -352,6 +359,7 @@ pub enum SyntaxKind {
     CreateFulltextStoplistStatement,
     CreateFunctionStatement,
     CreateGroup,
+    CreateHypotheticalProjectionStatement,
     CreateIndexStatement,
     CreateLibraryStatement,
     CreateLoginStatement,
@@ -384,6 +392,7 @@ pub enum SyntaxKind {
     CreateSequenceStatement,
     CreateServerRoleStatement,
     CreateServerStatement,
+    CreateSessionPolicyStatement,
     CreateSinkKafkaStatement,
     CreateSnapshotTableStatement,
     CreateSourceKafkaStatement,
@@ -394,6 +403,7 @@ pub enum SyntaxKind {
     CreateStageStatement,
     CreateStatement,
     CreateStatisticsStatement,
+    CreateStorageLifecyclePolicyStatement,
     CreateStreamStatement,
     CreateStreamlitStatement,
     CreateSubscription,
@@ -495,6 +505,7 @@ pub enum SyntaxKind {
     DoubleQuote,
     DoubleVerticalBar,
     DropAggregateStatement,
+    DropAllHypotheticalProjectionsStatement,
     DropAssignmentStatement,
     DropCapacityStatement,
     DropCastStatement,
@@ -517,6 +528,7 @@ pub enum SyntaxKind {
     DropForeignTableStatement,
     DropFulltextIndexStatement,
     DropFunctionStatement,
+    DropHypotheticalProjectionStatement,
     DropIcebergTableStatement,
     DropIndexStatement,
     DropMasterKeyStatement,
@@ -569,6 +581,7 @@ pub enum SyntaxKind {
     EncryptedWithGrammar,
     EndAngleBracket,
     EndBracket,
+    EndConversationStatement,
     EndCurlyBracket,
     EndExcludeBracket,
     EndHint,
@@ -588,9 +601,11 @@ pub enum SyntaxKind {
     ExclusionConstraintElement,
     ExecuteArrow,
     ExecuteAsClause,
+    ExecuteDbtProjectStatement,
     ExecuteFileStatement,
     ExecuteImmediate,
     ExecuteImmediateClause,
+    ExecuteImmediateStatement,
     ExecuteOption,
     ExecuteScriptStatement,
     ExecuteSegment,
@@ -724,7 +739,6 @@ pub enum SyntaxKind {
     IdentityGrammar,
     IfClause,
     IfStatement,
-    IfStatementList,
     IfStatements,
     IfThenStatement,
     ImpersonateStatement,
@@ -767,6 +781,7 @@ pub enum SyntaxKind {
     IntoClause,
     IntoOutfileClause,
     IntoTableClause,
+    IntroducedLiteral,
     InvalidateMetadataStatement,
     IsolationClause,
     IsolationLevelClause,
@@ -797,6 +812,7 @@ pub enum SyntaxKind {
     LikeOptionSegment,
     LimitClause,
     LimitClauseComponent,
+    LinenoStatement,
     ListComprehension,
     ListFileStatement,
     ListJarStatement,
@@ -943,7 +959,6 @@ pub enum SyntaxKind {
     OracleExecuteImmediateStatement,
     OracleExitStatement,
     OracleFetchStatement,
-    OracleFunctionName,
     OracleIfClause,
     OracleIfThenStatement,
     OracleIndexPhysicalAttributes,
@@ -1041,6 +1056,8 @@ pub enum SyntaxKind {
     ProcedureParameterList,
     ProcedureStatement,
     ProcedureStatements,
+    ProjectionBody,
+    ProjectionDefinition,
     PropertiesNakedIdentifier,
     PropertyNameIdentifier,
     PsqlCopyCommand,
@@ -1141,6 +1158,7 @@ pub enum SyntaxKind {
     ScriptingLetStatement,
     ScriptingRaiseStatement,
     SearchOptimizationAction,
+    SecretOptions,
     SecurableSegment,
     SecurityLabelStatement,
     SegmentedbyClause,
@@ -1177,6 +1195,7 @@ pub enum SyntaxKind {
     ServerReference,
     ServiceObjective,
     SessionParameter,
+    SessionPolicyOptions,
     SetClause,
     SetClauseList,
     SetConfigValue,
@@ -1226,7 +1245,10 @@ pub enum SyntaxKind {
     SqlConfOption,
     SqlcmdCommandSegment,
     SqlcmdOperator,
+    SqlplusCharacter,
     SqlplusSetStatement,
+    SqlplusShowStatement,
+    SqlplusText,
     SquareQuote,
     StageEncryptionOption,
     StageParameters,
@@ -1240,6 +1262,7 @@ pub enum SyntaxKind {
     StartSquareBracket,
     StartwithClause,
     Statement,
+    StatementList,
     StatementTerminator,
     StatisticsReference,
     StopRoutineLoadStatement,
@@ -1432,8 +1455,10 @@ impl SyntaxKind {
     }
 }
 
+const SYNTAX_WORDS: usize = <SyntaxKind as strum::EnumCount>::COUNT.div_ceil(u64::BITS as usize);
+
 #[derive(Clone, PartialEq, Eq, Default)]
-pub struct SyntaxSet([u64; 22]);
+pub struct SyntaxSet([u64; SYNTAX_WORDS]);
 
 impl std::fmt::Debug for SyntaxSet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1442,7 +1467,7 @@ impl std::fmt::Debug for SyntaxSet {
 }
 
 impl SyntaxSet {
-    pub const EMPTY: SyntaxSet = Self([0; 22]);
+    pub const EMPTY: SyntaxSet = Self([0; SYNTAX_WORDS]);
     const SLICE_BITS: u16 = u64::BITS as u16;
 
     pub const fn new(kinds: &[SyntaxKind]) -> Self {

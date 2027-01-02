@@ -19,7 +19,7 @@ class Costs:
 
     fuel: cp.Expression  # (hours, generators), a fixed part per hour on and a part per MWh produced
     startup: cp.Expression  # (hours, generators)
-    lost_load: cp.Expression  # (hours,)
+    lost_load: cp.Expression  # (hours, buses)
 
     @classmethod
     def from_variables(cls: type[Self], variables: Variables, unit_commitment_input: UnitCommitmentInput) -> Self:

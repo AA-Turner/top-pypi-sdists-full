@@ -268,7 +268,7 @@ ROUTE_WORDS = frozenset("""
     writers release heartbeat beat log-chunks traces delivery-stalled writer-gone interruptions hardware
     files file content groups grouped notes sub-notes team-note edit sessions workspaces workspace
     workspace-files manifests versions edges lineage catalog datasets
-    environments evals panes visuals overview summary execution-record execution-records events messages check-in
+    environments evals panes visuals overview summary execution-record execution-records events messages sent check-in
     transcript trajectory status title data series inputs outputs references citations citation-graph
     papers paper-edges paragraph checkpoints commits branches branch code code-sources sources
     compute clusters machines nodes integrations wandb wandb-sources google-docs github accounts

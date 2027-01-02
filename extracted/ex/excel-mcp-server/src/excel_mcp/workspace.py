@@ -23,6 +23,7 @@ from excel_mcp import (
     builtin_formats,
     cell_budget,
     chart_roundtrip,
+    date_cells,
     drawing_budget,
     inline_text,
     lazy_edit,
@@ -73,6 +74,7 @@ class Workspace:
     def __init__(self, paths: PathPolicy, limits: Limits, allow_macro_workbooks: bool) -> None:
         builtin_formats.install()
         chart_roundtrip.install()
+        date_cells.install()
         drawing_budget.install()
         inline_text.install()
         shared_translator.install()
@@ -260,9 +262,9 @@ class Workspace:
 
                 store_this_row_references(workbook)
                 rename_changed_columns(workbook)
-                refresh_spills(workbook, self.limits)
+                unknown = refresh_spills(workbook, self.limits)
                 if lazy is None:  # the rows of a large sheet that were not parsed are unknown
-                    store_results(workbook)
+                    store_results(workbook, unknown)
                 _pin_hyperlinks(workbook)
                 _check_text_size(workbook, self.limits)
                 save_atomically(workbook, path, self.limits, lazy)

@@ -173,9 +173,9 @@ _COMMAND_SETS = {
         "outbox drain", "outbox retry", "outbox status", "outbox watch",
         "repair",
         "service check-now", "service start", "service status", "service stop",
-        "session answer", "session control", "session default", "session env", "session keep-secrets", "session owed",
-        "session project show", "session send", "session state", "session status", "session toggle", "session track",
-        "session untrack",
+        "session answer", "session control", "session default", "session env", "session keep-secrets",
+        "session messages", "session owed", "session project show", "session send", "session state", "session status",
+        "session toggle", "session track", "session untrack",
         "setup",
         "status",
         "statusline show", "statusline status",
@@ -1040,19 +1040,20 @@ def fill_shell_values(args: "list[str]") -> "list[str]":
 #: of the two (`test_daemon_profile.py` sorts them); `tools/vendor.py
 #: sync-probe-upkeep` writes the allowed ones, with their value counts, into
 #: `PROBE_UPKEEP` below and `npm/upkeep.json`. Refused for agents (the plan's
-#: deny set): another server or a raw credential, capture or tracking off by
+#: deny set): another server or a raw credential, tracking off by
 #: flag, another update channel or context, retired or unknown options.
+#: Streaming's retired switches (`capture on|off`, `--no-capture`, `--uninstall`) stay: each only says what stops chats.
 #: `uninstall --discard-unsent|--force|--offline` stay: uninstall.md asks first,
 #: and an uninstall needs `--manual` anyway (`--offline` leaves the server's
 #: keys for the dashboard; the person's own command would too, install-audit M1).
 UPKEEP_FLAG_RULES = {
-    "install": ("--agent --tracking --capture --auto-update --agent-rules --yes -y --profile --agent-feedback "
-                "--found-via --json",
-                "--no-tracking --no-capture --no-auto-update --no-agent-rules <auth_code>"),
-    "wizard": ("--agent --tracking --capture --auto-update --agent-rules --action --yes -y --no-browser "
+    "install": ("--agent --tracking --capture --no-capture --uninstall --auto-update --agent-rules --yes -y --profile "
+                "--agent-feedback --found-via --json",
+                "--no-tracking --no-auto-update --no-agent-rules <auth_code>"),
+    "wizard": ("--agent --tracking --capture --no-capture --uninstall --auto-update --agent-rules --action --yes -y --no-browser "
                "--who-records --reinstall --pending --recommended --session-default --session-control --attempt "
                "--profile --agent-feedback --found-via --json",
-               "--no-tracking --no-capture --no-auto-update --no-agent-rules --channel --uninstall --folder "
+               "--no-tracking --no-auto-update --no-agent-rules --channel --folder "
                "--experimental --token --base-url --context --ingest-token --hmac-secret --endpoint-only "
                "--ca-bundle <auth_code>"),
     "login": ("--device --email --team --json", "--base-url --token --ingest-token --hmac-secret --endpoint-only --context "
@@ -1109,7 +1110,7 @@ UPKEEP_ARGUMENTS = "<arguments>"
 
 #: The plan's deny set: never an allowed upkeep flag (a test holds it).
 AGENT_DENIED_FLAGS = frozenset(
-    {"--no-capture", "--no-tracking", "--channel", "--context", "--uninstall", "--token", "--ingest-token",
+    {"--no-tracking", "--channel", "--context", "--token", "--ingest-token",
      "--hmac-secret", "--endpoint-only", "--base-url", "--ca-bundle"}
 )
 
@@ -1130,7 +1131,7 @@ PROBE_UPKEEP = {
     "import question": {"--after-install": 0, "--json": 0, "--review": 1, "--tutorial": 1, "--wandb-only": 0, "--wandb-project": 1},
     "import review": {"--agent": 1, "--background": 0, "--chats-agent": 1, "--chats-all": 0, "--chats-folder": 1, "--chats-limit": 1, "--chats-since": 1, "--folder": 1, "--into": 1, "--json": 0, "--key": 1, "--renews": 1, "--script": 1, "--sessions": 1, "--skip-files-over": 1, "--source": 1, "--wandb-folder": 1, "--wandb-key": 1, "--wandb-project": 1, "--workspace": 1},
     "import status": {"--json": 0, "--review": 1, "--wait": 0},
-    "install": {"--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--auto-update": 0, "--capture": 0, "--found-via": 1, "--json": 0, "--profile": 1, "--tracking": 0, "--yes": 0, "-y": 0},
+    "install": {"--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--auto-update": 0, "--capture": 0, "--found-via": 1, "--json": 0, "--no-capture": 0, "--profile": 1, "--tracking": 0, "--uninstall": 0, "--yes": 0, "-y": 0},
     "login": {"--device": 0, "--email": 1, "--json": 0, "--team": 1},
     "logout": {"--json": 0},
     "repair": {"--json": 0},
@@ -1139,7 +1140,7 @@ PROBE_UPKEEP = {
     "service stop": {"--json": 0},
     "session control": {"--json": 0, "<arguments>": 1},
     "session default": {"--json": 0, "<arguments>": 1},
-    "setup": {"--action": 1, "--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--attempt": 1, "--auto-update": 0, "--capture": 0, "--found-via": 1, "--json": 0, "--no-browser": 0, "--pending": 0, "--profile": 1, "--recommended": 0, "--reinstall": 0, "--session-control": 1, "--session-default": 1, "--tracking": 0, "--who-records": 1, "--yes": 0, "-y": 0},
+    "setup": {"--action": 1, "--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--attempt": 1, "--auto-update": 0, "--capture": 0, "--found-via": 1, "--json": 0, "--no-browser": 0, "--no-capture": 0, "--pending": 0, "--profile": 1, "--recommended": 0, "--reinstall": 0, "--session-control": 1, "--session-default": 1, "--tracking": 0, "--uninstall": 0, "--who-records": 1, "--yes": 0, "-y": 0},
     "status": {"--check": 0, "--demo-choice": 1, "--gpus-choice": 1, "--gpus-targets": 1, "--json": 0, "--past-work-choice": 1, "--queue-choice": 1, "--queue-targets": 1, "--refresh": 0, "--repaste-choice": 1, "--timeout": 1},
     "uninstall": {"--backup-unsent": 0, "--discard-unsent": 0, "--force": 0, "--json": 0, "--offline": 0, "--yes": 0, "-y": 0},
     "update": {"--check": 0, "--json": 0, "--no-plugin": 0, "--plugin": 0, "--yes": 0, "-y": 0},
@@ -1151,16 +1152,16 @@ PROBE_UPKEEP = {
     "wandb key status": {"--json": 0},
     "wandb login": {"--json": 0},
     "whoami": {"--json": 0},
-    "wizard": {"--action": 1, "--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--attempt": 1, "--auto-update": 0, "--capture": 0, "--found-via": 1, "--json": 0, "--no-browser": 0, "--pending": 0, "--profile": 1, "--recommended": 0, "--reinstall": 0, "--session-control": 1, "--session-default": 1, "--tracking": 0, "--who-records": 1, "--yes": 0, "-y": 0},
+    "wizard": {"--action": 1, "--agent": 1, "--agent-feedback": 1, "--agent-rules": 0, "--attempt": 1, "--auto-update": 0, "--capture": 0, "--found-via": 1, "--json": 0, "--no-browser": 0, "--no-capture": 0, "--pending": 0, "--profile": 1, "--recommended": 0, "--reinstall": 0, "--session-control": 1, "--session-default": 1, "--tracking": 0, "--uninstall": 0, "--who-records": 1, "--yes": 0, "-y": 0},
 }
 # END PROBE_UPKEEP
 
 #: What records less, run from an agent (gate UC2): the commands, the wizard
 #: actions, the flags whatever their value, and the flags with the values that
 #: lower it. Raising (`session default on`, `--profile full`) is not on it.
-RECORDS_LESS_COMMANDS = frozenset({"uninstall", "logout", "service stop", "capture off"})
+RECORDS_LESS_COMMANDS = frozenset({"uninstall", "logout", "service stop"})
 RECORDS_LESS_WIZARD_ACTIONS = frozenset({"logout", "uninstall"})
-RECORDS_LESS_FLAGS = frozenset({"--who-records", "--no-capture", "--no-tracking", "--uninstall"})
+RECORDS_LESS_FLAGS = frozenset({"--who-records", "--no-tracking"})
 #: `--profile runs` (Runs only); `--session-default` and `session default` lower at `read` or `off`.
 RECORDS_LESS_PROFILE = "runs"
 #: The commands those flags are read on.

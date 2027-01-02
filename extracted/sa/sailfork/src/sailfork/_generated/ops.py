@@ -1539,6 +1539,32 @@ ENV_CHAIN_APPEND = OpMeta(
     long=False,
     paginated=False,
 )
+ENV_CLOUD_CLEAR = OpMeta(
+    id="env.cloud.clear",
+    method="DELETE",
+    path="/api/repos/{owner}/{repo}/env/cloud",
+    path_params=("owner", "repo"),
+    query_params=(),
+    body_params=(),
+    effect="delete",
+    retry="idempotent",
+    held=False,
+    long=False,
+    paginated=False,
+)
+ENV_CLOUD_SET = OpMeta(
+    id="env.cloud.set",
+    method="PUT",
+    path="/api/repos/{owner}/{repo}/env/cloud",
+    path_params=("owner", "repo"),
+    query_params=(),
+    body_params=("enabled",),
+    effect="write",
+    retry="idempotent",
+    held=False,
+    long=False,
+    paginated=False,
+)
 ENV_DEVICES_CANCEL = OpMeta(
     id="env.devices.cancel",
     method="DELETE",
@@ -2057,6 +2083,19 @@ INFLIGHT_TOUCHING = OpMeta(
     retry="safe",
     held=False,
     long=False,
+    paginated=False,
+)
+INFLIGHT_UNION = OpMeta(
+    id="inflight.union",
+    method="POST",
+    path="/api/repos/{owner}/{repo}/inflight/union",
+    path_params=("owner", "repo"),
+    query_params=(),
+    body_params=("command",),
+    effect="write",
+    retry="none",
+    held=False,
+    long=True,
     paginated=False,
 )
 ISSUES_ANSWER = OpMeta(

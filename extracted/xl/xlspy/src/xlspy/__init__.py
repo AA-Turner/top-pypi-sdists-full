@@ -45,6 +45,7 @@ from .charts import (
     ChartSeries,
     DataLabels,
     ErrorBars,
+    LoadedChartAxis,
     Trendline,
     LoadedChart,
 )
@@ -170,6 +171,7 @@ __all__ = [
     "ExcelTable",
     "Chart",
     "LoadedChart",
+    "LoadedChartAxis",
     "ChartSeries",
     "ChartAxis",
     "ChartLegend",

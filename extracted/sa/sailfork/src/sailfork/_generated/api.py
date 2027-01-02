@@ -1148,6 +1148,24 @@ class Env:
             options=request_options,
         )
 
+    def cloud_clear(self, *, owner: str, repo: str, request_options: Optional[RequestOptions] = None) -> m.EnvCloud:
+        """Cancel a pending Sailfork cloud opt-in or immediately revoke cloud env access (owners only)."""
+        return self._core.request(
+            ops.ENV_CLOUD_CLEAR,
+            _drop({"owner": owner, "repo": repo}),
+            model=m.EnvCloud,
+            options=request_options,
+        )
+
+    def cloud_set(self, *, owner: str, repo: str, enabled: bool, request_options: Optional[RequestOptions] = None) -> m.EnvCloud:
+        """Opt in or immediately revoke the Sailfork cloud env recipient (`DeviceKind::Cloud`) for a repo (owners only)."""
+        return self._core.request(
+            ops.ENV_CLOUD_SET,
+            _drop({"owner": owner, "repo": repo, "enabled": enabled}),
+            model=m.EnvCloud,
+            options=request_options,
+        )
+
     def devices_cancel(self, *, owner: str, repo: str, id: int, request_options: Optional[RequestOptions] = None) -> None:
         """Withdraw a device request: the requester's own, or any for an admin."""
         return self._core.request(
@@ -1535,6 +1553,15 @@ class Inflight:
             ops.INFLIGHT_TOUCHING,
             _drop({"owner": owner, "repo": repo, "name": name, "path": path}),
             model=m.Touching,
+            options=request_options,
+        )
+
+    def union(self, *, owner: str, repo: str, command: Union[str, None] = None, request_options: Optional[RequestOptions] = None) -> m.UnionResult:
+        """Test up to 16 live worktrees together without publishing their edits. Diagnose a failure in at most 12 more isolated runs. Requires push access and a repository without visibility restrictions."""
+        return self._core.request(
+            ops.INFLIGHT_UNION,
+            _drop({"owner": owner, "repo": repo, "command": command}),
+            model=m.UnionResult,
             options=request_options,
         )
 
@@ -3010,7 +3037,7 @@ class Runs:
         )
 
     def credential_set(self, agent: m.RunAgent, *, token: str, kind: Union[m.RunCredentialKind, None] = None, accept: Union[bool, None] = None, start_machine: Union[bool, None] = None, request_options: Optional[RequestOptions] = None) -> m.RunMachine:
-        """Save a long-lived token or API key for an agent on cloud runs (beta), sealed in Sailfork so new machines and runs reuse it without interactive sign-in. For Claude: a `claude setup-token` (`oauth_token`) or Anthropic API key (`api_key`). For Codex: an OpenAI API key (`api_key`)."""
+        """Save an optional API key for an agent on cloud runs (beta), sealed in Sailfork so new machines and runs reuse it without interactive sign-in. For Claude: an Anthropic API key (`api_key`). For Codex: an OpenAI API key (`api_key`). Neither agent requires an API key when signed in interactively in the terminal."""
         return self._core.request(
             ops.RUNS_CREDENTIAL_SET,
             _drop({"agent": agent, "token": token, "kind": kind, "accept": accept, "start_machine": start_machine}),
@@ -5439,6 +5466,24 @@ class RepoEnv:
             options=request_options,
         )
 
+    def cloud_clear(self, *, request_options: Optional[RequestOptions] = None) -> m.EnvCloud:
+        """Cancel a pending Sailfork cloud opt-in or immediately revoke cloud env access (owners only)."""
+        return self._core.request(
+            ops.ENV_CLOUD_CLEAR,
+            _drop({"owner": self._bound["owner"], "repo": self._bound["repo"]}),
+            model=m.EnvCloud,
+            options=request_options,
+        )
+
+    def cloud_set(self, *, enabled: bool, request_options: Optional[RequestOptions] = None) -> m.EnvCloud:
+        """Opt in or immediately revoke the Sailfork cloud env recipient (`DeviceKind::Cloud`) for a repo (owners only)."""
+        return self._core.request(
+            ops.ENV_CLOUD_SET,
+            _drop({"enabled": enabled, "owner": self._bound["owner"], "repo": self._bound["repo"]}),
+            model=m.EnvCloud,
+            options=request_options,
+        )
+
     def devices_cancel(self, *, id: int, request_options: Optional[RequestOptions] = None) -> None:
         """Withdraw a device request: the requester's own, or any for an admin."""
         return self._core.request(
@@ -5619,6 +5664,15 @@ class RepoInflight:
             ops.INFLIGHT_TOUCHING,
             _drop({"name": name, "path": path, "owner": self._bound["owner"], "repo": self._bound["repo"]}),
             model=m.Touching,
+            options=request_options,
+        )
+
+    def union(self, *, command: Union[str, None] = None, request_options: Optional[RequestOptions] = None) -> m.UnionResult:
+        """Test up to 16 live worktrees together without publishing their edits. Diagnose a failure in at most 12 more isolated runs. Requires push access and a repository without visibility restrictions."""
+        return self._core.request(
+            ops.INFLIGHT_UNION,
+            _drop({"command": command, "owner": self._bound["owner"], "repo": self._bound["repo"]}),
+            model=m.UnionResult,
             options=request_options,
         )
 
@@ -7539,6 +7593,24 @@ class AsyncEnv:
             options=request_options,
         )
 
+    async def cloud_clear(self, *, owner: str, repo: str, request_options: Optional[RequestOptions] = None) -> m.EnvCloud:
+        """Cancel a pending Sailfork cloud opt-in or immediately revoke cloud env access (owners only)."""
+        return await self._core.request(
+            ops.ENV_CLOUD_CLEAR,
+            _drop({"owner": owner, "repo": repo}),
+            model=m.EnvCloud,
+            options=request_options,
+        )
+
+    async def cloud_set(self, *, owner: str, repo: str, enabled: bool, request_options: Optional[RequestOptions] = None) -> m.EnvCloud:
+        """Opt in or immediately revoke the Sailfork cloud env recipient (`DeviceKind::Cloud`) for a repo (owners only)."""
+        return await self._core.request(
+            ops.ENV_CLOUD_SET,
+            _drop({"owner": owner, "repo": repo, "enabled": enabled}),
+            model=m.EnvCloud,
+            options=request_options,
+        )
+
     async def devices_cancel(self, *, owner: str, repo: str, id: int, request_options: Optional[RequestOptions] = None) -> None:
         """Withdraw a device request: the requester's own, or any for an admin."""
         return await self._core.request(
@@ -7926,6 +7998,15 @@ class AsyncInflight:
             ops.INFLIGHT_TOUCHING,
             _drop({"owner": owner, "repo": repo, "name": name, "path": path}),
             model=m.Touching,
+            options=request_options,
+        )
+
+    async def union(self, *, owner: str, repo: str, command: Union[str, None] = None, request_options: Optional[RequestOptions] = None) -> m.UnionResult:
+        """Test up to 16 live worktrees together without publishing their edits. Diagnose a failure in at most 12 more isolated runs. Requires push access and a repository without visibility restrictions."""
+        return await self._core.request(
+            ops.INFLIGHT_UNION,
+            _drop({"owner": owner, "repo": repo, "command": command}),
+            model=m.UnionResult,
             options=request_options,
         )
 
@@ -9401,7 +9482,7 @@ class AsyncRuns:
         )
 
     async def credential_set(self, agent: m.RunAgent, *, token: str, kind: Union[m.RunCredentialKind, None] = None, accept: Union[bool, None] = None, start_machine: Union[bool, None] = None, request_options: Optional[RequestOptions] = None) -> m.RunMachine:
-        """Save a long-lived token or API key for an agent on cloud runs (beta), sealed in Sailfork so new machines and runs reuse it without interactive sign-in. For Claude: a `claude setup-token` (`oauth_token`) or Anthropic API key (`api_key`). For Codex: an OpenAI API key (`api_key`)."""
+        """Save an optional API key for an agent on cloud runs (beta), sealed in Sailfork so new machines and runs reuse it without interactive sign-in. For Claude: an Anthropic API key (`api_key`). For Codex: an OpenAI API key (`api_key`). Neither agent requires an API key when signed in interactively in the terminal."""
         return await self._core.request(
             ops.RUNS_CREDENTIAL_SET,
             _drop({"agent": agent, "token": token, "kind": kind, "accept": accept, "start_machine": start_machine}),
@@ -11830,6 +11911,24 @@ class AsyncRepoEnv:
             options=request_options,
         )
 
+    async def cloud_clear(self, *, request_options: Optional[RequestOptions] = None) -> m.EnvCloud:
+        """Cancel a pending Sailfork cloud opt-in or immediately revoke cloud env access (owners only)."""
+        return await self._core.request(
+            ops.ENV_CLOUD_CLEAR,
+            _drop({"owner": self._bound["owner"], "repo": self._bound["repo"]}),
+            model=m.EnvCloud,
+            options=request_options,
+        )
+
+    async def cloud_set(self, *, enabled: bool, request_options: Optional[RequestOptions] = None) -> m.EnvCloud:
+        """Opt in or immediately revoke the Sailfork cloud env recipient (`DeviceKind::Cloud`) for a repo (owners only)."""
+        return await self._core.request(
+            ops.ENV_CLOUD_SET,
+            _drop({"enabled": enabled, "owner": self._bound["owner"], "repo": self._bound["repo"]}),
+            model=m.EnvCloud,
+            options=request_options,
+        )
+
     async def devices_cancel(self, *, id: int, request_options: Optional[RequestOptions] = None) -> None:
         """Withdraw a device request: the requester's own, or any for an admin."""
         return await self._core.request(
@@ -12010,6 +12109,15 @@ class AsyncRepoInflight:
             ops.INFLIGHT_TOUCHING,
             _drop({"name": name, "path": path, "owner": self._bound["owner"], "repo": self._bound["repo"]}),
             model=m.Touching,
+            options=request_options,
+        )
+
+    async def union(self, *, command: Union[str, None] = None, request_options: Optional[RequestOptions] = None) -> m.UnionResult:
+        """Test up to 16 live worktrees together without publishing their edits. Diagnose a failure in at most 12 more isolated runs. Requires push access and a repository without visibility restrictions."""
+        return await self._core.request(
+            ops.INFLIGHT_UNION,
+            _drop({"command": command, "owner": self._bound["owner"], "repo": self._bound["repo"]}),
+            model=m.UnionResult,
             options=request_options,
         )
 

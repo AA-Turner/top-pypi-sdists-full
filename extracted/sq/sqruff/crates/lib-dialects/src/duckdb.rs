@@ -65,23 +65,35 @@ pub fn raw_dialect() -> Dialect {
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "ASOF");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "COMPRESSION");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "COMPRESSION_LEVEL");
+    duckdb_dialect.add_keyword_to_set("unreserved_keywords", "DATABASES");
+    duckdb_dialect.add_keyword_to_set("unreserved_keywords", "DATEFORMAT");
+    duckdb_dialect.add_keyword_to_set("unreserved_keywords", "DELIM");
+    duckdb_dialect.add_keyword_to_set("unreserved_keywords", "DRIVER");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "GLOB");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "INSTALL");
+    duckdb_dialect.add_keyword_to_set("unreserved_keywords", "LAYER_NAME");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "MACRO");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "MAP");
+    duckdb_dialect.add_keyword_to_set("unreserved_keywords", "NEW_LINE");
+    duckdb_dialect.add_keyword_to_set("unreserved_keywords", "NULLSTR");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "OVERWRITE");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "OVERWRITE_OR_IGNORE");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "PARQUET_VERSION");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "PARTITION_BY");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "PERCENT");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "POSITIONAL");
+    duckdb_dialect.add_keyword_to_set("unreserved_keywords", "PREFIX");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "PROGRAM");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "RESERVOIR");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "ROW_GROUP_SIZE");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "ROW_GROUP_SIZE_BYTES");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "SAMPLE");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "SEMI");
+    duckdb_dialect.add_keyword_to_set("unreserved_keywords", "SEP");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "STRUCT");
+    duckdb_dialect.add_keyword_to_set("unreserved_keywords", "SUFFIX");
+    duckdb_dialect.add_keyword_to_set("unreserved_keywords", "TIMESTAMPFORMAT");
+    duckdb_dialect.add_keyword_to_set("unreserved_keywords", "VARIABLES");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "VIRTUAL");
     duckdb_dialect.add_keyword_to_set("unreserved_keywords", "WRITE_PARTITION_COLUMNS");
 
@@ -298,6 +310,21 @@ pub fn raw_dialect() -> Dialect {
             .into(),
         ),
         (
+            "CheckpointStatementSegment".into(),
+            NodeMatcher::new(SyntaxKind::CheckpointStatement, |_| {
+                Sequence::new(vec![
+                    Ref::keyword("FORCE").optional().to_matchable(),
+                    Ref::keyword("CHECKPOINT").to_matchable(),
+                    Ref::new("SingleIdentifierGrammar")
+                        .optional()
+                        .to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
             "InstallStatementSegment".into(),
             Sequence::new(vec![
                 Ref::keyword("FORCE").optional().to_matchable(),
@@ -335,15 +362,67 @@ pub fn raw_dialect() -> Dialect {
             .into(),
         ),
         (
-            "DescribeStatementSegment".into(),
-            Sequence::new(vec![
-                Ref::keyword("DESCRIBE").to_matchable(),
-                one_of(vec![
-                    Ref::new("SingleIdentifierGrammar").to_matchable(),
-                    Ref::new("SelectStatementSegment").to_matchable(),
+            // What follows `DESCRIBE`, `DESC` or `SHOW`, which DuckDB treats as
+            // the same statement. `TABLES`, `DATABASES`, `SCHEMAS` and
+            // `VARIABLES` list catalog objects; any other name is a table to
+            // describe.
+            // https://duckdb.org/docs/stable/guides/meta/describe
+            // https://duckdb.org/docs/stable/guides/meta/list_tables
+            "DescribeTargetGrammar".into(),
+            one_of(vec![
+                Sequence::new(vec![
+                    Ref::keyword("ALL").to_matchable(),
+                    Ref::keyword("TABLES").optional().to_matchable(),
+                ])
+                .to_matchable(),
+                Sequence::new(vec![
+                    Ref::keyword("TABLES").to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("FROM").to_matchable(),
+                        Ref::new("SchemaReferenceSegment").to_matchable(),
+                    ])
+                    .config(|this| this.optional())
+                    .to_matchable(),
+                ])
+                .to_matchable(),
+                Ref::keyword("DATABASES").to_matchable(),
+                Ref::keyword("SCHEMAS").to_matchable(),
+                Ref::keyword("VARIABLES").to_matchable(),
+                Ref::new("SelectableGrammar").to_matchable(),
+                Sequence::new(vec![
+                    Ref::keyword("TABLE").optional().to_matchable(),
+                    Ref::new("TableReferenceSegment").to_matchable(),
                 ])
                 .to_matchable(),
             ])
+            .to_matchable()
+            .into(),
+        ),
+        (
+            "DescribeStatementSegment".into(),
+            NodeMatcher::new(SyntaxKind::DescribeStatement, |_| {
+                Sequence::new(vec![
+                    one_of(vec![
+                        Ref::keyword("DESCRIBE").to_matchable(),
+                        Ref::keyword("DESC").to_matchable(),
+                    ])
+                    .to_matchable(),
+                    Ref::new("DescribeTargetGrammar").optional().to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            "ShowStatementSegment".into(),
+            NodeMatcher::new(SyntaxKind::ShowStatement, |_| {
+                Sequence::new(vec![
+                    Ref::keyword("SHOW").to_matchable(),
+                    Ref::new("DescribeTargetGrammar").optional().to_matchable(),
+                ])
+                .to_matchable()
+            })
             .to_matchable()
             .into(),
         ),
@@ -463,12 +542,7 @@ pub fn raw_dialect() -> Dialect {
                         Ref::new("EqualsSegment").to_matchable(),
                     ])
                     .to_matchable(),
-                    one_of(vec![
-                        Ref::new("LiteralGrammar").to_matchable(),
-                        Ref::new("NakedIdentifierSegment").to_matchable(),
-                        Ref::new("QuotedIdentifierSegment").to_matchable(),
-                    ])
-                    .to_matchable(),
+                    Ref::new("ExpressionSegment").to_matchable(),
                 ])
                 .to_matchable(),
                 Sequence::new(vec![
@@ -671,6 +745,7 @@ pub fn raw_dialect() -> Dialect {
                 Ref::keyword("FUNCTION").to_matchable(),
             ])
             .to_matchable(),
+            Ref::new("IfNotExistsGrammar").optional().to_matchable(),
             Ref::new("FunctionNameSegment").to_matchable(),
             Ref::new("FunctionParameterListGrammar").to_matchable(),
             Ref::keyword("AS").to_matchable(),
@@ -710,6 +785,7 @@ pub fn raw_dialect() -> Dialect {
         "CreateTypeStatementSegment",
         Sequence::new(vec![
             Ref::keyword("CREATE").to_matchable(),
+            Ref::new("OrReplaceGrammar").optional().to_matchable(),
             Ref::keyword("TYPE").to_matchable(),
             Ref::new("DatatypeSegment").to_matchable(),
             Ref::keyword("AS").to_matchable(),
@@ -857,6 +933,7 @@ pub fn raw_dialect() -> Dialect {
             r#"&&&|&<\||<<\||\|&>|\|>>|~=|<->|\|=\||<#>|<<->>|<<#>>"#,
             SyntaxKind::PostgisOperator,
         ),
+        Matcher::regex("double_quote", r#""([^"]|"")*""#, SyntaxKind::DoubleQuote),
     ]);
 
     duckdb_dialect.insert_lexer_matchers(
@@ -1345,6 +1422,12 @@ pub fn raw_dialect() -> Dialect {
                         .to_matchable(),
                     Ref::keyword("FOR").to_matchable(),
                     Ref::new("ParameterNameSegment").to_matchable(),
+                    Sequence::new(vec![
+                        Ref::new("CommaSegment").to_matchable(),
+                        Ref::new("ParameterNameSegment").to_matchable(),
+                    ])
+                    .config(|this| this.optional())
+                    .to_matchable(),
                     Ref::keyword("IN").to_matchable(),
                     one_of(vec![Ref::new("ExpressionSegment").to_matchable()])
                         .config(|this| {
@@ -1771,7 +1854,11 @@ pub fn raw_dialect() -> Dialect {
                     Ref::keyword("ALL").to_matchable(),
                     Ref::new("ColumnReferenceSegment").to_matchable(),
                     Ref::new("NumericLiteralSegment").to_matchable(),
+                    Ref::new("CubeRollupClauseSegment").to_matchable(),
+                    Ref::new("GroupingSetsClauseSegment").to_matchable(),
                     Ref::new("ExpressionSegment").to_matchable(),
+                    // Empty grouping set: `GROUP BY ()`
+                    Bracketed::new(vec![]).to_matchable(),
                 ])
                 .to_matchable(),
             ])
@@ -1900,6 +1987,51 @@ pub fn raw_dialect() -> Dialect {
                         ])
                         .to_matchable(),
                         Sequence::new(vec![
+                            Ref::keyword("HEADER").to_matchable(),
+                            one_of(vec![
+                                Ref::new("BooleanLiteralGrammar").to_matchable(),
+                                Ref::new("NumericLiteralSegment").to_matchable(),
+                                Ref::new("QuotedLiteralSegment").to_matchable(),
+                            ])
+                            .config(|this| this.optional())
+                            .to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Sequence::new(vec![
+                            one_of(vec![
+                                Ref::keyword("DATEFORMAT").to_matchable(),
+                                Ref::keyword("DELIMITER").to_matchable(),
+                                Ref::keyword("DELIM").to_matchable(),
+                                Ref::keyword("SEP").to_matchable(),
+                                Ref::keyword("NULL").to_matchable(),
+                                Ref::keyword("NULLSTR").to_matchable(),
+                                Ref::keyword("QUOTE").to_matchable(),
+                                Ref::keyword("ESCAPE").to_matchable(),
+                                Ref::keyword("NEW_LINE").to_matchable(),
+                                Ref::keyword("PREFIX").to_matchable(),
+                                Ref::keyword("SUFFIX").to_matchable(),
+                                Ref::keyword("TIMESTAMPFORMAT").to_matchable(),
+                            ])
+                            .to_matchable(),
+                            Ref::new("QuotedLiteralSegment").to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Sequence::new(vec![
+                            Ref::keyword("FORCE_QUOTE").to_matchable(),
+                            one_of(vec![
+                                Bracketed::new(vec![
+                                    Delimited::new(vec![
+                                        Ref::new("ColumnReferenceSegment").to_matchable(),
+                                    ])
+                                    .to_matchable(),
+                                ])
+                                .to_matchable(),
+                                Ref::new("StarSegment").to_matchable(),
+                            ])
+                            .to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Sequence::new(vec![
                             Ref::keyword("OVERWRITE_OR_IGNORE").to_matchable(),
                             Ref::new("BooleanLiteralGrammar").optional().to_matchable(),
                         ])
@@ -1950,7 +2082,11 @@ pub fn raw_dialect() -> Dialect {
                         .to_matchable(),
                         Sequence::new(vec![
                             Ref::keyword("ROW_GROUP_SIZE_BYTES").to_matchable(),
-                            Ref::new("NumericLiteralSegment").to_matchable(),
+                            one_of(vec![
+                                Ref::new("NumericLiteralSegment").to_matchable(),
+                                Ref::new("QuotedLiteralSegment").to_matchable(),
+                            ])
+                            .to_matchable(),
                         ])
                         .to_matchable(),
                         Sequence::new(vec![
@@ -1960,6 +2096,16 @@ pub fn raw_dialect() -> Dialect {
                         .to_matchable(),
                         Sequence::new(vec![
                             Ref::keyword("PARQUET_VERSION").to_matchable(),
+                            Ref::new("QuotedLiteralSegment").to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Sequence::new(vec![
+                            Ref::keyword("DRIVER").to_matchable(),
+                            Ref::new("QuotedLiteralSegment").to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Sequence::new(vec![
+                            Ref::keyword("LAYER_NAME").to_matchable(),
                             Ref::new("QuotedLiteralSegment").to_matchable(),
                         ])
                         .to_matchable(),
@@ -2099,6 +2245,7 @@ pub fn raw_dialect() -> Dialect {
                 Ref::new("SimplifiedUnpivotExpressionSegment").to_matchable(),
                 Ref::new("LoadStatementSegment").to_matchable(),
                 Ref::new("InstallStatementSegment").to_matchable(),
+                Ref::new("CheckpointStatementSegment").to_matchable(),
                 Ref::new("SummarizeStatementSegment").to_matchable(),
                 Ref::new("DescribeStatementSegment").to_matchable(),
             ]),

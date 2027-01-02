@@ -91,8 +91,12 @@ void optimize_onedimensional_bound(
 
     switch (box_instance.objective()) {
     case Objective::Knapsack:
+        // The 1D relaxation doesn't carry over the resources. A 'penalize'
+        // resource with a negative penalty *increases* the profit when
+        // triggered (see 'Resource'), so add back the worst case - every
+        // such resource triggering at once - to keep the bound valid.
         algorithm_formatter.update_knapsack_bound(
-                onedim_output.knapsack_bound,
+                onedim_output.knapsack_bound + negative_penalty_sum(box_instance),
                 prefix_label("1D", onedim_output.knapsack_bound_label));
         break;
     case Objective::BinPacking:
@@ -134,6 +138,30 @@ void optimize_box_bound(
         box_instance_builder.set_bin_type_copies(box_bin_type_id, bin_type.copies);
         box_instance_builder.set_bin_type_copies_min(box_bin_type_id, bin_type.copies_min);
         box_instance_builder.set_bin_type_maximum_weight(box_bin_type_id, bin_type.maximum_weight);
+        // The resources are kept: the bounds of the relaxation ignore them,
+        // except for the 'penalize' resources with a negative penalty, which
+        // increase the profit (see 'negative_penalty_sum').
+        for (ResourceId resource_id = 0;
+                resource_id < bin_type.number_of_resources();
+                ++resource_id) {
+            const Resource& resource = bin_type.resource(resource_id);
+            ResourceId box_resource_id = box_instance_builder.add_bin_type_resource(
+                    box_bin_type_id,
+                    resource.capacity,
+                    resource.penalize,
+                    resource.penalty);
+            box_instance_builder.set_bin_type_resource_tolerance(
+                    box_bin_type_id,
+                    box_resource_id,
+                    resource.tolerance);
+            for (const std::pair<ItemTypeId, std::vector<double>>& entry: resource.item_consumptions) {
+                box_instance_builder.add_resource_consumption(
+                        box_bin_type_id,
+                        box_resource_id,
+                        entry.first,
+                        entry.second);
+            }
+        }
     }
     // Propagate 'instance's own weight tolerance rather than letting it be
     // recomputed from this relaxation's bin types alone: axle weight limits
@@ -392,30 +420,6 @@ void optimize_sequential_value_correction(
 }
 
 /**
- * Prove the instance infeasible if an item type doesn't fit in any bin type:
- * with every objective but 'Knapsack', every item must be packed.
- *
- * Only uses 'Instance::fits_some_bin', which is a cheap necessary condition.
- */
-void optimize_item_types_fit(
-        const Instance& instance,
-        AlgorithmFormatter& algorithm_formatter)
-{
-    if (instance.objective() == Objective::Knapsack)
-        return;
-    for (ItemTypeId item_type_id = 0;
-            item_type_id < instance.number_of_item_types();
-            ++item_type_id) {
-        if (instance.item_type(item_type_id).copies == 0)
-            continue;
-        if (!instance.fits_some_bin(item_type_id)) {
-            algorithm_formatter.update_is_proven_infeasible("item fit");
-            return;
-        }
-    }
-}
-
-/**
  * Post-processes for BinPackingWithLeftovers in a not-anytime mode.
  *
  * Last bin post-process: re-optimize just the last bin of 'solution_best'
@@ -492,6 +496,8 @@ void optimize_other_bins_post_process(
     // The solutions of the post-process are reported through the algorithm
     // formatter.
     post_process_parameters.new_solution_callback = [](const packingsolver::boxstacks::Output&) { };
+    // Monitored by 'optimize', which stops it through the end boolean.
+    post_process_parameters.memory_limit_megabytes = 0;
     post_process_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
     Solution solution = reoptimize_non_last_bins_leftovers(
             solution_best,
@@ -507,14 +513,13 @@ packingsolver::boxstacks::Output packingsolver::boxstacks::optimize(
 {
     Output output(instance);
     AlgorithmFormatter algorithm_formatter(instance, parameters, output);
+    MemoryMonitor memory_monitor(
+            parameters.memory_limit_megabytes,
+            parameters.timer,
+            output.maximum_memory_megabytes,
+            algorithm_formatter.end_boolean());
     algorithm_formatter.start();
     algorithm_formatter.print_header();
-
-    optimize_item_types_fit(instance, algorithm_formatter);
-    if (output.is_proven_infeasible) {
-        algorithm_formatter.end();
-        return output;
-    }
 
     // Instance reduction (see 'Reduction'): applied once, upfront, wrapping
     // the whole dispatch logic below uniformly for every algorithm -
@@ -525,7 +530,19 @@ packingsolver::boxstacks::Output packingsolver::boxstacks::optimize(
     if (parameters.reduction_parameters.reduce) {
         ReductionParameters reduction_parameters = parameters.reduction_parameters;
         reduction_parameters.timer = parameters.timer;
+        reduction_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
         Reduction reduction(instance, reduction_parameters);
+
+        if (reduction.proven_infeasible()) {
+            // The reduction alone already proves the instance infeasible (a
+            // hard resource of the single bin allows fewer copies of an item
+            // type than its mandatory ones): 'reduction.instance()' is not
+            // meaningful to solve at all.
+            algorithm_formatter.update_is_proven_infeasible("reduction");
+            algorithm_formatter.add_algorithm_output("Reduction", output);
+            algorithm_formatter.end();
+            return output;
+        }
 
         // Forwards a solution/bound found for the reduced instance to the
         // original 'algorithm_formatter', in original-instance coordinates.
@@ -546,6 +563,9 @@ packingsolver::boxstacks::Output packingsolver::boxstacks::optimize(
         OptimizeParameters reduced_parameters = parameters;
         reduced_parameters.verbosity_level = 0;
         reduced_parameters.reduction_parameters.reduce = false;
+        // Monitored by this call, which stops it through the end boolean.
+        reduced_parameters.memory_limit_megabytes = 0;
+        reduced_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
         // Forward every solution/bound the recursive solve finds to the
         // original 'algorithm_formatter' as soon as it is found, rather
         // than only once at the very end.
@@ -558,7 +578,6 @@ packingsolver::boxstacks::Output packingsolver::boxstacks::optimize(
         // anything that doesn't improve on what is already recorded.
         report_reduced_output(reduced_output);
         algorithm_formatter.add_algorithm_output("Reduction", reduced_output);
-        algorithm_formatter.update_maximum_memory(reduced_output.maximum_memory_megabytes);
 
         // Copy the statistics of the algorithms, which all ran on the
         // reduced instance.
@@ -617,51 +636,44 @@ packingsolver::boxstacks::Output packingsolver::boxstacks::optimize(
                 {
                     Output equivalent_output = packingsolver::boxstacks::optimize(equivalent_instance, equivalent_parameters);
                     algorithm_formatter.add_algorithm_output("EquivalentObjective", equivalent_output);
-                    algorithm_formatter.update_maximum_memory(equivalent_output.maximum_memory_megabytes);
                     return equivalent_output;
                 })) {
         algorithm_formatter.end();
         return output;
     }
 
-    // A single task, run in this thread: 'run' monitors the memory usage.
-    std::vector<std::function<void()>> tasks;
-    tasks.push_back([&instance, &parameters, &algorithm_formatter, &output]()
-    {
-        if (instance.number_of_bins() == 1) {
+    if (instance.number_of_bins() == 1) {
 
-            optimize_sequential_onedimensional_rectangle(
-                    instance,
-                    parameters,
-                    algorithm_formatter,
-                    output);
-
-        } else {
-
-            optimize_sequential_value_correction(
-                    instance,
-                    parameters,
-                    algorithm_formatter,
-                    output);
-
-        }
-
-        // Last bin post-process, on the best solution. The best solution is
-        // copied since the post-process may replace it.
-        optimize_last_bin_post_process(
+        optimize_sequential_onedimensional_rectangle(
                 instance,
                 parameters,
-                Solution(output.solution_pool.best()),
-                algorithm_formatter);
+                algorithm_formatter,
+                output);
 
-        // Other bins post-process, on the best solution.
-        optimize_other_bins_post_process(
+    } else {
+
+        optimize_sequential_value_correction(
                 instance,
                 parameters,
-                Solution(output.solution_pool.best()),
-                algorithm_formatter);
-    });
-    run(tasks, algorithm_formatter, parameters);
+                algorithm_formatter,
+                output);
+
+    }
+
+    // Last bin post-process, on the best solution. The best solution is
+    // copied since the post-process may replace it.
+    optimize_last_bin_post_process(
+            instance,
+            parameters,
+            Solution(output.solution_pool.best()),
+            algorithm_formatter);
+
+    // Other bins post-process, on the best solution.
+    optimize_other_bins_post_process(
+            instance,
+            parameters,
+            Solution(output.solution_pool.best()),
+            algorithm_formatter);
 
     algorithm_formatter.end();
     return output;

@@ -18,7 +18,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import ending, procs, restart, store
+from . import ending, life_log, procs, restart, store
 
 if TYPE_CHECKING:
     from .lifetime import Life
@@ -55,6 +55,7 @@ class ConversationStore:
         self.process = process
         self.conversation = conversation
         self.config_dir = config_dir
+        self.action = ""  # the action being applied, for the journal (life_log)
 
     def load(self) -> Life:
         """The current state."""
@@ -115,6 +116,7 @@ class ConversationStore:
                 self.conn.rollback()
                 return False
             self._write(expected.state in UP, new, up=new.state in UP)
+            self._journal(expected, new)
             if new.others > expected.others:
                 _add(self.conn, self.conversation, self.process)
             elif new.others < expected.others:
@@ -127,6 +129,22 @@ class ConversationStore:
             self.conn.rollback()
             raise
         return True
+
+    def _journal(self, expected: Life, new: Life) -> None:
+        """One ``life_events`` row for the change, in the same transaction (LIFE-8)."""
+        row = self.conn.execute(
+            "SELECT id FROM life_sessions WHERE conversation=? ORDER BY id DESC LIMIT 1",
+            (self.conversation,),
+        ).fetchone()
+        life_log.record(
+            self.conn,
+            conversation=self.conversation,
+            life_id=row["id"] if row else 0,
+            was=expected.state,
+            now=new.state,
+            action=self.action,
+            at=time.time(),
+        )
 
     def _write(self, was_up: bool, new: Life, *, up: bool) -> None:
         now = time.time()
@@ -181,7 +199,9 @@ def apply(
 
     from .lifetime import MODEL
 
-    return Machine(MODEL, ConversationStore(conn, conversation, config_dir, process)).apply(action)
+    store_ = ConversationStore(conn, conversation, config_dir, process)
+    store_.action = action
+    return Machine(MODEL, store_).apply(action)
 
 
 def _open(conn: sqlite3.Connection, conversation: str) -> sqlite3.Row | None:
@@ -501,6 +521,21 @@ def starting_since(conn: sqlite3.Connection, conversation: str) -> float:
     return row["started_at"] if row is not None and row["state"] == "starting" else 0.0
 
 
+def failed_starts_of(conn: sqlite3.Connection, role: str, cwd: str) -> int:
+    """How many starts of ``role`` in ``cwd`` ended as ``start_failed`` since a session of the
+    role last got past its first hook. The keep loop stops at ``MAX_FAILED_STARTS`` (LIFE-7).
+    """
+    row = conn.execute(
+        "SELECT COALESCE(MAX(started_at), 0) AS t FROM life_sessions "
+        "WHERE role=? AND state NOT IN ('start_failed', 'starting')",
+        (role,),
+    ).fetchone()
+    return conn.execute(
+        "SELECT COUNT(*) FROM life_events WHERE to_state='start_failed' AND at>? AND signal LIKE ?",
+        (row["t"], f"%role {role} in {cwd}"),
+    ).fetchone()[0]
+
+
 def open_sessions(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     """The open row of each session, with what the daemon needs to see that it is stuck."""
     return conn.execute(
@@ -619,7 +654,9 @@ def exited(
         return False
     for r in known[1:]:  # all gone: leave until one is left, then end
         _drop(conn, conversation, r["pid"])
-    apply(conn, conversation, _how(conn, conversation, clean=clean, lost=lost))
+    found = f"exit of process {pid}" if pid else "no process found"
+    with life_log.decided_by("", life_log.current_signal() or found):
+        apply(conn, conversation, _how(conn, conversation, clean=clean, lost=lost))
     return True
 
 

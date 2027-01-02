@@ -47,6 +47,8 @@ from .enrollment import (
     MachineInventory,
 )
 from .events import (
+    BOOT_ID_KEY,
+    FROM_BOOT_ID_KEY,
     MAX_EVENT_DETAIL_CHARS,
     MAX_EVENT_DETAIL_KEY_CHARS,
     MAX_EVENT_DETAIL_KEYS,
@@ -55,6 +57,13 @@ from .events import (
     MAX_STOP_MESSAGE_CHARS,
     SERVER_EVENT_KINDS,
     MachineEventIn,
+)
+from .former_names import (
+    FORMER_ENROLLMENT_TOKEN_PREFIX,
+    FORMER_FIELD_NAMES,
+    FORMER_MACHINE_CREDENTIAL_HEADER,
+    FORMER_MACHINE_CREDENTIAL_PREFIX,
+    FORMER_REPORTER_ADDRESS,
 )
 from .jobs import (
     JOBS_INCOMPLETE_BREAKER,
@@ -107,14 +116,21 @@ from .report import (
     UninstallOrder,
     UpdateOrder,
 )
-from .self_update import SelfUpdate
+from .self_update import SelfUpdate, StoredSelfUpdate
 
 __all__ = [
     "AGENT_SESSION_ENV_KEYS",
+    "BOOT_ID_KEY",
     "CONTAINER_GONE_AFTER_SECONDS",
     "ENROLLMENT_TOKEN_PREFIX",
     "ENV_ALLOWLIST",
+    "FORMER_ENROLLMENT_TOKEN_PREFIX",
+    "FORMER_FIELD_NAMES",
+    "FORMER_MACHINE_CREDENTIAL_HEADER",
+    "FORMER_MACHINE_CREDENTIAL_PREFIX",
+    "FORMER_REPORTER_ADDRESS",
     "FORWARDED_SESSION_ENV_KEY",
+    "FROM_BOOT_ID_KEY",
     "JOBS_INCOMPLETE_BREAKER",
     "MACHINES_PER_PAGE",
     "MACHINE_CREDENTIAL_PREFIX",
@@ -206,6 +222,7 @@ __all__ = [
     "SelfUpdateFailure",
     "StintEndReason",
     "StopKind",
+    "StoredSelfUpdate",
     "SubmittedJobIn",
     "UninstallOrder",
     "UpdateOrder",

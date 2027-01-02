@@ -126,6 +126,11 @@ class SlackMarkdownConverter:
         r"(?<![A-Za-z0-9_])__((?:(?!(?<![A-Za-z0-9_])__+[A-Za-z0-9]).)+?)__(?!_*[A-Za-z0-9])"
     )
 
+    # A match starts at the first "[" before the URL, which may be an earlier
+    # bracket than the one that opens the link: see _convert_link.
+    _LINK_RE = re.compile(r"\[(.+?)\]\((.+?)\)")
+    _BRACKET_RE = re.compile(r"(?<!\\)[\[\]]")  # Not escaped
+
     def __init__(self, encoding="utf-8"):
         """
         Initializes the SlackMarkdownConverter with a specified encoding.
@@ -142,6 +147,8 @@ class SlackMarkdownConverter:
         self.plugin_order: List[str] = []  # Plugin execution order
         # Use compiled regex patterns for better performance
         self.patterns: List[Tuple[re.Pattern, str]] = [
+            # Horizontal line: 3 or more of one character. First, as "- - -" looks like a list
+            (re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$", re.MULTILINE), r"──────────"),
             (re.compile(r"^(\s*)[-*+] \[([ ])\] (.+)", re.MULTILINE), r"\1• ☐ \3"),  # Unchecked task list
             (re.compile(r"^(\s*)[-*+] \[([xX])\] (.+)", re.MULTILINE), r"\1• ☑ \3"),  # Checked task list
             (re.compile(r"^(\s*)[-*+] (.+)", re.MULTILINE), r"\1• \2"),  # Unordered list
@@ -157,10 +164,9 @@ class SlackMarkdownConverter:
             (re.compile(r"(^|\s)~\*\*(.+?)\*\*(\s|$)", re.MULTILINE), r"\1 *\2* \3"),  # Bold with space handling
             (self._BOLD_RE, "\x02*\\1*\x03"),  # Bold
             (self._UNDERLINE_BOLD_RE, "\x02*\\1*\x03"),  # Underline as bold
-            (re.compile(r"\[(.+?)\]\((.+?)\)", re.MULTILINE), r"<\2|\1>"),  # Links
+            (self._LINK_RE, self._convert_link),  # Links
             (re.compile(r"`(.+?)`", re.MULTILINE), r"`\1`"),  # Inline code
             (re.compile(r"^> (.+)", re.MULTILINE), r"> \1"),  # Blockquote
-            (re.compile(r"^\x02?(---|\*\*\*|___)\x03?$", re.MULTILINE), r"──────────"),  # Horizontal line
             (re.compile(r"~~(.+?)~~", re.MULTILINE), "\x02~\\1~\x03"),  # Strikethrough
         ]
         self.inline_patterns: List[Tuple[re.Pattern, str]] = [
@@ -169,7 +175,7 @@ class SlackMarkdownConverter:
             (re.compile(r"(^|\s)~\*\*(.+?)\*\*(\s|$)", re.MULTILINE), r"\1 *\2* \3"),  # Bold with space handling
             (self._BOLD_RE, "\x02*\\1*\x03"),  # Bold
             (self._UNDERLINE_BOLD_RE, "\x02*\\1*\x03"),  # Underline as bold
-            (re.compile(r"\[(.+?)\]\((.+?)\)", re.MULTILINE), r"<\2|\1>"),  # Links
+            (self._LINK_RE, self._convert_link),  # Links
             (re.compile(r"`(.+?)`", re.MULTILINE), r"`\1`"),  # Inline code
             (re.compile(r"~~(.+?)~~", re.MULTILINE), "\x02~\\1~\x03"),  # Strikethrough
         ]
@@ -177,15 +183,39 @@ class SlackMarkdownConverter:
         self.triple_start = "%%BOLDITALIC_START%%"
         self.triple_end = "%%BOLDITALIC_END%%"
 
-    def _convert_heading(self, match) -> str:
+    def _convert_link(self, match) -> str:
         """
-        Wrap a heading in bold, dropping the bold markers inside it: the whole
-        heading is bold already, and Slack does not nest bold.
+        Convert a link. As in CommonMark, its text starts at the "[" that the
+        "]" before the URL closes, so "[1] see [a](b)" has the link text "a"
+        and "[1] see " is kept as it is.
+        """
+        text, url = match.groups()
+        open_brackets = [-1]  # The "[" that the match starts with
+        for bracket in self._BRACKET_RE.finditer(text):
+            if bracket.group() == "[":
+                open_brackets.append(bracket.start())
+            elif open_brackets:
+                open_brackets.pop()
+        start = open_brackets[-1] if open_brackets else -1
+        if start < 0:
+            return f"<{url}|{text}>"
+        if start == len(text) - 1:
+            return match.group(0)  # No link text: unchanged, like "[](b)"
+        return f"[{text[:start]}<{url}|{text[start + 1:]}>"
+
+    def _convert_heading(self, match) -> str:
+        """Wrap a heading in bold."""
+        return f"*{self._remove_bold(match.group(1))}*"
+
+    def _remove_bold(self, text: str) -> str:
+        """
+        Drop the bold markers inside a heading or table header: the whole text
+        is bold already, and Slack does not nest bold.
         """
         text = re.sub(
             re.escape(self.triple_start) + r"(.*?)" + re.escape(self.triple_end),
             "\x02_\\1_\x03",
-            match.group(1),
+            text,
         )
 
         def unbold(bold):
@@ -193,8 +223,7 @@ class SlackMarkdownConverter:
             return bold.group(1) if bold.group(1).strip("*_") else bold.group(0)
 
         text = self._BOLD_RE.sub(unbold, text)
-        text = self._UNDERLINE_BOLD_RE.sub(unbold, text)
-        return f"*{text}*"
+        return self._UNDERLINE_BOLD_RE.sub(unbold, text)
 
     def register_plugin(self, name: str, converter_func: Callable[[str], str], 
                        priority: int = 50, scope: str = "line", timing: str = "after") -> None:
@@ -338,8 +367,9 @@ class SlackMarkdownConverter:
         Returns:
             str: The text with tables converted to Slack's format.
         """
+        # [^\S\n] keeps a match from running past a blank line, which ends the table
         table_pattern = re.compile(
-            r"^\|(.+)\|\s*$\n^\|[-:| ]+\|\s*$(\n^\|.+\|\s*$)*", re.MULTILINE
+            r"^\|(.+)\|[^\S\n]*$\n^\|[-:| ]+\|[^\S\n]*$(\n^\|.+\|[^\S\n]*$)*", re.MULTILINE
         )
 
         tracker = _FenceTracker()
@@ -363,7 +393,10 @@ class SlackMarkdownConverter:
             separator_line = table_lines[1]
             data_lines = table_lines[2:] if len(table_lines) > 2 else []
 
-            headers = self._split_table_row(header_line)
+            headers = [
+                self._convert_table_cell(cell, header=True)
+                for cell in self._split_table_row(header_line)
+            ]
 
             rows = []
             for line in data_lines:
@@ -371,7 +404,7 @@ class SlackMarkdownConverter:
                 rows.append(cells)
 
             result = []
-            result.append(" | ".join(f"*{header}*" for header in headers))
+            result.append(" | ".join(headers))
 
             for row in rows:
                 result.append(" | ".join(row))
@@ -438,6 +471,39 @@ class SlackMarkdownConverter:
 
         return self._LINK_URL_RE.sub(protect, text)
 
+    # A link around one or more images, such as a badge, and maybe text. The alt text
+    # may contain one level of brackets, e.g. "[CI] Build".
+    _IMAGE = r"!\[([^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*)\]\([^()]*\)"
+    _IMAGE_RE = re.compile(_IMAGE)
+    _LINKED_IMAGE_RE = re.compile(rf"(?<!!)\[((?:[^\[\]]*{_IMAGE})+[^\[\]]*)\]\(([^()]+)\)")
+
+    def _protect_linked_images(self, text: str, spans: List[str]) -> str:
+        """
+        Replace images inside links with placeholders for their alt text, adding it to
+        ``spans``: Slack cannot nest links. The link itself is converted later, unless
+        it has no text at all.
+        """
+
+        def restore(part):
+            part = self._CODE_SPAN_PLACEHOLDER_RE.sub(lambda m: spans[int(m.group(1))], part)
+            return re.sub("[\x02\x03]", "", part).strip()
+
+        def protect(part):
+            spans.append(part)
+            return f"\x00{len(spans) - 1}\x00"
+
+        def protect_alt(match):
+            # "<" and ">" would end the label early or start another link
+            alt = restore(match.group(1)).replace("<", "&lt;").replace(">", "&gt;")
+            return protect(alt) if alt else ""
+
+        def convert(match):
+            label = self._IMAGE_RE.sub(protect_alt, match.group(1)).strip()
+            url = match.group(3)
+            return f"[{label}]({url})" if label else protect(f"<{restore(url)}>")
+
+        return self._LINKED_IMAGE_RE.sub(convert, text)
+
     # A URL written as text: whole inside angle brackets. Otherwise it ends before
     # "**", "~~" and trailing punctuation or emphasis markers, and may contain one
     # level of balanced parentheses. Trailing "_" are captured separately.
@@ -485,21 +551,26 @@ class SlackMarkdownConverter:
     _TIGHT_START_RE = re.compile(rf"(?<=[')\]}}\x03]|{_TIGHT_CHAR})\x02")
     _TIGHT_END_RE = re.compile(rf"\x03(?=[(&]|{_TIGHT_CHAR})")
 
-    def _convert_table_cell(self, text: str) -> str:
+    def _convert_table_cell(self, text: str, header: bool = False) -> str:
         """
         Convert inline Markdown formatting supported inside table cells.
 
-        Tables are extracted before normal line conversion, so body cells need
-        their own inline formatting pass to match non-table text behavior.
+        Tables are extracted before normal line conversion, so cells need their
+        own inline formatting pass to match non-table text behavior. Header
+        cells are wrapped in bold, unless they are empty.
         """
         text, code_spans = self._protect_code_spans(text)
         text = self._protect_link_urls(text, code_spans)
+        text = self._protect_linked_images(text, code_spans)
         text = self._protect_bare_urls(text, code_spans)
 
         text = self._BOLD_ITALIC_RE.sub(
             lambda m: f"{self.triple_start}{m.group(1)}{self.triple_end}",
             text,
         )
+
+        if header:
+            text = self._remove_bold(text)
 
         for pattern, replacement in self.inline_patterns:
             text = pattern.sub(replacement, text)
@@ -511,7 +582,8 @@ class SlackMarkdownConverter:
             flags=re.MULTILINE,
         )
 
-        return self._restore_code_spans(text, code_spans)
+        text = self._restore_code_spans(text, code_spans)
+        return f"*{text}*" if header and text else text
 
     # Slack ends a code block at any ```, so backtick runs inside a block are
     # split with zero-width spaces to keep the block contained.
@@ -562,6 +634,7 @@ class SlackMarkdownConverter:
 
         line, code_spans = self._protect_code_spans(line)
         line = self._protect_link_urls(line, code_spans)
+        line = self._protect_linked_images(line, code_spans)
         line = self._protect_bare_urls(line, code_spans)
 
         line = self._BOLD_ITALIC_RE.sub(

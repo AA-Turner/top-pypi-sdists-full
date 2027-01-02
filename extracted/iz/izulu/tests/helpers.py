@@ -33,5 +33,5 @@ def _make_store(
             const_hints=const_hints,
             consts=consts,
             defaults=defaults,
-        )
+        ),
     )

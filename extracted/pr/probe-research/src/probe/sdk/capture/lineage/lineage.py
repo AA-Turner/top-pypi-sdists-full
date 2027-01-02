@@ -452,20 +452,18 @@ class _RunReads:
     """One run's recording state in THIS process."""
 
     def __init__(
-        self, run_id: str, ignore: Any = None, *, writes: bool = False, owner: int | None = None
+        self, run_id: str, ignore: Any = None, *, writes: bool = False, owner: int | None = None,
+        directory: Path | None = None,
     ) -> None:
         self.run_id = run_id
-        #: The process that closes the run here: this one, or -- in a forked
-        #: worker -- the one it was forked from. Named in each spool's first
-        #: line, so that process's close takes a live worker's spool too.
+        # A test can restore HOME before its first write. Stay beside the original owner.json.
+        self.directory = directory or run_dir(run_id)
+        self.has_unbound_fork = False
+        #: The process whose close can take this worker's spool.
         self.owner = os.getpid() if owner is None else owner
-        #: Whether this process's spawned Python workers may be bound to the
-        #: run (`bind_workers`: `probe.init()` asks; a CLI or service opening
-        #: runs for someone else does not).
+        #: Only `probe.init()` binds its spawned workers.
         self.children = False
-        #: Whether this process records the run as a worker FOLLOWING its
-        #: owner's binding (`_follow`): only such a live worker's spool is the
-        #: owner's to take at its close, which marks where to cut it.
+        #: Only a worker following a binding lets the owner close its live spool.
         self.follows = False
         #: The run's `.probeignore` rules (`probe.sdk.recording_rules.recording_rules.IgnoreRules`), or
         #: None. An excluded read is never spooled, so never hashed.
@@ -526,10 +524,8 @@ class _RunReads:
                 raise OSError(f"recording of run {self.run_id} stopped")
             pid = os.getpid()
             if self._fh is None or self._fh_pid != pid:
-                directory = run_dir(self.run_id)
-                directory.mkdir(parents=True, exist_ok=True)
                 self._fh = open(  # noqa: SIM115
-                    directory / f"{_host()}.{pid}.jsonl", "a", buffering=1, encoding="utf-8"
+                    self.directory / f"{_host()}.{pid}.jsonl", "a", buffering=1, encoding="utf-8"
                 )
                 self._fh_pid = pid
                 # Which run what follows is bound to, whose close takes it,
@@ -705,7 +701,7 @@ class _RunReads:
         with self._io, internal():
             if self.closed:
                 return
-            target = run_dir(self.run_id) / f"{_host()}.{os.getpid()}{WF_SUFFIX}"
+            target = self.directory / f"{_host()}.{os.getpid()}{WF_SUFFIX}"
             tmp = target.with_name(target.name + ".tmp")
             try:
                 tmp.write_text(body, encoding="utf-8")
@@ -941,6 +937,10 @@ def _after_fork_in_child() -> None:
         # Its parent binds the workers, never a forked child of it.
         reads.children = False
         reads.follows = reads.run_id == followed
+        reads.has_unbound_fork = False
+        if not reads.follows:
+            with contextlib.suppress(OSError):
+                _mark_live(reads.directory)
         reads._fh = None
         reads._fh_pid = None
         # The child records its own reads into its own spool, from zero: the
@@ -981,6 +981,11 @@ _owner_guard = threading.Lock()
 
 
 def _before_fork() -> None:
+    # Parent cleanup can win the race with the child's first live marker.
+    bound = _bound
+    for state in tuple(_active.values()):
+        if bound is None or state.run_id != bound["run"]:
+            state.has_unbound_fork = True
     _owner_guard.acquire()
 
 
@@ -1144,7 +1149,7 @@ def _rebind() -> None:
     if len(_active) == 1:
         only = next(iter(_active.values()))
         if only.children and not only.closed and not _open_runs.another_open(only.run_id):
-            want = only
+            want = only if only.directory == run_dir(only.run_id) else None
     have = _bound["run"] if _bound is not None else None
     if (want.run_id if want is not None else None) == have:
         return
@@ -1167,12 +1172,12 @@ def _without_probe_sites(value: str | None) -> list[str]:
 def _bind(state: "_RunReads") -> None:
     global _bound
     pid = os.getpid()
-    site = _write_site(state.run_id)
+    site = _write_site(state.directory)
     owner = _owner_identity()
     path = Path(owner["base"] + ".json")
     record = {
         "run": state.run_id,
-        "dir": str(run_dir(state.run_id)),
+        "dir": str(state.directory),
         "writes": state.writes,
         "owner": pid,
         "nonce": owner["nonce"],
@@ -1187,10 +1192,10 @@ def _bind(state: "_RunReads") -> None:
                   "saved": {name: os.environ.get(name) for name in _BIND_VARS}}
     pythonpath = os.pathsep.join([str(site), *_without_probe_sites(os.environ.get("PYTHONPATH"))])
     os.environ["PYTHONPATH"] = pythonpath
-    os.environ[CHILD_DIR_ENV] = str(run_dir(state.run_id))
+    os.environ[CHILD_DIR_ENV] = str(state.directory)
     os.environ[OWNER_PID_ENV] = str(pid)
     os.environ[BIND_ENV] = str(path)
-    _bound.update(run=state.run_id, site=str(site), written=pythonpath)
+    _bound.update(run=state.run_id, dir=record["dir"], site=str(site), written=pythonpath)
 
 
 def _unbind() -> None:
@@ -1218,7 +1223,7 @@ def _unbind() -> None:
         else:
             os.environ.pop("PYTHONPATH", None)
     ours = {
-        CHILD_DIR_ENV: str(run_dir(bound["run"])) if bound["run"] else None,
+        CHILD_DIR_ENV: bound.get("dir"),
         OWNER_PID_ENV: str(bound["pid"]),
         BIND_ENV: bound["file"],
     }
@@ -1231,22 +1236,19 @@ def _unbind() -> None:
             os.environ[name] = saved[name]
 
 
-def _mark_closed(run_id: str) -> None:
+def _mark_closed(directory: Path) -> None:
     """``closed.<host>.<pid>.json`` in the run's folder: when this process
     stopped recording the run it had bound its workers to. A collect (this
     close's, or a later recovery's) drops what a worker bound through this
     process spooled after it."""
     with internal(), contextlib.suppress(OSError):
-        (run_dir(run_id) / f"closed.{_host()}.{os.getpid()}.json").write_text(
+        (directory / f"closed.{_host()}.{os.getpid()}.json").write_text(
             json.dumps({"at": _now_iso(), "owner": os.getpid()}), encoding="utf-8"
         )
 
 
 def _follow_binding() -> None:
-    """A forked worker of a binding owner: at most every BIND_CHECK_S, look
-    at the binding file and follow it -- stop recording the closed run, and
-    record the new one if there is one. An owner that died (its lock free)
-    is followed nowhere, for good."""
+    """A forked worker follows the owner's run and folder every BIND_CHECK_S until its lock is released."""
     follow = _follow
     now = time.monotonic()
     if follow is None or now < follow["next"]:
@@ -1277,7 +1279,8 @@ def _follow_binding() -> None:
                     except (OSError, ValueError):
                         record = None
         run = record.get("run") if isinstance(record, dict) else None
-        if run is not None and not isinstance(run, str):
+        directory = record.get("dir") if isinstance(record, dict) else None
+        if not isinstance(run, str) or not isinstance(directory, str) or Path(directory).name != run_folder(run):
             run = None
         with _lock:
             if run == follow["run"] and (run is None or run in _active):
@@ -1287,7 +1290,7 @@ def _follow_binding() -> None:
                 old.close()
             follow["run"] = run
             if run is not None:
-                state = _RunReads(run, None, writes=bool(record.get("writes")), owner=follow["owner"])
+                state = _RunReads(run, writes=bool(record.get("writes")), owner=follow["owner"], directory=Path(directory))
                 state.follows = True
                 _active[run] = state
     except Exception:  # noqa: BLE001 -- a worker that cannot follow records nothing new
@@ -1431,7 +1434,7 @@ def _tail_workers() -> None:
         if state.closed or state.tailed >= MAX_PATHS:
             continue
         try:
-            spools = sorted(run_dir(state.run_id).glob(f"{host}.*.jsonl"))
+            spools = sorted(state.directory.glob(f"{host}.*.jsonl"))
         except OSError:
             continue
         for spool in spools:
@@ -1547,11 +1550,10 @@ def _token_id(client: Any) -> str | None:
     """Which credential a client writes with, as a short one-way digest: two
     tenants on one server must not send each other's leftover reads."""
     settings = getattr(client, "settings", None)
-    token = (
-        getattr(settings, "token", None)
-        or getattr(settings, "service_token", None)
-        or getattr(settings, "ingest_token", None)
-    )
+    if getattr(settings, "credential_conflict", None):
+        return None
+    get_bearer = getattr(settings, "get_api_bearer", None)
+    token = get_bearer() if callable(get_bearer) else getattr(settings, "token", None)
     if not isinstance(token, str) or not token:
         return None
     return hashlib.sha256(token.encode()).hexdigest()[:16]
@@ -1571,15 +1573,8 @@ def start(
     ignore: Any = None,
     offline_dir: str | os.PathLike | None = None,
 ) -> bool:
-    """Begin recording what this process reads -- and writes, unless
-    :func:`writes_enabled` says no for ``capture_outputs`` -- for ``run_id``.
-    Returns whether recording started. A no-op when opted out, when ``probe
-    exec``'s child hook is already recording this process (``PROBE_READS_DIR``)
-    -- an explicit ``capture_reads=False`` then switches that hook off, and
-    ``capture_outputs=False`` its writes -- or when the interpreter has no
-    audit hooks. ``ignore`` is the run's ``.probeignore`` rules: a read or
-    write they exclude is not recorded at all. ``offline_dir``: the run is an
-    offline run queued there (a recovery delivers its leftovers into it)."""
+    """Start capture once per run in this process. A `probe exec` child hands opt-outs
+    to its existing hook. Keep the run's ignore rules and offline queue for recovery."""
     if os.environ.get(CHILD_DIR_ENV):
         owner = os.environ.get(OWNER_PID_ENV)
         if not owner:
@@ -1605,13 +1600,14 @@ def start(
             _rebind()
         _write_owner(
             run_id,
+            directory=state.directory,
             base_url=base_url or _client_url(client),
             token_id=_token_id(client),
             ignore=ignore,
             offline_dir=offline_dir,
             writes=state.writes,
         )
-        _mark_live(run_id)
+        _mark_live(state.directory)
         _ensure_hasher()
     except Exception as exc:  # noqa: BLE001 -- recording is never a gate
         _diagnostics.warn(f"probe: read capture could not start: {exc}")
@@ -1661,7 +1657,7 @@ def _stop(run_id: str) -> _RunReads | None:
         reads = _active.pop(run_id, None)
         if reads is not None:
             if _bound is not None and _bound["run"] == run_id and _bound["pid"] == os.getpid():
-                _mark_closed(run_id)
+                _mark_closed(reads.directory)
             reads.close()
         _rebind()
     return reads
@@ -1828,6 +1824,7 @@ def collect_all(
     reads: bool = True,
     writes: bool = True,
     recovered: bool = False,
+    directory: Path | None = None,
 ) -> Collected:
     """Stop recording ``run_id`` in this process and build its read and write
     lists.
@@ -1865,7 +1862,7 @@ def collect_all(
     # results this one is about to read.
     with _lock:
         _collecting += 1
-    state = _stop(run_id)
+    state = None if recovered else _stop(run_id)
     rules = ignore if ignore is not None else (state.ignore if state is not None else None)
     n_ignored = w_ignored = 0
     noted = _SpooledWrites(keep=writes)
@@ -1874,10 +1871,9 @@ def collect_all(
     try:
         started = time.monotonic()
         deadline = started + max(wait_s, 0.0)
-        # The spools are complete: this process stopped recording the run
-        # (and so did the workers it bound to it).
-        spools, pending = _spools(run_id, closing=not recovered)
-        _consumed[run_id] = spools
+        directory = directory or (state.directory if state else run_dir(run_id))
+        spools, pending = _spools(directory, closing=not recovered)
+        _consumed[directory] = spools, bool(state and state.has_unbound_fork)
         handed: list[Any] = []
         observed, spool_truncated = _read_spools(spools, handed, writes=noted, objects=objects)
         if noted.reads_off:
@@ -2125,7 +2121,7 @@ def collect_all(
     return Collected(rows, coverage, out_rows, out_coverage, tuple(opted_out), tuple(late))
 
 
-def _resend_late(run_id: str, target: Any, *, reads: bool, writes: bool) -> int:
+def _resend_late(run_id: str, directory: Path, target: Any, *, reads: bool, writes: bool) -> int:
     """Hash what a closed run's close ran out of time for, and send each row
     that now has a hash AGAIN under the same observation id, so the server
     replaces the unhashed row instead of adding one (F7). A file is hashed
@@ -2136,7 +2132,7 @@ def _resend_late(run_id: str, target: Any, *, reads: bool, writes: bool) -> int:
     rows were re-sent."""
     global _collecting
     sent = 0
-    for late in _late_files(run_dir(run_id)):
+    for late in _late_files(directory):
         claimed = late.with_name(f"{late.name}.{os.getpid()}.claimed")
         try:
             with internal():

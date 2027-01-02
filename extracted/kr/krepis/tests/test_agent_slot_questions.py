@@ -106,7 +106,8 @@ def test_questions_wait_for_the_first_live_release_with_staged_questions(host, d
 def test_staged_questions_with_missing_config_fail_instead_of_deferring(host, deployment):
     root = Path(deployment.root)
     (swap.release_dir(root, swap.read_pointer(root)["current"]) / "config.json").unlink()
-    assert host.run()[0] == 1
+    status, event = host.run()
+    assert (status, event["failure_stage"]) == (1, "release")
     assert not host.calls
 
 
@@ -194,9 +195,10 @@ def test_timed_out_or_failed_eval_preserves_answers_and_stops_after_three_tries(
     host.install("c")
     host.code = code
     host.calls.clear()
-    for _ in range(4):
+    for stage in ["container"] * 3 + ["attempts_exhausted"]:
         status, event = host.run()
         assert status and "PRIVATE" not in str(event)
+        assert event["failure_stage"] == stage
         assert host.read("rows") == before
     assert sum(call[1] == "exec" for call in host.calls) == 3
     host.code = 0
@@ -220,6 +222,7 @@ def test_broken_partial_or_replyless_output_cannot_replace_the_last_record(host,
     host.output = output
     status, event = host.run()
     assert status and "PRIVATE" not in str(event)
+    assert event["failure_stage"] == "answers"
     assert host.read("rows") == before
 
 
@@ -229,6 +232,32 @@ def test_dispatch_or_swap_defers_questions_without_spending_an_attempt(host, dep
         assert host.run()[1]["outcome"] == "busy"
     assert not host.calls
     assert host.run()[0] == 0
+
+
+@pytest.mark.parametrize("step", ["container", "exec"])
+@pytest.mark.parametrize("code", [-1, 0, 137])
+def test_a_swap_during_the_eval_looks_like_a_failed_agent(host, deployment, step, code):
+    """On 2027-01-01 a swap stopped the container two minutes into the questions, and that fired the alert."""
+    root = Path(deployment.root)
+    command = host.command
+    steps = []
+
+    def swapped(argv, *, timeout):
+        steps.append(argv[1])
+        if argv[1] == step:
+            swap.atomic_json(root / "pointer.json", {**swap.read_pointer(root), "pending": True})
+            if code == -1:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            command(argv, timeout=timeout)
+            return subprocess.CompletedProcess(argv, code, host.output if step == "exec" else "")
+        return command(argv, timeout=timeout)
+
+    host.command = swapped
+    status, event = host.run()
+    assert (status, event["outcome"]) == (0, "busy")
+    assert ("exec" in steps) == (step == "exec"), "a swap before the questions must cost no model call"
+    assert not host.objects
+    assert json.loads((root / "questions-attempts.json").read_text()) == {}
 
 
 @pytest.mark.parametrize("enabled", [True, False], ids=["committed-questions", "null-live"])
@@ -269,7 +298,7 @@ def test_release_stages_and_enables_questions_only_when_configured(candidate, se
     if not enabled:
         assert not list(units.glob(f"{BASE}.*"))
         return
-    assert "OnCalendar=hourly" in (units / f"{BASE}.timer").read_text()
+    assert "OnCalendar=*:0/15" in (units / f"{BASE}.timer").read_text()
     service = (units / f"{BASE}.service").read_text()
     assert "-m krepis.agent_slot.questions" in service and "failure_page questions" in service
     assert failure_page.identity(settings, {}, AGENT, "questions")[:2] == (BASE, 60)
@@ -279,6 +308,51 @@ def test_an_unreadable_history_is_never_treated_as_a_first_run(host, monkeypatch
     monkeypatch.setattr(Store, "get_object", Mock(side_effect=PermissionError("PRIVATE")))
     status, line = host.run()
     assert status and "PRIVATE" not in str(line) and not host.calls
+    assert line["failure_stage"] == "history"
+
+
+@pytest.mark.parametrize("stage", ["prompts", "history", "attempts_invalid", "attempts", "unknown"])
+def test_the_log_blames_the_wrong_step_or_shows_what_it_read(host, settings, deployment, monkeypatch, stage):
+    root, ledger = Path(deployment.root), Path(deployment.root) / "questions-attempts.json"
+    if stage == "prompts":
+        host.install(prompts="PRIVATE")
+    elif stage == "history":
+        host.objects[settings.bucket, settings.check_path(f"{BASE}/rows.json")] = b'{"rows":["PRIVATE"]}'
+    elif stage == "attempts_invalid":
+        ledger.write_text("PRIVATE")
+    elif stage == "attempts":
+        ledger.mkdir()
+    else:
+        (root / swap.LEADS_LOCK).mkdir()
+    status, event = host.run()
+    assert (status, event["failure_stage"]) == (1, stage)
+    assert "PRIVATE" not in str(event) and not host.calls
+
+
+@pytest.mark.parametrize("step", ["container", "exec"])
+@pytest.mark.parametrize("code", [0, 1])
+def test_a_pointer_damaged_during_the_eval_is_blamed_on_the_container(host, deployment, step, code):
+    command = host.command
+
+    def damaged(argv, *, timeout):
+        result = command(argv, timeout=timeout)
+        if argv[1] == step:
+            (Path(deployment.root) / "pointer.json").write_text("PRIVATE")
+            result.returncode = code
+        return result
+
+    host.command = damaged
+    status, event = host.run()
+    assert (status, event["failure_stage"]) == (1, "release") and "PRIVATE" not in str(event)
+
+
+def test_a_count_that_is_no_number_reads_as_used_up(host, deployment):
+    host.code = 1
+    assert host.run()[0] == 1
+    ledger = Path(deployment.root) / "questions-attempts.json"
+    for count, stage in ("3", "attempts_invalid"), (-1, "attempts_invalid"), (True, "attempts_invalid"), (4, "attempts_exhausted"):
+        ledger.write_text(json.dumps(dict.fromkeys(json.loads(ledger.read_text()), count)))
+        assert host.run()[1]["failure_stage"] == stage
 
 
 def test_a_failed_envelope_is_repaired_without_repeating_the_eval(host, monkeypatch):
@@ -291,7 +365,8 @@ def test_a_failed_envelope_is_repaired_without_repeating_the_eval(host, monkeypa
 
     with monkeypatch.context() as patch:
         patch.setattr(Store, "put_object", fail_latest)
-        assert host.run()[0] == 1
+        status, event = host.run()
+        assert (status, event["failure_stage"]) == (1, "publish")
     host.calls.clear()
     assert host.run()[0] == 0
     assert not host.calls and host.read("latest")["status"] == "ok"

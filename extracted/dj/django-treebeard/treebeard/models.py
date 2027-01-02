@@ -204,6 +204,20 @@ class NodeManager(models.Manager):
 
         return base_class
 
+    @property
+    def tree_manager(self):
+        """
+        Returns the base queryset for the tree_model, using the same database
+        as the current manager.
+        """
+        if self.tree_model == self.model:
+            return self
+
+        if not hasattr(self, "_tree_manager"):
+            self._tree_manager = self.tree_model.objects.db_manager(using=self._db)
+
+        return self._tree_manager
+
     def get_tree(self, parent=None, max_depth: int | None = None):  # pragma: no cover
         """
         :returns:
@@ -430,11 +444,10 @@ class NodeManager(models.Manager):
 
         :param max_depth:
 
-            Optionally limit to specified depth
+            Optionally limit to specified depth, relative to *parent*
+            (or to the root if no parent is given), as in ``get_tree()``.
         """
-        qs = self.get_tree(parent)
-        if max_depth:
-            qs = qs.filter(depth__lte=max_depth)
+        qs = self.get_tree(parent, max_depth=max_depth)
         return self.get_annotated_list_qs(qs)
 
     @transaction.atomic

@@ -27,6 +27,7 @@ from PKDevTools.classes.Telegram import (
     send_photo,
     send_media_group
 )
+from pkscreener.classes.AlertSubscriptions import quickSubscribeButtons
 
 
 DEV_CHANNEL_ID = "-1001785195297"
@@ -432,9 +433,7 @@ class NotificationService:
                 price = '40' if str(scan_id).upper().startswith('P') else '31'
                 from pkscreener.classes import TelegramUI
                 reply_markup = {
-                    "inline_keyboard": [
-                        [{"text": "Yes! Subscribe", "callback_data": f"SUB_{scan_id}"}]
-                    ],
+                    "inline_keyboard": quickSubscribeButtons(scan_id),
                 }
                 send_message(
                     message=TelegramUI.card(
@@ -444,7 +443,8 @@ class NotificationService:
                             TelegramUI.kv("💸", "1-day charge", f"₹ {price} (one-time)"),
                             "⏰ Alerts run during NSE market hours (IST) for the day of subscription.",
                             "⚠️ Check your current alerts &amp; balance with /OTP first.",
-                            "<i>Tapping Yes deducts the charge from your alerts balance.</i>",
+                            "🔁 After tapping Yes you choose: this day only, or renew automatically on each market day while your alerts balance lasts.",
+                            "<i>The charge is deducted from your alerts balance when you choose.</i>",
                         ],
                     ),
                     userID=user_id,
@@ -560,6 +560,11 @@ def send_message_to_telegram_channel_impl(
     
     if user is None and user_passed_args is not None and user_passed_args.user is not None:
         user = user_passed_args.user
+    
+    if menu_choice_hierarchy and (photo_file_path is not None or document_file_path is not None or mediagroup):
+        # Record when this scan category's alert was actually dispatched (never raises).
+        from pkscreener.classes.AlertLog import AlertLog
+        AlertLog.mark_sent(menu_choice_hierarchy, recipient=user)
     
     if not mediagroup:
         # Track in test queue
@@ -708,9 +713,7 @@ def handle_alert_subscriptions_impl(user, message):
             price = '40' if str(scan_id).upper().startswith('P') else '31'
             from pkscreener.classes import TelegramUI
             reply_markup = {
-                "inline_keyboard": [
-                    [{"text": "Yes! Subscribe", "callback_data": f"SUB_{scan_id}"}]
-                ],
+                "inline_keyboard": quickSubscribeButtons(scan_id),
             }
             send_message(
                     message=TelegramUI.card(
@@ -720,7 +723,8 @@ def handle_alert_subscriptions_impl(user, message):
                             TelegramUI.kv("💸", "1-day charge", f"₹ {price} (one-time)"),
                             "⏰ Alerts run during NSE market hours (IST) for the day of subscription.",
                             "⚠️ Check your current alerts &amp; balance with /OTP first.",
-                            "<i>Tapping Yes deducts the charge from your alerts balance.</i>",
+                            "🔁 After tapping Yes you choose: this day only, or renew automatically on each market day while your alerts balance lasts.",
+                            "<i>The charge is deducted from your alerts balance when you choose.</i>",
                         ],
                     ),
                 userID=user_id,

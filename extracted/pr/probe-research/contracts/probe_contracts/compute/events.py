@@ -30,6 +30,12 @@ SERVER_EVENT_KINDS = frozenset(
     }
 )
 
+#: In an event's `detail`: the boot whose report told it. The server writes it from that report, over whatever a machine puts there, and
+#: no answer shows it. Events from before 2026-12-31 have none.
+BOOT_ID_KEY = "boot_id"
+#: In a `RESTARTED` event's detail: the boot before.
+FROM_BOOT_ID_KEY = "from_boot_id"
+
 EventDetailKey = Annotated[str, Field(min_length=1, max_length=MAX_EVENT_DETAIL_KEY_CHARS), NoNul]
 EventDetailValue = (
     Annotated[str, Field(max_length=MAX_EVENT_DETAIL_CHARS), NoNul]

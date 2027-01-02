@@ -743,7 +743,8 @@ def test_levels_change_on_rerun_or_make_an_issue_without_text_look_easy(world: W
     world.label(world.add("a", 1), REVIEW_LABEL)
     world.now += timedelta(seconds=1)
     body = "It doesn't retry.\n- ```bash\n  echo this is code\n  ```\n" + "Keep all rows together. " * 15
-    item = world.add("b", 1, body=body)
+    reason = "the two halves share one file format"
+    item = world.add("b", 1, body=body + f"\n## Cases\nNot split because: {reason}")
     world.label(item, REVIEW_LABEL)
     world.close(item)
     empty = world.add("a", 2)
@@ -752,12 +753,66 @@ def test_levels_change_on_rerun_or_make_an_issue_without_text_look_easy(world: W
     world.now += timedelta(days=28)
     for _ in range(2):
         issue_ledger.measure(settings, "issue-ledger", "console", "bucket", False, world.now)
-    assert world.levels == [[{"repo": "example/a", "number": 2, "demands": 0, "level": None},
-                             {"repo": "example/b", "number": 1, "demands": 15, "level": 2}]] * 2
+    written = (T0 + timedelta(seconds=1)).isoformat()
+    assert world.levels == [[{"repo": "example/a", "number": 2, "demands": 0, "level": None, "whole": None,
+                              "written_at": written, "landed_at": None},
+                             {"repo": "example/b", "number": 1, "demands": 15, "level": 2, "whole": reason,
+                              "written_at": written, "landed_at": written}]] * 2
+
+
+def test_levels_count_a_completion_on_the_day_it_was_written_or_count_a_drop(world: World, ledger: Ledger) -> None:
+    settings = SETTINGS.model_copy(update={"levels_label": REVIEW_LABEL})
+    written = world.now = datetime(2028, 3, 1, 23, tzinfo=timezone.utc)
+    item = world.add("a", 1, body="Keep all rows together. " * 18)
+    world.label(item, REVIEW_LABEL)
+    landed = world.now = written + timedelta(hours=2)
+    world.close(item)
+    ledger.run(settings=settings)
+    query = "SELECT item, demands, level, written_at, landed_at FROM nousergon.issue_level"
+    days = "SELECT day, level, written, landed FROM console.issue_level_day ORDER BY day"
+    assert ledger.ask(query) == [(item["node_id"], 18, 2, written, landed)]
+    assert ledger.ask(days) == [(written.date(), 2, 1, 0), (landed.date(), 2, 0, 1)]
+    world.close(item, reason="not_planned")
+    ledger.run(settings=settings)
+    assert ledger.ask(query) == [(item["node_id"], 18, 2, written, None)]
+    assert world.levels[-1][0]["landed_at"] is None
+    assert ledger.ask(days) == [(written.date(), 2, 1, 0)]
+
+
+def test_an_edit_transfer_or_late_pass_duplicates_or_reverts_a_level(world: World, ledger: Ledger) -> None:
+    settings = SETTINGS.model_copy(update={"levels_label": REVIEW_LABEL})
+    item = world.add("a", 1, body="Keep all rows together. " * 18)
+    world.label(item, REVIEW_LABEL)
+    ledger.run(settings=settings)
+    item.update(body="Keep all rows together. " * 40, updated_at=iso(world.now))
+    ledger.run(settings=settings)
+    query = "SELECT item, repo, number, demands, level, read_to FROM nousergon.issue_level"
+    assert ledger.ask(query) == [(item["node_id"], "example/a", 1, 40, 5, world.now)]
+    del world.items["a", 1]
+    world.items["b", 9] = {**item, "number": 9, "repository_url": "https://api.github.com/repos/example/b",
+                           "html_url": "https://github.com/example/b/issues/9", "updated_at": iso(world.now)}
+    ledger.run(settings=settings)
+    latest = world.now
+    world.items["b", 9]["body"] = ""
+    ledger.run(hours=-1, settings=settings)
+    assert ledger.ask(query) == [(item["node_id"], "example/b", 9, 40, 5, latest)]
+
+
+def test_a_missing_level_disappears_or_a_bad_date_replaces_it(world: World, ledger: Ledger) -> None:
+    settings = SETTINGS.model_copy(update={"levels_label": REVIEW_LABEL})
+    item = world.add("a", 1)
+    world.label(item, REVIEW_LABEL)
+    ledger.run(settings=settings)
+    assert ledger.ask("SELECT * FROM console.issue_level_day") == [(T0.date(), None, 1, 0)]
+    item.update(body="Keep all rows together.", created_at="2026-12-01")
+    with pytest.raises(ValueError):
+        ledger.run(settings=settings)
+    assert ledger.ask("SELECT demands, level FROM nousergon.issue_level") == [(0, None)]
+    assert len(world.levels) == 1
 
 
 @pytest.mark.parametrize("failure", ["overflow", "pull", "bare list", "missing count", "extra result",
-                                     "missing body", "bad body", "repeated id"])
+                                     "missing body", "bad body", "repeated id", "written after update", "closed before written"])
 def test_a_cut_or_invalid_search_replaces_levels(world: World, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
     settings = SETTINGS.model_copy(update={"levels_label": REVIEW_LABEL})
     world.label(world.add("a", 1), REVIEW_LABEL)
@@ -781,6 +836,11 @@ def test_a_cut_or_invalid_search_replaces_levels(world: World, monkeypatch: pyte
                 del page["items"][0]["body"]
             elif failure == "bad body":
                 page["items"] = [{**world.items["a", 1], "body": False}]
+            elif failure == "written after update":
+                page["items"] = [{**world.items["a", 1], "created_at": iso(T0 + timedelta(days=1))}]
+            elif failure == "closed before written":
+                page["items"] = [{**world.items["a", 1], "state": "closed", "state_reason": "completed",
+                                  "closed_at": iso(T0 - timedelta(days=1))}]
             elif failure == "repeated id":
                 page["total_count"] = 2
                 page["items"].append({**world.items["a", 1], "number": 2, "html_url": "https://github.com/example/a/issues/2"})
@@ -1648,6 +1708,71 @@ def test_an_issue_off_the_sprint_stays_lost_until_restored_or_moved_later(world:
     assert (restored.state, restored.value) == ("ok", 0)
     put(world, item, later)
     assert ledger.run(settings=SPRINTS)["lost"].value == 0
+
+
+def test_an_issue_that_gets_the_ad_hoc_label_looks_lost_or_counts_twice(world: World) -> None:
+    week = milestone(world)
+    item = world.add("a", 1)
+    put(world, item, week)
+    original = snapshots(world)
+    world.label(item, "ad-hoc")
+    row = snapshots(world, original)["Sprint 1"]
+    assert [one["state"] for one in row["items"]] == ["open"] and row["ad_hoc"] == []
+    world.close(item)
+    counts = snapshots(world, original)["Sprint 1"]["counts"]
+    assert (counts["left"], counts["finished"], counts["ad_hoc"]) == (0, 1, 0)
+
+
+def test_planned_work_vanishes_when_its_old_ad_hoc_label_comes_back(world: World) -> None:
+    week = milestone(world)
+    item = world.add("a", 1)
+    world.label(item, "ad-hoc")
+    put(world, item, week)
+    world.label(item, "ad-hoc", on=False)
+    original = snapshots(world)
+    world.label(item, "ad-hoc")
+    row = snapshots(world, original)["Sprint 1"]
+    assert [(one["item"], one["state"]) for one in row["items"]] == [("a#1", "open")] and row["ad_hoc"] == []
+
+
+def test_work_put_back_after_the_start_counts_as_expected_from_the_start(world: World) -> None:
+    week = milestone(world)
+    item = world.add("a", 1)
+    put(world, item, week)
+    original = snapshots(world)
+    world.now += timedelta(hours=1)
+    put(world, item, None)
+    put(world, item, week)
+    world.label(item, "ad-hoc")
+    counts = snapshots(world, original)["Sprint 1"]["counts"]
+    assert (counts["planned"], counts["added"]) == (0, 1)
+
+
+def test_an_issue_that_left_the_plan_and_came_back_as_ad_hoc_work_looks_lost(world: World) -> None:
+    week = milestone(world)
+    item = world.add("a", 1)
+    put(world, item, week)
+    original = snapshots(world)
+    put(world, item, None)
+    world.label(item, "ad-hoc")
+    put(world, item, week)
+    row = snapshots(world, original)["Sprint 1"]
+    assert row["items"] == [] and [one["item"] for one in row["ad_hoc"]] == ["a#1"]
+
+
+def test_an_issue_taken_off_before_the_start_looks_lost_after_the_sprint_was_renamed(world: World) -> None:
+    start = T0 + timedelta(hours=2)
+    week = milestone(world, start=start)
+    off, stays = world.add("a", 1), world.add("a", 2)
+    for item in off, stays:
+        put(world, item, week | {"title": "Plan of the week"})
+        item["milestone"] = week
+    draft = snapshots(world)
+    put(world, off, None)
+    world.say(stays, "Not done: waits for a key")
+    world.now = start + timedelta(hours=1)
+    row = snapshots(world, draft)["Sprint 1"]
+    assert [(one["item"], one["why"]) for one in row["items"]] == [("a#2", "waits for a key")]
 
 
 def test_a_lost_issue_still_warns_after_the_due_date_or_sprint_closure(world: World) -> None:

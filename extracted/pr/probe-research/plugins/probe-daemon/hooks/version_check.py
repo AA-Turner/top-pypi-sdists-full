@@ -3,8 +3,8 @@
 
 Prints a Claude Code hook JSON to stdout:
   - up to date, or no data        -> {"continue": true}
-  - a newer version is available   -> {"systemMessage": ...,
-                                       "hookSpecificOutput": {additionalContext}}
+  - a newer version is available   -> additionalContext and a systemMessage
+    (only urgent updates get a systemMessage in Codex)
 
 WHY PRECOMPACT TOO.
 
@@ -1196,15 +1196,13 @@ def _get_seat_line() -> str | None:
 
 
 def _daemon_profile_notice() -> str | None:
-    """The daemon profile's `_start_context`: the same maintenance, and the
-    reports that would have gone to the agent as ONE line for the researcher.
-    `off` means off here too, maintenance included."""
+    """Run maintenance unless Probe is off and report issues to the researcher in one line."""
     if _probe_state() == _session_marker.STATE_OFF:
         return None
     stale_cli = _spawn_session_maintenance()
     if os.environ.get(HOOK_EVENT_ENV) == PRECOMPACT:
         return None
-    tail = _profile_items(stale_cli)
+    notice = _get_maintenance_notice(stale_cli)
     state = _probe_state()
     if state == _session_marker.STATE_DAEMON and _get_seat_line() is None:
         # Nothing records if the daemon cannot run, and in this profile the agent
@@ -1223,8 +1221,8 @@ def _daemon_profile_notice() -> str | None:
             # The one owner's line (daemon-files-runs D24): the fix, and this chat's waiting runs.
             sid = os.environ.get(SESSION_ID_ENV) or ""
             stopped = _session_marker.make_daemon_down_line(reason, _session_marker.get_waiting_names(sid), session_id=sid)
-            return f"{stopped}\nProbe: {tail}. Run `probe doctor`." if tail else stopped
-    return f"Probe: {tail}. Run `probe doctor`." if tail else None
+            return f"{stopped}\n{notice}" if notice else stopped
+    return notice
 
 
 def _owed_rules(said: list) -> "str | None":
@@ -1247,18 +1245,20 @@ def _owed_rules(said: list) -> "str | None":
         return None
 
 
-def _profile_items(stale_cli: bool = False) -> str:
+def _get_maintenance_notice(stale_cli: str | None) -> str | None:
     items: list[str] = []
-    failed = _untold_dead_letters(TELL_RESEARCHER)
-    if failed:
-        items.append(f"{failed} writes stuck in the outbox")
     if stale_cli:
         items.append("the team note is not syncing (the CLI is too old)")
     if _render_failures():
         items.append("the team note could not be written into your instruction file")
     if _parked_copies():
         items.append("team-note copies are parked")
-    return "; ".join(items)
+    notices = [f"{'; '.join(items)}. Run `probe doctor`."] if items else []
+    failed = _untold_dead_letters(TELL_RESEARCHER)
+    if failed:
+        noun = "write" if failed == 1 else "writes"
+        notices.append(f"{failed} {noun} stuck in the outbox. Ask your agent to fix it.")
+    return f"Probe: {' '.join(notices)}" if notices else None
 
 
 def _directive_line() -> "str | None":
@@ -1346,7 +1346,7 @@ def _lowered_notices() -> "tuple[list[str], list[str]]":
     lowering still in effect (where a person sees one, `server_notices.is_person_watching`), and the
     agent's missed-chats offer once a stretch has ended (not with Probe `off` here: its agent does
     no Probe work; nor in a `claude -p` run: the offer waits for a chat that does). None on PreCompact.
-    With them, what was sent to the Probe team and no chat told (`_sent_notices`)."""
+    With them, the lines no chat told yet (`_take_untold_lines`)."""
     if os.environ.get(HOOK_EVENT_ENV) == PRECOMPACT:
         return [], []
     person: list = []
@@ -1363,23 +1363,30 @@ def _lowered_notices() -> "tuple[list[str], list[str]]":
                     since=_to_day(min(o["from"] for o in offers)), until=_to_day(max(o["to"] for o in offers)),
                     why="; ".join(dict.fromkeys(MISSED_WHY.get(o["scope"], "recording was off") for o in offers)),
                 )]
-        sent_person, sent_agent = _sent_notices()
-        person, agent = [*person, *sent_person], [*agent, *sent_agent]
+        untold_person, untold_agent = _take_untold_lines()
+        person, agent = [*person, *untold_person], [*agent, *untold_agent]
     except Exception:  # noqa: BLE001 -- a session start never fails on a notice
         pass
     return person, agent
 
 
-def _sent_notices() -> "tuple[list[str], list[str]]":
-    """The line for product feedback and crash reports that no chat told (agent-feedback-setting D20): the person's,
-    or, where the harness shows no person-only line, for the agent to pass on (not with Probe `off` here). A
-    `claude -p` run takes none: nobody reads it."""
+def _take_untold_lines() -> "tuple[list[str], list[str]]":
+    """The lines no chat told: product feedback and crash reports sent (agent-feedback-setting D20), and this
+    computer's chats streaming with no page to say so (`sdk/marker/streaming_line`). The person's, or, where the
+    harness shows no person-only line, for the agent to pass on (not with Probe `off` here). A `claude -p` run takes
+    none: nobody reads it."""
     if server_notices.is_person_watching():
-        return _session_marker.take_left_sent_lines(), []
+        return _load_untold_lines(), []
     if os.environ.get(server_notices.ATTENDED_ENV) == "0" or _probe_state() == _session_marker.STATE_OFF:
         return [], []
-    lines = _session_marker.take_left_sent_lines()
+    lines = _load_untold_lines()
     return [], ([_session_marker.SAY_SENT_LINES.format(lines="\n".join(lines))] if lines else [])
+
+
+def _load_untold_lines() -> "list[str]":
+    """Each marked told now: the caller says them."""
+    streaming = _session_marker.take_streaming_line()
+    return [*_session_marker.take_left_sent_lines(), *([streaming] if streaming else [])]
 
 
 def _to_day(at: float) -> str:
@@ -1927,11 +1934,11 @@ def main() -> None:
     # Never on PreCompact: it shows no notice (below), so its fetch only refreshed the cache, and pi's
     # `session_compact` lane waits 1 s for this hook (`forwarding.ts`): a slow fetch slipped its line to the next prompt.
     if os.environ.get(HOOK_EVENT_ENV) != PRECOMPACT and not version_policy.cache_is_fresh(fetched_at, ok):
-        # Single-flight. If a CLI invocation is already refreshing, reuse what we
-        # have instead of making the identical request a second time.
+        # Reuse the cache if another check is already refreshing it.
         if version_policy.claim_refresh():
             try:
                 manifest = _fetch(_base_url() + version_policy.MANIFEST_PATH)
+                fetched_at = time.time()
                 version_policy.write_cache(manifest, True)
             except Exception:
                 # Keep the last-good manifest; record the attempt for backoff.
@@ -2135,7 +2142,6 @@ def main() -> None:
         lines.append("Probe updates automatically in the background. You can also ask your agent to update it.")
     else:
         lines.append(run_line)
-    sys_msg = "\n".join(lines)
 
     # THE AGENT IS TOLD THE TIER TOO, because its standing instruction is not to
     # nag -- correct for housekeeping, wrong when a known breakage is in front of
@@ -2161,15 +2167,16 @@ def main() -> None:
     if os.environ.get(HOOK_EVENT_ENV) == PRECOMPACT:
         _final({"continue": True})
 
-    _final(
-        {
-            "systemMessage": sys_msg,
-            "hookSpecificOutput": {
-                "hookEventName": "SessionStart",
-                "additionalContext": ctx,
-            },
-        }
-    )
+    # Skip only the routine popup. Keep failed checks and the notices _final adds.
+    try:
+        hooks = _hook_harness()
+        popups = hooks.current().can(hooks.load_sibling("_harness_registry").CAPABILITY_NOTICE_POPUPS)
+    except Exception:
+        popups = False
+    message = "\n".join(lines) if urgent or not popups else stale_notice
+    output = {"systemMessage": message} if message else {"continue": True}
+    output["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": ctx}
+    _final(output)
 
 
 if __name__ == "__main__":

@@ -23,6 +23,8 @@ pub struct VbaState {
     pub excel_compat: bool,
     pub resume_handler: Option<ResumeHandler>,
     pub typed_locals: foldhash::HashMap<String, ScalarType>,
+    /// Zero values of the typed arrays declared so far in this run.
+    pub array_defaults: foldhash::HashMap<String, Variant>,
     /// Declared types of module-level scalar variables.
     pub module_variable_types: HashMap<(Option<String>, String), ScalarType>,
     /// Immutable module-level constants, keyed by `(module scope, name)`.
@@ -149,6 +151,10 @@ pub struct VbaState {
     pub class_instances: HashMap<u64, ClassInstance>,
     pub next_class_instance_id: u64,
     pub object_arrays: HashMap<String, ObjectArray>,
+    /// Names the entry procedures of earlier runs created in the top-level
+    /// maps. VBA locals do not outlive their procedure, so the next run
+    /// removes them; names a host put there itself are left alone.
+    pub run_locals: HashSet<String>,
     /// Local-variable frames of the procedures that are suspended while a
     /// callee runs, outermost first. VBA locals are procedure-scoped: each
     /// call starts with empty `variables`/`object_variables`/
@@ -235,6 +241,8 @@ pub struct VbaState {
     /// Active module's string comparison mode. `Legacy` keeps the historical
     /// case-insensitive behavior for programs without a declaration.
     pub option_compare: OptionCompare,
+    /// Any module of the run declares `Option Explicit`.
+    pub option_explicit: bool,
     /// Per-module comparison modes used by multi-module procedure calls.
     pub option_compare_by_module: HashMap<String, OptionCompare>,
 }
@@ -247,6 +255,7 @@ impl VbaState {
             excel_compat: false,
             resume_handler: None,
             typed_locals: Default::default(),
+            array_defaults: Default::default(),
             module_variable_types: HashMap::new(),
             module_constants: HashMap::new(),
             module_variables: HashMap::new(),
@@ -296,6 +305,7 @@ impl VbaState {
             class_instances: HashMap::new(),
             next_class_instance_id: 1,
             object_arrays: HashMap::new(),
+            run_locals: HashSet::new(),
             suspended_frames: Vec::new(),
             public_module_variable_scopes: HashMap::new(),
             terminating_classes: HashSet::new(),
@@ -317,6 +327,7 @@ impl VbaState {
             pending_raised_error: None,
             option_base: 0,
             option_compare: OptionCompare::Legacy,
+            option_explicit: false,
             option_compare_by_module: HashMap::new(),
         }
     }

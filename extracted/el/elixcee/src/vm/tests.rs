@@ -11714,13 +11714,15 @@ fn collection_last_alias_reassignment_reclaims_storage() {
 #[test]
 fn collection_storage_is_isolated_by_vm_fork() {
     let vm = run(concat!(
+        "Public items As Collection\n",
         "Sub MySub()\n",
         "    Set items = New Collection\n",
         "    items.Add 1\n",
         "End Sub\n",
     ));
     let mut fork = vm.fork();
-    let add = parser::parse("Sub AddOne()\n    items.Add 2\nEnd Sub\n").unwrap();
+    let add = parser::parse("Public items As Collection\nSub AddOne()\n    items.Add 2\nEnd Sub\n")
+        .unwrap();
     fork.run_sub(&add, "addone").unwrap();
 
     let id = vm.collection_id("items").unwrap();
@@ -16678,4 +16680,22 @@ Sub mysub()
 End Sub
 "#);
     assert_eq!(vm.get_cell(1, 12), Variant::Integer(10));
+}
+
+#[test]
+fn formulas_sharing_a_large_formula_range_are_ordered_after_all_of_it() {
+    let parse = |text: &str| crate::formula::parse(text).unwrap();
+    // 30 readers of A1:A40 come first in the list; the range's own formulas
+    // follow, and one formula inside its own range still sorts.
+    let mut cells: Vec<(u32, u32, crate::formula::FormulaExpr)> = (1..=30)
+        .map(|row| (row, 2, parse("=SUM(A1:A40)")))
+        .collect();
+    cells.extend((1..=40).map(|row| (row, 1, parse("=1+1"))));
+    cells.push((50, 1, parse("=SUM(A1:A50)")));
+    let order = topo_sort_formulas(&cells, None).unwrap();
+    assert_eq!(order.len(), cells.len());
+    let at = |index: usize| order.iter().position(|&i| i == index).unwrap();
+    for reader in (0..30).chain([70]) {
+        assert!((30..70).all(|source| at(source) < at(reader)));
+    }
 }

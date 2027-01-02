@@ -1,14 +1,15 @@
 """This module contains methods for discovering Sonos devices on the
 network."""
 
-import logging
-import socket
-import select
-from textwrap import dedent
-import time
-import struct
 import ipaddress
+import logging
+import select
+import socket
+import struct
 import threading
+import time
+from textwrap import dedent
+
 import ifaddr
 
 from . import config
@@ -28,7 +29,7 @@ def discover(
     """Discover Sonos zones on the local network.
 
     Return a set of `SoCo` instances for each zone found.
-    Include invisible zones (bridges and slave zones in stereo pairs if
+    Include invisible zones (bridges and slave zones in stereo pairs) if
     ``include_invisible`` is `True`. Will block for up to ``timeout`` seconds,
     after which return `None` if no zones found.
 
@@ -39,9 +40,19 @@ def discover(
     data can lag the actual state of the system, e.g., if a speaker has been
     recently switched off.
 
+    In environments such as WSL2 (using NAT networking) and Docker, SSDP
+    multicast discovery may fail even when Sonos devices are reachable
+    by IP address. In this case, enable network scanning and explicitly
+    specify a reachable IPv4 network or a known Sonos device address.
+
+    For example::
+
+        discover(allow_network_scan=True, networks_to_scan=["192.168.1.63"])
+
     Args:
-        timeout (int, optional): block for this many seconds, at most.
-            Defaults to 5.
+        timeout (float, optional): Seconds to wait for SSDP replies.
+            Defaults to 5. The topology query and optional network scan
+            can take additional time.
         include_invisible (bool, optional): include invisible zones in the
             return set. Defaults to `False`.
         interface_addr (str or None): Discovery operates by sending UDP
@@ -56,8 +67,8 @@ def discover(
             to a specific household. Useful in multi-household networks. In
             the default case the first player to respond will be used.
         allow_network_scan (bool, optional): If normal discovery fails, fall
-            back to a scan of the attached network(s) to detect Sonos
-            devices.
+            back to a scan of the attached network(s) or explicitly specified
+            IPv4 networks or addresses to detect Sonos devices.
         **network_scan_kwargs: Arguments for the `scan_network` function.
             See its docstring for details.
     Returns:
@@ -107,8 +118,10 @@ def discover(
         addresses = _find_ipv4_addresses()
         if len(addresses) == 0:
             _LOG.debug("No interfaces available for discovery")
-            return None
-        _LOG.debug("Sending discovery packets on discovered interface(s) %s", addresses)
+        else:
+            _LOG.debug(
+                "Sending discovery packets on discovered interface(s) %s", addresses
+            )
 
     # Create sockets
     _sockets = []
@@ -138,8 +151,7 @@ def discover(
                 _sock.close()
 
     if len(_sockets) == 0:
-        _LOG.debug("Sending failed on all interfaces")
-        return None
+        _LOG.debug("Unable to send discovery packets on any interface")
 
     def close_sockets():
         """Helper function to close all remaining open sockets"""
@@ -147,24 +159,16 @@ def discover(
             _LOG.debug("Closing socket %s", _sock)
             _sock.close()
 
-    t0 = time.time()
-    while True:
-        # Check if the timeout is exceeded. We could do this check just
-        # before the currently only continue statement of this loop,
-        # but I feel it is safer to do it here, so that we do not forget
-        # to do it if/when another continue statement is added later.
-        # Note: this is sensitive to clock adjustments. AFAIK there
-        # is no monotonic timer available before Python 3.3.
-        t1 = time.time()
-        if t1 - t0 > timeout:
+    # Wait for a response, unless there are no sockets to listen on
+    deadline = time.monotonic() + timeout
+    while _sockets:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             _LOG.debug("Discovery timeout")
             close_sockets()
             break
 
-        # The timeout of the select call is set to be no greater than
-        # 100ms, so as not to exceed (too much) the required timeout
-        # in case the loop is executed more than once.
-        response, _, _ = select.select(_sockets, [], [], min(timeout, 0.1))
+        response, _, _ = select.select(_sockets, [], [], min(remaining, 0.1))
 
         # Only Zone Players should respond, given the value of ST in the
         # PLAYER_SEARCH message. However, to prevent misbehaved devices
@@ -295,7 +299,9 @@ def scan_network(
     Public, loopback and link local IP ranges are excluded from the scan,
     and the scope of the search can be controlled by setting a minimum netmask.
 
-    Alternatively, a list of networks to scan can be provided.
+    Alternatively, a list of IPv4 networks or individual IPv4 addresses
+    to scan can be provided. A single reachable Sonos device address is
+    sufficient to discover the zones in its household.
 
     This function is intended for use when the usual discovery function is not
     working, perhaps due to multicast problems on the network to which the SoCo
@@ -333,9 +339,12 @@ def scan_network(
             checking each IP address for a Sonos device.
         min_netmask (int, optional): The minimum number of netmask bits. Used to
             constrain the network search space.
-        networks_to_scan (list, optional): A `list` of IPv4 networks to search,
-            each a `str` of form "192.168.0.1/24". Only the specified networks will
-            be searched. The 'min_netmask' option (if supplied) is ignored.
+        networks_to_scan (list, optional): A `list` of IPv4 networks or
+            individual IPv4 addresses to search, each a `str`, e.g.
+            "192.168.0.1/24" or "192.168.0.63". An individual IPv4 address
+            is equivalent to a /32 network. Only the specified networks
+            or addresses will be scanned. The 'min_netmask' option
+            (if supplied) is ignored.
 
     Returns:
         set: A set of `SoCo` instances, one for each zone found, or else `None`.
@@ -444,7 +453,7 @@ def scan_network_by_household_id(
 
 
 def scan_network_get_household_ids(**network_scan_kwargs):
-    """Convenience function to find the all Sonos households on the attached
+    """Convenience function to find all Sonos households on the attached
     networks.
 
     Args:
@@ -732,7 +741,7 @@ def _sonos_scan_worker_thread(
     test whether there is (1) a device with port 1400 open at that IP
     address, then (2) check the device is a Sonos device.
 
-    Once a there is a hit, the set is cleared to prevent any further
+    Once there is a hit, the set is cleared to prevent any further
     checking of addresses by any thread, unless 'multi_household' is
     `True`, in which case all IP addresses will be checked.
     """

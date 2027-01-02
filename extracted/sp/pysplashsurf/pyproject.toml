@@ -2,9 +2,14 @@
 requires = ["maturin>=1,<2"]
 build-backend = "maturin"
 
+[tool.maturin]
+# The docs are located inside the package folder but are not needed by users of the wheels
+exclude = [{ path = "pysplashsurf/docs/**/*", format = "wheel" }]
+manifest-path = "pysplashsurf/Cargo.toml"
+
 [project]
 name = "pysplashsurf"
-version = "0.15.0.0"
+version = "0.16.0.0"
 description = "Python bindings for splashsurf, a surface reconstruction library for SPH simulations."
 keywords = ["surface reconstruction", "marching cubes", "sph", "fluid", "particles", "mesh", "splashsurf", "splishsplash"]
 readme = "README.md"
@@ -42,8 +47,3 @@ pysplashsurf = "pysplashsurf:run_pysplashsurf"
 Homepage = "https://splashsurf.physics-simulation.org/"
 Repository = "https://github.com/InteractiveComputerGraphics/splashsurf.git"
 Documentation = "https://pysplashsurf.readthedocs.io/"
-
-[tool]
-
-[tool.maturin]
-manifest-path = "pysplashsurf/Cargo.toml"

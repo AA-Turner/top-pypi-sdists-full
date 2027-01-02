@@ -1,22 +1,23 @@
-import socket
-import select
 import ipaddress
-import ifaddr
-
+import select
+import socket
 from collections import OrderedDict
+from pathlib import Path
+from unittest.mock import MagicMock as Mock
+from unittest.mock import call, patch
 
-from unittest.mock import patch, MagicMock as Mock, call
+import ifaddr
+import pytest
 
-from soco import discover
-from soco import config
+from soco import config, discover
 from soco.discovery import (
-    by_name,
-    contactable,
+    _check_ip_and_port,
     _find_ipv4_addresses,
     _find_ipv4_networks,
-    _check_ip_and_port,
     _is_sonos,
     _sonos_scan_worker_thread,
+    by_name,
+    contactable,
     scan_network,
 )
 
@@ -54,21 +55,85 @@ class TestDiscover:
         # SoCo should be created with the IP address received
         config.SOCO_CLASS.assert_called_with(IP_ADDR)
 
-        # Now test include_visible parameter. include_invisible=True should
-        # result in calling SoCo.all_zones etc
-        # Reset gethostbyname, to always return the same value
-        monkeypatch.setattr("socket.gethostbyname", Mock(return_value="192.168.1.15"))
-        config.SOCO_CLASS.return_value = Mock(all_zones="ALL", visible_zones="VISIBLE")
-        assert discover(include_invisible=True) == "ALL"
-        assert discover(include_invisible=False) == "VISIBLE"
+    def test_discover_timeout(self, monkeypatch):
+        """Limit the final wait to the time left after the first poll."""
+        monkeypatch.setattr("socket.socket", Mock())
+        monkeypatch.setattr("select.select", Mock(return_value=([], [], [])))
+        monkeypatch.setattr("soco.config.SOCO_CLASS", Mock())
+        clock = Mock()
+        clock.monotonic.side_effect = [0, 0, 0.1, 0.15]
+        monkeypatch.setattr("soco.discovery.time", clock)
 
-        # If select does not return within timeout SoCo should not be called
-        # at all
-        # Simulate no data being returned within timeout
-        select.select.return_value = (0, 1, 1)
-        discover(timeout=1)
-        # Check no SoCo instance created
-        config.SOCO_CLASS.assert_not_called
+        assert discover(interface_addr=IP_ADDR, timeout=0.15) is None
+
+        sock = socket.socket.return_value
+        assert select.select.call_args_list == [
+            call([sock], [], [], 0.1),
+            call([sock], [], [], pytest.approx(0.05)),
+        ]
+        sock.close.assert_called_once_with()
+        config.SOCO_CLASS.assert_not_called()
+
+    @pytest.mark.parametrize("allow_network_scan", [True, False])
+    @pytest.mark.parametrize(
+        "addresses, send_error",
+        [
+            (set(), None),  # No usable interfaces
+            ({IP_ADDR}, OSError("Network is unreachable")),  # All sends fail
+        ],
+    )
+    def test_discover_scan_fallback_without_multicast(
+        self, monkeypatch, addresses, send_error, allow_network_scan
+    ):
+        """If multicast can't be attempted, scan the network only if allowed."""
+        monkeypatch.setattr("socket.socket", Mock())
+        socket.socket.return_value.sendto.side_effect = send_error
+        monkeypatch.setattr("select.select", Mock())
+        monkeypatch.setattr(
+            "soco.discovery._find_ipv4_addresses", Mock(return_value=addresses)
+        )
+        scan = Mock(return_value={"zone"})
+        monkeypatch.setattr("soco.discovery.scan_network", scan)
+
+        zones = discover(
+            allow_network_scan=allow_network_scan, networks_to_scan=[IP_ADDR]
+        )
+
+        if allow_network_scan:
+            assert zones == {"zone"}
+            scan.assert_called_once_with(
+                include_invisible=False, networks_to_scan=[IP_ADDR]
+            )
+        else:
+            assert zones is None
+            scan.assert_not_called()
+        # There is nothing to wait for
+        select.select.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "fixture, hidden",
+        [
+            ("stereo.xml", {"192.168.1.102"}),
+            ("surrounds.xml", {"192.168.1.102", "192.168.1.103"}),
+        ],
+    )
+    def test_discover_bonded_players(self, moco, fixture, hidden):
+        """One SSDP reply is enough to discover the entire bonded room."""
+        # Anonymized GetZoneGroupState excerpts from Sonos 86.8. The stereo
+        # partner is a ZoneGroupMember, while surrounds are nested Satellites.
+        path = Path(__file__).parent / "data" / "discovery" / fixture
+        moco.zoneGroupTopology.GetZoneGroupState.return_value = {
+            "ZoneGroupState": path.read_text(encoding="utf-8")
+        }
+        with patch("socket.socket") as socket_factory, patch("select.select") as ready:
+            sock = socket_factory.return_value
+            sock.recvfrom.return_value = (b"SERVER: Sonos/86.8", (IP_ADDR, 1900))
+            ready.return_value = ([sock], [], [])
+            visible = discover(interface_addr=IP_ADDR)
+            zones = discover(interface_addr=IP_ADDR, include_invisible=True)
+
+        assert visible == {moco}
+        assert {zone.ip_address for zone in zones} == {IP_ADDR} | hidden
 
 
 def test_by_name():
@@ -191,6 +256,12 @@ def test_scan_network(monkeypatch):
         assert "192.168.0.2" not in scan_network(
             include_invisible=False, networks_to_scan=["192.168.0.1/24"]
         )
+        # Test specified individual IPv4 addresses
+        assert scan_network(networks_to_scan=["192.168.0.1"]) == {"192.168.0.1"}
+        assert scan_network(
+            include_invisible=True, networks_to_scan=["192.168.0.1"]
+        ) == {"192.168.0.1", "192.168.0.2"}
+        assert scan_network(networks_to_scan=["192.168.0.3"]) is None
         assert "192.168.0.1" in scan_network(networks_to_scan=[])
         assert scan_network(networks_to_scan=["not_a_network", ""]) is None
 

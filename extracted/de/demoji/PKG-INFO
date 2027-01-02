@@ -1,10 +1,10 @@
 Metadata-Version: 2.4
 Name: demoji
-Version: 2.0.0
+Version: 2.1.0
 Summary: Accurately remove and replace emojis in text strings
 Keywords: emoji,emojis,nlp,natural language processing,unicode
 Author: Brad Solomon
-License-Expression: Apache-2.0
+License-Expression: MIT
 License-File: LICENSE
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
@@ -20,9 +20,10 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Maintainer: Brad Solomon
-Requires-Python: >=3.10, <3.15
+Requires-Python: >=3.10, <3.16
 Project-URL: Homepage, https://github.com/bsolomon1124/demoji
 Project-URL: Source, https://github.com/bsolomon1124/demoji
 Project-URL: Documentation, https://github.com/bsolomon1124/demoji/blob/master/README.md
@@ -50,8 +51,9 @@ pip install demoji
 uv add demoji
 ```
 
-`demoji` supports Python 3.10 – 3.14 and bundles Unicode emoji data (version 16.0) at install time,
-so no network access is required at runtime. See [CHANGELOG.md](CHANGELOG.md) for the full history.
+`demoji` supports Python 3.10 – 3.15 and bundles Unicode emoji data (version 18.0) at install time,
+so no network access is required at runtime. Emoji descriptions come from Unicode
+data and may change in minor releases. See [CHANGELOG.md](CHANGELOG.md) for the full history.
 
 To report a regression, please [open a GitHub issue](https://github.com/bsolomon1124/demoji/issues/new?assignees=&labels=&template=bug_report.md&title=).
 

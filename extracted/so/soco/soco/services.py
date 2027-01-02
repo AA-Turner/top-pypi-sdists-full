@@ -1,8 +1,5 @@
 # pylint: disable=fixme, invalid-name
 
-# Disable while we have Python 2.x compatability
-# pylint: disable=useless-object-inheritance
-
 """Classes representing Sonos UPnP services.
 
 >>> import soco
@@ -31,17 +28,15 @@ Argument(name='CurrentDateFormat', vartype='string')] ...
 
 # UPnP Spec at http://upnp.org/specs/arch/UPnP-arch-DeviceArchitecture-v1.0.pdf
 
-
 import logging
+import xml.etree.ElementTree as ET
 from collections import namedtuple
 from xml.sax.saxutils import escape
 
-import xml.etree.ElementTree as ET
 import requests
 
+from . import config, events
 from .cache import Cache
-from . import events
-from . import config
 from .exceptions import NotSupportedException, SoCoUPnPException, UnknownSoCoException
 from .utils import prettify
 from .xml import XML, illegal_xml_re
@@ -52,10 +47,6 @@ from .xml import XML, illegal_xml_re
 # care of all of the necessary encoding (on sending) and decoding (on
 # receiving) for us, provided that we specify the correct encoding headers
 # (which, hopefully, we do).
-# But since ElementTree seems to prefer being fed bytes to unicode, at least
-# for Python 2.x, we have to encode strings specifically before using it. see
-# http://bugs.python.org/issue11033 TODO: Keep an eye on this when it comes to
-# Python 3 compatibility
 
 
 log = logging.getLogger(__name__)  # pylint: disable=C0103
@@ -110,14 +101,16 @@ class Service:
     same name.
     """
 
+    #: str: The namespace prefix of the service type URN.
+    service_namespace = "urn:schemas-upnp-org:service"
+
     # pylint: disable=bad-continuation
     soap_body_template = (
         '<?xml version="1.0"?>'
         '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"'
         ' s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
         "<s:Body>"
-        '<u:{action} xmlns:u="urn:schemas-upnp-org:service:'
-        '{service_type}:{version}">'
+        '<u:{action} xmlns:u="{service_namespace}:{service_type}:{version}">'
         "{arguments}"
         "</u:{action}>"
         "</s:Body>"
@@ -165,7 +158,7 @@ class Service:
         # http://upnp.org/specs/arch/UPnP-arch-DeviceArchitecture-v1.1.pdf
         # This list may not be complete, but should be good enough to be going
         # on with.  Error codes between 700-799 are defined for particular
-        # services, and may be overriden in subclasses. Error codes >800
+        # services, and may be overridden in subclasses. Error codes >800
         # are generally SONOS specific. NB It may well be that SONOS does not
         # use some of these error codes.
 
@@ -203,7 +196,7 @@ class Service:
         Args:
             action (str): The name of the unknown method.
         Returns:
-            callable: The callable to be invoked. .
+            callable: The callable to be invoked.
         """
 
         # Special method lookups, such as __deepcopy__, are not UPnP actions
@@ -220,7 +213,7 @@ class Service:
         # probably don't need this, but it doesn't harm
         _dispatcher.__name__ = action
 
-        # _dispatcher is now an unbound menthod, but we need a bound method.
+        # _dispatcher is now an unbound method, but we need a bound method.
         # This turns an unbound method into a bound method (i.e. one that
         # takes self - an instance of the class - as the first parameter)
         # pylint: disable=no-member
@@ -250,7 +243,7 @@ class Service:
             >>> device = SoCo('192.168.1.101')
             >>> s = Service(device)
             >>> print(s.wrap_arguments([('InstanceID', 0), ('Speed', 1)]))
-            <InstanceID>0</InstanceID><Speed>1</Speed>'
+            <InstanceID>0</InstanceID><Speed>1</Speed>
         """
         if args is None:
             args = []
@@ -300,7 +293,7 @@ class Service:
         #   </s:Body>
         # </s:Envelope>
 
-        # Get all tags in order. Elementree (in python 2.x) seems to prefer to
+        # Get all tags in order. ElementTree (in python 2.x) seems to prefer to
         # be fed bytes, rather than unicode
         xml_response = xml_response.encode("utf-8")
         try:
@@ -316,7 +309,7 @@ class Service:
         # Get the first child of the <Body> tag which will be
         # <{actionNameResponse}> (depends on what actionName is). Turn the
         # children of this into a {tagname, content} dict. XML unescaping
-        # is carried out for us by elementree.
+        # is carried out for us by ElementTree.
         action_response = tree.find("{http://schemas.xmlsoap.org/soap/envelope/}Body")[
             0
         ]
@@ -420,14 +413,12 @@ class Service:
         body = self.soap_body_template.format(
             arguments=arguments,
             action=action,
+            service_namespace=self.service_namespace,
             service_type=self.service_type,
             version=self.version,
         )
-        soap_action_template = (
-            "urn:schemas-upnp-org:service:{service_type}:{version}#{action}"
-        )
-        soap_action = soap_action_template.format(
-            service_type=self.service_type, version=self.version, action=action
+        soap_action = (
+            f"{self.service_namespace}:{self.service_type}:{self.version}#{action}"
         )
         headers = {
             "Content-Type": 'text/xml; charset="utf-8"',
@@ -438,7 +429,7 @@ class Service:
 
         # Note that although we set the charset to utf-8 here, in fact the
         # body is still unicode. It will only be converted to bytes when it
-        # is set over the network
+        # is sent over the network
         return (headers, body)
 
     def send_command(self, action, args=None, cache=None, cache_timeout=None, **kwargs):
@@ -474,7 +465,7 @@ class Service:
             kwargs: Relevant arguments for the command.
 
         Returns:
-             dict: a dict of ``{argument_name, value}`` items.
+             dict: a dict of ``{argument_name: value}`` items.
 
         Raises:
             AttributeError: If this service does not support the action.
@@ -554,7 +545,7 @@ class Service:
         return None
 
     def handle_upnp_error(self, xml_error):
-        """Disect a UPnP error, and raise an appropriate exception.
+        """Dissect a UPnP error, and raise an appropriate exception.
 
         Args:
             xml_error (str):  a unicode string containing the body of the
@@ -619,7 +610,13 @@ class Service:
             raise UnknownSoCoException(xml_error) from e
 
     def subscribe(
-        self, requested_timeout=None, auto_renew=False, event_queue=None, strict=True
+        self,
+        requested_timeout=None,
+        auto_renew=False,
+        event_queue=None,
+        strict=True,
+        *,
+        callback=None,
     ):
         """Subscribe to the service's events.
 
@@ -639,12 +636,17 @@ class Service:
                 execution, the Exception will be raised or, if False, the
                 Exception will be logged and the Subscription instance will be
                 returned. Default `True`.
+            callback (function, optional): A function called with each event
+                instead of putting it on the event queue. It is registered
+                before subscribing and may be called before this method returns
+                (or its result is ready). With the threaded events module,
+                it must be thread-safe.
 
         Returns:
             :class:`~soco.events.Subscription`: an instance of
             :class:`~soco.events.Subscription`, representing the new
             subscription. If config.EVENTS_MODULE has
-            been set to refer to :py:mod:`events_twisted`, a deferred will
+            been set to refer to :py:mod:`soco.events_twisted`, a deferred will
             be returned with the Subscription as its result and
             deferred.subscription will be set to refer to the Subscription.
 
@@ -652,6 +654,8 @@ class Service:
         method on the returned object.
         """
         subscription = config.EVENTS_MODULE.Subscription(self, event_queue)
+        if callback is not None:
+            subscription.callback = callback
         return subscription.subscribe(
             requested_timeout=requested_timeout, auto_renew=auto_renew, strict=strict
         )
@@ -699,7 +703,7 @@ class Service:
                        )
                    ],
                    out_args=[
-                       Argument(name='CurrentMute, ...)
+                       Argument(name='CurrentMute', ...)
                    ]
                )
                Action(...)
@@ -763,27 +767,21 @@ class Service:
                     else None
                 )
                 vartypes[name] = Vartype(datatype, default, value_list, value_range)
-        # find all the actions
-        actionLists = tree.findall(f"{ns}actionList")
-        for actionList in actionLists:
-            actions = actionList.findall(f"{ns}action")
-            for i in actions:
-                action_name = i.findtext(f"{ns}name")
-                argLists = i.findall(f"{ns}argumentList")
-                for argList in argLists:
-                    args_iter = argList.findall(f"{ns}argument")
-                    in_args = []
-                    out_args = []
-                    for arg in args_iter:
-                        arg_name = arg.findtext(f"{ns}name")
-                        direction = arg.findtext(f"{ns}direction")
-                        related_variable = arg.findtext(f"{ns}relatedStateVariable")
-                        vartype = vartypes[related_variable]
-                        if direction == "in":
-                            in_args.append(Argument(arg_name, vartype))
-                        else:
-                            out_args.append(Argument(arg_name, vartype))
-                    yield Action(action_name, in_args, out_args)
+
+        for action in tree.findall(f"{ns}actionList/{ns}action"):
+            action_name = action.findtext(f"{ns}name")
+            in_args = []
+            out_args = []
+            for arg in action.findall(f"{ns}argumentList/{ns}argument"):
+                arg_name = arg.findtext(f"{ns}name")
+                direction = arg.findtext(f"{ns}direction")
+                related_variable = arg.findtext(f"{ns}relatedStateVariable")
+                vartype = vartypes[related_variable]
+                if direction == "in":
+                    in_args.append(Argument(arg_name, vartype))
+                else:
+                    out_args.append(Argument(arg_name, vartype))
+            yield Action(action_name, in_args, out_args)
 
     @property
     def event_vars(self):
@@ -797,7 +795,7 @@ class Service:
         return self._event_vars
 
     def iter_event_vars(self):
-        """Yield the services eventable variables.
+        """Yield the service's eventable variables.
 
         Yields:
             `tuple`: a tuple of (variable name, data type).
@@ -810,7 +808,7 @@ class Service:
         # parse the state variables to get the relevant variable types
         statevars = tree.findall(f"{ns}serviceStateTable/{ns}stateVariable")
         for state in statevars:
-            # We are only interested if 'sendEvents' is 'yes', i.e this
+            # We are only interested if 'sendEvents' is 'yes', i.e. this
             # is an eventable variable
             if state.get("sendEvents", "yes") == "yes":
                 name = state.findtext(f"{ns}name")
@@ -837,6 +835,28 @@ class MusicServices(Service):
 
 class AudioIn(Service):
     """Sonos audio in service, for functions related to RCA audio input."""
+
+
+class HTControl(Service):
+    """Sonos home theater service for infrared remote and LED settings."""
+
+    def __init__(self, soco):
+        super().__init__(soco)
+        self.UPNP_ERRORS.update(
+            {
+                801: "IR capture or code submission failed",
+                802: "IR remote code not found in database",
+                803: "Not all required IR codes have been learned",
+            }
+        )
+
+    @staticmethod
+    def learning_request_timeout(timeout_ms):
+        """Allow the speaker's capture deadline in addition to the HTTP timeout."""
+        if config.REQUEST_TIMEOUT is None:
+            return None
+        # A zero capture timeout selects the speaker's 10-second default.
+        return config.REQUEST_TIMEOUT + max(timeout_ms or 10000, 0) / 1000
 
 
 class DeviceProperties(Service):
@@ -882,6 +902,8 @@ class GroupManagement(Service):
 class QPlay(Service):
     """Sonos Tencent QPlay service (a Chinese music service)"""
 
+    service_namespace = "urn:schemas-tencent-com:service"
+
 
 class ContentDirectory(Service):
     """UPnP standard Content Directory service, for functions relating to
@@ -914,6 +936,10 @@ class ContentDirectory(Service):
                 718: "No such destination resource",
                 719: "Destination resource access denied",
                 720: "Cannot process the request",
+                802: "Maximum number of music shares reached",
+                901: "Malformed share path",
+                906: "Access to share denied",
+                911: "Path already covered by an existing share",
             }
         )
         self.additional_headers = {"USER-AGENT": "Sonos/83.1-61210"}
@@ -925,6 +951,7 @@ class MS_ConnectionManager(Service):  # pylint: disable=invalid-name
     def __init__(self, soco):
         super().__init__(soco)
         self.service_type = "ConnectionManager"
+        self.scpd_url = f"/xml/ConnectionManager{self.version}.xml"
         self.control_url = "/MediaServer/ConnectionManager/Control"
         self.event_subscription_url = "/MediaServer/ConnectionManager/Event"
 
@@ -946,6 +973,7 @@ class MR_ConnectionManager(Service):  # pylint: disable=invalid-name
     def __init__(self, soco):
         super().__init__(soco)
         self.service_type = "ConnectionManager"
+        self.scpd_url = f"/xml/ConnectionManager{self.version}.xml"
         self.control_url = "/MediaRenderer/ConnectionManager/Control"
         self.event_subscription_url = "/MediaRenderer/ConnectionManager/Event"
 
@@ -988,9 +1016,20 @@ class AVTransport(Service):
         self.DEFAULT_ARGS.update({"InstanceID": 0})
 
 
+class VirtualLineIn(Service):
+    """Sonos virtual line-in service, including track metadata events."""
+
+    def __init__(self, soco):
+        super().__init__(soco)
+        self.control_url = "/MediaRenderer/VirtualLineIn/Control"
+        self.event_subscription_url = "/MediaRenderer/VirtualLineIn/Event"
+
+
 class Queue(Service):
     """Sonos queue service, for functions relating to queue management, saving
     queues etc."""
+
+    service_namespace = "urn:schemas-sonos-com:service"
 
     def __init__(self, soco):
         super().__init__(soco)

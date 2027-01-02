@@ -8,7 +8,7 @@ from typing import Literal, Unpack
 
 from herbie.v2._base import HerbieModel
 from herbie.v2._hosts import FTPPRD, NOMADS, aws, azure, google, mirrors
-from herbie.v2._sources import GribSource, Source, ZarrCatalogEntry
+from herbie.v2._sources import GribSource, Source, dynamical_zarr_source
 from herbie.v2._typing import Common, DateLike, StepLike
 
 # ---------------------------------------------------------------------------
@@ -161,6 +161,7 @@ class GFS(HerbieModel):
     MODEL_NAME = "GFS"
     MODEL_DESCRIPTION = "Global Forecast System -- NCEP deterministic global NWP"
     MODEL_ORIGIN = "NOAA"
+    MODEL_TYPES = ("Global",)
     MODEL_WEBSITES = {
         "NCEP products": "https://www.nco.ncep.noaa.gov/pmb/products/gfs/",
         "NCEP model page": "https://www.emc.ncep.noaa.gov/emc/pages/numerical_forecast_systems/gfs.php",
@@ -340,14 +341,13 @@ class GFS(HerbieModel):
         #   downward_long_wave_radiation_flux_surface (sdlwrf),
         #   total_cloud_cover_atmosphere (tcc),
         #   geopotential_height_cloud_ceiling (gh)
-        ("dynamical", "analysis"): ZarrCatalogEntry(
-            url="https://data.dynamical.org/noaa/gfs/analysis/latest.zarr",
+        ("dynamical", "analysis"): dynamical_zarr_source(
+            "noaa-gfs-analysis",
             description=(
                 "dynamical.org GFS analysis | 2021-05-01 to present | "
                 "1-hr steps | 0.25 deg global | dims: time x latitude x longitude | "
                 "21 surface variables | CC BY 4.0"
             ),
-            open_kwargs={"chunks": "auto"},
         ),
         # ── dynamical.org forecast ─────────────────────────────────────────
         # Archive of complete GFS forecast runs from 2021-05-01 to present.
@@ -356,20 +356,17 @@ class GFS(HerbieModel):
         # lead_time: 0-120 h hourly, 123-384 h 3-hourly (matches pgrb2.0p25).
         # Spatial: 0.25 deg global, longitude in [-180, 179.75].
         # License: CC BY 4.0
-        # NOTE: Icechunk v2 migration in progress; URL may change slightly.
-        #   Subscribe to dynamical.org updates for breaking change notice.
         #
         # Same 21 atmospheric variables as the analysis store, plus:
         #   expected_forecast_length, ingested_forecast_length, valid_time
-        ("dynamical", "forecast"): ZarrCatalogEntry(
-            url="https://data.dynamical.org/noaa/gfs/forecast/latest.zarr",
+        ("dynamical", "forecast"): dynamical_zarr_source(
+            "noaa-gfs-forecast",
             description=(
                 "dynamical.org GFS forecast | inits 2021-05-01 to present | "
                 "6-hr init cadence | 0-384 hr lead time | 0.25 deg global | "
                 "dims: init_time x lead_time x latitude x longitude | "
                 "21 surface variables | CC BY 4.0"
             ),
-            open_kwargs={"chunks": "auto"},
         ),
     }
 
@@ -484,6 +481,7 @@ class GDAS(HerbieModel):
     MODEL_NAME = "GDAS"
     MODEL_DESCRIPTION = "Global Data Assimilation System -- NCEP analysis"
     MODEL_ORIGIN = "NOAA"
+    MODEL_TYPES = ("Global", "Analysis")
     MODEL_WEBSITES = {
         "NCEP products": "https://www.nco.ncep.noaa.gov/pmb/products/gfs/",
         "NCEP model page": "https://www.emc.ncep.noaa.gov/emc/pages/numerical_forecast_systems/gfs.php",
@@ -627,6 +625,7 @@ class GFSWave(HerbieModel):
     MODEL_NAME = "GFSWave"
     MODEL_DESCRIPTION = "GFS-coupled wave model (GFSwave)"
     MODEL_ORIGIN = "NOAA"
+    MODEL_TYPES = ("Global",)
     MODEL_WEBSITES = {
         "NCEP products": "https://www.nco.ncep.noaa.gov/pmb/products/gfs/",
         "AWS Open Data": "https://registry.opendata.aws/noaa-gfs-bdp-pds/",
@@ -736,5 +735,6 @@ class GDASWave(GFSWave):
     MODEL_NAME = "GDASWave"
     MODEL_DESCRIPTION = "Global wave analysis of GDAS"
     MODEL_ORIGIN = "NOAA"
+    MODEL_TYPES = ("Global", "Analysis")
     STEPS = range(10)
     _SYSTEM = "gdas"

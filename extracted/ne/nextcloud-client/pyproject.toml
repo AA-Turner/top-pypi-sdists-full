@@ -1,6 +1,6 @@
 [project]
 name = "nextcloud-client"
-version = "0.315.0"
+version = "0.321.0"
 description = "Async Python clients for the Nextcloud APIs: WebDAV, CalDAV, CardDAV, Notes, Deck, Tables, Talk, Mail and more"
 readme = "README.md"
 requires-python = ">=3.11"

@@ -31,7 +31,7 @@ def pinned(tmp_path, monkeypatch):
     monkeypatch.setattr(cooldown.time, "sleep", lambda _: None)
 
 
-@pytest.mark.parametrize("stage", ["rubrics", "tbs-analyze", "trace-audit"])
+@pytest.mark.parametrize("stage", checks.MODEL_CHECKS)
 @pytest.mark.parametrize("backend", ["docker", "k8s"])
 def test_pinned_retry_keeps_official_route_and_journal(stage, backend, tmp_path, monkeypatch):
     from cosmosforge.core.internal_analysis import harbor

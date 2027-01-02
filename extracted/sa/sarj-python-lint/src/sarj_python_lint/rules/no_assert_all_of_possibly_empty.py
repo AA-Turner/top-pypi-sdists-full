@@ -44,6 +44,7 @@ def test_cancel_all_cancels_every_order(orders) -> None:
 """
 _EVERY: Final = _HEAD + '    assert all(order.status == "cancelled" for order in cancelled)\n'
 _VALUES: Final = _HEAD + '    assert {order.status for order in cancelled} == {"cancelled"}\n'
+_LOOP: Final = _HEAD + '    for order in cancelled:\n        assert order.status == "cancelled"\n'
 _COUNTED: Final = (
     _HEAD + '    assert len(cancelled) == 2\n    assert all(order.status == "cancelled" for order in cancelled)\n'
 )
@@ -68,6 +69,16 @@ _PATCH_SUBATTRS: Final = frozenset({"dict", "multiple", "object"})
 _MOCK_OWNER_NAMES: Final = frozenset({"mock", "mocker", "monkeypatch"})
 _PATCH_ARG_NAMES: Final = _MOCK_OWNER_NAMES | {"patch"}
 _EQUALITY_ASSERTS: Final = frozenset({"assertCountEqual", "assertEqual", "assertListEqual"})
+_POSITIVE_ASSERTS: Final = _EQUALITY_ASSERTS | {
+    "assertDictEqual",
+    "assertIn",
+    "assertIs",
+    "assertMultiLineEqual",
+    "assertRegex",
+    "assertSetEqual",
+    "assertTupleEqual",
+}
+_TELLING_ASSERTS: Final = _POSITIVE_ASSERTS | {"assertGreater", "assertGreaterEqual"}
 _PARAMETERIZED: Final = frozenset({"parameterized", "parameterized.parameterized"})
 _VIEWS: Final = frozenset({"copy", "items", "keys", "values"})
 _EXECUTOR_CLASSES: Final = frozenset(
@@ -86,7 +97,12 @@ class _Claim(NamedTuple):
     generator: ast.GeneratorExp
     operator: ast.cmpop
     value: ast.expr
-    expected: ast.expr
+    expected: ast.expr | None
+
+
+class _LoopClaim(NamedTuple):
+    loop: ast.For
+    changed: frozenset[str]
 
 
 class _Pos(NamedTuple):
@@ -120,41 +136,54 @@ class NoAssertAllOfPossiblyEmpty(Rule):
     code = "SARJ817"
     documentation = RuleDocumentation(
         default_level=Severity.WARNING,
-        summary="Compare the set of values in a test instead of asserting `all(...)` on what may be empty.",
+        summary="Compare the set of values in a test instead of asserting `all(...)`, or in a loop, on what may be empty.",
         rationale=(
             '`assert all(order.status == "cancelled" for order in cancelled)` passes when `cancelled` is empty, so '
             "the test stays green when the code under test returns nothing. "
             '`assert {order.status for order in cancelled} == {"cancelled"}` is as short, fails for an empty result '
-            "and shows the wrong values when it fails."
+            "and shows the wrong values when it fails. A loop has the same hole: "
+            '`for order in cancelled: assert order.status == "cancelled"` checks nothing then.'
         ),
         remediation=(
             "Compare the set of values with the one expected value, or write `<=` instead of `==` when an empty "
             "result is right too. For identity checks, keep the predicate and compare its results with `{True}`, "
             "as in `assert {row.active is False for row in rows} == {True}`. When the values are not hashable, "
             "compare the whole list. If a filter can legitimately match nothing in some `parameterized.expand` "
-            "cases, include the expected matches in each row and assert them explicitly."
+            "cases, include the expected matches in each row and assert them explicitly. When a loop says more than "
+            "one comparison can, assert the number of elements before it, as in `assert len(cancelled) == 2`."
         ),
         category=RuleCategory.TESTING,
         autofix=AutofixPolicy.SUGGESTION,
         limitations=(
             (
                 "Reports `assert all(value == expected for item in items)`, also with `is`, in a test function of "
-                "a `test_*.py` module when exactly one side reads the loop variable. Other conditions (`!=`, `in`, "
-                "`isinstance`, truthiness), several `for` clauses and `for` statements are not reported."
+                "a `test_*.py` module when exactly one side reads the loop variable. Also reports conditions that say "
+                "what each item is: `item.passed`, `item.path.exists()`, `item[0]` and `'ok' in item.text`. Conditions "
+                "that only rule something out (`!=`, `not`, `not in`) or give a bound, `isinstance` and several `for` "
+                "clauses are not reported."
+            ),
+            (
+                "Also reports the outermost `for` statement of such a test when an `assert` or a unittest equality, "
+                "`assertIn`, `assertIs`, `assertRegex` or `assertTrue` in it says what an element, or a value computed "
+                "from it, is. A comparison with `None`, `False`, zero or an empty value is right for an empty list too. "
+                "`async for`, `while`, `range(...)` and loops in helpers are not reported. Besides the evidence below, "
+                "an assertion about a name that the loop changes counts, and so does an `append` in a `with` block."
             ),
             (
                 "Stays silent when the function shows that `items` has elements: an assertion that reads it or "
                 "a name computed from it, `items[0]` with a literal index, an unpacking, `min`, `max` or `next`, "
                 "an unconditional `items.append(...)` preceding the check (outside `if`/`match`/`try`/`with` blocks, "
                 "nested scopes, rebound/multi-target or shrunk targets, or loops that may run zero times or skip via "
-                "`break`/`continue`), a non-empty literal, a comprehension over one, sequence repetition by a positive "
+                "`break`/`continue`), a non-empty literal, a sum with one, a comprehension over one, the `model_fields` of a class, sequence repetition by a positive "
                 "integer literal (`items * n` or `n * items`, excluding booleans), an unshadowed `range(...)` with "
                 "literal or single-assigned integer bounds that yield at least one value (or an imported/unbound "
                 "UPPER_CASE count in `range(COUNT)` or `range(0, COUNT)`), an unshadowed `map(...)` or `.map(...)` on "
                 "a single-bound unmutated `concurrent.futures.ThreadPoolExecutor` or `ProcessPoolExecutor` imported "
                 "directly at module level whose every iterable argument is proven non-empty (without starred arguments, "
                 "unknown keyword arguments, or runtime mock `patch`/`setattr` calls in the test), an UPPER_CASE or "
-                "CapWords name, or an `if` that reads it. Unmaterialized one-shot iterators (`map`, executor "
+                "CapWords name, or an `if` that reads it. So does an expression made of constants and classes only, `product(...)` of such "
+                "lists, `zip(..., strict=True)` with one of them, and a function or fixture of the module whose name is "
+                "unique there and that returns or yields such a list each time. Unmaterialized one-shot iterators (`map`, executor "
                 "`pool.map`, `zip`, `iter`, `enumerate`, `reversed`, generator expressions) only count on their first "
                 "unrepeated read. Executors created via helpers, aliased, passed to calls, or mutated are not "
                 "recognised. What that other assertion proves is not judged, except that `is not None`, `isinstance`, "
@@ -193,14 +222,15 @@ class NoAssertAllOfPossiblyEmpty(Rule):
                 "the module. It cannot see patches from other files such as autouse fixtures in `conftest.py`."
             ),
             (
-                "Other elements that a fixture or helper always provides are not recognised. The set comparison "
+                "Other elements that a fixture or helper always provides, or one from another file, are not recognised. The set comparison "
                 "is still the stronger check there. The rule skips helpers, nested functions, fixtures and tests or "
                 "classes with a `parametrize` or `given` decorator because an empty result can be right for some of the "
                 "inputs. An alias of such a decorator is not recognised."
             ),
             (
                 "The edit is a suggestion: the values may not be hashable, and a test that was empty all along fails "
-                "after it. It is withheld next to comments, for an expected value that is not a constant, name, "
+                "after it. It is withheld for a property or a call, which may answer with another true value than `True`, "
+                "next to comments, for an expected value that is not a constant, name, "
                 "attribute, `str(...)` or tuple of these, for `is` with anything but a constant or an UPPER_CASE member, for "
                 "values that are visibly lists, dictionaries or sets, and for conditional expressions, lambdas and "
                 "walruses. An identity check must also parse unchanged in the suggestion. The set comprehension "
@@ -215,6 +245,14 @@ class NoAssertAllOfPossiblyEmpty(Rule):
                 focus_path=_PATH,
                 expected_count=1,
                 public=True,
+            ),
+            "empty-loop": RuleExample(
+                title="A loop over an empty result checks nothing",
+                outcome=ExampleOutcome.MATCH,
+                files={_PATH: _LOOP},
+                focus_path=_PATH,
+                expected_count=1,
+                public=False,
             ),
             "set-of-values": RuleExample(
                 title="The set of values is compared",
@@ -241,15 +279,29 @@ class NoAssertAllOfPossiblyEmpty(Rule):
         if (
             context.tree is None
             or context.generated
-            or "all" not in context.symbol_source
+            or ("all" not in context.symbol_source and "for" not in context.symbol_source)
             or not context.path.stem.startswith("test_")
         ):
             return []
+        loops = [self._loop_diagnostic(context, loop) for loop in _unproven_loops(context, context.tree)]
         found = list(_unproven_claims(context, context.tree))
         if not found:
-            return []
+            return loops
         comments = comment_line_numbers(context.source)
-        return [self._diagnostic(context, claim, comments) for claim in found]
+        return [*(self._diagnostic(context, claim, comments) for claim in found), *loops]
+
+    def _loop_diagnostic(self, context: PythonFileContext, loop: ast.For) -> Diagnostic:
+        return Diagnostic(
+            path=context.path,
+            line=loop.lineno,
+            col=loop.col_offset + 1,
+            code=self.code,
+            message=(
+                f"this loop checks nothing when `{ast.unparse(loop.iter)}` is empty, so the test passes then; "
+                "assert the elements or their number"
+            ),
+            severity=Severity.WARNING,
+        )
 
     def _diagnostic(self, context: PythonFileContext, claim: _Claim, comments: frozenset[int]) -> Diagnostic:
         test = claim.check.test
@@ -330,11 +382,114 @@ def _unproven_claims(context: PythonFileContext, tree: ast.Module) -> Iterator[_
     for function in _test_functions(tree):
         claims = () if _runs_for_many_inputs(function) else tuple(_claims(function))
         if claims:
-            evidence = _Evidence(context, function)
+            evidence = _Evidence(context, function, skipped=None, helpers=frozenset())
             counted = _counted_histories(context, function, claims)
             for claim in claims:
                 if claim.check not in counted and not evidence.proves_elements(claim):
                     yield claim
+
+
+def _unproven_loops(context: PythonFileContext, tree: ast.Module) -> Iterator[ast.For]:
+    for function in _test_functions(tree):
+        if _runs_for_many_inputs(function):
+            continue
+        for claim in _outermost_loop_claims(function):
+            if not _Evidence(context, function, skipped=claim.loop, helpers=frozenset()).proves_iterations(claim):
+                yield claim.loop
+
+
+def _outermost_loop_claims(node: ast.AST) -> Iterator[_LoopClaim]:
+    for child in children(node):
+        match child:
+            case (
+                ast.FunctionDef()
+                | ast.AsyncFunctionDef()
+                | ast.ClassDef()
+                | ast.Lambda()
+                | ast.AsyncFor()
+                | ast.While()
+                | ast.For(iter=ast.Call(func=ast.Name(id="range")))
+            ):
+                continue
+            case ast.For(target=target, body=body):
+                nodes = tuple(_own_nodes(ast.Module(body=body, type_ignores=[])))
+                element = _names_from_element(target, nodes)
+                if any(_says_what_element_is(item, element) for item in nodes):
+                    yield _LoopClaim(child, frozenset(_names_changed_by(nodes)))
+            case _:
+                yield from _outermost_loop_claims(child)
+
+
+def _names_from_element(target: ast.expr, nodes: Sequence[ast.AST]) -> frozenset[str]:
+    names = _names(target)
+    for node in nodes:
+        match node:
+            case ast.Assign(value=value, targets=targets) if not names.isdisjoint(_names(value)):
+                names = names.union(*(_names(bound) for bound in targets))
+            case (
+                ast.AnnAssign(target=bound, value=ast.expr() as value)
+                | ast.NamedExpr(target=bound, value=value)
+                | ast.For(target=bound, iter=value)
+                | ast.AsyncFor(target=bound, iter=value)
+                | ast.withitem(optional_vars=ast.expr() as bound, context_expr=value)
+            ) if not names.isdisjoint(_names(value)):
+                names |= _names(bound)
+            case _:
+                pass
+    return names
+
+
+def _names_changed_by(nodes: Sequence[ast.AST]) -> Iterator[str]:
+    for node in nodes:
+        match node:
+            case ast.Name(id=name, ctx=ast.Store()):
+                yield name
+            case (
+                ast.Subscript(value=owner, ctx=ast.Store())
+                | ast.Call(func=ast.Attribute(value=owner, attr="add" | "append" | "extend" | "insert" | "update"))
+            ) if (name := root_name(owner)) is not None:
+                yield name
+            case _:
+                pass
+
+
+def _says_what_element_is(node: ast.AST, element: frozenset[str]) -> bool:
+    match node:
+        case (
+            ast.Assert(test=condition)
+            | ast.Call(func=ast.Attribute(value=ast.Name(id="self"), attr="assertTrue"), args=[condition, *_])
+        ):
+            return not element.isdisjoint(_names(condition)) and _holds_only_for_elements(condition)
+        case ast.Call(func=ast.Attribute(value=ast.Name(id="self"), attr=name), args=[left, right, *_]) if (
+            name in _POSITIVE_ASSERTS
+        ):
+            return not element.isdisjoint(_names(left) | _names(right)) and not (_is_absent(left) or _is_absent(right))
+        case _:
+            return False
+
+
+def _holds_only_for_elements(condition: ast.expr) -> bool:
+    match condition:
+        case ast.BoolOp(op=ast.And(), values=values):
+            return any(_holds_only_for_elements(value) for value in values)
+        case ast.BoolOp(values=values):
+            return all(_holds_only_for_elements(value) for value in values)
+        case ast.Compare(left=left, ops=[ast.Eq() | ast.Is() | ast.In()], comparators=[right]):
+            return not (_is_absent(left) or _is_absent(right))
+        case ast.Attribute() | ast.Call() | ast.Name() | ast.Subscript():
+            return not _is_type_check(condition)
+        case _:
+            return False
+
+
+def _is_absent(value: ast.expr) -> bool:
+    match value:
+        case ast.Constant(value=constant):
+            return not constant
+        case ast.List(elts=[]) | ast.Tuple(elts=[]) | ast.Dict(keys=[]) | ast.Call(func=ast.Name(id="set"), args=[]):
+            return True
+        case _:
+            return False
 
 
 def _counted_histories(context: PythonFileContext, function: _Function, claims: tuple[_Claim, ...]) -> set[ast.stmt]:
@@ -472,8 +627,30 @@ def _claims(function: _Function) -> Iterator[_Claim]:
                     yield _Claim(function, node, generator, operator, left, right)
                 elif varies == (False, True):
                     yield _Claim(function, node, generator, operator, right, left)
+            case ast.Assert(
+                test=ast.Call(
+                    func=ast.Name(id="all"),
+                    args=[
+                        ast.GeneratorExp(
+                            elt=ast.Attribute() | ast.Call() | ast.Subscript() | ast.Compare(ops=[ast.In()]) as holds,
+                            generators=[clause],
+                        ) as generator
+                    ],
+                    keywords=[],
+                )
+            ) if not (_is_type_check(holds) or _names(clause.target).isdisjoint(_names(holds))):
+                expected = ast.Constant(value=True) if isinstance(holds, ast.Compare) else None
+                yield _Claim(function, node, generator, ast.Is(), holds, expected)
             case _:
                 pass
+
+
+def _is_type_check(expression: ast.expr) -> bool:
+    match expression:
+        case ast.Call(func=ast.Name(id="isinstance")):
+            return True
+        case _:
+            return False
 
 
 def _names(expression: ast.expr) -> frozenset[str]:
@@ -482,7 +659,16 @@ def _names(expression: ast.expr) -> frozenset[str]:
 
 @final
 class _Evidence:
-    def __init__(self, context: PythonFileContext, function: _Function) -> None:
+    def __init__(
+        self,
+        context: PythonFileContext,
+        function: _Function,
+        *,
+        skipped: ast.For | None,
+        helpers: frozenset[str],
+    ) -> None:
+        self._helpers = helpers
+        self._skipped = skipped
         self._context = context
         self._function = function
         self._function_bindings = context.binding_inventory.bindings.get(function, {})
@@ -510,7 +696,7 @@ class _Evidence:
         self._growth_positions = _growth_positions(function, self._values)
         self._has_runtime_patch = _has_runtime_patch(context, function)
         raw_reads: defaultdict[str, list[_Pos]] = defaultdict(list)
-        for mark in _read_expressions(function):
+        for mark in _read_expressions(function, skipped):
             raw_reads[mark.key].append(mark.pos)
         self._read_positions = self._with_sources(raw_reads)
         self._read = frozenset(self._read_positions)
@@ -545,6 +731,8 @@ class _Evidence:
                     self._appended_at[name] = position
             case ast.For(iter=iterable, body=body) if self._has_elements(iterable, frozenset(), check=statement):
                 self._collect_loop_appends(body)
+            case ast.With(body=body) | ast.AsyncWith(body=body) if self._skipped is not None:
+                self._collect_top_level_appends(body)
             case _:
                 pass
 
@@ -565,13 +753,26 @@ class _Evidence:
         [clause] = claim.generator.generators
         if clause.ifs:
             return False
-        if self._has_elements(clause.iter, frozenset(), check=claim.check):
-            return True
-        match clause.iter:
+        return self.always_has_elements(clause.iter, check=claim.check) or (
+            self._is_unshadowed_builtin(claim.check, "all")
+            and self._is_grouped_bucket_with_elements(clause.iter, check=claim.check)
+        )
+
+    def proves_iterations(self, claim: _LoopClaim) -> bool:
+        items, loop = claim.loop.iter, claim.loop
+        return (
+            self.always_has_elements(items, check=loop)
+            or self._is_grouped_bucket_with_elements(items, check=loop)
+            or any(ast.dump(ast.Name(name, ast.Load())) in self._read for name in claim.changed)
+        )
+
+    def always_has_elements(self, items: ast.expr, *, check: ast.stmt) -> bool:
+        return self._has_elements(items, frozenset(), check=check)
+
+    def _is_grouped_bucket_with_elements(self, items: ast.expr, *, check: ast.stmt) -> bool:
+        match items:
             case ast.Subscript(value=ast.Name() as owner, slice=key) if not isinstance(key, ast.Slice):
-                return self._is_unshadowed_builtin(claim.check, "all") and self._grouped_bucket_has_elements(
-                    owner, check=claim.check
-                )
+                return self._grouped_bucket_has_elements(owner, check=check)
             case _:
                 return False
 
@@ -581,11 +782,13 @@ class _Evidence:
                 return self._has_telling_read_after(items, last_prior, check)
             if self._is_one_shot(items) and not self._is_fresh_one_shot_read(items, check):
                 return False
-        if ast.dump(items) in self._read:
+        if ast.dump(items) in self._read or self._is_fixed_table(items):
             return True
         match items:
             case ast.Name():
                 return self._name_has_elements(items, seen, check=check)
+            case ast.Attribute(value=ast.Name(id=owner), attr="model_fields"):
+                return _is_constant_or_class(owner)
             case ast.Attribute(attr=name):
                 return _is_constant_or_class(name)
             case ast.Constant(value=str(text)):
@@ -608,6 +811,8 @@ class _Evidence:
                 ):
                     return self._has_telling_read_after(value, last_prior, check)
                 return ast.dump(value) in self._read
+            case ast.BinOp(left=left, op=ast.Add() | ast.BitOr(), right=right):
+                return any(self._has_elements(side, seen, check=check) for side in (left, right))
             case ast.BinOp(left=left, op=ast.Mult(), right=right):
                 return self._repeated_has_elements(left, right, seen, check=check)
             case ast.Await(value=value):
@@ -616,6 +821,16 @@ class _Evidence:
                 return self._call_has_elements(items, seen, check=check)
             case _:
                 return False
+
+    def _is_fixed_table(self, items: ast.expr) -> bool:
+        nodes = tuple(walk_ast(items))
+        names = [node for node in nodes if isinstance(node, ast.Name)]
+        outside = {node.id for node in names} - {node.id for node in names if isinstance(node.ctx, ast.Store)}
+        return (
+            bool(outside)
+            and all(_is_constant_or_class(name) and name not in self._function_bindings for name in outside)
+            and not any(isinstance(node, ast.Call | ast.Await) for node in nodes)
+        )
 
     def _last_shrink_before(self, name: str, check: ast.stmt) -> _Pos | None:
         check_pos = _node_pos(check)
@@ -661,8 +876,25 @@ class _Evidence:
                 if self._is_one_shot(value) and not self._is_fresh_one_shot_read(node, check):
                     return False
                 return self._has_elements(value, seen | {name}, check=check)
+            case None if isinstance(self._function_bindings.get(name, (None,))[0], ast.arg):
+                return self._helper_has_elements(name)
             case _:
                 return False
+
+    def _helper_has_elements(self, name: str) -> bool:
+        named = [helper for helper in self._context.nodes(ast.FunctionDef, ast.AsyncFunctionDef) if helper.name == name]
+        if len(named) != 1 or name in self._helpers:
+            return False
+        [helper] = named
+        answers = [
+            (statement, answer)
+            for statement in _own_nodes(helper)
+            if isinstance(statement, ast.Return | ast.Expr) and (answer := _answer(statement)) is not None
+        ]
+        evidence = _Evidence(self._context, helper, skipped=None, helpers=self._helpers | {name})
+        return bool(answers) and all(
+            evidence.always_has_elements(answer, check=statement) for statement, answer in answers
+        )
 
     def _value_bindings(self, name: str) -> list[ast.AST]:
         return [
@@ -760,6 +992,12 @@ class _Evidence:
                 return self._has_elements(value, seen, check=check)
             case ast.Call(func=ast.Name(id="gather") | ast.Attribute(attr="gather"), args=arguments):
                 return self._any_element(arguments, seen, check=check)
+            case ast.Call(func=ast.Name(id="product") | ast.Attribute(attr="product"), args=[_, *_] as arguments):
+                return all(self._has_elements(argument, seen, check=check) for argument in arguments)
+            case ast.Call(func=ast.Name(id="permutations") | ast.Attribute(attr="permutations"), args=[_], keywords=[]):
+                return True
+            case ast.Call(func=ast.Name(id=name) | ast.Attribute(attr=name)):
+                return name not in self._function_bindings and self._helper_has_elements(name)
             case _:
                 return False
 
@@ -787,10 +1025,12 @@ class _Evidence:
         *,
         check: ast.stmt,
     ) -> bool:
+        raises_when_shorter = any(_is_true(keyword.value) for keyword in keywords)
+        enough = any if raises_when_shorter else all
         return (
             self._is_unshadowed_builtin(call, "zip")
             and all(keyword.arg in _BUILTIN_MAP_KEYWORDS for keyword in keywords)
-            and all(self._has_elements(argument, seen, check=check) for argument in arguments)
+            and enough(self._has_elements(argument, seen, check=check) for argument in arguments)
         )
 
     def _is_non_empty_range(self, call: ast.Call) -> bool:
@@ -959,7 +1199,7 @@ class _Evidence:
             for element in elements
         )
 
-    def _grouped_bucket_has_elements(self, owner: ast.Name, *, check: ast.Assert) -> bool:
+    def _grouped_bucket_has_elements(self, owner: ast.Name, *, check: ast.stmt) -> bool:
         name = owner.id
         if (
             _looks_mangled(name)
@@ -1036,7 +1276,7 @@ class _Evidence:
         parent = self._context.parents.get(node)
         return isinstance(parent, ast.Attribute) and parent.value is node and isinstance(parent.ctx, ast.Load)
 
-    def _may_suppress_key_error(self, check: ast.Assert) -> bool:
+    def _may_suppress_key_error(self, check: ast.stmt) -> bool:
         parent = self._context.parents.get(check)
         while parent is not None and parent is not self._function:
             if isinstance(parent, ast.Try | ast.TryStar | ast.With | ast.AsyncWith):
@@ -1459,15 +1699,32 @@ def _is_constant_or_class(name: str) -> bool:
     return name.lstrip("_")[:1].isupper()
 
 
-def _read_expressions(function: _Function) -> Iterator[_ReadMark]:
+def _is_true(value: ast.expr) -> bool:
+    return isinstance(value, ast.Constant) and value.value is True
+
+
+def _answer(statement: ast.Return | ast.Expr) -> ast.expr | None:
+    match statement:
+        case ast.Return(value=value) | ast.Expr(value=ast.Yield(value=value)):
+            return value
+        case _:
+            return None
+
+
+def _read_expressions(function: _Function, skipped: ast.For | None) -> Iterator[_ReadMark]:
+    inside = frozenset(walk_ast(skipped)) if skipped is not None else frozenset[ast.AST]()
     for node in walk_ast(function):
+        if node in inside:
+            continue
         match node:
             case ast.Assert(test=test):
                 yield from _parts(*_telling_conditions(test))
             case ast.If(test=test) | ast.IfExp(test=test):
                 yield from _parts(test)
-            case ast.Call(func=ast.Attribute(attr=name), args=arguments) if name in _EQUALITY_ASSERTS:
+            case ast.Call(func=ast.Attribute(attr=name), args=arguments) if name in _TELLING_ASSERTS:
                 yield from _parts(*arguments)
+            case ast.Call(func=ast.Attribute(attr="assertTrue"), args=[condition, *_]):
+                yield from _parts(*_telling_conditions(condition))
             case ast.Call(func=ast.Name(id="max" | "min" | "next"), args=[value]):
                 yield from _parts(value)
             case ast.Subscript(value=value, slice=ast.Constant(value=int()) | ast.UnaryOp(), ctx=ast.Load()):
@@ -1538,6 +1795,8 @@ def _runs_for_many_inputs(definition: _Function | ast.ClassDef) -> bool:
 
 def _replacement(claim: _Claim, source: str) -> str | None:
     [clause] = claim.generator.generators
+    if claim.expected is None:
+        return None
     parts = [claim.value, clause.target, clause.iter, *clause.ifs, claim.expected]
     if (
         clause.is_async

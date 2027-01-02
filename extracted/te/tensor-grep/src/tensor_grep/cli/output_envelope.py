@@ -336,12 +336,18 @@ def _ordered_path_output(paths: list[str], config: SearchConfig) -> list[str]:
     return paths
 
 
-def _looks_like_binary_path(path: str) -> bool:
+def _looks_like_binary_path(path: str, encoding: str = "auto") -> bool:
     try:
         with Path(path).open("rb") as handle:
-            return b"\0" in handle.read(8192)
+            start = handle.read(8192)
     except OSError:
         return False
+    if encoding == "auto" and start.startswith((
+        b"\xff\xfe",
+        b"\xfe\xff",
+    )):  # UTF-16: every other byte can be zero
+        return "\0" in start.decode("utf-16", errors="replace")
+    return b"\0" in start
 
 
 def _path_has_hidden_component(path: str) -> bool:
@@ -631,7 +637,10 @@ def _scan_truncation_warning(payload: dict[str, Any]) -> str | None:
     # the next drift.
     deadline_hit = isinstance(deadline_limit, dict) and deadline_limit.get("deadline_exceeded")
     if deadline_hit or payload.get("partial"):
-        return _deadline_warning_from_limit(payload, "the scan stopped early at its --deadline")
+        unread = None if deadline_hit else coverage_gap_banner(payload)
+        return unread or _deadline_warning_from_limit(
+            payload, "the scan stopped early at its --deadline"
+        )
     # FAIL-CLOSED TAIL -- the class fix, of which the deadline branch above is one instance.
     #
     # Two predicates decide two halves of the same contract: `_scan_incomplete` decides the EXIT
@@ -652,8 +661,10 @@ def _scan_truncation_warning(payload: dict[str, Any]) -> str | None:
     #
     # Deliberately LAST, so every specific message above still wins and keeps naming its knob.
     # This is the floor, not the answer -- a new cause should still get its own branch.
+    if banner := coverage_gap_banner(payload):
+        return banner
     if _scan_incomplete(payload):
-        return coverage_gap_banner(payload) or _truncation_message("the scan did not finish")
+        return _truncation_message("the scan did not finish")
     return None
 
 

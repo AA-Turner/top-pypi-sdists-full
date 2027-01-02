@@ -32,6 +32,21 @@ struct ReductionParameters: optimizationtools::Parameters
     bool reduce = true;
 
     /**
+     * Enable/disable handling the item types which fit in no bin type
+     * (gates 'Reduction::remove_items_fitting_no_bin').
+     */
+    bool remove_items_fitting_no_bin = true;
+
+    /**
+     * Enable/disable replacing the hard resources involving a single item
+     * type by a bound on its number of copies (gates
+     * 'Reduction::reduce_single_item_type_resources'). Still subject to
+     * 'Reduction::single_item_type_resources_reduction_applies' regardless
+     * of this flag.
+     */
+    bool reduce_single_item_type_resources = true;
+
+    /**
      * Enable/disable removing the redundant rotations of the item types
      * (gates 'Reduction::remove_redundant_rotations').
      */
@@ -296,6 +311,11 @@ struct ReductionParameters: optimizationtools::Parameters
  *   and cannot be moved by the compaction) - see
  *   'lift_item_dimensions_applies()'.
  *
+ * - Handling the item types which fit in no bin type (see
+ *   'remove_items_fitting_no_bin'): they can never be packed, so the
+ *   instance is infeasible if they have mandatory copies ('copies_min' > 0),
+ *   and they are removed otherwise.
+ *
  * - Trimming negative-profit item types (see
  *   'remove_negative_profit_items'): only for 'Knapsack' - for every other
  *   objective every item type is mandatory regardless of its own profit
@@ -518,6 +538,15 @@ public:
      * at all - callers must check this first.
      */
     bool proven_infeasible() const { return proven_infeasible_; }
+
+    /**
+     * 'true' iff 'reduce_single_item_type_resources' changes 'instance': it
+     * has a single bin with a hard resource involving a single item type
+     * which is equivalent to a bound on its number of copies (see
+     * 'resource_maximum_number_of_copies'). Does not check
+     * 'parameters.reduce'.
+     */
+    static bool single_item_type_resources_reduction_applies(const Instance& instance);
 
 private:
 
@@ -1590,6 +1619,15 @@ private:
             Length bin_h);
 
     /**
+     * Handles the item types which fit in no bin type (see
+     * 'Instance::fits_some_bin'): proves the instance infeasible if they
+     * have mandatory copies (see 'effective_copies_min'), and removes them
+     * otherwise.
+     */
+    void remove_items_fitting_no_bin(
+            std::vector<ReductionItemType>& reduction_item_types);
+
+    /**
      * Trims every negative-profit item type's own 'copies' down to its
      * 'effective_copies_min' (marking it 'removed' outright when that is
      * 0) - see the class-level doc comment's "Trimming negative-profit
@@ -1752,6 +1790,20 @@ private:
             const std::vector<ReductionItemType>& reduction_item_types,
             ItemTypeId item_type_id_1,
             ItemTypeId item_type_id_2) const;
+
+    /**
+     * Replaces each hard resource of the single bin involving a single item
+     * type by a bound on its number of copies: with a single bin, such a
+     * resource only bounds the number of copies of its item type (see
+     * 'resource_maximum_number_of_copies'). For 'Knapsack', the copies of
+     * the item type are trimmed to the bound; for the other objectives,
+     * whose copies are all packed, the instance is infeasible if the bound
+     * is lesser than the number of mandatory copies. The resource is then
+     * marked in 'removed_resource_ids_'. Run first, since the resources
+     * prevent some of the other operations.
+     */
+    void reduce_single_item_type_resources(
+            std::vector<ReductionItemType>& reduction_item_types);
 
     /**
      * 'item_type_id''s own minimum copies requirement, adjusted for
@@ -1988,6 +2040,12 @@ private:
 
     /** See 'proven_infeasible()'. */
     bool proven_infeasible_ = false;
+
+    /**
+     * Resources of the bin type 0 removed by
+     * 'reduce_single_item_type_resources', in increasing order.
+     */
+    std::vector<ResourceId> removed_resource_ids_;
 
     /**
      * "Full bin item" reservations found while building 'instance_' (see

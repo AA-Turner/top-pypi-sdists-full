@@ -35,7 +35,8 @@ from kohakuterrarium.utils.file.lock import FileLock, FileLockBusy
 from kohakuterrarium.utils.file.path import coerce_fs_path
 from kohakuterrarium.utils.file.private import write_private_text
 from kohakuterrarium.utils.platform.disk_room import tells_full
-from kohakuterrarium.utils.process.interpreter import python_command
+from kohakuterrarium.utils.platform.system_program import system_program
+from kohakuterrarium.utils.process.interpreter import own_module, python_command
 from kohakuterrarium.utils.logging import enable_stderr_logging, get_logger
 from kohakuterrarium.utils.process.identity import (
     Match,
@@ -358,9 +359,7 @@ def _spawn_server_process(
     log_file = open(log_path(), "a", encoding="utf-8")  # noqa: SIM115
     cmd = [
         *python_command(),
-        "-m",
-        "kohakuterrarium",
-        "__run-server",
+        *own_module("kohakuterrarium", "__run-server"),
         "--host",
         host,
         "--port",
@@ -719,7 +718,7 @@ def _end_at_once(pid: int) -> None:
         os.kill(pid, signal.SIGKILL)
         return
     subprocess.run(
-        ["taskkill", "/F", "/PID", str(pid), "/T"],
+        [system_program("taskkill"), "/F", "/PID", str(pid), "/T"],
         capture_output=True,
         text=True,
         errors="replace",

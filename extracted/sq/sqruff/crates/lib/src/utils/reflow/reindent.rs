@@ -1539,8 +1539,25 @@ pub fn lint_indent_points(
                 .any(|class_types| exclusions.implicit_indents.intersects(class_types))
         });
 
+        // NOTE: Use the original `elements` rather than the working copy.
+        // The line pass above may have swapped points in `elem_buffer` for
+        // ones holding newly created segments, which can't be fix anchors.
         let mut implicit_results =
-            convert_newlines_to_spaces(tables, &elem_buffer, &implicit_indent_locs);
+            convert_newlines_to_spaces(tables, &elements, &implicit_indent_locs);
+
+        // The line break is being removed, so drop any indent results for the
+        // same point. Otherwise they would be conflicting fixes on the same
+        // anchor, and neither would be applied.
+        let collapsed_anchors: HashSet<u32> = implicit_results
+            .iter()
+            .flat_map(|res| res.fixes.iter().map(|fix| fix.anchor().id()))
+            .collect();
+        results.retain(|res| {
+            !res.fixes
+                .iter()
+                .any(|fix| collapsed_anchors.contains(&fix.anchor().id()))
+        });
+
         implicit_results.extend(results);
         results = implicit_results;
     }
@@ -1794,6 +1811,15 @@ pub enum TrailingComments {
     After,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug, Default, Eq, EnumString)]
+pub enum ListWrapping {
+    #[default]
+    #[strum(serialize = "one_per_line")]
+    OnePerLine,
+    #[strum(serialize = "fill")]
+    Fill,
+}
+
 fn fix_long_line_with_comment(
     tables: &Tables,
     line_buffer: &ReflowSequenceType,
@@ -1835,6 +1861,17 @@ fn fix_long_line_with_comment(
         .iter()
         .position(|elem| elem == line_buffer.last().unwrap())
         .unwrap();
+
+    // If the source of the comment contains a template tag, neither move is
+    // safe. Moving it before the line rebuilds it from its rendered text, so
+    // the tags are lost. The placeholders for the tags sit before the comment,
+    // so a break before the comment splits its source.
+    if !comment_seg
+        .get_position_marker()
+        .is_none_or(|position_marker| position_marker.is_literal())
+    {
+        return (elements.clone(), Vec::new());
+    }
 
     if trailing_comments == TrailingComments::After {
         let mut elements = elements.clone();
@@ -1915,6 +1952,63 @@ fn fix_long_line_with_comment(
         .collect();
 
     (elements, fixes)
+}
+
+/// Is the point at this index a break before or after a comma?
+fn is_comma_break(elements: &[ReflowElement], e_idx: usize) -> bool {
+    elements[e_idx - 1]
+        .class_types()
+        .contains(SyntaxKind::Comma)
+        || elements[e_idx + 1]
+            .class_types()
+            .contains(SyntaxKind::Comma)
+}
+
+/// Choose a subset of target breaks which fills each line.
+///
+/// Each break is only taken if the line would otherwise run past the
+/// next break (or the end of the line) and go over the limit. Lengths
+/// are measured the same way as in `lint_line_length`.
+///
+/// If no earlier break is taken, the last one is checked against the
+/// whole line, which is already too long, so at least one break is
+/// always taken.
+///
+/// This is a helper function within `lint_line_length`.
+fn fill_breaks(
+    elements: &[ReflowElement],
+    target_breaks: Vec<usize>,
+    line_start: usize,
+    line_end: usize,
+    first_indent: &str,
+    next_indent: &str,
+    line_length_limit: usize,
+) -> Vec<usize> {
+    let mut chosen: Vec<usize> = Vec::new();
+    let mut start_idx = line_start;
+    let mut indent_len = first_indent.len();
+    let mut idx = 0;
+    while idx < target_breaks.len() {
+        // A comma with `line_position = alone` has a break on each side.
+        // Take both or neither, so the comma is never left trailing.
+        let mut group_len = 1;
+        if idx + 1 < target_breaks.len() && target_breaks[idx + 1] == target_breaks[idx] + 2 {
+            group_len = 2;
+        }
+        let group = &target_breaks[idx..idx + group_len];
+        idx += group_len;
+        let next_idx = if idx < target_breaks.len() {
+            target_breaks[idx]
+        } else {
+            line_end
+        };
+        if indent_len + source_char_len(&elements[start_idx..next_idx]) > line_length_limit {
+            chosen.extend_from_slice(group);
+            start_idx = group[group.len() - 1] + 1;
+            indent_len = next_indent.len();
+        }
+    }
+    chosen
 }
 
 fn fix_long_line_with_fractional_targets(
@@ -2027,6 +2121,7 @@ fn is_templated_safe_break(elements: &[ReflowElement], e_idx: usize) -> bool {
     before_literal || after_literal
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn lint_line_length(
     tables: &Tables,
     elements: &ReflowSequenceType,
@@ -2035,6 +2130,7 @@ pub fn lint_line_length(
     line_length_limit: usize,
     implicit_indents: ImplicitIndents,
     trailing_comments: TrailingComments,
+    list_wrapping: ListWrapping,
 ) -> (ReflowSequenceType, Vec<LintResult>) {
     if line_length_limit == 0 {
         return (elements.clone(), Vec::new());
@@ -2149,6 +2245,24 @@ pub fn lint_line_length(
                         &current_indent,
                     )
                 } else {
+                    // All the commas of one list share a balance, so by
+                    // default the list is split at every comma. With
+                    // "fill", only split where the line would be too long.
+                    if list_wrapping == ListWrapping::Fill
+                        && target_breaks
+                            .iter()
+                            .all(|&e_idx| is_comma_break(&elem_buffer, e_idx))
+                    {
+                        target_breaks = fill_breaks(
+                            &elem_buffer,
+                            target_breaks,
+                            i - line_buffer.len(),
+                            i,
+                            &current_indent,
+                            &desired_indent,
+                            line_length_limit,
+                        );
+                    }
                     fix_long_line_with_fractional_targets(
                         tables,
                         &mut elem_buffer,

@@ -8,7 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from ipaddress import ip_address
-from threading import Event
+from threading import Event, Thread
 from urllib.parse import urlsplit
 
 import django
@@ -196,9 +196,16 @@ def main(bind, base):
     cache = caches["progress"]
     published = previous = previous_members = None
     error = ""
+    from .publish import run
+
+    # Uploads must not block the DNS-SD heartbeat or the request that
+    # changes a grant. The supervisor owns this worker and its seeders.
+    publisher = Thread(target=run, args=(stop,), daemon=True)
     with ExitStack() as announced:
         try:
             while not stop.is_set():
+                if publisher.ident is not None and not publisher.is_alive():
+                    raise RuntimeError("Peer publishing stopped.")
                 enabled = settings.ARCHIVEBOX_HOST.request_config()["PEERS_ENABLED"]
                 addresses, lan, public = interfaces(bind, base)
                 data = identity()
@@ -263,8 +270,15 @@ def main(bind, base):
                     cache.set("peers:discovery", status, None)
                 else:
                     cache.delete_many(["peers:discovery", "peers:browse"])
+                # Local credentials require the loopback bind decision above.
+                # Starting earlier reports a failed sync on every cold start.
+                if publisher.ident is None:
+                    publisher.start()
                 stop.wait(4)
         finally:
+            stop.set()
+            if publisher.ident is not None:
+                publisher.join()
             cache.delete_many(["peers:discovery", "peers:browse"])
             if published:
                 dnssd.publish(*published, remove=True)

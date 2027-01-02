@@ -26,7 +26,10 @@ from shipmill.commands.state_watch import Watched
 from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate.app_identity import Identity
 from shipmill.domain.gate.watch_row import WatchRow
+from shipmill.domain.items.item import Rollup
+from shipmill.domain.items.listing import Listing, RecordedWaits
 from shipmill.domain.items.triage_shown import TriageRow
+from shipmill.domain.items.verdict import BaseHead
 from shipmill.forge.person_reads import PersonReads
 from tests.status_said import valid
 
@@ -121,6 +124,10 @@ class Reads:
         return subprocess.CompletedProcess(cmd, 0, answers[cmd[1]], "")
 
 
+def nothing_open(repo: str, top: Path, recorded: Mapping[int, RecordedWaits]) -> Listing:
+    return Listing({}, BaseHead("main", "a" * 40, Rollup.SUCCESS))
+
+
 def no_app(repo: str, state: Path | None, home: Path) -> tuple[Callable[[int, Path], Identity], status.LoginOf]:
     def check(app_id: int, key: Path) -> Identity:
         raise AssertionError("no App check without an app_id")
@@ -145,6 +152,7 @@ def host(tmp_path: Path, reads: Reads, **changed: object) -> status.Host:
         apps=no_app,
         watch=reads.watch,
         triage=reads.triage,
+        listing=nothing_open,
         gate_cli=lambda repo, state, home: None,
         cli=lambda: "0.26.0",
         now=lambda: NOW,
@@ -220,9 +228,12 @@ def test_s169_31_a_check_that_fails_to_run_makes_the_verdict_stuck_and_the_repor
     reads = Reads((OPEN, VERSION), {"sessions": ShipmillError("claude agents failed")})
     answer = shipmill(host(tmp_path, reads), "--repo", str(root), "status", "--json").answer
     assert answer["verdict"] == "STUCK" and answer["machinery"]["ok"] is False
-    failed = {
+    failed: dict[str, object] = {
+        "kind": "sessions",
         "what": "the factory check sessions failed to run: claude agents failed",
         "fix": f"{cli_command()} factory",
+        "refs": [],
+        "retry_at": None,
     }
     assert failed in answer["machinery"]["problems"]
 
@@ -243,16 +254,26 @@ def test_s169_31_json_is_one_object_with_the_verdict_and_each_part(tmp_path: Pat
         "next",
         "goals",
         "last_landed",
+        "default_branch",
         "releases",
         "machinery",
         "complete",
         "unread",
+        "skipped",
         "folded",
         "unplaced",
         "oldest_fact_at",
     }
     assert answer["verdict"] == "STUCK"
-    assert answer["machinery"]["problems"] == [{"what": f"the release run failed: {REPO} failed", "fix": "rerun it"}]
+    assert answer["machinery"]["problems"] == [
+        {
+            "kind": "release",
+            "what": f"the release run failed: {REPO} failed",
+            "fix": "rerun it",
+            "refs": [],
+            "retry_at": None,
+        }
+    ]
 
 
 def test_s169_31_text_is_the_heading_and_the_summary(tmp_path: Path) -> None:
@@ -262,7 +283,7 @@ def test_s169_31_text_is_the_heading_and_the_summary(tmp_path: Path) -> None:
     lines = ran.out.splitlines()
     assert lines[0] == f"{REPO} ({URL}): STUCK"
     assert lines[1] == f"  the release run failed: {REPO} failed"
-    assert f"    triage: {URL}/issues/4 (no gate takes it)" in lines
+    assert f"    triage: {URL}/issues/4 (no gate takes work here: .github/shipmill.toml has no [agents])" in lines
     assert f"    problem: the release run failed: {REPO} failed" in lines
     assert "      fix: rerun it" in lines
     assert lines[-1] == "  oldest fact: 2026-10-07 12:00Z"
@@ -382,7 +403,13 @@ def test_3237_a_checkout_behind_origin_is_read_by_origins_config(tmp_path: Path)
     assert not (root / ".github" / "shipmill.toml").exists()
     reads = Reads((OPEN, VERSION), pulls=PULLS)
     answer = shipmill(host(tmp_path, reads), "--repo", str(root), "status", "--json").answer
-    behind = {"what": "the checkout's main is 1 behind", "fix": f"git -C {root} pull --ff-only"}
+    behind: dict[str, object] = {
+        "kind": "checkout",
+        "what": "the checkout's main is 1 behind",
+        "fix": f"git -C {root} pull --ff-only",
+        "refs": [],
+        "retry_at": None,
+    }
     assert behind in answer["machinery"]["notices"]
     assert [(w["ref"], w["kind"]) for w in answer["next"]["items"]] == [(f"{REPO}#8", "land")]
     (config,) = reads.configs

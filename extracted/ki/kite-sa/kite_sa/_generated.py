@@ -1,4 +1,4 @@
-# Generated from src/lib/api-v1/openapi.v1.json (spec 5b32914b32b6f4dc).
+# Generated from src/lib/api-v1/openapi.v1.json (spec ea95b5da696eb1a5).
 # Do not edit: run `python packages/sdk-python/scripts/generate.py`.
 from __future__ import annotations
 

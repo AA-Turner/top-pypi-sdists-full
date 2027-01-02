@@ -87,13 +87,48 @@ def test_proof_waits_and_ended_work_are_not_checked(board):
     assert board.calls == ["/repos/acme/app/issues/8"]
 
 
-def test_only_newest_lead_per_track_counts_even_when_it_has_no_item(board):
+def test_newest_lead_per_track_wins_even_when_still_running_or_without_an_item(board):
+    older = {
+        "table": "lead_run", "track": "a", "item": "app#1", "taken": "2026-12-30T11:00:00Z",
+        "since": "2026-12-30T10:00:00Z", "ended": "2026-12-30T11:30:00Z", "fire": 1, "run": 1,
+        "runs": 1, "model": "example", "needs_person": False, "planned": True, "pull": None,
+        "reason": None, "refused": False, "said": "", "step": "done", "who": "lead",
+    }
+    newer = {**older, "item": "app#2", "taken": "2026-12-30T12:00:00Z", "ended": None, "fire": 2, "run": 2, "step": "running"}
+    board.records["gen"]["rows"] = [newer, older, {**older, "track": "b"}, {**newer, "track": "b", "item": None}]
+    assert board.run() == []
+    assert board.calls == ["/repos/acme/app/issues/7", "/repos/acme/app/issues/2"]
+
+
+@pytest.mark.parametrize("times", [
+    {}, dict.fromkeys(("at", "started", "ran_at"), "2026-12-30T12:00:00Z"),
+    {"taken": "private"}, {"taken": "2026-12-30T12:00:00"},
+])
+def test_missing_or_invalid_taken_cannot_fall_back_to_other_times(board, times):
     board.records["gen"]["rows"] = [
-        {"table": "lead_run", "track": track, "at": f"2026-12-30T{hour}:00:00Z", "item": item}
-        for track, hour, item in [("a", 12, "app#2"), ("a", 11, "app#1"), ("b", 11, "app#3"), ("b", 12, None)]
+        {"table": "lead_run", "track": "a", "item": "app#1", "since": "2026-12-30T11:00:00Z", **times},
     ]
-    board.answer = _CLOSED
-    assert {row["key"] for row in board.run(ATTENTION_EXIT)} == {"shipru:acme/app#7", "gen:acme/app#2"}
+    finding, = board.run(1)
+    assert "gen record missing or unreadable: ValueError" in finding["detail"]
+    assert not board.calls
+
+
+def test_conflicting_leads_fail_only_when_tied_for_latest(board):
+    lead = {"table": "lead_run", "track": "a", "taken": "2026-12-30T11:00:00Z", "item": "app#1"}
+    rows = [lead, {**lead, "item": "app#2"}]
+    with pytest.raises(ValueError, match="conflicting latest lead runs"):
+        list(work_board_check._cards("gen", rows, "acme"))
+    board.records["gen"]["rows"] = [*rows, {**lead, "taken": "2026-12-30T12:00:00Z", "item": "app#3"}]
+    assert board.run() == []
+    assert board.calls == ["/repos/acme/app/issues/7", "/repos/acme/app/issues/3"]
+
+
+@pytest.mark.parametrize("closed,expected", [(timedelta(seconds=1), 0), (timedelta(seconds=-1), ATTENTION_EXIT)])
+def test_an_issue_that_closes_after_the_record_was_written_is_called_stale(board, closed, expected):
+    written = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=45)
+    board.records["shipru"]["ran_at"] = written.isoformat()
+    board.answer = {**_CLOSED, "closed_at": (written + closed).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    board.run(expected)
 
 
 @pytest.mark.parametrize("pull", ["https://github.com/acme/app/pulls?q=head:x", "https://github.com/acme/app/pull/1?private",
@@ -127,11 +162,42 @@ def test_missing_record_cannot_pass(board):
 
 @pytest.mark.parametrize("answer", [
     500, {}, {"state": "closed"}, {"state": "private"}, {"state": "open"},
-    {"state": "open", "closed_at": None, "number": 8}, {"state": "open", "closed_at": None, "pull_request": {}},
+    {"state": "open", "closed_at": None, "number": 8},
 ])
 def test_failed_or_incomplete_issue_read_never_means_open(board, answer):
     board.answer = answer
     assert board.run(1)
+
+
+def test_an_answer_that_cannot_be_judged_does_not_hide_the_other_cards(board, monkeypatch):
+    board.records["ledger"]["rows"] = [{**_LEDGER, "item": "app#8", "url": None}]
+    monkeypatch.setattr(work_board_check, "api_json", lambda _method, path, _token: (
+        ({} if path.endswith("/8") else {"number": 7, **_CLOSED}), ""))
+    assert {row["key"] for row in board.run(1)} == {"ledger:acme/app#8", "shipru:acme/app#7"}
+
+
+@pytest.mark.parametrize("answer,expected", [({"state": "open", "closed_at": None}, 0), ({**_CLOSED, "state_reason": None}, ATTENTION_EXIT)])
+def test_a_pull_request_that_shipru_reviews_is_judged_as_open_or_closed(board, answer, expected):
+    board.answer = {**answer, "pull_request": {}}
+    findings = board.run(expected)
+    assert all("closed but shown open" in row["detail"] for row in findings)
+
+
+@pytest.mark.parametrize("ended,expected", [("2026-12-30T16:00:00Z", 0), ("2026-12-30T16:08:00Z", ATTENTION_EXIT), (None, ATTENTION_EXIT)])
+def test_a_lead_run_that_ended_before_its_issue_closed_is_not_stale_for_ever(board, ended, expected):
+    board.records["shipru"]["rows"] = []
+    board.records["gen"]["rows"] = [{"table": "lead_run", "track": "acme/plan#1", "taken": "2026-12-30T15:00:00Z",
+                                     "item": "app#7", "ended": ended}]
+    board.answer = _CLOSED
+    board.run(expected)
+
+
+def test_a_pull_request_on_another_list_is_named(board):
+    board.records["shipru"]["rows"] = []
+    board.records["ledger"]["rows"] = [_LEDGER]
+    board.answer = {"state": "open", "closed_at": None, "pull_request": {}}
+    finding, = board.run(ATTENTION_EXIT)
+    assert (finding["key"], finding["detail"]) == ("ledger:acme/app#7", "in progress: names a pull request, not an issue")
 
 
 @pytest.mark.parametrize("rows", [[], None, [{"table": "issue", "stage": "ready", "issue": "private"}]])
@@ -166,15 +232,6 @@ def test_expired_gen_verdict_overrides_recent_run_time(board):
 def test_reusing_shipru_key_cannot_silently_skip_gen(board):
     assert board.run(1, gen_key="shipru")
     assert not board.calls
-
-
-def test_tied_old_leads_do_not_hide_the_unambiguous_newest_card(board):
-    board.records["gen"]["rows"] = [
-        {"table": "lead_run", "track": "a", "at": f"2026-12-30T{hour}:00:00Z", "item": item}
-        for hour, item in [(11, "app#1"), (11, "app#2"), (12, "app#3")]
-    ]
-    assert board.run() == []
-    assert "/repos/acme/app/issues/3" in board.calls
 
 
 def test_record_expiring_during_github_retries_cannot_pass(board, monkeypatch):

@@ -199,6 +199,20 @@ pub fn raw_dialect() -> Dialect {
 
     sparksql_dialect.add([
         (
+            "Expression_A_Unary_Operator_Grammar".into(),
+            sparksql_dialect
+                .grammar("Expression_A_Unary_Operator_Grammar")
+                .copy(
+                    None,
+                    None,
+                    None,
+                    Some(vec![Ref::keyword("PRIOR").to_matchable()]),
+                    Vec::new(),
+                    false,
+                )
+                .into(),
+        ),
+        (
             "SelectClauseTerminatorGrammar".into(),
             ansi::raw_dialect()
                 .grammar("SelectClauseTerminatorGrammar")
@@ -293,7 +307,6 @@ pub fn raw_dialect() -> Dialect {
                 Ref::new("SetOperatorSegment").to_matchable(),
                 Ref::new("WithNoSchemaBindingClauseSegment").to_matchable(),
                 Ref::new("WithDataClauseSegment").to_matchable(),
-                Ref::keyword("KEYS").to_matchable(),
             ])
             .to_matchable()
             .into(),
@@ -535,6 +548,7 @@ pub fn raw_dialect() -> Dialect {
             one_of(vec![
                 Ref::new("ExpressionSegment").to_matchable(),
                 Ref::new("StarSegment").to_matchable(),
+                Ref::new("WildcardIdentifierSegment").to_matchable(),
             ])
             .to_matchable()
             .into(),
@@ -1391,6 +1405,19 @@ pub fn raw_dialect() -> Dialect {
                     Ref::new("SingleIdentifierGrammar").to_matchable(),
                     Ref::new("ColonSegment").optional().to_matchable(),
                     Ref::new("DatatypeSegment").to_matchable(),
+                    // complexColType allows NOT NULL before the comment, the
+                    // same way colType does for a top-level column.
+                    Sequence::new(vec![
+                        Ref::keyword("NOT").to_matchable(),
+                        Ref::keyword("NULL").to_matchable(),
+                    ])
+                    .config(|config| config.optional())
+                    .to_matchable(),
+                    // ANSI leaves CollateGrammar as Nothing(), and sparksql
+                    // does not define it, so this slot is inert here.
+                    // Databricks does define it, and documents a per-field
+                    // COLLATE in exactly this position.
+                    Ref::new("CollateGrammar").optional().to_matchable(),
                     Ref::new("CommentGrammar").optional().to_matchable(),
                 ])
                 .to_matchable(),
@@ -2997,7 +3024,7 @@ pub fn raw_dialect() -> Dialect {
     );
 
     sparksql_dialect.replace_grammar(
-        // Enhance `GROUP BY` clause like in `SELECT` for 'CUBE' and 'ROLLUP`.
+        // Enhance `GROUP BY` clause like in `SELECT` for `CUBE`, `ROLLUP`, and `ALL`.
         // https://spark.apache.org/docs/latest/sql-ref-syntax-qry-select-groupby.html
         "GroupByClauseSegment",
         Sequence::new(vec![
@@ -3005,6 +3032,7 @@ pub fn raw_dialect() -> Dialect {
             Ref::keyword("BY").to_matchable(),
             MetaSegment::indent().to_matchable(),
             one_of(vec![
+                Ref::keyword("ALL").to_matchable(),
                 Delimited::new(vec![
                     Ref::new("CubeRollupClauseSegment").to_matchable(),
                     Ref::new("GroupingSetsClauseSegment").to_matchable(),
@@ -3157,6 +3185,15 @@ pub fn raw_dialect() -> Dialect {
                                 Delimited::new(vec![
                                     Ref::new("SingleIdentifierGrammar").to_matchable(),
                                 ])
+                                .config(|config| {
+                                    config.terminators = vec![
+                                        Sequence::new(vec![
+                                            Ref::keyword("LATERAL").to_matchable(),
+                                            Ref::keyword("VIEW").to_matchable(),
+                                        ])
+                                        .to_matchable(),
+                                    ];
+                                })
                                 .to_matchable(),
                             ])
                             .config(|this| this.optional())
@@ -3799,6 +3836,7 @@ pub fn raw_dialect() -> Dialect {
                 Ref::new("DescribeDetailStatementSegment").to_matchable(),
                 Ref::new("GenerateManifestFileStatementSegment").to_matchable(),
                 Ref::new("ConvertToDeltaStatementSegment").to_matchable(),
+                Ref::new("ExecuteImmediateStatementSegment").to_matchable(),
                 Ref::new("RestoreTableStatementSegment").to_matchable(),
                 Ref::new("ConstraintStatementSegment").to_matchable(),
                 Ref::new("CreateWidgetStatementSegment").to_matchable(),
@@ -3894,7 +3932,6 @@ pub fn raw_dialect() -> Dialect {
                     Ref::new("JoinTypeKeywords").to_matchable(),
                     Ref::keyword("WINDOW").to_matchable(),
                     Ref::keyword("PIVOT").to_matchable(),
-                    Ref::keyword("KEYS").to_matchable(),
                     Ref::keyword("FROM").to_matchable(),
                 ])
                 .to_matchable()
@@ -3987,6 +4024,15 @@ pub fn raw_dialect() -> Dialect {
             ])
             .to_matchable(),
             Bracketed::new(vec![Ref::new("SelectableGrammar").to_matchable()]).to_matchable(),
+            // Delta introspection statements can also supply a relation.
+            Bracketed::new(vec![
+                one_of(vec![
+                    Ref::new("DescribeHistoryStatementSegment").to_matchable(),
+                    Ref::new("DescribeDetailStatementSegment").to_matchable(),
+                ])
+                .to_matchable(),
+            ])
+            .to_matchable(),
         ])
         .to_matchable(),
     );
@@ -4257,7 +4303,11 @@ pub fn raw_dialect() -> Dialect {
             "DescribeHistoryStatementSegment".into(),
             NodeMatcher::new(SyntaxKind::DescribeHistoryStatement, |_| {
                 Sequence::new(vec![
-                    Ref::keyword("DESCRIBE").to_matchable(),
+                    one_of(vec![
+                        Ref::keyword("DESCRIBE").to_matchable(),
+                        Ref::keyword("DESC").to_matchable(),
+                    ])
+                    .to_matchable(),
                     Ref::keyword("HISTORY").to_matchable(),
                     one_of(vec![
                         Ref::new("QuotedLiteralSegment").to_matchable(),
@@ -4276,7 +4326,11 @@ pub fn raw_dialect() -> Dialect {
             "DescribeDetailStatementSegment".into(),
             NodeMatcher::new(SyntaxKind::DescribeDetailStatement, |_| {
                 Sequence::new(vec![
-                    Ref::keyword("DESCRIBE").to_matchable(),
+                    one_of(vec![
+                        Ref::keyword("DESCRIBE").to_matchable(),
+                        Ref::keyword("DESC").to_matchable(),
+                    ])
+                    .to_matchable(),
                     Ref::keyword("DETAIL").to_matchable(),
                     one_of(vec![
                         Ref::new("QuotedLiteralSegment").to_matchable(),
@@ -4318,7 +4372,11 @@ pub fn raw_dialect() -> Dialect {
                     Ref::keyword("CONVERT").to_matchable(),
                     Ref::keyword("TO").to_matchable(),
                     Ref::keyword("DELTA").to_matchable(),
-                    Ref::new("FileReferenceSegment").to_matchable(),
+                    one_of(vec![
+                        Ref::new("FileReferenceSegment").to_matchable(),
+                        Ref::new("TableReferenceSegment").to_matchable(),
+                    ])
+                    .to_matchable(),
                     Sequence::new(vec![
                         Ref::keyword("NO").to_matchable(),
                         Ref::keyword("STATISTICS").to_matchable(),
@@ -4351,6 +4409,61 @@ pub fn raw_dialect() -> Dialect {
                         Ref::new("TimestampAsOfGrammar").to_matchable(),
                         Ref::new("VersionAsOfGrammar").to_matchable(),
                     ])
+                    .to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            "ExecuteImmediateStatementSegment".into(),
+            NodeMatcher::new(SyntaxKind::ExecuteImmediateStatement, |_| {
+                // arg_expr [ AS ] [ alias ] -- the reference makes AS optional,
+                // and the alias only matters for named parameter markers.
+                let argument = Sequence::new(vec![
+                    Ref::new("BaseExpressionElementGrammar").to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("AS").optional().to_matchable(),
+                        Ref::new("SingleIdentifierGrammar").to_matchable(),
+                    ])
+                    .config(|config| {
+                        config.optional();
+                    })
+                    .to_matchable(),
+                ]);
+                Sequence::new(vec![
+                    Ref::keyword("EXECUTE").to_matchable(),
+                    Ref::keyword("IMMEDIATE").to_matchable(),
+                    // sql_string is a constant expression, covering a literal or
+                    // a variable.
+                    Ref::new("ExpressionSegment").to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("INTO").to_matchable(),
+                        // Spark parses these as multipart identifiers, so a
+                        // session variable may be qualified.
+                        Delimited::new(vec![Ref::new("ObjectReferenceSegment").to_matchable()])
+                            .config(|config| {
+                                config.terminators = vec![Ref::keyword("USING").to_matchable()];
+                            })
+                            .to_matchable(),
+                    ])
+                    .config(|config| {
+                        config.optional();
+                    })
+                    .to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("USING").to_matchable(),
+                        // The bracketed form is offered for compatibility with
+                        // other SQL dialects.
+                        optionally_bracketed(vec![
+                            Delimited::new(vec![argument.to_matchable()]).to_matchable(),
+                        ])
+                        .to_matchable(),
+                    ])
+                    .config(|config| {
+                        config.optional();
+                    })
                     .to_matchable(),
                 ])
                 .to_matchable()

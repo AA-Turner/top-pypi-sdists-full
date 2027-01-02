@@ -221,9 +221,9 @@ def tasks(
 
 @app.command()
 def results(
-    run_id: str = typer.Argument(..., help="RUN_ID from `cf review` or `cf eval`."),
+    run_id: str = typer.Argument(..., help="Run ID from a submission or `cf runs`."),
     output: str = typer.Option("table", help="Display format: table or json."),
-    details: bool = typer.Option(False, "--details", help="Show live log tails, all criteria, and full errors."),
+    details: bool = typer.Option(False, "--details", help="Show live logs, criteria, audit evidence and full errors."),
     overview: bool = typer.Option(False, "--overview", help="Priority-user access to any run's report."),
 ):
     """Show a run's progress and available reports."""
@@ -292,8 +292,23 @@ def artifact(
 
 
 def _wait_for_run(c: httpx.Client, run_id: str) -> None:
+    from rich.live import Live
+    from cosmosforge.client.panels import print_run_results
+
+    console = Console(stderr=True)
+    display = (Live(console=console, transient=True, auto_refresh=False) if console.is_interactive
+               else contextlib.nullcontext())
+    with display as live:
+        data = _poll_run(c, run_id, live)
+    print_run_results(run_id, data)
+    raise typer.Exit(0 if data["state"] == "done" and data.get("passed") else 1)
+
+
+def _poll_run(c: httpx.Client, run_id: str, live) -> dict:
+    from cosmosforge.client.formatting.live_progress import run_progress
     from cosmosforge.core.images.policy.dependencies import reported_dependency_error
 
+    started = time.monotonic()
     last_progress = None
     shown_build_errors = set()
     while True:
@@ -306,9 +321,7 @@ def _wait_for_run(c: httpx.Client, run_id: str) -> None:
                 resp = c.get(f"/runs/{run_id}")
                 _require_status(resp, "results fetch")
                 data = resp.json()
-            from cosmosforge.client.panels import print_run_results
-            print_run_results(run_id, data)
-            raise typer.Exit(0 if state == "done" and data.get("passed") else 1)
+            return data
         for task in data.get("tasks", []):
             error = task.get("error")
             key = task.get("job_key", task["task_id"]), error
@@ -317,7 +330,9 @@ def _wait_for_run(c: httpx.Client, run_id: str) -> None:
                 shown_build_errors.add(key)
         progress = (state, data.get("queued"), data.get("running"), data.get("completed"),
                     data.get("downloading", 0))
-        if progress != last_progress:
+        if live and data.get("total"):
+            live.update(run_progress(data, time.monotonic() - started), refresh=True)
+        elif progress != last_progress:
             if data.get("total") is not None:
                 downloading = min(data.get("downloading", 0), data["running"])
                 typer.echo(f"{state}: {data['completed']}/{data['total']} complete, "

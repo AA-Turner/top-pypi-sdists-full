@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "ha-mcp"
-version = "10.0.1"
+version = "10.1.0"
 description = "Configure and automate Home Assistant with Claude, ChatGPT, and other AI assistants."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
@@ -115,6 +115,10 @@ module = [
 follow_imports = "skip"
 
 [[tool.mypy.overrides]]
+module = ["homeassistant.*"]
+implicit_reexport = false
+
+[[tool.mypy.overrides]]
 module = ["tests.*"]
 disallow_untyped_defs = false
 warn_return_any = false
@@ -212,14 +216,11 @@ ignore = [
 "homeassistant-addon-webhook-proxy/start.py" = ["BLE001"]
 "homeassistant-addon-webhook-proxy-dev/start.py" = ["BLE001"]
 "homeassistant-addon-webhook-proxy/mcp_proxy/oauth_dcr.py" = ["ISC004"]
-"src/ha_mcp/backup_manager.py" = ["ISC004"]
-"src/ha_mcp/server.py" = ["ISC004"]
 "src/ha_mcp/tools/tools_addons.py" = ["ISC004"]
 "src/ha_mcp/tools/tools_code.py" = ["ISC004"]
 "src/ha_mcp/tools/tools_config_dashboards.py" = ["ISC004"]
 "src/ha_mcp/tools/tools_config_scenes.py" = ["ISC004"]
 "src/ha_mcp/tools/tools_dev.py" = ["ISC004"]
-"src/ha_mcp/tools/tools_integrations.py" = ["ISC004"]
 "src/ha_mcp/tools/tools_registry.py" = ["ISC004"]
 "src/ha_mcp/tools/tools_service.py" = ["ISC004"]
 "src/ha_mcp/tools/tools_system.py" = ["ISC004"]
@@ -311,6 +312,7 @@ filterwarnings = [
     "ignore::PendingDeprecationWarning",
     "ignore::ResourceWarning",
     "ignore::aiohttp.web_exceptions.NotAppKeyWarning",
+    "ignore:DSA is deprecated:UserWarning",
 ]
 
 [tool.uv]
@@ -364,8 +366,8 @@ upload_to_vcs_release = false
 
 [dependency-groups]
 dev = [
-    "homeassistant==2026.12.3",
-    "pytest-homeassistant==2026.12.3",
+    "homeassistant==2026.12.4",
+    "pytest-homeassistant==2026.12.4",
     "websockets>=15.0.1",
     "docker>=7.1.0",
     "mypy>=1.17.0",

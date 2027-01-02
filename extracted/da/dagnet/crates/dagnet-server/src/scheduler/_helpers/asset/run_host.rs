@@ -675,7 +675,11 @@ impl RunHost for AssetRunHost {
             .collect();
         let mut fitted = AssetRun {
             snapshot_id,
-            settings: job.settings.clone(),
+            settings: if member.no_job_settings {
+                Default::default()
+            } else {
+                job.settings.clone()
+            },
             job_concurrency_limits: job.job_concurrency_limits.clone(),
             ..member.clone()
         };
@@ -687,14 +691,17 @@ impl RunHost for AssetRunHost {
             .collect();
         fitted.selection = member.selection.union(&added).cloned().collect();
         let (transaction, nodes) = asset_nodes(transaction, snapshot_id).await?;
-        let (transaction, missing) = super::manual::unsupported(
+        let (transaction, resolved) = super::resources::fit(
             transaction,
-            (parent.location_id, &parent.target),
-            (snapshot_id, parent.kind, &parent.job_key),
-            selected_resources(nodes, &parent.selection),
+            parent,
+            (snapshot_id, &group.job.settings),
+            (
+                &parent.selection,
+                selected_resources(nodes, &parent.selection),
+            ),
         )
         .await?;
-        if missing.is_some() {
+        let Ok(mut requests) = resolved else {
             return Ok((
                 transaction,
                 VersionFit::Skipped(
@@ -702,7 +709,9 @@ impl RunHost for AssetRunHost {
                     "requires resource placement".into(),
                 ),
             ));
-        }
+        };
+        requests.retain(|k, _| fitted.selection.contains(k));
+        fitted.resolved_resources = requests;
         Ok((transaction, VersionFit::Serves(Box::new(fitted))))
     }
     async fn start_on_newest(
@@ -799,6 +808,12 @@ impl RunHost for AssetRunHost {
         request: &AssetRun,
     ) -> Result<ControlTransaction, ControlError> {
         request.enqueue(transaction).await
+    }
+    async fn queue_group_retry(
+        transaction: ControlTransaction,
+        request: &AssetRun,
+    ) -> Result<(ControlTransaction, Option<String>), ControlError> {
+        request.try_enqueue(transaction).await
     }
     async fn retry_reads(
         _: &ControlStore,
@@ -1226,6 +1241,17 @@ fn asset_event(mut row: Row) -> Result<AssetRunEvent, ControlError> {
         return dagnet_store::store::main::decode_row::decode_row(row);
     }
     let change = &payload["change"]["change"];
+    if matches!(row["event_type"].as_str(), Some("node_result")) {
+        for field in [
+            "source_run_id",
+            "version",
+            "committed_at",
+            "reuse_reason",
+            "inputs",
+        ] {
+            row.insert(field.into(), change[field].clone());
+        }
+    }
     let text = |value: &serde_json::Value| value.as_str().map(str::to_owned);
     if change["reason"] == crate::scheduler::constants::MEMORY_LIMIT_EXCEEDED {
         for field in ["reason", "used_bytes", "leased_bytes"] {

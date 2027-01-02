@@ -32,6 +32,13 @@ def describe_home_elsewhere_fix(session_id: str, name_it: str) -> str:
     return f"{describe_home_elsewhere(session_id)}. Name its project here: {name_it}"
 
 
+def has_chat_home(session_id: str) -> bool:
+    """Has chat ``session_id`` a project, on whichever server or team?"""
+    from ... import session_marker  # 1 MB: never at the background service's start
+
+    return session_marker.read_run_home(session_id) is not None
+
+
 def load_chat_home(session_id: str, settings: Any) -> "tuple[dict | None, dict | None]":
     """`(record, elsewhere)`: chat ``session_id``'s project when it was set on ``settings``' server and team, else
     None, with ``elsewhere`` the record when one is set for another (as `home.load_session_home` reads it). The drain

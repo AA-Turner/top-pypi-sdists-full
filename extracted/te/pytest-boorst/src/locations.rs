@@ -1,4 +1,4 @@
-//! Atomic, module-batched AST location updates for guarded CPython 3.14 trees.
+//! Atomic, module-batched AST location updates for guarded CPython 3.14 and 3.15 trees.
 use pyo3::PyTypeInfo;
 use pyo3::exceptions::PyValueError;
 use pyo3::ffi;
@@ -99,6 +99,11 @@ fn same_optional(value: Option<&Bound<'_, PyAny>>, expected: Option<&Bound<'_, P
         (Some(value), Some(expected)) => value.is(expected),
         _ => false,
     }
+}
+
+pub(crate) fn supported_python_version(py: Python<'_>) -> bool {
+    let version = py.version_info();
+    version.major == 3 && matches!(version.minor, 14 | 15)
 }
 
 pub(crate) fn coordinate(value: &Bound<'_, PyAny>) -> bool {
@@ -232,8 +237,7 @@ impl LocationPlan {
     }
 
     fn fill_batches<'py>(&self, py: Python<'py>, batches: &Bound<'py, PyAny>) -> PyResult<bool> {
-        let version = py.version_info();
-        if version.major != 3 || version.minor != 14 || !batches.is_exact_instance_of::<PyList>() {
+        if !supported_python_version(py) || !batches.is_exact_instance_of::<PyList>() {
             return Ok(false);
         }
         if !self.field_maps.iter().all(|mapping| mapping.valid(py)) {
@@ -426,10 +430,9 @@ pub fn location_plan(
     assert_type: &Bound<'_, PyType>,
     field_type_maps: &Bound<'_, PyTuple>,
 ) -> PyResult<LocationPlan> {
-    let version = py.version_info();
-    if version.major != 3 || version.minor != 14 {
+    if !supported_python_version(py) {
         return Err(PyValueError::new_err(
-            "AST location batches require CPython 3.14",
+            "AST location batches require CPython 3.14 or 3.15",
         ));
     }
     let mut schemas = Vec::new();

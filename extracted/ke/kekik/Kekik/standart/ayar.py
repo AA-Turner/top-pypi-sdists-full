@@ -15,6 +15,8 @@ sabitidir. Dosyası olmayan depo tek projedir (kök), frontend'i yoktur.
     consumers   = ["Uygulama"]                        # bu projeyi içe aktaran kardeş projeler: oradaki kullanım sayılır
     template_texts = true                             # metin sözlüğü yok, görünen metin şablonda yazılır
     archived    = ["Eski"]                            # yayında olmayan dizinler: denetlenmez, oradaki kullanım sayılmaz
+    reader_errors = ["KaynakHatasi"]                  # metni okur için yazılmış hata sınıfları: yanıta olduğu gibi girer
+    own_client  = { "Araclar/kur.py" = "Kekik'siz makinede koşar" }  # kendi HTTP istemcisini kullanan dosya ve nedeni
     page_listeners = true                             # dinleyici sayfayla ölür (sayfa yerinde değişmez): `signal` aranmaz
 
 Bilinmeyen anahtar hata verir: yanlış yazılmış ayar sessizce varsayılana düşmez."""
@@ -37,6 +39,8 @@ DEFAULTS = {
     "boundary"        : [],
     "transport"       : [],
     "heavy"           : [],
+    "reader_errors"   : [],
+    "own_client"      : {},
     "calendar"        : [],
     "allowed_classes" : {},
     "allowed_sets"    : {},

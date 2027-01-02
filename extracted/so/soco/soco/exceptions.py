@@ -1,6 +1,3 @@
-# Disable while we have Python 2.x compatability
-# pylint: disable=useless-object-inheritance
-
 """Exceptions that are used by SoCo."""
 
 
@@ -41,20 +38,9 @@ class SoCoUPnPException(SoCoException):
         return self.message
 
 
-class CannotCreateDIDLMetadata(SoCoException):
-    """
-    ..  deprecated:: 0.11
-        Use `DIDLMetadataError` instead.
-    """
-
-
-class DIDLMetadataError(CannotCreateDIDLMetadata):
+class DIDLMetadataError(SoCoException):
     """Raised if a data container class cannot create the DIDL metadata due to
     missing information.
-
-    For backward compatibility, this is currently a subclass of
-    `CannotCreateDIDLMetadata`. In a future version, it will likely become
-    a direct subclass of `SoCoException`.
     """
 
 
@@ -102,7 +88,7 @@ class EventParseException(SoCoException):
     """Raised when a parsing exception occurs during event handling.
 
     Attributes:
-        tag (str): The tag for which the exception occured
+        tag (str): The tag for which the exception occurred
         metadata (str): The metadata which failed to parse
         __cause__ (Exception): The original exception
     """
@@ -110,7 +96,7 @@ class EventParseException(SoCoException):
     def __init__(self, tag, metadata, cause):
         """
         Args:
-            tag (str): The tag for which the exception occured
+            tag (str): The tag for which the exception occurred
             metadata (str): The metadata which failed to parse
             cause (Exception): The original exception
         """

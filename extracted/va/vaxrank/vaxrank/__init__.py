@@ -43,6 +43,10 @@ if TYPE_CHECKING:
         DEFAULT_CLASS1_PEPTIDE_LENGTHS as DEFAULT_CLASS1_PEPTIDE_LENGTHS,
         DEFAULT_PREFERRED_PEPTIDE_LENGTH as DEFAULT_PREFERRED_PEPTIDE_LENGTH,
     )
+    from .combined_score_dsl import (
+        selected_combined_score_bindings as selected_combined_score_bindings,
+    )
+    from .window_selection import candidate_window_coordinates as candidate_window_coordinates
     from .core_logic import (
         run_vaxrank as run_vaxrank,
         select_vaccine_peptides_by_reading_frame as select_vaccine_peptides_by_reading_frame,
@@ -110,7 +114,10 @@ if TYPE_CHECKING:
         resolve_highly_expressed_essential_genes as resolve_highly_expressed_essential_genes,
         resolve_host_species as resolve_host_species,
     )
-    from .clonality import read_clonality_columns as read_clonality_columns
+    from .clonality import (
+        load_candidate_clonality as load_candidate_clonality,
+        read_clonality_columns as read_clonality_columns,
+    )
     from .construct_replay import (
         AssemblyInputSnapshot as AssemblyInputSnapshot,
         CONSTRUCT_REPLAY_CONTRACT as CONSTRUCT_REPLAY_CONTRACT,
@@ -120,6 +127,14 @@ if TYPE_CHECKING:
         file_sha256 as file_sha256,
         hash_files_parallel as hash_files_parallel,
         msgpack_sha256 as msgpack_sha256,
+    )
+    from .germline_proteome import (
+        CodingExonIndex as CodingExonIndex,
+        DEFAULT_GERMLINE_EXON_MARGIN_BP as DEFAULT_GERMLINE_EXON_MARGIN_BP,
+        GermlineProteomeOverlay as GermlineProteomeOverlay,
+        germline_altered_window as germline_altered_window,
+        iter_filtered_vcf_records as iter_filtered_vcf_records,
+        load_scoped_germline_contexts as load_scoped_germline_contexts,
     )
     from .safety_enforcement import (
         DOCUMENTED_SAFETY_ASSUMPTIONS as DOCUMENTED_SAFETY_ASSUMPTIONS,
@@ -178,6 +193,11 @@ if TYPE_CHECKING:
 _LAZY_EXPORTS = {
     "DEFAULT_PREFERRED_PEPTIDE_LENGTH": (".config.defaults", "DEFAULT_PREFERRED_PEPTIDE_LENGTH"),
     "DEFAULT_CLASS1_PEPTIDE_LENGTHS": (".config.defaults", "DEFAULT_CLASS1_PEPTIDE_LENGTHS"),
+    "candidate_window_coordinates": (".window_selection", "candidate_window_coordinates"),
+    "selected_combined_score_bindings": (
+        ".combined_score_dsl",
+        "selected_combined_score_bindings",
+    ),
     "run_vaxrank": (".core_logic", "run_vaxrank"),
     "select_vaccine_peptides_by_reading_frame": (
         ".core_logic",
@@ -275,6 +295,7 @@ _LAZY_EXPORTS = {
         "resolve_highly_expressed_essential_genes",
     ),
     "resolve_host_species": (".essential_self_ligands", "resolve_host_species"),
+    "load_candidate_clonality": (".clonality", "load_candidate_clonality"),
     "read_clonality_columns": (".clonality", "read_clonality_columns"),
     "dataframe_to_arrow_csv_table": (".epitope_io", "dataframe_to_arrow_csv_table"),
     "AssemblyInputSnapshot": (".construct_replay", "AssemblyInputSnapshot"),
@@ -282,6 +303,12 @@ _LAZY_EXPORTS = {
     "file_sha256": (".file_digest", "file_sha256"),
     "hash_files_parallel": (".file_digest", "hash_files_parallel"),
     "msgpack_sha256": (".file_digest", "msgpack_sha256"),
+    "CodingExonIndex": (".germline_proteome", "CodingExonIndex"),
+    "DEFAULT_GERMLINE_EXON_MARGIN_BP": (".germline_proteome", "DEFAULT_GERMLINE_EXON_MARGIN_BP"),
+    "GermlineProteomeOverlay": (".germline_proteome", "GermlineProteomeOverlay"),
+    "germline_altered_window": (".germline_proteome", "germline_altered_window"),
+    "iter_filtered_vcf_records": (".germline_proteome", "iter_filtered_vcf_records"),
+    "load_scoped_germline_contexts": (".germline_proteome", "load_scoped_germline_contexts"),
     "build_targeted_risk_ligand_index": (".risk_ligand", "build_targeted_risk_ligand_index"),
     "DOCUMENTED_SAFETY_ASSUMPTIONS": (".safety_enforcement", "DOCUMENTED_SAFETY_ASSUMPTIONS"),
     "FinalConstructSafetyScan": (".safety_enforcement", "FinalConstructSafetyScan"),

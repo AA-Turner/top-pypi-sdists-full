@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pygeoif
-Version: 1.7.0
+Version: 1.8.0
 Summary: A basic implementation of the __geo_interface__
 Author-email: Christian Ledermann <christian.ledermann@gmail.com>
 License-Expression: LGPL-2.1-or-later
@@ -33,9 +33,14 @@ Provides-Extra: complexity
 Requires-Dist: complexipy; extra == "complexity"
 Requires-Dist: lizard; extra == "complexity"
 Requires-Dist: radon; extra == "complexity"
+Provides-Extra: conformance
+Requires-Dist: pygeoif[tests]; extra == "conformance"
+Requires-Dist: pytest>=8.4; extra == "conformance"
+Requires-Dist: shapely>=2.1; extra == "conformance"
 Provides-Extra: dev
 Requires-Dist: pre-commit; extra == "dev"
 Requires-Dist: pygeoif[complexity]; extra == "dev"
+Requires-Dist: pygeoif[conformance]; extra == "dev"
 Requires-Dist: pygeoif[linting]; extra == "dev"
 Requires-Dist: pygeoif[mutation]; extra == "dev"
 Requires-Dist: pygeoif[tests]; extra == "dev"
@@ -55,6 +60,7 @@ Requires-Dist: lark; extra == "tests"
 Requires-Dist: more_itertools; extra == "tests"
 Requires-Dist: pytest; extra == "tests"
 Requires-Dist: pytest-cov; extra == "tests"
+Requires-Dist: pytest-xdist; extra == "tests"
 Provides-Extra: typing
 Requires-Dist: hypothesis; extra == "typing"
 Requires-Dist: lark; extra == "typing"

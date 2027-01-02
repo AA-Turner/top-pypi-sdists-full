@@ -19,7 +19,7 @@ from typing import Protocol, cast
 
 from krepis.safe_arguments import ArgumentParser
 
-from . import job, lead_run, live, metrics, network, slot
+from . import job, lead_rows, lead_run, live, metrics, network, post_rows, slot
 from .settings import HealthPublishSettings as HealthPublishSettings
 from .settings import Settings
 
@@ -42,7 +42,8 @@ def publish_envelope(s3: slot.ObjectStore, settings: Settings, check_id: str, en
 
 
 #: The fields of a failed run's structured line that its error envelope shows: fixed codes and numbers, never text.
-FAILURE_FIELDS = ("reason", "step", "exit_code", "error_type", "timed_out", "invocation_id", lead_run.TRACE_UPLOAD_ERROR)
+FAILURE_FIELDS = ("reason", "step", "exit_code", "error_type", "timed_out", "invocation_id", lead_run.TRACE_UPLOAD_ERROR,
+                  lead_rows.STORE_ERROR)
 #: An Agens code: anything else in its fields is left out, so the envelope never carries free text.
 CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
@@ -116,6 +117,34 @@ SLACK_SCOPE = re.compile(r"[a-z][a-z0-9_]*(?:[.:][a-z0-9_]+)*")
 
 def slack_reason(scopes: list[str]) -> str:
     return f"Slack app lacks: {', '.join(scopes)}. Add them under OAuth & Permissions and reinstall the app"
+
+
+#: The UTC ISO times that the record accepts. Any other text is refused, so no free text reaches the record.
+UTC_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|\+00:00)")
+
+
+def _is_utc_time(value: object) -> bool:
+    if not isinstance(value, str) or not UTC_TIME.fullmatch(value):
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def github_limit(heartbeat: dict[str, object]) -> dict[str, object] | None:
+    """The GitHub App's hourly request limit as Agens last read it. None unless all four values are well formed,
+    so a partial reading is never published as a limit."""
+    reading = heartbeat.get("github_limit")
+    if not isinstance(reading, dict):
+        return None
+    entry = cast(dict[str, object], reading)
+    counts = {key: entry.get(key) for key in ("limit", "remaining")}
+    times = {key: entry.get(key) for key in ("resets", "read_at")}
+    if not all(type(n) is int and n >= 0 for n in counts.values()) or not all(map(_is_utc_time, times.values())):
+        return None
+    return {**counts, **times}
 
 
 def _stale_detail(age: float | None, started: object, now: float) -> str:
@@ -193,6 +222,7 @@ def health_record(path: Path, clock: Callable[[], datetime], freshness: int, sta
         details["tool_failures"] = tools[0]
     details["models_setup_failed"] = broken
     details["slack_scopes_missing"] = scopes
+    details["github_limit"] = github_limit(heartbeat)
     return {
         "schema_version": 1,
         "observed_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -241,10 +271,9 @@ def publish(record: dict[str, object], *, now: datetime, settings: Settings,
     details = cast(dict[str, object], record.get(health.details_key, {}))
     if scopes := details.get("slack_scopes_missing"):
         findings.append({"key": "slack_scopes", "detail": slack_reason(cast(list[str], scopes))})
-    envelope = build(check_id=health.check_id, label=health.label, status=status,
-                     summary=f"{health.label} is healthy" if healthy else reason,
-                     cadence_minutes=health.cadence_minutes, findings=findings,
-                     now=now)
+    if unkept := details.get("posts_unkept"):
+        findings.append({"key": "posts_unkept", "detail": str(unkept)})
+    summary = f"{health.label} is healthy" if healthy else reason
     s3.put_object(Bucket=settings.bucket, Key=settings.check_path(health.record_key),
                   Body=(json.dumps(record, sort_keys=True) + "\n").encode(), ContentType="application/json")
 
@@ -253,9 +282,18 @@ def publish(record: dict[str, object], *, now: datetime, settings: Settings,
     error = metrics.queue_metrics({**record, "run_id": f"{health.check_id}:{now.date().isoformat()}"}, outbox)
     if error:
         raise RuntimeError(error)
-    metrics.flush_metrics(outbox, window_at=write_window, store_row=write_health)
+    unstored: Exception | None = None
+    try:
+        metrics.flush_metrics(outbox, window_at=write_window, store_row=write_health)
+    except Exception as failed:  # noqa: BLE001 - fails the unit below, once the check says why
+        unstored, status, summary = failed, "error", f"{health.label}: the daily rows could not be stored"
+        findings.append({"key": "daily_rows", "detail": "unwritten"})
 
-    publish_envelope(s3, settings, health.check_id, envelope)
+    publish_envelope(s3, settings, health.check_id, build(
+        check_id=health.check_id, label=health.label, status=status, summary=summary,
+        cadence_minutes=health.cadence_minutes, findings=findings, now=now))
+    if unstored:
+        raise unstored
     print(json.dumps({"event": "agens_health", "state": state, "status": status, "reason": reason,
                       "observed_at": record["observed_at"], "published": True}))
 
@@ -281,6 +319,11 @@ def main(argv: list[str] | None = None) -> int:
         record = health_record(Path(deployment.health_path), partial(datetime.now, timezone.utc),
                                deployment.health_fresh_seconds, health.stale_after_s, health.details_key,
                                isolation=isolation, tool_failure_limit=health.tool_failure_limit)
+        # Once an hour, when the database is awake for the other rows. The record names why, and its state stays.
+        if metrics.metrics_write_window(datetime.now(timezone.utc)):
+            cast(dict[str, object], record[health.details_key])["posts_unkept"] = post_rows.keep(
+                args.agent, slot.run_command, podman=settings.podman, container=deployment.container_name,
+                config=deployment.config_target, connect=connect)
     now = datetime.now(timezone.utc)
     publish(record, now=now, settings=settings, health=health, s3=slot.s3_client(settings.region),
             build=load_builder(), write_window=metrics.metrics_write_window,

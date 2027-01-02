@@ -462,6 +462,7 @@ class CaissonBatchResult(_Model):
     dry_run: bool = Field(alias="dryRun")
     leases: list["LeaseConflict"]
     skipped: list[str]
+    warnings: list[str] = []
 
 
 class CaissonCancelled(_Model):
@@ -493,6 +494,7 @@ class CaissonChangeRequest(_Model):
     overwrite: Optional[bool] = None
     path: str
     restore: Optional[bool] = None
+    symlink: Optional[bool] = None
 
 
 class CaissonChanged(_Model):
@@ -753,6 +755,7 @@ class CaissonPolicy(_Model):
     paths: list["PathRule"]
     require_review: "ReviewRequirement" = Field(alias="requireReview")
     scope_overlap: "ScopeOverlapRule" = Field(default="warn", alias="scopeOverlap")
+    semantic_gates: Union["SemanticGates", None] = Field(default=None, alias="semanticGates")
 
 
 class CaissonPreviewed(_Model):
@@ -1814,6 +1817,7 @@ class EnvAuthorizations(_Model):
 
 class EnvChain(_Model):
     admin: bool
+    cloud: Union["EnvCloud", None] = None
     entries: list["EnvChainEntry"]
     owner_id: str = Field(alias="ownerId")
     pending_removals: list["EnvPendingRemoval"] = Field(alias="pendingRemovals")
@@ -1828,6 +1832,20 @@ class EnvChainEntry(_Model):
     created_at: str = Field(alias="createdAt")
     epoch: int
     sig: str
+
+
+class EnvCloud(_Model):
+    """The opt-in Sailfork cloud recipient (`DeviceKind::Cloud`) for a repository's env files."""
+    age_recipient: Union[str, None] = Field(default=None, alias="ageRecipient")
+    available: bool
+    device_id: Union[str, None] = Field(default=None, alias="deviceId")
+    granted: bool
+    granted_device_id: Union[str, None] = Field(default=None, alias="grantedDeviceId")
+    name: str
+    pending: Union[str, None] = None
+    pending_at: Union[str, None] = Field(default=None, alias="pendingAt")
+    pending_by: Union[str, None] = Field(default=None, alias="pendingBy")
+    sign_key: Union[str, None] = Field(default=None, alias="signKey")
 
 
 class EnvDeviceRequest(_Model):
@@ -5609,6 +5627,19 @@ class SeenFix(_Model):
     sha: str
 
 
+class SemanticGates(_Model):
+    anti_cheat: Union["PathRuleKind", None] = Field(default=None, alias="antiCheat")
+    caller_paths: list["PathRule"] = Field(alias="callerPaths")
+    public_signature: Union["PathRuleKind", None] = Field(default=None, alias="publicSignature")
+
+
+class SemanticGatesInput(_Model):
+    """Input shape for semantic edit gates on `CaissonPolicySet`."""
+    anti_cheat: Union[str, None] = Field(default=None, alias="antiCheat")
+    caller_paths: Optional[list["PathRule"]] = Field(default=None, alias="callerPaths")
+    public_signature: Union[str, None] = Field(default=None, alias="publicSignature")
+
+
 class SemanticIndex(_Model):
     """Where a repository's semantic index stands: its definitions embedded for search by meaning."""
     bytes: int
@@ -6115,6 +6146,24 @@ class UndoResult(_Model):
     undone: bool
 
 
+class UnionPair(_Model):
+    """A pair that failed together after the default branch and each member passed separately."""
+    a: str
+    b: str
+
+
+class UnionResult(_Model):
+    """Only worktree IDs and outcomes leave the verifier. Commands and logs can contain private data."""
+    broken: list[str]
+    conflicts: list["UnionPair"]
+    diagnostic_runs: int = Field(alias="diagnosticRuns")
+    exit_code: int = Field(alias="exitCode")
+    included: list[str]
+    inconclusive: bool
+    passed: bool
+    text_conflicts: list[str] = Field(alias="textConflicts")
+
+
 class UnitHit(_Model):
     """A definition found by meaning."""
     container: Union[str, None] = None
@@ -6401,7 +6450,7 @@ ReviewerState: TypeAlias = Union[Literal["approved", "changes"], Literal["reques
 RiskFactor: TypeAlias = Union[Literal["sensitive_paths"], Literal["symbol_churn"], Literal["collisions"], Literal["verified_rename"]]
 RunAgent: TypeAlias = Literal["claude", "codex"]
 RunAgentState: TypeAlias = Union[Literal["setting_up", "setup_failed", "ready"], Literal["needs_sign_in"], Literal["needs_trust"]]
-RunCredentialKind: TypeAlias = Union[Literal["oauth_token"], Literal["api_key"]]
+RunCredentialKind: TypeAlias = Literal["api_key"]
 RunMachineState: TypeAlias = Union[Literal["none"], Literal["starting"], Literal["running"], Literal["removing"]]
 SandboxClass: TypeAlias = Union[Literal["guaranteed"], Literal["borrow"]]
 SandboxKind: TypeAlias = Union[Literal["agent", "ci"], Literal["bake"]]
@@ -6442,5 +6491,5 @@ WaitKind: TypeAlias = Literal["rate-limit"]
 WaitTarget: TypeAlias = dict[str, Any]
 
 
-for _model in (AcceptanceChange, Advice, AdviceEvidence, AdvisoryDetail, AdvisoryReference, AffectedRange, AffectedStep, AgentTrackingState, Annotation, ApiError, Artifacts, AskOptionDraft, AttachedForked, AttachedWorktree, AttachedWorktrees, AttentionRow, Attestation, AttestationLog, AttestationSignature, AuditEvent, AuditPage, AutoConnectSettings, AutoMerge, AutoMergeProbe, AutoMergeProbeRun, AvatarSet, BatchItem, BranchRestoreOutcome, BranchRestoreSpec, BranchUpdated, BranchesRestored, BriefCode, BriefComment, BriefThread, Caisson, CaissonAffected, CaissonAsk, CaissonAskReview, CaissonAskStatus, CaissonAstMatch, CaissonAstMatches, CaissonBase, CaissonBashResult, CaissonBatchResult, CaissonCancelled, CaissonChange, CaissonChangeRequest, CaissonChanged, CaissonCheckStep, CaissonChecked, CaissonCommitted, CaissonCompared, CaissonDelta, CaissonDependenciesStatus, CaissonDependency, CaissonDependencyEvent, CaissonEdit, CaissonFilesRead, CaissonGlob, CaissonGrep, CaissonGrepCount, CaissonGrepLine, CaissonGrepMatch, CaissonIntended, CaissonJob, CaissonLocated, CaissonLooked, CaissonLspAnswer, CaissonLspPlace, CaissonLspProgress, CaissonLspStopped, CaissonNotes, CaissonOidEntry, CaissonOidsResult, CaissonPage, CaissonPolicy, CaissonPreviewed, CaissonPull, CaissonRefused, CaissonReview, CaissonReviewStatus, CaissonRow, CaissonSandbox, CaissonScoped, CaissonSeriesApplied, CaissonShipped, CaissonStats, CaissonTestOutputFile, CaissonTestOutputs, CaissonTested, CaissonUnsaved, CaissonUpstreamInput, Capacity, ChangedSymbol, Charter, CharterCreated, CharterEnded, Check, CheckAnnotation, CheckRun, CheckRunAction, CheckRunApp, CheckRunBody, CheckRunButton, CheckRunList, CheckRunText, CheckStanding, CheckStep, ChecksCoverage, ChecksTests, ChecksUnopened, Claim, CleanFailure, CleanedCategory, CloneDefaults, CloneDefaultsEdit, CloudRun, CloudRunBatchAnswer, CloudRunBatchError, CloudRunBatchItem, CloudRunBatchStarted, CloudRunEvent, CloudRunEvents, CloudRunPage, CodeLine, CodeSnippet, Collision, CollisionPeer, CollisionScan, Collisions, CommentProof, CommitContinues, CommitPage, CommitRecord, CommitSigner, CommitVerification, CommitView, CompareFiles, CompareView, ConflictFile, ConflictResolution, ConflictSide, ContextEntry, ContractBreak, Contributor, ContributorCount, ContributorPage, ContributorSource, CreatedIssue, Delegate, DelegateAsk, DelegateRequest, DelegatedRuntimeUsage, DelegatedSandbox, DeletionScheduled, DepChange, DependencyAlert, DependencyAlertPage, DependencyFix, DependencyFixPage, DependencyPackage, DependencyPackagePage, DependencyProblem, DependencyRescanStatus, DeployApproved, DeployRejected, DiffHunk, DiffLine, DiffTotals, DrydockHost, DrydockHostCleanup, DrydockHostSettings, DrydockHostUsage, EnvAuthorization, EnvAuthorizations, EnvChain, EnvChainEntry, EnvDeviceRequest, EnvFile, EnvFileWrite, EnvFiles, EnvKeys, EnvKeysFile, EnvLog, EnvLogEntry, EnvPendingRemoval, EnvPerson, EnvRekeyFile, EnvRepo, EnvSigned, ErrorLocation, Event, EventPage, EventSubscription, FailedStep, FeedbackReceipt, FileDiff, FileHit, FindingResolution, FirstPull, FolderCount, GithubInstallUrl, GithubInstallation, GithubMark, GithubMarks, GithubPullSettings, GithubPullStatus, GithubRepo, GpgKey, GpgKeyEmail, HandedOver, HandedTo, Held, HeldCaisson, HeldDecided, HeldDetail, HeldListing, HeldPerson, HeldPreview, HeldRequest, Hidden, HitDefinition, HostFlags, HostPatches, Inbox, InboxCode, InboxCounts, InboxItem, InboxVia, InsightBefore, InsightCode, InsightConflict, InsightEffort, InsightFile, InsightFlaky, InsightFlow, InsightHeld, InsightOutcome, InsightRisk, InsightSlice, InsightStages, InsightTool, InsightWait, InsightWorker, Issue, IssueAcceptance, IssueAsk, IssueAskAnswer, IssueAskOption, IssueComment, IssueContext, IssueDetail, IssueEvent, IssueHandoff, IssueListItem, IssuePage, IssuePullSummary, IssueShipped, IssueStartRun, IssueStarted, ItemUpstream, JobSandbox, KeptStep, KeyProof, Label, LabelItem, LabelList, LeaseConflict, Ledger, LedgerCheck, LedgerIntent, LedgerOperation, LedgerProof, LedgerResidue, LfsObject, LineRange, LiveActivityToken, Look, MeAgent, MeUpdated, MeView, MergeAttention, MergeGateItem, Mergeable, Milestone, MilestoneBoard, MilestoneCounts, MilestoneHandoff, MilestoneIssue, MilestoneIssueRun, MilestoneItem, MilestoneList, MilestoneRun, MilestoneRunPage, Mute, MuteList, MyCaisson, MyCaissonCounts, MyCaissonPage, MyCaissonStep, MyIssue, MyIssuePage, MyIssuePageItem, MyIssues, MyPull, MyPullPage, MyRun, MyRunCount, MyRunCounts, MyRunFailedStep, MyRunGate, MyRunPage, MyRunProgress, MyRunTrigger, NameDefinition, NeedsAsk, NeedsHeld, NeedsHeldAgent, NeedsHeldWrite, NeedsLater, NeedsPull, NeedsPullStats, NeedsRun, NeedsYou, NeedsYouCounts, NextIssue, NotInReport, NotesEdit, NotesRun, OnboardFacts, OnboardInvite, OnboardMove, OnboardOrg, OnboardRepo, OpenedJob, OrgAttachedClone, OrgAttachedClones, OrgDependencyAlertPage, OrgMove, OrgMoveCounts, OrgMoveHandoff, OrgMoveInvites, OrgMoveLimits, OrgMoveList, OrgMovePerson, OrgMovePersonPage, OrgMoveQuestion, OrgMoveRehearsal, OrgMoveRepo, OrgMoveRepoPage, OrgMoveSentTo, OrgMoveSummary, OrgMoveSwitch, OrgMoveUnread, OrgMoveWaiting, OrgMoveWave, OrgSecurityFixBatch, OrgSecurityFixFailure, OrgSecurityFixItem, OrgSecurityFixRepo, OrgSecurityFixRepoList, OrgSecurityFixRepoResult, OrgSecurityFixSettings, OrgSecurityFixesResult, Original, Overlap, PairBreak, PairConflict, PairConflicts, PatchComponent, PatchRun, PathHit, PathOwners, PathRequirement, PathRule, Proof, Pull, PullApprovals, PullCaisson, PullChecks, PullComment, PullCommit, PullConflicts, PullCoverage, PullDetail, PullDiff, PullFeedback, PullFile, PullHeldWrite, PullItems, PullMerge, PullMigration, PullMissingApproval, PullOwner, PullPage, PullReviewer, PullRisk, PullRiskReason, PullSince, PullStanding, PullTeamReview, PullTests, PullThread, PullThreadCount, PullUnopened, PushDevice, PushSettings, QueueBatch, QueueBisect, QueueDropped, QueueEntry, QueueStatus, Reaction, RecoveryCodeList, RecoveryCost, RecoveryJob, RecoveryPlan, RecoveryStats, RecoveryTotals, RefHit, RefHit2, RefResults, RefResults2, RefSite, Regeneration, RelatedItem, RelatedLink, RelatedWork, ReleaseAsset, RepoHit, RepoIcon, RepoInfo, RepoInsightsAnswer, RepoNote, RepoNoteLimits, RepoNotes, RepoOriginalAnswer, RepoSecurityFixSettings, RepoWaste, ResolvedDecision, ResolvedGithub, ResolvedPerson, RestoredJob, ReviewChange, ReviewComment, ReviewCoverage, ReviewFinding, ReviewFindingInput, ReviewPacket, ReviewReads, ReviewRisk, ReviewSince, ReviewSinceFinding, ReviewTarget, Risk, RiskReason, Rollup, Run, RunAgentCredential, RunArtifact, RunCancelled, RunClaim, RunDetail, RunEvent, RunFailures, RunGate, RunId, RunJob, RunLogPage, RunLogs, RunMachine, RunMachineAgent, RunStep, RunStepLog, RunSuspects, RunTests, RunWait, Runs, Sandbox, SandboxAdvice, SandboxBackground, SandboxCaisson, SandboxCheckout, SandboxExecResult, SandboxHostLoad, SandboxHostPage, SandboxHostRef, SandboxIdle, SandboxOrigin, SandboxPage, SandboxPeak, SandboxProcess, SandboxProcessList, SandboxProcessesKilled, SandboxRecentPeak, SandboxService, SandboxServiceList, SandboxServiceLogs, SandboxSettings, SandboxSize, SandboxSizing, SandboxSuggestion, SandboxUsage, SandboxUsageProcess, SandboxUsageSample, SandboxUsageSummary, SandboxWait, ScanStatus, ScopeOverlap, SearchDetail, SearchResults, SearchSample, SearchSummary, SecurityEmailAddress, SecurityEmailSettings, SecurityFixCheck, SecurityFixCheckList, SeenBefore, SeenFailure, SeenFailures, SeenFix, SemanticIndex, SessionStep, SeverityCounts, Sides, Sides2, SimilarIssue, SimilarIssues, Site, SkippedFile, SkippedWorkflow, SshKey, StackEntry, StackReviewLevel, StackReviewResult, StackReviewedPull, StackSubmitEntry, StackSubmitOutcome, StackSubmitResult, Steered, SubIssue, Suggestion, Suspect, SymbolChanges, SymbolHit, SymbolHit2, SymbolResults, SymbolResults2, SymbolRisk, SyncProgress, TestChange, TestChanges, TestDay, TestFailure, TestHistory, TestHit, TestJob, TestPackage, TestResult, TestResults, TestRun, TestsComparison, ThreadChange, ThreadIssue, ThreadResolution, ThreadsResolved, Token, TokenCreated, TotpSetup, Touching, TouchingChange, TouchingClone, TouchingScan, TriedBefore, TriedHere, Turn, UndoResult, UnitHit, UnopenedFiles, UnopenedJob, UnrunFile, UnrunLines, UnscannedLockfile, UpgradeWindow, Uploaded, UsageCommand, UsageReserved, UsageSpread, UserAction, WaitAnswer, WaitingOn, WasteSource, WasteSummary, Weakness, WorkspaceUnread,):
+for _model in (AcceptanceChange, Advice, AdviceEvidence, AdvisoryDetail, AdvisoryReference, AffectedRange, AffectedStep, AgentTrackingState, Annotation, ApiError, Artifacts, AskOptionDraft, AttachedForked, AttachedWorktree, AttachedWorktrees, AttentionRow, Attestation, AttestationLog, AttestationSignature, AuditEvent, AuditPage, AutoConnectSettings, AutoMerge, AutoMergeProbe, AutoMergeProbeRun, AvatarSet, BatchItem, BranchRestoreOutcome, BranchRestoreSpec, BranchUpdated, BranchesRestored, BriefCode, BriefComment, BriefThread, Caisson, CaissonAffected, CaissonAsk, CaissonAskReview, CaissonAskStatus, CaissonAstMatch, CaissonAstMatches, CaissonBase, CaissonBashResult, CaissonBatchResult, CaissonCancelled, CaissonChange, CaissonChangeRequest, CaissonChanged, CaissonCheckStep, CaissonChecked, CaissonCommitted, CaissonCompared, CaissonDelta, CaissonDependenciesStatus, CaissonDependency, CaissonDependencyEvent, CaissonEdit, CaissonFilesRead, CaissonGlob, CaissonGrep, CaissonGrepCount, CaissonGrepLine, CaissonGrepMatch, CaissonIntended, CaissonJob, CaissonLocated, CaissonLooked, CaissonLspAnswer, CaissonLspPlace, CaissonLspProgress, CaissonLspStopped, CaissonNotes, CaissonOidEntry, CaissonOidsResult, CaissonPage, CaissonPolicy, CaissonPreviewed, CaissonPull, CaissonRefused, CaissonReview, CaissonReviewStatus, CaissonRow, CaissonSandbox, CaissonScoped, CaissonSeriesApplied, CaissonShipped, CaissonStats, CaissonTestOutputFile, CaissonTestOutputs, CaissonTested, CaissonUnsaved, CaissonUpstreamInput, Capacity, ChangedSymbol, Charter, CharterCreated, CharterEnded, Check, CheckAnnotation, CheckRun, CheckRunAction, CheckRunApp, CheckRunBody, CheckRunButton, CheckRunList, CheckRunText, CheckStanding, CheckStep, ChecksCoverage, ChecksTests, ChecksUnopened, Claim, CleanFailure, CleanedCategory, CloneDefaults, CloneDefaultsEdit, CloudRun, CloudRunBatchAnswer, CloudRunBatchError, CloudRunBatchItem, CloudRunBatchStarted, CloudRunEvent, CloudRunEvents, CloudRunPage, CodeLine, CodeSnippet, Collision, CollisionPeer, CollisionScan, Collisions, CommentProof, CommitContinues, CommitPage, CommitRecord, CommitSigner, CommitVerification, CommitView, CompareFiles, CompareView, ConflictFile, ConflictResolution, ConflictSide, ContextEntry, ContractBreak, Contributor, ContributorCount, ContributorPage, ContributorSource, CreatedIssue, Delegate, DelegateAsk, DelegateRequest, DelegatedRuntimeUsage, DelegatedSandbox, DeletionScheduled, DepChange, DependencyAlert, DependencyAlertPage, DependencyFix, DependencyFixPage, DependencyPackage, DependencyPackagePage, DependencyProblem, DependencyRescanStatus, DeployApproved, DeployRejected, DiffHunk, DiffLine, DiffTotals, DrydockHost, DrydockHostCleanup, DrydockHostSettings, DrydockHostUsage, EnvAuthorization, EnvAuthorizations, EnvChain, EnvChainEntry, EnvCloud, EnvDeviceRequest, EnvFile, EnvFileWrite, EnvFiles, EnvKeys, EnvKeysFile, EnvLog, EnvLogEntry, EnvPendingRemoval, EnvPerson, EnvRekeyFile, EnvRepo, EnvSigned, ErrorLocation, Event, EventPage, EventSubscription, FailedStep, FeedbackReceipt, FileDiff, FileHit, FindingResolution, FirstPull, FolderCount, GithubInstallUrl, GithubInstallation, GithubMark, GithubMarks, GithubPullSettings, GithubPullStatus, GithubRepo, GpgKey, GpgKeyEmail, HandedOver, HandedTo, Held, HeldCaisson, HeldDecided, HeldDetail, HeldListing, HeldPerson, HeldPreview, HeldRequest, Hidden, HitDefinition, HostFlags, HostPatches, Inbox, InboxCode, InboxCounts, InboxItem, InboxVia, InsightBefore, InsightCode, InsightConflict, InsightEffort, InsightFile, InsightFlaky, InsightFlow, InsightHeld, InsightOutcome, InsightRisk, InsightSlice, InsightStages, InsightTool, InsightWait, InsightWorker, Issue, IssueAcceptance, IssueAsk, IssueAskAnswer, IssueAskOption, IssueComment, IssueContext, IssueDetail, IssueEvent, IssueHandoff, IssueListItem, IssuePage, IssuePullSummary, IssueShipped, IssueStartRun, IssueStarted, ItemUpstream, JobSandbox, KeptStep, KeyProof, Label, LabelItem, LabelList, LeaseConflict, Ledger, LedgerCheck, LedgerIntent, LedgerOperation, LedgerProof, LedgerResidue, LfsObject, LineRange, LiveActivityToken, Look, MeAgent, MeUpdated, MeView, MergeAttention, MergeGateItem, Mergeable, Milestone, MilestoneBoard, MilestoneCounts, MilestoneHandoff, MilestoneIssue, MilestoneIssueRun, MilestoneItem, MilestoneList, MilestoneRun, MilestoneRunPage, Mute, MuteList, MyCaisson, MyCaissonCounts, MyCaissonPage, MyCaissonStep, MyIssue, MyIssuePage, MyIssuePageItem, MyIssues, MyPull, MyPullPage, MyRun, MyRunCount, MyRunCounts, MyRunFailedStep, MyRunGate, MyRunPage, MyRunProgress, MyRunTrigger, NameDefinition, NeedsAsk, NeedsHeld, NeedsHeldAgent, NeedsHeldWrite, NeedsLater, NeedsPull, NeedsPullStats, NeedsRun, NeedsYou, NeedsYouCounts, NextIssue, NotInReport, NotesEdit, NotesRun, OnboardFacts, OnboardInvite, OnboardMove, OnboardOrg, OnboardRepo, OpenedJob, OrgAttachedClone, OrgAttachedClones, OrgDependencyAlertPage, OrgMove, OrgMoveCounts, OrgMoveHandoff, OrgMoveInvites, OrgMoveLimits, OrgMoveList, OrgMovePerson, OrgMovePersonPage, OrgMoveQuestion, OrgMoveRehearsal, OrgMoveRepo, OrgMoveRepoPage, OrgMoveSentTo, OrgMoveSummary, OrgMoveSwitch, OrgMoveUnread, OrgMoveWaiting, OrgMoveWave, OrgSecurityFixBatch, OrgSecurityFixFailure, OrgSecurityFixItem, OrgSecurityFixRepo, OrgSecurityFixRepoList, OrgSecurityFixRepoResult, OrgSecurityFixSettings, OrgSecurityFixesResult, Original, Overlap, PairBreak, PairConflict, PairConflicts, PatchComponent, PatchRun, PathHit, PathOwners, PathRequirement, PathRule, Proof, Pull, PullApprovals, PullCaisson, PullChecks, PullComment, PullCommit, PullConflicts, PullCoverage, PullDetail, PullDiff, PullFeedback, PullFile, PullHeldWrite, PullItems, PullMerge, PullMigration, PullMissingApproval, PullOwner, PullPage, PullReviewer, PullRisk, PullRiskReason, PullSince, PullStanding, PullTeamReview, PullTests, PullThread, PullThreadCount, PullUnopened, PushDevice, PushSettings, QueueBatch, QueueBisect, QueueDropped, QueueEntry, QueueStatus, Reaction, RecoveryCodeList, RecoveryCost, RecoveryJob, RecoveryPlan, RecoveryStats, RecoveryTotals, RefHit, RefHit2, RefResults, RefResults2, RefSite, Regeneration, RelatedItem, RelatedLink, RelatedWork, ReleaseAsset, RepoHit, RepoIcon, RepoInfo, RepoInsightsAnswer, RepoNote, RepoNoteLimits, RepoNotes, RepoOriginalAnswer, RepoSecurityFixSettings, RepoWaste, ResolvedDecision, ResolvedGithub, ResolvedPerson, RestoredJob, ReviewChange, ReviewComment, ReviewCoverage, ReviewFinding, ReviewFindingInput, ReviewPacket, ReviewReads, ReviewRisk, ReviewSince, ReviewSinceFinding, ReviewTarget, Risk, RiskReason, Rollup, Run, RunAgentCredential, RunArtifact, RunCancelled, RunClaim, RunDetail, RunEvent, RunFailures, RunGate, RunId, RunJob, RunLogPage, RunLogs, RunMachine, RunMachineAgent, RunStep, RunStepLog, RunSuspects, RunTests, RunWait, Runs, Sandbox, SandboxAdvice, SandboxBackground, SandboxCaisson, SandboxCheckout, SandboxExecResult, SandboxHostLoad, SandboxHostPage, SandboxHostRef, SandboxIdle, SandboxOrigin, SandboxPage, SandboxPeak, SandboxProcess, SandboxProcessList, SandboxProcessesKilled, SandboxRecentPeak, SandboxService, SandboxServiceList, SandboxServiceLogs, SandboxSettings, SandboxSize, SandboxSizing, SandboxSuggestion, SandboxUsage, SandboxUsageProcess, SandboxUsageSample, SandboxUsageSummary, SandboxWait, ScanStatus, ScopeOverlap, SearchDetail, SearchResults, SearchSample, SearchSummary, SecurityEmailAddress, SecurityEmailSettings, SecurityFixCheck, SecurityFixCheckList, SeenBefore, SeenFailure, SeenFailures, SeenFix, SemanticGates, SemanticGatesInput, SemanticIndex, SessionStep, SeverityCounts, Sides, Sides2, SimilarIssue, SimilarIssues, Site, SkippedFile, SkippedWorkflow, SshKey, StackEntry, StackReviewLevel, StackReviewResult, StackReviewedPull, StackSubmitEntry, StackSubmitOutcome, StackSubmitResult, Steered, SubIssue, Suggestion, Suspect, SymbolChanges, SymbolHit, SymbolHit2, SymbolResults, SymbolResults2, SymbolRisk, SyncProgress, TestChange, TestChanges, TestDay, TestFailure, TestHistory, TestHit, TestJob, TestPackage, TestResult, TestResults, TestRun, TestsComparison, ThreadChange, ThreadIssue, ThreadResolution, ThreadsResolved, Token, TokenCreated, TotpSetup, Touching, TouchingChange, TouchingClone, TouchingScan, TriedBefore, TriedHere, Turn, UndoResult, UnionPair, UnionResult, UnitHit, UnopenedFiles, UnopenedJob, UnrunFile, UnrunLines, UnscannedLockfile, UpgradeWindow, Uploaded, UsageCommand, UsageReserved, UsageSpread, UserAction, WaitAnswer, WaitingOn, WasteSource, WasteSummary, Weakness, WorkspaceUnread,):
     _model.model_rebuild()

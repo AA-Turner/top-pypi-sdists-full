@@ -1,24 +1,23 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: docx2python
-Version: 3.7.3
+Version: 3.8.0
 Summary: Extract content from docx files
-Author: Shay Hill
 Author-email: Shay Hill <shay_public@hotmail.com>
 License-Expression: MIT
-License-File: LICENSE.txt
+License-File: LICENSE
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Typing :: Typed
+Requires-Python: >=3.11
 Requires-Dist: lxml>=6.1.1
 Requires-Dist: paragraphs>=1.0.1
 Requires-Dist: typing-extensions
-Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 
 

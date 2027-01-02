@@ -173,9 +173,10 @@ _NODE_SUGGESTIONS: dict[str, str] = {
 
 _INTERPRETER_INTERNAL_NAMES = frozenset({"__builtins__", "__name__", "__doc__"})
 
-# Whitelist of safe methods that can be called. Calls are matched by
-# attribute name only, whatever the receiver's type, so each entry must be
-# safe on every built-in type that has a method of that name.
+# Whitelist of safe methods, and the only attributes an expression may name,
+# called or not. They are matched by attribute name only, whatever the
+# receiver's type, so each entry must be safe on every built-in type that has
+# a method of that name.
 SAFE_METHODS = {
     # List methods
     "append",
@@ -200,6 +201,9 @@ SAFE_METHODS = {
     "endswith",
     "lower",
     "upper",
+    "casefold",
+    "title",
+    "capitalize",
     "strip",
     "lstrip",
     "rstrip",
@@ -305,8 +309,8 @@ def _validate_node(node: ast.AST) -> str | None:
     Whitelist check first: any node not in ``SAFE_NODES`` is rejected with
     its class name and (when available) a recovery hint from
     ``_NODE_SUGGESTIONS``. After that, only nodes that *are* safe but need
-    extra checks (Attribute → block dunder access, Call → block forbidden
-    functions/methods) get further validation.
+    extra checks (Attribute → allow only ``SAFE_METHODS`` names, Call → block
+    forbidden functions/methods) get further validation.
     """
     if type(node) not in SAFE_NODES:
         name = type(node).__name__
@@ -321,6 +325,12 @@ def _validate_node(node: ast.AST) -> str | None:
     if isinstance(node, ast.Attribute):
         if node.attr.startswith("__") and node.attr.endswith("__"):
             return f"Forbidden: dunder attribute access ({node.attr})"
+        if node.attr not in SAFE_METHODS:
+            return (
+                f"Forbidden attribute: {node.attr} "
+                f"(use ['{node.attr}'] for a dictionary key; "
+                f"allowed methods: {', '.join(sorted(SAFE_METHODS))})"
+            )
 
     if isinstance(node, ast.Call):
         return _validate_call_node(node)
@@ -365,7 +375,7 @@ def safe_execute_expression(
             value should be returned
 
     Returns:
-        The value of ``result_key`` in the local namespace after execution
+        The value of ``result_key`` in the namespace after execution
 
     Raises:
         PythonSandboxError: If expression validation fails or execution errors
@@ -387,15 +397,17 @@ def safe_execute_expression(
             f"result_key {result_key!r} not found in variables",
         )
 
-    safe_globals: dict[str, Any] = {
+    # One namespace: a lambda or generator body looks names up in the globals
+    # only, so variables kept in separate locals would be undefined there.
+    namespace: dict[str, Any] = {
+        **variables,
         "__builtins__": dict(SAFE_BUILTINS),
         "__name__": "__main__",
         "__doc__": None,
     }
-    safe_locals: dict[str, Any] = dict(variables)
 
     try:
-        exec(expr, safe_globals, safe_locals)
+        exec(expr, namespace)
     except MemoryError, RecursionError:
         # Resource exhaustion — let the host decide. Reframing
         # "ran out of memory" as "your transform was bad" would
@@ -415,7 +427,7 @@ def safe_execute_expression(
         detail = _truncate_for_error(f"{type(e).__name__}: {e}")
         raise PythonSandboxExecutionError(detail) from e
 
-    return safe_locals[result_key]
+    return namespace[result_key]
 
 
 def safe_execute(expr: str, config: dict[str, Any]) -> dict[str, Any]:
@@ -553,8 +565,9 @@ PYTHON TRANSFORM SECURITY:
 - Guards (a failed guard raises and the config is not changed):
   one match: [a] = [a for a in config['actions'] if a.get('alias') == 'Y']
   a value: [a] = [a for a in [config['actions'][2]] if a['data']['v'] == 1]
-- String methods: startswith, endswith, lower, upper, strip, lstrip, rstrip,
-  removeprefix, removesuffix, split, join, replace, count, index
+- String methods: startswith, endswith, lower, upper, casefold, title,
+  capitalize, strip, lstrip, rstrip, removeprefix, removesuffix, split, join,
+  replace, count, index
 - Safe builtins: isinstance, len, range, enumerate, zip, sorted, reversed,
   min, max, sum, abs, any, all, round, str, int, float, bool, list, dict,
   tuple, set
@@ -562,7 +575,7 @@ PYTHON TRANSFORM SECURITY:
 ❌ FORBIDDEN:
 - Imports: import, from, __import__
 - File operations: open, read, write
-- Dunder access: __class__, __bases__, __subclasses__
+- Attributes other than the methods above: config['key'], not config.key
 - Dangerous builtins: eval, exec, compile, getattr, setattr, delattr, hasattr
 - Function definitions: def, class
 - Exception handling: try/except (validate with isinstance/in/.get() instead)

@@ -585,6 +585,12 @@ class BrandImage(_Model):
     url: str
 
 
+class CapyKey(_Model):
+    key: Key
+    secret: str
+    renew_before: UtcTimestamp | None = None
+
+
 class CatalogArchitectures(_Model):
     detail: str | None
     read_at: UtcTimestamp | None = None
@@ -920,6 +926,7 @@ class CreateSandboxRequest(_Model):
     os: OperatingSystemPick | None = None
     ports: Annotated[list[Annotated[StrictInt, Field(ge=1, le=65535)]], Field(max_length=8)] | None = None
     region: Region | None = None
+    size_optional: StrictBool | None = None
     ttl_seconds: Annotated[StrictInt, Field(ge=60, le=86400)] | None = None
     slug: Slug | None = None
     slugs: Annotated[list[Slug], Field(min_length=1, max_length=8)] | None = None
@@ -945,6 +952,7 @@ class CreateSandboxRequestDict(TypedDict, closed=True):
     os: NotRequired[OperatingSystemPick | None]
     ports: NotRequired[Annotated[list[Annotated[StrictInt, Field(ge=1, le=65535)]], Field(max_length=8)] | None]
     region: NotRequired[Region | None]
+    size_optional: NotRequired[StrictBool | None]
     ttl_seconds: NotRequired[Annotated[StrictInt, Field(ge=60, le=86400)] | None]
     slug: NotRequired[Slug | Machine | None]
     slugs: NotRequired[Annotated[Sequence[Slug | Machine], Field(min_length=1, max_length=8)] | None]
@@ -1168,6 +1176,7 @@ class EstimateRequest(_Model):
     os: OperatingSystemPick | None = None
     ports: Annotated[list[Annotated[StrictInt, Field(ge=1, le=65535)]], Field(max_length=8)] | None = None
     region: Region | None = None
+    size_optional: StrictBool | None = None
     ttl_seconds: Annotated[StrictInt, Field(ge=60, le=86400)] | None = None
     slug: Slug | None = None
     slugs: Annotated[list[Slug], Field(min_length=1, max_length=8)] | None = None
@@ -1193,6 +1202,7 @@ class EstimateRequestDict(TypedDict, closed=True):
     os: NotRequired[OperatingSystemPick | None]
     ports: NotRequired[Annotated[list[Annotated[StrictInt, Field(ge=1, le=65535)]], Field(max_length=8)] | None]
     region: NotRequired[Region | None]
+    size_optional: NotRequired[StrictBool | None]
     ttl_seconds: NotRequired[Annotated[StrictInt, Field(ge=60, le=86400)] | None]
     slug: NotRequired[Slug | Machine | None]
     slugs: NotRequired[Annotated[Sequence[Slug | Machine], Field(min_length=1, max_length=8)] | None]
@@ -2691,6 +2701,11 @@ class SandboxPaused(_Model):
     vcpu: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
 
 
+class SandboxReuse(_Model):
+    decision: Literal["reuse", "resume", "replace"] | str
+    reason: Literal["ended", "ends_soon", "image"] | str | None
+
+
 class SandboxRunning(_Model):
     api_key_id: str | None
     attempts: list[CreateAttempt]
@@ -2948,7 +2963,8 @@ class SponsorshipApplicationRequestDict(TypedDict, closed=True):
 class StartupApplication(_Model):
     applied_at: UtcTimestamp
     domain: Annotated[str, Field(min_length=1)]
-    status: Literal["pending", "approved", "declined"] | str
+    status: Literal["pending", "approved", "declined", "already_covered"] | str
+    reconciled_at: UtcTimestamp | None = None
     website: Annotated[str, Field(min_length=1)]
 
 
@@ -3708,6 +3724,7 @@ GET_PROVIDER: Operation[ProviderBoardEntry] = Operation("GET", "/api/v1/provider
 GET_PROVIDER_UPTIME_HISTORY: Operation[ProviderUptimeHistory] = Operation("GET", "/api/v1/providers/{provider}/uptime-history", None, ProviderUptimeHistory)
 GET_SANDBOX: Operation[Sandbox] = Operation("GET", "/api/v1/sandboxes/{sandbox_id}", None, Sandbox)
 GET_SANDBOX_EGRESS: Operation[SandboxEgress] = Operation("GET", "/api/v1/sandboxes/{sandbox_id}/egress", None, SandboxEgress)
+GET_SANDBOX_REUSE: Operation[SandboxReuse] = Operation("GET", "/api/v1/sandboxes/{sandbox_id}/reuse", None, SandboxReuse)
 GET_SHARED_STATS: Operation[SharedStats] = Operation("GET", "/api/v1/shared-stats/{token}", None, SharedStats)
 GET_SHARED_USAGE: Operation[SharedUsage] = Operation("GET", "/api/v1/shared-usage/{token}", None, SharedUsage)
 GET_SNAPSHOT: Operation[Snapshot] = Operation("GET", "/api/v1/snapshots/{snapshot_id}", None, Snapshot, None)
@@ -3894,6 +3911,7 @@ __all__ = [
     "BoxSnapshot",
     "BoxSnapshotList",
     "BrandImage",
+    "CapyKey",
     "CatalogArchitectures",
     "CatalogBenchmarkTerms",
     "CatalogBrandTerms",
@@ -4198,6 +4216,7 @@ __all__ = [
     "SandboxList",
     "SandboxPaused",
     "SandboxPayer",
+    "SandboxReuse",
     "SandboxRunning",
     "SandboxSshRequest",
     "SandboxSshRequestDict",

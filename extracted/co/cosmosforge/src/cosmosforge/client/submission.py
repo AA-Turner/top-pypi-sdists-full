@@ -59,6 +59,14 @@ def _submit_run(client, endpoint, data):
         time.sleep(min(2, max(0, deadline - time.monotonic())))
 
 
+def _trace_policy(traces: str, with_traces: bool) -> str:
+    if traces not in {"auto", "required", "off"}:
+        raise typer.BadParameter("--traces must be auto, required or off")
+    if with_traces and traces == "off":
+        raise typer.BadParameter("--with-traces conflicts with --traces off")
+    return "required" if with_traces else traces
+
+
 def tbs_analyze(
     task_id: str = typer.Argument(..., help="Task path or folder name."),
     concurrency: int | None = typer.Option(None, "--concurrency", min=1, help="Maximum concurrent analysis tasks in this run."),
@@ -72,10 +80,8 @@ def tbs_analyze(
     model: str = typer.Option("deepseek-flash"),
 ):
     """Analyze scientific tasks with Harbor and optional full rollout trajectories."""
-    if with_traces and traces == "off":
-        raise typer.BadParameter("--with-traces conflicts with --traces off")
     eval(task_id, ["tbs-analyze"], model, harness, detach, k8s, docker, False, mirrors,
-         concurrency, "required" if with_traces else traces)
+         concurrency, _trace_policy(traces, with_traces))
 
 
 def trace_audit(
@@ -105,11 +111,10 @@ def eval(
     mirrors: bool = typer.Option(True, "--mirrors/--no-mirrors",
                                  help="Use domestic mirrors for Harbor task setup."),
     concurrency: int | None = typer.Option(None, "--concurrency", min=1, help="Maximum concurrent analysis tasks in this run."),
-    traces: str = typer.Option("auto", help="TBS rollout evidence: auto, required or off."),
+    traces: str = typer.Option("auto", help="Rollout evidence for analysis: auto, required or off."),
 ):
     """Review a task; defaults to oracle-nop."""
-    if traces not in {"auto", "required", "off"}:
-        raise typer.BadParameter("--traces must be auto, required or off")
+    traces = _trace_policy(traces, False)
     from cosmosforge.core.checks import EVIDENCE_CHECKS, parse_checks
 
     endpoint = _submission_endpoint("/eval", k8s, local, docker)
@@ -119,7 +124,7 @@ def eval(
             raise ValueError("Trace audit requires rollout evidence")
         uses_evidence = any(check in EVIDENCE_CHECKS for check in selected)
         if traces != "auto" and not uses_evidence:
-            raise ValueError("--traces requires --check tbs-analyze")
+            raise ValueError("--traces requires one of these checks: " + ", ".join(EVIDENCE_CHECKS))
         from cosmosforge.core.environment.harbor_settings import validate_harness
         validate_harness(harness, model)
     except ValueError as exc:

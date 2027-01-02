@@ -1,5 +1,5 @@
 """Local sort for `iter_runs(order=...)`. Not every order has a cursor on every server (name and config have none), so a
-sorted walk of EVERY run reads newest first and sorts here, by the server's rules: runs without a value last either way,
+walk that needs a local sort reads newest first and sorts here, by the server's rules: runs without a value last either way,
 `id` breaks ties (twin: app/runs/listing/ordering.py)."""
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
-#: Newest first: the order every server pages, and the walk every other order sorts.
+#: Newest first: the order every server pages, also used for local sorts.
 DEFAULT_ORDER = "-created_at"
 
 
@@ -76,6 +76,11 @@ def sort_runs(rows: Iterable[dict], order: RunOrder) -> list[dict]:
 def _get_id_key(row: dict) -> str:
     # A uuid's canonical lowercase text sorts as Postgres sorts the uuid.
     return str(row.get("id") or "").lower()
+
+
+def get_creation_key(row: dict) -> tuple[datetime, str]:
+    """The server's immutable creation boundary, including ties and timestamps with different offsets."""
+    return _to_time(row["created_at"]), _get_id_key(row)
 
 
 def _get_sort_value(row: dict, order: RunOrder) -> Any:

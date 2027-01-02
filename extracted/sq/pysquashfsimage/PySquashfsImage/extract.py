@@ -143,9 +143,33 @@ def _print(*args, **kwargs):
         print(*args, **kwargs)
 
 
-def extract_file(file, dest=None, force=False, lookup_table=None, quiet=True):
+def check_local_name(name, pathmodule=os.path):
+    """Raise ValueError if the name is more than a file name on this system.
+
+    Backslashes and drive letters are valid in an image, but not on Windows.
+    """
+    separators = (pathmodule.sep, pathmodule.altsep)
+    if any(sep and sep in name for sep in separators) or pathmodule.splitdrive(name)[0]:
+        raise ValueError("invalid file name on this system: {!r}".format(name))
+
+
+def _check_inside(path, root):
+    """Raise ValueError if the path, once symlinks are resolved, is not in root."""
+    real_root = os.path.normcase(os.path.realpath(root))
+    real_path = os.path.normcase(os.path.realpath(path))
+    if real_path != real_root and not real_path.startswith(os.path.join(real_root, '')):
+        raise ValueError("{} is outside the destination directory {}".format(path, root))
+
+
+def extract_file(file, dest=None, force=False, lookup_table=None, quiet=True, root=None):
+    """Extract a file to dest.
+
+    If root is given, refuse to write outside of that directory.
+    """
     # unsquashfs.c -> create_inode
     dest = dest if dest else os.path.basename(file.path)
+    if root is not None:
+        _check_inside(os.path.dirname(dest) or os.curdir, root)
     _print("extract {} to {}".format(file.path, dest), quiet=quiet)
     lookup_table = lookup_table if lookup_table is not None else {}
     link_path = _lookup(lookup_table, file.inode.inode_number)
@@ -199,7 +223,10 @@ def extract_file(file, dest=None, force=False, lookup_table=None, quiet=True):
     _insert_lookup(lookup_table, file.inode.inode_number, dest)
 
 
-def extract_dir(directory, dest="squashfs-root", force=False, lookup_table=None, quiet=True):
+def extract_dir(directory, dest="squashfs-root", force=False, lookup_table=None, quiet=True, root=None):
+    """Extract a directory to dest, refusing to write outside of root (default: dest)."""
+    root = root if root is not None else dest
+    _check_inside(dest, root)
     _print("extract {} to {}".format(directory.path, dest), quiet=quiet)
     lookup_table = lookup_table if lookup_table is not None else {}
     try:
@@ -210,9 +237,10 @@ def extract_dir(directory, dest="squashfs-root", force=False, lookup_table=None,
         else:
             raise
     for file in directory:
-        path = os.path.join(dest, os.path.relpath(file.path, directory.path))
+        check_local_name(file.name)
+        path = os.path.join(dest, file.name)
         if file.is_dir:
-            extract_dir(file, path, force, lookup_table, quiet)
+            extract_dir(file, path, force, lookup_table, quiet, root)
         else:
-            extract_file(file, path, force, lookup_table, quiet)
+            extract_file(file, path, force, lookup_table, quiet, root)
     set_attributes(dest, directory, True)

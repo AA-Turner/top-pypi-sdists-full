@@ -44,6 +44,7 @@ from coconut.constants import (
     openindent,
     closeindent,
     lnwrapper,
+    comment_chars,
     keyword_vars,
     const_vars,
     python_builtins,
@@ -136,7 +137,7 @@ infix_ops_for_none = {
 
 # lazy lists and chains (see make_lazy_list), what comes before and after one that's only iterated over once, and the start of
 #  what gives one its items, of one of those, and of a lazy list of just one
-lazy_regex = lazy_compile_regex(r"(?<![\w.])_coconut_(chain\(_coconut_)?lazy_list\(")
+lazy_regex = lazy_compile_regex(r"_coconut_(?<![\w.]_coconut_)(chain\(_coconut_)?lazy_list\(")
 before_loop_iterable_regex = lazy_compile_regex(r"(?<![\w.])(async\s+)?for\b(?:(?!\b(?:in|if|else|for|lambda)\b)[\w\s.,*()\[\]])+\bin\s*(\(*)\Z", re.U)
 after_loop_iterable_regex = lazy_compile_regex(r"\s*(?:[:)\]}]|(?:for|if)\b)")
 before_eager_arg_regex = lazy_compile_regex(r"(\()?(?:(?<![\w.])(" + "|".join(eager_func_ends[:-1]) + r")|" + str_pattern + r"\.join)(?(1)\))\((\(*)\Z")
@@ -357,8 +358,8 @@ class EagerCallConverter(object):
     def find_header(self, start):
         """Get (where the line that starts the block that starts at start starts, whether that's def, class, or anything else)."""
         header_start = self.original_code.rfind("\n", 0, len(self.original_code[max(0, start - 1000):start].rstrip()) + max(0, start - 1000)) + 1
-        # (there can be comments in between)
-        while header_start and self.original_code[header_start] == "#":
+        # (there can be lines with just comments or line numbers in between)
+        while header_start and self.original_code[header_start] in comment_chars:
             header_start = self.original_code.rfind("\n", 0, header_start - 1) + 1
         match = def_or_class_regex.match(self.original_code, header_start)
         return header_start, None if match is None else match.group(1)

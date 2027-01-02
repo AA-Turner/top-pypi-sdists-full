@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from skylos.deadcode.python_ast import ParsedPythonFile
+from skylos.deadcode.python_ast import ParsedPythonFile, parsed_source
 from skylos.core.safe_cache_io import read_project_text_no_symlink
 
 DOC_SUFFIXES = {".rst", ".md", ".txt"}
@@ -171,10 +171,11 @@ def find_declared_public_api_targets(
 
     found: dict[int, tuple[Any, str]] = {}
     public_files: dict[str, bool] = {}
-    owners_by_path = {_path_key(module.path): module for module in modules.values()}
+    path_key_cache: dict[str, str] = {}
+    owners_by_path = {_path_key(module.path, path_key_cache): module for module in modules.values()}
 
     def keep(definition: Any, reason: str, *, public_file: bool = True) -> None:
-        if not _definition_allowed(definition, owners_by_path):
+        if not _definition_allowed(definition, owners_by_path, path_key_cache):
             return
         if public_file:
             path = str(definition.filename)
@@ -221,8 +222,16 @@ def _is_public_name(name: str) -> bool:
     return bool(name) and not name.startswith("_")
 
 
-def _path_key(path: Any) -> str:
-    return os.path.normcase(os.path.realpath(str(path)))
+def _path_key(path: Any, cache: dict[str, str] | None = None) -> str:
+    text = str(path)
+    if cache is not None:
+        cached = cache.get(text)
+        if cached is not None:
+            return cached
+    key = os.path.normcase(os.path.realpath(text))
+    if cache is not None:
+        cache[text] = key
+    return key
 
 
 def _modules(
@@ -231,31 +240,42 @@ def _modules(
     root: Path,
     module_names: dict[Any, str] | None,
 ) -> dict[str, _Module]:
+    path_key_cache: dict[str, str] = {}
     names_by_path = {}
     for path, name in (module_names or {}).items():
-        names_by_path[_path_key(path)] = name
+        names_by_path[_path_key(path, path_key_cache)] = name
     members_by_path: dict[str, list[Any]] = defaultdict(list)
     for definition in definitions.values():
         if definition.type in OBJECT_TYPES and _is_python(definition):
-            members_by_path[_path_key(definition.filename)].append(definition)
+            members_by_path[_path_key(definition.filename, path_key_cache)].append(definition)
 
     modules: dict[str, _Module] = {}
+    init_dir_cache: dict[Path, bool] = {}
     for parsed in parsed_files:
         if parsed.path.suffix != ".py":
             continue
-        key = _path_key(parsed.path)
+        key = _path_key(parsed.path, path_key_cache)
         name = names_by_path.get(key) or _fallback_module_name(parsed.path, root)
         if not name:
             continue
         package = name
         if parsed.path.name != "__init__.py":
             package = name.rpartition(".")[0]
-        has_all, all_names = _all_info(parsed.tree)
+        source = parsed_source(parsed)
+        if source is not None and "__all__" not in source:
+            has_all, all_names = False, None
+        else:
+            has_all, all_names = _all_info(parsed.tree)
         module = _Module(
             name=name,
             path=parsed.path,
             tree=parsed.tree,
-            public=_is_public_module(parsed.path, root),
+            public=_is_public_module(
+                parsed.path,
+                root,
+                resolved_path=Path(key) if os.name != "nt" else None,
+                init_cache=init_dir_cache,
+            ),
             has_all=has_all,
             package=package,
             root=root,
@@ -269,7 +289,7 @@ def _modules(
             if definition.name == f"{name}.{definition.simple_name}":
                 module.members.setdefault(definition.simple_name, []).append(definition)
         _collect_class_policy(module, parsed.tree.body)
-        _collect_documentation(module)
+        _collect_documentation(module, source=source)
         modules[name] = module
     shadowed = any(name in modules for name in ("importlib", "lazy_loader", "builtins"))
     for module in modules.values():
@@ -287,9 +307,27 @@ def _fallback_module_name(path: Path, root: Path) -> str:
     return ".".join(parts)
 
 
-def _is_public_module(path: Path, root: Path) -> bool:
+def _parent_has_init(parent: Path, init_cache: dict[Path, bool] | None) -> bool:
+    if init_cache is None:
+        return (parent / "__init__.py").exists()
+    cached = init_cache.get(parent)
+    if cached is None:
+        cached = (parent / "__init__.py").exists()
+        init_cache[parent] = cached
+    return cached
+
+
+def _is_public_module(
+    path: Path,
+    root: Path,
+    *,
+    resolved_path: Path | None = None,
+    init_cache: dict[Path, bool] | None = None,
+) -> bool:
     try:
-        parts = path.resolve().relative_to(root).parts
+        parts = (
+            resolved_path if resolved_path is not None else path.resolve()
+        ).relative_to(root).parts
     except ValueError:
         return False
     if not parts:
@@ -298,20 +336,16 @@ def _is_public_module(path: Path, root: Path) -> bool:
     if package_parts and package_parts[0].lower() in TOP_LEVEL_SUPPORT_DIRS:
         return False
     stem = Path(parts[-1]).stem
-    if stem == "__main__" or stem == "conftest" or stem == "setup":
+    if (
+        stem in {"__main__", "conftest", "setup"}
+        or stem.startswith("test_")
+        or stem.endswith("_test")
+        or (stem.startswith("_") and stem != "__init__")
+    ):
         return False
-    if stem.startswith("test_") or stem.endswith("_test"):
+    if any(part.lower() in TEST_DIRS or part.startswith("_") for part in parts[:-1]):
         return False
-    for part in parts[:-1]:
-        if part.lower() in TEST_DIRS:
-            return False
-        if part.startswith("_"):
-            return False
-    if stem.startswith("_") and stem != "__init__":
-        return False
-    if (path.parent / "__init__.py").exists():
-        return True
-    return "src" in parts[:-1]
+    return _parent_has_init(path.parent, init_cache) or "src" in parts[:-1]
 
 
 def _defines_all(tree: ast.Module) -> bool:
@@ -470,9 +504,13 @@ def _api_name_allowed(module: _Module, name: str) -> bool:
     return True
 
 
-def _definition_allowed(definition: Any, owners_by_path: dict[str, _Module]) -> bool:
+def _definition_allowed(
+    definition: Any,
+    owners_by_path: dict[str, _Module],
+    path_key_cache: dict[str, str] | None = None,
+) -> bool:
     name = str(getattr(definition, "name", ""))
-    owner = owners_by_path.get(_path_key(definition.filename))
+    owner = owners_by_path.get(_path_key(definition.filename, path_key_cache))
     if owner is None or not name.startswith(owner.name + "."):
         return False
     return _api_name_allowed(owner, name[len(owner.name) + 1 :])
@@ -504,8 +542,17 @@ def _assignment_targets(node: ast.stmt) -> list[ast.expr]:
     return []
 
 
-def _collect_documentation(module: _Module) -> None:
+def _record_documented_names(module: _Module, names: Iterable[str], doc: str) -> None:
+    if not doc.strip():
+        return
+    module.documented.update(names)
+    if _has_private_marker(doc):
+        module.private_marked.update(names)
+
+
+def _collect_documentation(module: _Module, *, source: str | None = None) -> None:
     lines: list[str] | None = None
+    no_doc_comments = source is not None and "#:" not in source
     body = module.tree.body
     for index, node in enumerate(body):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -521,17 +568,12 @@ def _collect_documentation(module: _Module) -> None:
         if not names:
             continue
         doc = _following_docstring(body, index)
-        if doc is None:
+        if doc is None and not no_doc_comments:
             if lines is None:
                 lines = _source_lines(module.path, module.root or module.path.parent)
             doc = _doc_comment(node, lines)
-        if doc is None:
-            continue
-        if not doc.strip():
-            continue
-        module.documented.update(names)
-        if _has_private_marker(doc):
-            module.private_marked.update(names)
+        if doc is not None:
+            _record_documented_names(module, names, doc)
 
 
 def _following_docstring(body: list[ast.stmt], index: int) -> str | None:

@@ -20,6 +20,7 @@ from asgi_webdav.constants import (
     DAVLockTimeoutMaxValue,
     DAVMethod,
     DAVPath,
+    DAVPathImpl,
     DAVRangeType,
     DAVRequestBodyLock,
     DAVRequestIf,
@@ -341,7 +342,7 @@ class DAVRequestIfParser:
                     if not resource_text:
                         error("empty resource tag")
                     try:
-                        current_res_path = DAVPath(urlparse(resource_text).path)
+                        current_res_path = DAVPathImpl(urlparse(resource_text).path)
                     except ValueError as exc:
                         raise DAVRequestParseError(
                             f"invalid If header resource tag: {resource_text!r}"
@@ -728,10 +729,10 @@ class DAVRequest:
 
         # path
         raw_path = self.scope.get("path", "")
-        self.src_path = DAVPath(urllib.parse.unquote(raw_path, encoding="utf-8"))
+        self.src_path = DAVPathImpl(urllib.parse.unquote(raw_path, encoding="utf-8"))
         raw_url = self.headers.get(b"destination")
         if raw_url:
-            self.dst_path = DAVPath(
+            self.dst_path = DAVPathImpl(
                 urllib.parse.unquote(
                     urllib.parse.urlparse(raw_url.decode("utf-8")).path
                 )

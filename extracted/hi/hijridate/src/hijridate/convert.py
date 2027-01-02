@@ -1,11 +1,19 @@
 """Main module of the HijriDate package."""
 
 import datetime
+import re
 
 from bisect import bisect
+from operator import index
 from typing import Self
 
 from hijridate import helpers, locales, ummalqura
+
+_ISO_FORMAT = re.compile(r"\d{4}-\d{2}-\d{2}")
+_MIN_YEAR, _MAX_YEAR = (date[0] for date in ummalqura.HIJRI_RANGE)
+_MAX_MONTH = 12
+_MONTH_COUNT = len(ummalqura.MONTH_STARTS) - 1
+_FIRST_DAY, _END_DAY = ummalqura.MONTH_STARTS[0], ummalqura.MONTH_STARTS[-1]
 
 
 class Hijri:
@@ -15,10 +23,12 @@ class Hijri:
         year: Hijri year.
         month: Hijri month.
         day: Hijri day.
-        validate: Whether to validate Hijri input or not. It's recommended
-            to keep the default for accurate conversion.
+        validate: Whether to validate Hijri input or not. Without
+            validation, a day or month beyond its limit rolls over into
+            the following month or year when the date is converted.
 
     Raises:
+        TypeError: When a date component is not an integer.
         OverflowError: When ``year`` is out of supported Hijri range.
         ValueError: When ``month`` is not within the range of `1-12`.
         ValueError: When ``day`` is not within the range of
@@ -28,12 +38,25 @@ class Hijri:
     __slots__ = "_day", "_month", "_year"
 
     def __init__(self, year: int, month: int, day: int, *, validate: bool = True):
+        if validate:
+            year = index(year)
+            month = index(month)
+            day = index(day)
+            if not _MIN_YEAR <= year <= _MAX_YEAR:
+                message = f"year must be in {_MIN_YEAR}-{_MAX_YEAR}, got '{year}'"
+                raise OverflowError(message)
+            if not 1 <= month <= _MAX_MONTH:
+                message = f"month must be in 1-{_MAX_MONTH}, got '{month}'"
+                raise ValueError(message)
+            month_starts = ummalqura.MONTH_STARTS
+            position = (year - 1) * 12 + month - 1 - ummalqura.HIJRI_OFFSET
+            month_length = month_starts[position + 1] - month_starts[position]
+            if not 1 <= day <= month_length:
+                message = f"day must be in 1-{month_length} for month, got '{day}'"
+                raise ValueError(message)
         self._year = year
         self._month = month
         self._day = day
-
-        if validate:
-            self._check_date()
 
     def __repr__(self) -> str:
         class_name = self.__class__.__name__
@@ -82,6 +105,9 @@ class Hijri:
         Args:
             date_string: Hijri date in ISO format ``YYYY-MM-DD``.
         """
+        if not _ISO_FORMAT.fullmatch(date_string):
+            message = f"Invalid isoformat string: {date_string!r}"
+            raise ValueError(message)
         year, month, day = map(int, date_string.split("-"))
         return cls(year, month, day)
 
@@ -126,13 +152,23 @@ class Hijri:
         return f"{day}{separator}{month}{separator}{self._year}"
 
     def year_length(self) -> int:
-        """Return number of days in year."""
+        """Return number of days in year.
+
+        Raises:
+            OverflowError: When the year of an unvalidated date is out of
+                supported Hijri range.
+        """
         month_starts = ummalqura.MONTH_STARTS
         first_index, last_index = self._year_indexes()
         return month_starts[last_index + 1] - month_starts[first_index]
 
     def month_length(self) -> int:
-        """Return number of days in month."""
+        """Return number of days in month.
+
+        Raises:
+            OverflowError: When the month of an unvalidated date is out of
+                supported Hijri range.
+        """
         month_starts = ummalqura.MONTH_STARTS
         index = self._month_index()
         return month_starts[index + 1] - month_starts[index]
@@ -173,47 +209,56 @@ class Hijri:
         return locales.get_locale(language).notation
 
     def to_julian(self) -> int:
-        """Return corresponding Julian day number (JDN)."""
+        """Return corresponding Julian day number (JDN).
+
+        Raises:
+            OverflowError: When an unvalidated date is out of supported
+                Hijri range.
+        """
         month_starts = ummalqura.MONTH_STARTS
         index = self._month_index()
         rjd = month_starts[index] + self._day - 1
+        if not _FIRST_DAY <= rjd < _END_DAY:
+            raise self._range_error()
         return helpers.rjd_to_jdn(rjd)
 
     def to_gregorian(self) -> "Gregorian":
-        """Return Gregorian object for the corresponding Hijri date."""
+        """Return Gregorian object for the corresponding Hijri date.
+
+        Raises:
+            OverflowError: When an unvalidated date is out of supported
+                Hijri range.
+        """
         jdn = self.to_julian()
         ordinal = helpers.jdn_to_ordinal(jdn)
         return Gregorian.fromordinal(ordinal)
 
-    def _check_date(self) -> None:
-        """Check date values if within valid range."""
-        # check year
-        min_year, max_year = (d[0] for d in ummalqura.HIJRI_RANGE)
-        if not min_year <= self.year <= max_year:
-            message = f"year must be in {min_year}-{max_year}, got '{self.year}'"
-            raise OverflowError(message)
-        # check month
-        max_months = 12
-        if not 1 <= self.month <= max_months:
-            message = f"month must be in 1-{max_months}, got '{self.month}'"
-            raise ValueError(message)
-        # check day
-        month_length = self.month_length()
-        if not 1 <= self.day <= month_length:
-            message = f"day must be in 1-{month_length} for month, got '{self.day}'"
-            raise ValueError(message)
-
     def _year_indexes(self) -> tuple[int, int]:
         """Return year's first and last indexes in ummalqura month starts."""
-        prior_months = (self.year - 1) * 12
-        first_index = prior_months - ummalqura.HIJRI_OFFSET
+        first_index = (self._year - 1) * 12 - ummalqura.HIJRI_OFFSET
         last_index = first_index + 11
+        if first_index < 0 or last_index >= _MONTH_COUNT:
+            raise self._range_error()
         return first_index, last_index
 
     def _month_index(self) -> int:
         """Return month's index in ummalqura month starts."""
-        prior_months = ((self.year - 1) * 12) + self.month - 1
-        return prior_months - ummalqura.HIJRI_OFFSET
+        prior_months = (self._year - 1) * 12 + self._month - 1
+        month_index = prior_months - ummalqura.HIJRI_OFFSET
+        if not 0 <= month_index < _MONTH_COUNT:
+            raise self._range_error()
+        return month_index
+
+    def _range_error(self) -> OverflowError:
+        """Return the error for a date outside the supported Hijri range."""
+        min_date, max_date = ummalqura.HIJRI_RANGE
+        min_date_iso = "-".join([f"{i:02}" for i in min_date])
+        max_date_iso = "-".join([f"{i:02}" for i in max_date])
+        message = (
+            f"date must be in '{min_date_iso}'-'{max_date_iso}', "
+            f"got '{self.isoformat()}'"
+        )
+        return OverflowError(message)
 
 
 class Gregorian(datetime.date):
@@ -299,7 +344,12 @@ class Gregorian(datetime.date):
         year = years + 1
         month = months - (years * 12) + 1
         day = rjd - month_starts[index] + 1
-        return Hijri(year, month, day, validate=False)
+        # The values come from the table, so they need no validation.
+        hijri = Hijri.__new__(Hijri)
+        hijri._year = year
+        hijri._month = month
+        hijri._day = day
+        return hijri
 
     def _check_range(self) -> None:
         """Check if Gregorian date is within valid range."""

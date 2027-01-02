@@ -15,6 +15,7 @@ import itertools
 from typing import Generic, TypeVar
 
 from vsc.impl.enum_info import EnumInfo
+from vsc.model.bin_hit_event import BinHitCallbacks
 
 T = TypeVar("T")
 
@@ -23,7 +24,7 @@ T = TypeVar("T")
 _order = itertools.count()
 
 
-class Coverpoint(Generic[T]):
+class Coverpoint(BinHitCallbacks, Generic[T]):
     """Per-instance runtime coverpoint object; also the ``Coverpoint[T]`` field
     annotation marker. Wraps the classic ``CoverpointModel`` and stages a pushed
     value via :meth:`set`."""
@@ -31,6 +32,7 @@ class Coverpoint(Generic[T]):
     def __init__(self, name, model, enum_cls=None):
         self._name = name
         self._model = model            # classic CoverpointModel (the runtime seam)
+        self.bin_hit_cb_l = model.bin_hit_cb_l   # shared with the model
         self._enum_cls = enum_cls
         self._staged = 0               # push value, binned on the next sample()
 
@@ -51,12 +53,13 @@ class Coverpoint(Generic[T]):
         return self._model.get_bin_hits(idx)
 
 
-class Cross:
+class Cross(BinHitCallbacks):
     """Per-instance runtime cross object; also the ``Cross`` field annotation."""
 
     def __init__(self, name, model):
         self._name = name
         self._model = model
+        self.bin_hit_cb_l = model.bin_hit_cb_l   # shared with the model
 
     def get_coverage(self):
         return self._model.get_coverage()

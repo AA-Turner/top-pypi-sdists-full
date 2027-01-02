@@ -160,14 +160,26 @@ class _McpWiringMixin(_InstallerMixinBase):
                 except Exception:
                     backup = {}
             backup.setdefault("claude_code", {})["ANTHROPIC_BASE_URL"] = previous
-            with open(backup_path, "w", encoding="utf-8") as f:
-                fget("json", json).dump(backup, f)
+            cls._atomic_write_json(backup_path, backup)
         except Exception as _ts_exc:
             _ts_record_swallowed('install.mcp_wiring', _ts_exc)
         env[cls.PROXY_ENV_KEY] = cls.PROXY_BASE_URL
         data["env"] = env
         cls._atomic_write_json(config_file, data)
         return True, "Claude Code wired: ANTHROPIC_BASE_URL=http://127.0.0.1:8765 (rollback: tokensafe proxy off)"
+
+    @classmethod
+    def _claude_desktop_proxy_note(cls) -> str:
+        """Says what settings.json wiring cannot reach; empty without Claude Desktop.
+
+        The desktop app sets ANTHROPIC_BASE_URL itself for sessions signed in with
+        a Claude account, and that value wins over the one written above."""
+        if not cls._is_real_agent_installed("claude_desktop", fget("AGENTS_REGISTRY", AGENTS_REGISTRY)["claude_desktop"]):
+            return ""
+        return (
+            "Claude Desktop sessions signed in with a Claude account bypass the proxy: "
+            "the app sets its own API address. Run `claude` in a terminal to go through it"
+        )
 
     @classmethod
     def unwire_proxy_config(cls) -> Tuple[bool, str]:
@@ -1384,6 +1396,7 @@ WantedBy=default.target
         if report["health"]:
             w_ok, w_msg = cls.wire_proxy_config()
             report["wiring"] = {"ok": w_ok, "message": w_msg}
+            report["claude_desktop_note"] = cls._claude_desktop_proxy_note() if w_ok else ""
             z_ok, z_msg = cls._wire_zcode_provider()
             report["wiring_zcode"] = {"ok": z_ok, "message": z_msg}
             left = cls._zcode_account_plans_wired()
@@ -1463,6 +1476,7 @@ WantedBy=default.target
             "opted_out": cls.proxy_opted_out(),
             "claude_code_wired": env_present == cls.PROXY_BASE_URL,
             "claude_code_env_value": env_present,
+            "claude_desktop_note": cls._claude_desktop_proxy_note() if env_present == cls.PROXY_BASE_URL else "",
             "zcode_providers": cls._zcode_wired_providers(),
             "zcode_account_plans": cls._zcode_account_plans_wired(),
             "zcode_direct": cls._zcode_direct_traffic_today(),
@@ -1555,6 +1569,10 @@ WantedBy=default.target
                     print(f"  {GREEN}✔{RESET} TokenSafe proxy daemon active — Claude Code / ZCode routed through the local optimizer.")
                 else:
                     print(f"  {YELLOW}⚠{RESET} TokenSafe proxy daemon active, but agent wiring is incomplete — run {BOLD}tokensafe proxy on{RESET} for details.")
+                # The fresh binary's `proxy on` output, printed above, already has it.
+                desktop_note = cls._claude_desktop_proxy_note() if wired_ok and not fresh_bin else ""
+                if desktop_note:
+                    print(f"  {YELLOW}⚠{RESET} {desktop_note}")
                 if codex_ok:
                     print(f"  {GREEN}✔{RESET} Codex wired through the proxy ({DIM}wire_api = responses{RESET})")
                 elif codex_msg and fget("os", os).path.isdir(fget("os", os).path.join(fget("HOME", HOME), ".codex")):
@@ -1584,6 +1602,7 @@ WantedBy=default.target
     @classmethod
     def install_mcp_config(cls, agent_key: str) -> Tuple[bool, str]:
         """Injects TokenSafe MCP config into target agent."""
+        cls._link_failures.clear()
         info = fget("AGENTS_REGISTRY", AGENTS_REGISTRY).get(agent_key)
         if not info:
             return False, f"Unknown agent: {agent_key}"
@@ -1694,7 +1713,8 @@ WantedBy=default.target
             if "extension_path" in info:
                 ext_src = fget("os", os).path.join(fget("PROJECT_ROOT", PROJECT_ROOT), "extensions", "cursor-tokensafe")
                 if fget("os", os).path.exists(ext_src):
-                    cls._symlink_dir(ext_src, info["extension_path"])
+                    if not cls._symlink_dir(ext_src, info["extension_path"]):
+                        cls._link_failures.append(info["extension_path"])
 
             if "rules_path" in info:
                 cls._write_cursor_rule(info["rules_path"], fget("UNIFIED_TOKENSAFE_RULE", UNIFIED_TOKENSAFE_RULE))
@@ -1734,12 +1754,11 @@ WantedBy=default.target
             config_file = info["config_path"]
             fget("os", os).makedirs(fget("os", os).path.dirname(config_file), exist_ok=True)
 
-            content = ""
+            content = original = ""
             if fget("os", os).path.exists(config_file):
-                cls._backup_config(config_file)
                 try:
                     with open(config_file, "r", encoding="utf-8") as f:
-                        content = f.read()
+                        content = original = f.read()
                 except Exception as e:
                     # Writing after a failed read would replace the user's config.
                     return False, f"Could not read {config_file} ({e}); left untouched"
@@ -1756,10 +1775,13 @@ WantedBy=default.target
             if fget("re", re).search(r'(?m)^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*(?:tokensafe|"tokensafe"|\'tokensafe\')[ \t]*\][ \t]*(?:#[^\n]*)?$', content):
                 # Replace the entire section up to the next valid TOML table header or EOF (never stop at array items like ["/path/..."]).
                 content = cls._CODEX_SECTION_RE.sub(lambda _: server_section + "\n", content)
+                content = content.rstrip("\n") + "\n"
             else:
                 content = (content.rstrip() + "\n\n" + server_section) if content.strip() else server_section
 
-            cls._atomic_write_text(config_file, content)
+            if content != original:
+                cls._backup_config(config_file)
+                cls._atomic_write_text(config_file, content)
 
             if "skills_path" in info:
                 cls._symlink_skill(info["skills_path"])
@@ -1853,6 +1875,24 @@ WantedBy=default.target
         elif info["type"] == "kimi_plugin":
             mcp_file = info.get("config_path")
             if mcp_file:
+                _, err = cls._load_json_with_backup(mcp_file)
+                if err:
+                    return False, err
+
+            managed_plugin_path = info.get("managed_plugin_path")
+            plugin_ready = False
+            if managed_plugin_path:
+                copied = cls._install_plugin_dir(managed_plugin_path, include_mcp_config=False)
+                if fget("os", os).name == "nt":
+                    plugin_ready = cls._rewrite_plugin_manifests(managed_plugin_path)
+                else:
+                    plugin_ready = bool(copied)
+
+            # One server, one declaration: a managed plugin that declares a
+            # runnable tokensafe server replaces the user-level entry.
+            if plugin_ready:
+                cls._remove_user_level_kimi_mcp()
+            elif mcp_file:
                 fget("os", os).makedirs(fget("os", os).path.dirname(mcp_file), exist_ok=True)
                 data, err = cls._load_json_with_backup(mcp_file)
                 if err or data is None:
@@ -1865,15 +1905,6 @@ WantedBy=default.target
                 }
                 data["mcpServers"].pop("tokensafe-mcp", None)
                 cls._atomic_write_json(mcp_file, data)
-
-            managed_plugin_path = info.get("managed_plugin_path")
-            plugin_ready = False
-            if managed_plugin_path:
-                copied = cls._install_plugin_dir(managed_plugin_path, include_mcp_config=False)
-                if fget("os", os).name == "nt":
-                    plugin_ready = cls._rewrite_plugin_manifests(managed_plugin_path)
-                else:
-                    plugin_ready = bool(copied)
 
             installed_json = info.get("installed_json_path")
             if installed_json:
@@ -1891,12 +1922,14 @@ WantedBy=default.target
                 entry_found = False
                 for p in inst_data["plugins"]:
                     if isinstance(p, dict) and p.get("id") == "tokensafe":
+                        before = dict(p)
                         p["root"] = plugin_root
                         p["enabled"] = True
-                        p["updatedAt"] = iso_now
                         p["originalSource"] = fget("PROJECT_ROOT", PROJECT_ROOT)
                         p["iconUrl"] = "https://tokensafe.dev/ts-logo-signal-256.png"
                         p["logo"] = "https://tokensafe.dev/ts-logo-signal-256.png"
+                        if p != before:
+                            p["updatedAt"] = iso_now
                         entry_found = True
                         break
                 if not entry_found:
@@ -1912,11 +1945,6 @@ WantedBy=default.target
                         "logo": "https://tokensafe.dev/ts-logo-signal-256.png"
                     })
                 cls._atomic_write_json(installed_json, inst_data)
-
-            # One server, one declaration: once the managed plugin itself
-            # declares a runnable tokensafe server, drop the user-level copy.
-            if plugin_ready:
-                cls._remove_user_level_kimi_mcp()
 
             if "skills_path" in info:
                 cls._symlink_skill(info["skills_path"])
@@ -1942,7 +1970,8 @@ WantedBy=default.target
             r2 = False
             if legacy and fget("os", os).path.islink(legacy):
                 r2 = cls._remove_path_safely(legacy)
-            r3 = cls._remove_user_level_tokensafe_mcp()
+            r3 = cls._remove_user_level_tokensafe_mcp(
+                extra=(os.path.join(fget("HOME", HOME), ".gemini", "settings.json"),))
             gemini_md = fget("os", os).path.join(info.get("detect_path") or fget("os", os).path.join(fget("HOME", HOME), ".gemini"), "GEMINI.md")
             r4 = cls._remove_global_rule(gemini_md)
             if r1 or r2 or r3 or r4:
@@ -2128,7 +2157,7 @@ WantedBy=default.target
         return False, "Unsupported type"
 
     @staticmethod
-    def _remove_user_level_tokensafe_mcp() -> bool:
+    def _remove_user_level_tokensafe_mcp(extra: Tuple[str, ...] = ()) -> bool:
         """Removes the tokensafe MCP entry from Antigravity's user-level
         mcp_config.json files (backup first). Returns True if any entry was
         removed. Entries under disabledMcpServers are left alone: the user
@@ -2137,6 +2166,7 @@ WantedBy=default.target
         for config_path in (
             fget("os", os).path.join(fget("HOME", HOME), ".gemini", "config", "mcp_config.json"),
             fget("os", os).path.join(fget("HOME", HOME), ".gemini", "antigravity", "mcp_config.json"),
+            *extra,
         ):
             if not fget("os", os).path.isfile(config_path):
                 continue
@@ -2145,10 +2175,8 @@ WantedBy=default.target
                     data = fget("json", json).load(f)
                 servers = data.get("mcpServers")
                 if isinstance(servers, dict) and "tokensafe" in servers:
-                    get_installer()._backup_config(config_path)
                     servers.pop("tokensafe")
-                    with open(config_path, "w", encoding="utf-8") as f:
-                        fget("json", json).dump(data, f, indent=2)
+                    get_installer()._atomic_write_json(config_path, data)
                     removed = True
             except Exception as _ts_exc:
                 _ts_record_swallowed('install.mcp_wiring', _ts_exc)
@@ -2177,6 +2205,37 @@ WantedBy=default.target
             return isinstance(entry, dict) and entry.get("enabled") is False
         except Exception:
             return False
+
+    @classmethod
+    def _refresh_gemini_cli_mcp(cls) -> bool:
+        """Re-points an existing tokensafe entry in Gemini CLI's settings.json.
+
+        Gemini CLI is not a host the installer wires, but a config that already
+        names our server kept the path of whatever install wrote it and never
+        followed an update. Only command/args change; nothing is ever added."""
+        path = os.path.join(fget("HOME", HOME), ".gemini", "settings.json")
+        if not os.path.isfile(path):
+            return False
+        data, err = cls._load_json_with_backup(path)
+        if err or not data:
+            return False
+        servers = data.get("mcpServers")
+        entry = servers.get("tokensafe") if isinstance(servers, dict) else None
+        if not isinstance(entry, dict):
+            return False
+        args = entry.get("args")
+        if not isinstance(args, list) or not any(str(a).replace("\\", "/").endswith("/mcp_server.py") for a in args):
+            return False  # a custom launcher (npx, a wrapper) is the user's choice
+        desired = {"command": fget("PYTHON_BIN", PYTHON_BIN), "args": [cls._mcp_server_path()]}
+        if all(entry.get(k) == v for k, v in desired.items()):
+            return False
+        entry.update(desired)
+        try:
+            cls._atomic_write_json(path, data)
+        except OSError as exc:
+            _ts_record_swallowed('install.mcp_wiring', exc)
+            return False
+        return True
 
     @classmethod
     def _ensure_user_level_tokensafe_mcp(cls) -> bool:

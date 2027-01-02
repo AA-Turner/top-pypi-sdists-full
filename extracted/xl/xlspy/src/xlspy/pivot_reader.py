@@ -18,7 +18,18 @@ from ._safe_xml import fromstring as safe_fromstring
 from ._xlsb_metadata import read_wide, records
 from ._xlsb_pivots import decode_pivot_cache_details, decode_pivot_table
 from .comments import rels_path, resolve_part
-from .pivots import SUPPORTED_PIVOT_FUNCTIONS, _SUBTOTAL_FUNCTIONS, LoadedPivotField, LoadedPivotTable
+from .pivots import (
+    SUPPORTED_PIVOT_FUNCTIONS,
+    SUPPORTED_SHOW_VALUES_AS,
+    _SHOW_AS_NEEDS_BASE_FIELD,
+    _SHOW_AS_NEEDS_BASE_ITEM,
+    _SHOW_VALUES_AS_BY_XLSB_CODE,
+    _SHOW_VALUES_AS_BY_XLSX_TOKEN,
+    _SUBTOTAL_FUNCTIONS,
+    LoadedPivotField,
+    LoadedPivotTable,
+    _base_item_from_code,
+)
 from .slicers import LoadedPivotSlicer, LoadedTimeline
 from .styles.numbers import BUILTIN_FORMATS
 
@@ -224,8 +235,21 @@ def _data_fields(
         function = _SUBTOTAL_FUNCTIONS.get(subtotal, subtotal)
         if fld < 0:
             reasons.append("a data field without a source column is not editable")
-        if data_field.get("baseField") not in (None, "0") or data_field.get("baseItem") not in (None, "0"):
-            reasons.append("'show values as' calculations are not editable")
+        token = data_field.get("showDataAs") or "normal"
+        show_values_as = _SHOW_VALUES_AS_BY_XLSX_TOKEN.get(token)
+        if show_values_as is None:
+            reasons.append(f"the {token!r} 'show values as' calculation is not editable")
+            show_values_as = token
+        elif show_values_as not in SUPPORTED_SHOW_VALUES_AS:
+            reasons.append(f"'show values as' ({show_values_as}) calculations are not editable")
+        base_field_index = _int_or_none(data_field.get("baseField"))
+        base_field = None
+        if show_values_as in _SHOW_AS_NEEDS_BASE_FIELD and base_field_index is not None and base_field_index >= 0:
+            base_field = field_names[base_field_index] if base_field_index < len(field_names) else str(base_field_index)
+        base_item = None
+        if show_values_as in _SHOW_AS_NEEDS_BASE_ITEM:
+            base_item_code = _int_or_none(data_field.get("baseItem"))
+            base_item = _base_item_from_code(base_item_code) if base_item_code is not None else "previous"
         if function not in SUPPORTED_PIVOT_FUNCTIONS:
             reasons.append(f"the {function!r} aggregation is not editable")
         fmt_id = _int_or_none(data_field.get("numFmtId"))
@@ -236,6 +260,9 @@ def _data_fields(
                 function=function,
                 name=data_field.get("name"),
                 number_format=number_format,
+                show_values_as=show_values_as,
+                base_field=base_field,
+                base_item=base_item,
                 _num_fmt_id=fmt_id,
             )
         )
@@ -389,8 +416,26 @@ def read_pivots_xlsb(package: Any, sheet: Any, sheet_path: str, formats: dict[in
             function_name = str(function)
             if column < 0:
                 reasons.append("a data field without a source column is not editable")
-            if any(settings):
-                reasons.append("'show values as' calculations are not editable")
+            show_code, base_field_index, base_item_code = settings
+            show_values_as = _SHOW_VALUES_AS_BY_XLSB_CODE.get(int(show_code))
+            if show_values_as is None:
+                reasons.append(f"the 'show values as' code {show_code} is not editable")
+                show_values_as = str(show_code)
+            elif show_values_as not in SUPPORTED_SHOW_VALUES_AS:
+                reasons.append(f"'show values as' ({show_values_as}) calculations are not editable")
+            # isxvd is signed in the spec but decoded unsigned; 0xFFFFFFFF is -1.
+            signed_base_field = int(base_field_index) - 0x100000000 if int(base_field_index) >= 0x80000000 else int(base_field_index)
+            base_field = None
+            if show_values_as in _SHOW_AS_NEEDS_BASE_FIELD:
+                if signed_base_field < 0:
+                    reasons.append("a 'show values as' calculation without a base field is not editable")
+                else:
+                    base_field = (
+                        field_names[signed_base_field] if signed_base_field < len(field_names) else str(signed_base_field)
+                    )
+            base_item = None
+            if show_values_as in _SHOW_AS_NEEDS_BASE_ITEM:
+                base_item = _base_item_from_code(int(base_item_code))
             if function_name not in SUPPORTED_PIVOT_FUNCTIONS:
                 reasons.append(f"the {function_name!r} aggregation is not editable")
             data_fields.append(
@@ -399,6 +444,9 @@ def read_pivots_xlsb(package: Any, sheet: Any, sheet_path: str, formats: dict[in
                     function=function_name,
                     name=str(caption) if caption is not None else None,
                     number_format=(formats.get(fmt_id) or BUILTIN_FORMATS.get(fmt_id)) if fmt_id else None,
+                    show_values_as=show_values_as,
+                    base_field=base_field,
+                    base_item=base_item,
                     _num_fmt_id=fmt_id,
                 )
             )

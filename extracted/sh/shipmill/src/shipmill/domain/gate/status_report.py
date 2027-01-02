@@ -10,6 +10,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
+from shipmill.domain.gate.taken_again import AgainOn
+from shipmill.domain.items.issue_origin import LOGIN_UNREAD
 from shipmill.domain.reference import ItemRef
 
 DEFAULT_LIMIT = 5
@@ -36,7 +38,8 @@ class RunKind(StrEnum):
 
 
 class StepAction(StrEnum):
-    """A step only the maintainer can take, in the order steps that free as much are listed"""
+    """A step only the maintainer can take, in the order steps that free as much are listed; an accept comes after
+    every other step, whatever it frees (#4016)"""
 
     ANSWER = "answer"
     MERGE = "merge"
@@ -55,7 +58,7 @@ class On(StrEnum):
     CHANGE = "change"
     TIME = "time"
     UPSTREAM = "upstream"
-    NOTHING = "nothing"
+    PERSON_TAKES_UP = "person_takes_up"  # #4015: no condition is named that would move it
 
 
 class WorkKind(StrEnum):
@@ -79,7 +82,7 @@ class GoalState(StrEnum):
     MET = "met"
     NOT_MET = "not_met"
     NO_DATA = "no_data"
-    HELD = "held"
+    UNMEASURED = "unmeasured"  # #4015: a standing measure with no measure to read
     UNREAD = "unread"
 
 
@@ -88,6 +91,16 @@ class Releases(StrEnum):
     NONE = "none"
     OK = "ok"
     PROBLEM = "problem"
+    UNREAD = "unread"
+
+
+class CommitChecks(StrEnum):
+    """What the checks of a commit say"""
+
+    GREEN = "green"
+    RED = "red"
+    RUNNING = "running"
+    NONE = "none"
     UNREAD = "unread"
 
 
@@ -100,8 +113,70 @@ class Section(StrEnum):
     NEXT = "next"
     GOALS = "goals"
     LAST_LANDED = "last_landed"
+    DEFAULT_BRANCH = "default_branch"
     RELEASES = "releases"
     MACHINERY = "machinery"
+
+
+class GapPart(StrEnum):
+    """What an answer can lack (#4016), as `unread` and `skipped` name it. The first two are read on every run that
+    needs them, so one that is unread failed"""
+
+    DIRECTION = "direction"
+    OPEN_ITEMS = "open_items"
+    GOALS_REPORT = "goals_report"
+    WATCH_REST = "watch_rest"
+    WORKFLOW_RUNS = "workflow_runs"  # #3992: read live alone, and over in minutes, so a kept answer skips them
+    ITEM_GOALS = "item_goals"
+    QUESTION_DATES = "question_dates"
+    ISSUE_AUTHORS = "issue_authors"  # #4027: read on every run, and unread where this host lacks the App's login
+
+
+STEPS_AND_WAITS = (Section.WAITS_ON_YOU, Section.WAITS_ON_OTHERS, Section.NEXT)
+# each part's words, a counted one's for one and for several, and the sections it leaves incomplete
+GAPS: Mapping[GapPart, tuple[str, str, tuple[Section, ...]]] = {
+    GapPart.DIRECTION: ("the direction, docs/product.md", "", (Section.NEXT, Section.GOALS)),
+    GapPart.OPEN_ITEMS: ("the open items' list", "", (*STEPS_AND_WAITS, Section.GOALS, Section.DEFAULT_BRANCH)),
+    GapPart.GOALS_REPORT: ("goals and plans", "", (*STEPS_AND_WAITS, Section.GOALS)),
+    GapPart.WATCH_REST: (
+        "stalled chains, environments, milestones and the rest",
+        "",
+        (*STEPS_AND_WAITS, Section.RELEASES, Section.MACHINERY),
+    ),
+    GapPart.WORKFLOW_RUNS: ("the workflow runs", "", (Section.RUNNING,)),
+    GapPart.ITEM_GOALS: (
+        "the goals of {} open item",
+        "the goals of {} open items",
+        (Section.WAITS_ON_YOU, Section.NEXT, Section.GOALS),
+    ),
+    GapPart.QUESTION_DATES: (
+        "since when {} question waits",
+        "since when {} questions wait",
+        (Section.WAITS_ON_YOU,),
+    ),
+    GapPart.ISSUE_AUTHORS: (
+        f"who opened {{}} open issue: {LOGIN_UNREAD}",
+        f"who opened {{}} open issues: {LOGIN_UNREAD}",
+        STEPS_AND_WAITS,
+    ),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Gap:
+    """One thing the answer lacks: which, the sections it leaves incomplete, how many of a counted one, and the words"""
+
+    part: GapPart
+    sections: tuple[Section, ...]
+    count: int | None
+    what: str
+
+    @classmethod
+    def of(cls, part: GapPart, count: int | None = None) -> Gap:
+        one, several, sections = GAPS[part]
+        if (count is None) is bool(several) or count == 0:
+            raise ValueError(f"{part.value} is counted exactly when its words say a number: {count!r}")
+        return cls(part, sections, count, one if count is None else (one if count == 1 else several).format(count))
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +189,20 @@ class LiveRun:
 
 
 @dataclass(frozen=True, slots=True)
+class PullHealth:
+    """Whether a pull request can be merged, as far as its commits say"""
+
+    checks: CommitChecks
+    conflicts: bool | None
+
+
+@dataclass(frozen=True, slots=True)
+class DefaultBranch:
+    name: str
+    ci: CommitChecks
+
+
+@dataclass(frozen=True, slots=True)
 class YourStep:
     ref: ItemRef | None
     title: str | None
@@ -121,6 +210,11 @@ class YourStep:
     step: str
     frees: int = 0
     since: dt.datetime | None = None
+    pull_request: PullHealth | None = None
+    serves: tuple[str, ...] | None = None
+    url: str | None = None
+    question: str | None = None
+    outsider: bool | None = None
 
     def __post_init__(self) -> None:
         if not self.step.strip():
@@ -135,6 +229,10 @@ class OthersWait:
     title: str | None
     on: On
     waits_for: str | None = None
+    frees: int = 0
+    outsider: bool | None = None
+    # #4036: the item's own page, by its kind; worked out from ref and that kind, so no part of what it is equal by
+    url: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,8 +241,33 @@ class Work:
     title: str | None
     kind: WorkKind
     taken_by: TakenBy
+    why: str | None = None
+    serves: tuple[str, ...] | None = None
+    outsider: bool | None = None
+    retry_on: AgainOn | None = None  # #4028: what the gate waits for before it takes it again; None: never handed out
+    retry_at: dt.datetime | None = None  # and the time, or the one before which it doesn't (`Again.earliest`)
+    retry_when: str | None = None  # the same in words (`Again.said`)
+    url: str | None = field(default=None, compare=False)  # #4036: as OthersWait's
+
+    @property
+    def waits(self) -> bool:
+        """#4036: whether the gate, which handed it out before, waits before it takes it again"""
+        return self.retry_on not in (None, AgainOn.NOW)
 
     def __post_init__(self) -> None:
+        if (self.taken_by is TakenBy.NOBODY) is not bool(self.why):
+            raise ValueError(f"work says why exactly when nobody takes it: {self.ref or self.title}, {self.why!r}")
+        if self.retry_on in (AgainOn.MAINTAINER, AgainOn.PERSON):
+            raise ValueError(f"an agent's work never waits for a person's step: {self.ref}")
+        if (self.retry_on is None) is not (self.retry_when is None):
+            raise ValueError(f"work says in words exactly what it waits for: {self.ref}, {self.retry_when!r}")
+        if self.retry_on is AgainOn.TIME and self.retry_at is None:
+            raise ValueError(f"work taken again at a time has it: {self.ref}")
+        if self.retry_at is not None and self.retry_on in (None, AgainOn.NOW):
+            raise ValueError(f"only work the gate waits to take again has a time: {self.ref}")
+        by = TakenBy.NOBODY if self.retry_on is AgainOn.CHANGE else TakenBy.GATE
+        if self.retry_on is not None and self.taken_by is not by:
+            raise ValueError(f"{self.retry_on} goes with {by}, got {self.taken_by}: {self.ref}")
         if self.ref is None and not self.title:
             raise ValueError("work about no item says in its title what it is about")
 
@@ -179,21 +302,30 @@ class WaitsOnOthers:
 
 @dataclass(frozen=True, slots=True)
 class NextWork:
+    """#4036: now and waits_for_retry split the total as by_kind does: what can be taken now, and what the gate waits
+    to take again, which comes after it"""
+
     total: int
     by_kind: Mapping[str, int]
+    now: int
+    waits_for_retry: int
     items: tuple[Work, ...]
 
     @classmethod
     def of(cls, found: Sequence[Work]) -> NextWork:
-        return cls(len(found), split(found, WorkKind, lambda w: w.kind), tuple(found))
+        waiting = sum(1 for work in found if work.waits)
+        kinds = split(found, WorkKind, lambda w: w.kind)
+        return cls(len(found), kinds, len(found) - waiting, waiting, tuple(found))
 
 
 @dataclass(frozen=True, slots=True)
 class OpenWork:
-    """The open items triage says serve a goal"""
+    """The open items that serve a goal: an issue by triage's verdict, a pull request by its plan; and how many open
+    items total may miss, since no read says all their goals (#4015)"""
 
     total: int
     refs: tuple[ItemRef, ...]
+    unread: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,12 +343,46 @@ class LastLanded:
     ref: ItemRef
     title: str | None
     at: dt.datetime
+    recorded_at: dt.datetime | None = None  # #4028: when the gate wrote the record it comes from
+
+
+class ProblemKind(StrEnum):
+    """What a problem or a notice is about (#4016)"""
+
+    RELEASE = "release"
+    ENVIRONMENT = "environment"
+    INCIDENT = "incident"
+    DEFAULT_BRANCH = "default_branch"
+    MILESTONE = "milestone"
+    STALLED_ITEM = "stalled_item"
+    SET_ASIDE_ITEM = "set_aside_item"
+    RETRIED_ITEM = "retried_item"
+    SESSION_WITHOUT_GITHUB = "session_without_github"
+    GATE = "gate"
+    GATE_PAUSED = "gate_paused"
+    SESSIONS = "sessions"
+    GITHUB_APP = "github_app"
+    SHIPMILL_VERSION = "shipmill_version"
+    CHECKOUT = "checkout"
+    PRUNE = "prune"
+    SAVED_EDITS = "saved_edits"
+    CONFIG_UPGRADE = "config_upgrade"
+    CONFIG_KEY = "config_key"
+    QUESTIONS_LIMIT = "questions_limit"
+    AGENT_AS_PERSON = "agent_as_person"
+    SHADOWED_SKILL = "shadowed_skill"
+    DELIVERY_MEASURE = "delivery_measure"
+    FAILED_READ = "failed_read"
+    OTHER = "other"
 
 
 @dataclass(frozen=True, slots=True)
 class Problem:
+    kind: ProblemKind
     what: str
     fix: str | None = None
+    refs: tuple[ItemRef, ...] = ()
+    retry_at: dt.datetime | None = None  # #4028: when the first of refs is tried again
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,9 +438,11 @@ class Report:
     last_landed: LastLanded | None
     releases: Releases
     machinery: Machinery
-    unread: tuple[str, ...]
+    unread: tuple[Gap, ...]
     folded: int
     unplaced: int
+    default_branch: DefaultBranch
+    skipped: tuple[Gap, ...] = ()  # left out on purpose, so no part of unread
     oldest_fact_at: dt.datetime | None = field(default=None, compare=False)
 
     @property
@@ -312,7 +480,7 @@ class Report:
             case StatusVerdict.IDLE:
                 return "nothing to do"
             case StatusVerdict.UNKNOWN:
-                parts = list(self.unread)
+                parts = [gap.what for gap in self.unread]
                 parts += [f"{self.unplaced} open items not placed"] if self.unplaced else []
                 return f"nothing to do in what was read; not read: {', '.join(parts)}"
 

@@ -139,3 +139,128 @@ def test_a_resume_that_exits_at_once_twice_is_not_tried_a_third_time(conn, tmp_p
     assert len(_messages(conn, "boss")) == 2
     (body,) = _messages(conn, store.HUMAN_SESSION)
     assert "does not resume it again" in body
+
+
+# --- a start with no hook is ended through the host (LIFE-7) ---------------------------------
+
+
+class Hosted:
+    """A stand-in for the host: one session, and what was asked of it."""
+
+    PID = 4242
+
+    def __init__(self, *, running: bool = True) -> None:
+        from cabildo.host import Record
+
+        self.records = (
+            [Record("h1", "/lingua", ("claude",), self.PID, 24, 80, 0.0)] if running else []
+        )
+        self.killed: list[str] = []
+
+    def report(self, conn, after: float, **kw) -> int:
+        return life_reports.report(
+            conn,
+            lambda _s, _b: None,
+            now=time.time() + after,
+            hosted=lambda: self.records,
+            kill=self.killed.append,
+            screen=lambda _id: ["Trust this folder?", "Yes, I trust this folder"],
+            alive=lambda _pid: False,
+            role_of=lambda _pid: "pm",
+            **kw,
+        )
+
+
+def _starting(conn, pid: int = Hosted.PID) -> None:
+    lifetime_store.apply(conn, "c1", "start")
+    lifetime_store.set_pid(conn, "c1", pid)
+
+
+def test_a_start_with_no_hook_is_ended_after_the_kill_time_and_told_with_its_screen(conn) -> None:
+    from cabildo import life_log
+
+    _starting(conn)
+    host = Hosted()
+
+    assert host.report(conn, 120) == 1  # a minute passed: it is only reported as stuck
+    assert host.killed == []
+    host.report(conn, 700)
+
+    assert host.killed == ["h1"]
+    assert _state(conn, "c1").state == "start_failed"
+    body = "\n".join(_messages(conn, store.HUMAN_SESSION))
+    assert "failed to start" in body and "Trust this folder?" in body
+    event = life_log.events(conn, "c1")[-1]
+    assert event["signal"] == "no hook in 10 min, role pm in /lingua"
+
+
+def test_a_failed_start_is_told_once(conn) -> None:
+    _starting(conn)
+    host = Hosted()
+    host.report(conn, 700)
+    host.report(conn, 710)
+    host.report(conn, 720)
+
+    assert len([m for m in _messages(conn, store.HUMAN_SESSION) if "failed to start" in m]) == 1
+
+
+def test_a_session_that_ran_a_hook_is_never_ended(conn) -> None:
+    _starting(conn)
+    lifetime_store.turn(conn, "c1", "prompt")
+    host = Hosted()
+
+    host.report(conn, 10 * 3600)
+
+    assert host.killed == []
+    assert _state(conn, "c1").state == "working"
+
+
+def test_a_session_the_host_does_not_run_is_not_ended(conn) -> None:
+    _starting(conn)
+    host = Hosted(running=False)
+
+    host.report(conn, 700)
+
+    assert host.killed == []
+    assert _state(conn, "c1").state == "starting"
+
+
+def test_the_kill_time_can_be_turned_off(conn, monkeypatch) -> None:
+    from cabildo import config
+
+    monkeypatch.setattr(config, "lifetime", lambda _cwd=None: config.Lifetime(start_kill=0.0))
+    _starting(conn)
+    host = Hosted()
+
+    host.report(conn, 10 * 3600)
+
+    assert host.killed == []
+
+
+def test_two_failed_starts_of_a_role_count_until_a_session_of_it_runs_a_hook(conn) -> None:
+    from cabildo import life_log
+
+    def fail(at: float) -> None:
+        with life_log.decided_by("daemon", "no hook in 10 min, role pm in /lingua"):
+            life_log.record(
+                conn,
+                conversation="x",
+                life_id=1,
+                was="starting",
+                now="start_failed",
+                action="fail_start",
+                at=at,
+            )
+
+    fail(time.time() - 100)
+    assert lifetime_store.failed_starts_of(conn, "pm", "/lingua") == 1
+    fail(time.time() - 50)
+    assert lifetime_store.failed_starts_of(conn, "pm", "/lingua") == 2
+    assert lifetime_store.failed_starts_of(conn, "pm", "/other") == 0
+    assert lifetime_store.failed_starts_of(conn, "dev", "/lingua") == 0
+
+    conn.execute(
+        "INSERT INTO life_sessions (conversation, state, started_at, role) VALUES ('ok','idle',?,'pm')",
+        (time.time(),),
+    )
+    assert lifetime_store.failed_starts_of(conn, "pm", "/lingua") == 0

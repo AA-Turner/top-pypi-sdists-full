@@ -51,6 +51,10 @@ Scalar = float | int | str | bool | None | ExcelError
 class Grid:
     """A rectangle of values: a range reference or an array result."""
 
+    # Whether only the used part of whole columns or rows is held.
+    clipped_rows = False
+    clipped_cols = False
+
     def __init__(self, rows: list[list[Any]]) -> None:
         self.rows = rows
 
@@ -61,6 +65,29 @@ class Grid:
     @property
     def width(self) -> int:
         return len(self.rows[0]) if self.rows else 0
+
+    @property
+    def total_rows(self) -> int:
+        """The rows of the array itself: a whole column has them all, used or not."""
+        return MAX_ROW if self.clipped_rows else self.height
+
+    @property
+    def total_cols(self) -> int:
+        return MAX_COLUMN if self.clipped_cols else self.width
+
+    @property
+    def clipped(self) -> bool:
+        return self.clipped_rows or self.clipped_cols
+
+    def at(self, row: int, col: int) -> Scalar:
+        """The value at a position within the total size."""
+        if row < self.height and col < self.width:
+            return self.rows[row][col]
+        return self.beyond(row, col)
+
+    def beyond(self, row: int, col: int) -> Scalar:
+        """The value after the lines that are held: a blank cell."""
+        return None
 
     def flat(self) -> list["Value"]:
         return [value for row in self.rows for value in row]
@@ -89,15 +116,6 @@ class RefGrid(Grid):
         self.top = top
         self.left = left
         self.sheets = sheets
-
-    @property
-    def total_rows(self) -> int:
-        """The rows of the reference itself: a whole column has them all, used or not."""
-        return MAX_ROW if self.clipped_rows else self.height
-
-    @property
-    def total_cols(self) -> int:
-        return MAX_COLUMN if self.clipped_cols else self.width
 
 
 Value = Scalar | Grid
@@ -173,6 +191,16 @@ def single_cell(value: Value) -> Value:
     if isinstance(value, RefGrid) and value.total_rows == value.total_cols == 1:
         return value.rows[0][0]
     return value
+
+
+def legacy_item(grid: Grid, row: int, col: int) -> Scalar:
+    """What a legacy array formula gives the cell ``row`` rows below and ``col`` columns right of
+    its first one: a single row or column is repeated, and any other array that is smaller
+    leaves #N/A."""
+    line = 0 if grid.total_rows == 1 else row
+    place = 0 if grid.total_cols == 1 else col
+    held = line < grid.total_rows and place < grid.total_cols
+    return grid.at(line, place) if held else NA
 
 
 def serial_to_date(serial: float) -> dt.date:

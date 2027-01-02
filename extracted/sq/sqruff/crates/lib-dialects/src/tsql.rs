@@ -181,30 +181,59 @@ pub fn raw_dialect() -> Dialect {
         Ref::keyword("CROSS").to_matchable(),
     );
 
-    // T-SQL permits a `WITH ROLLUP` clause after the `GROUP BY` expression list.
+    // T-SQL permits a legacy `WITH ROLLUP` or `WITH CUBE` clause after the
+    // `GROUP BY` expression list.
     dialect.add([(
         "WithRollupClauseSegment".into(),
         NodeMatcher::new(SyntaxKind::WithRollupClause, |_| {
             Sequence::new(vec![
                 Ref::keyword("WITH").to_matchable(),
-                Ref::keyword("ROLLUP").to_matchable(),
+                one_of(vec![
+                    Ref::keyword("ROLLUP").to_matchable(),
+                    Ref::keyword("CUBE").to_matchable(),
+                ])
+                .to_matchable(),
             ])
             .to_matchable()
         })
         .to_matchable()
         .into(),
     )]);
+
+    // T-SQL overrides the GROUP BY terminators to include its own trailing
+    // clauses (OPTION, FOR) and set operators.
+    dialect.replace_grammar(
+        "GroupByClauseTerminatorGrammar",
+        one_of(vec![
+            Sequence::new(vec![
+                Ref::keyword("ORDER").to_matchable(),
+                Ref::keyword("BY").to_matchable(),
+            ])
+            .to_matchable(),
+            Ref::keyword("HAVING").to_matchable(),
+            Ref::keyword("WINDOW").to_matchable(),
+            Ref::keyword("OPTION").to_matchable(),
+            Ref::keyword("FOR").to_matchable(),
+            Ref::new("SetOperatorSegment").to_matchable(),
+            Ref::new("DelimiterGrammar").to_matchable(),
+        ])
+        .to_matchable(),
+    );
     dialect.replace_grammar(
         "GroupByClauseSegment",
         Sequence::new(vec![
             Ref::keyword("GROUP").to_matchable(),
             Ref::keyword("BY").to_matchable(),
+            Ref::keyword("ALL").optional().to_matchable(),
             MetaSegment::indent().to_matchable(),
             Delimited::new(vec![
                 one_of(vec![
                     Ref::new("ColumnReferenceSegment").to_matchable(),
                     Ref::new("NumericLiteralSegment").to_matchable(),
+                    Ref::new("CubeRollupClauseSegment").to_matchable(),
+                    Ref::new("GroupingSetsClauseSegment").to_matchable(),
                     Ref::new("ExpressionSegment").to_matchable(),
+                    Bracketed::new(vec![]).to_matchable(),
                 ])
                 .to_matchable(),
             ])
@@ -1794,6 +1823,41 @@ pub fn raw_dialect() -> Dialect {
             .into(),
         ),
         (
+            "EndConversationStatementSegment".into(),
+            NodeMatcher::new(SyntaxKind::EndConversationStatement, |_| {
+                Sequence::new(vec![
+                    Ref::keyword("END").to_matchable(),
+                    Ref::keyword("CONVERSATION").to_matchable(),
+                    one_of(vec![
+                        Ref::new("ParameterNameSegment").to_matchable(),
+                        Ref::new("QuotedLiteralSegmentOptWithN").to_matchable(),
+                    ])
+                    .to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("WITH").to_matchable(),
+                        one_of(vec![
+                            Ref::keyword("CLEANUP").to_matchable(),
+                            Sequence::new(vec![
+                                Ref::keyword("ERROR").to_matchable(),
+                                Ref::new("EqualsSegment").to_matchable(),
+                                Ref::new("ExpressionSegment").to_matchable(),
+                                Ref::keyword("DESCRIPTION").to_matchable(),
+                                Ref::new("EqualsSegment").to_matchable(),
+                                Ref::new("ExpressionSegment").to_matchable(),
+                            ])
+                            .to_matchable(),
+                        ])
+                        .to_matchable(),
+                    ])
+                    .config(|this| this.optional())
+                    .to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
             "FetchCursorStatementSegment".into(),
             NodeMatcher::new(SyntaxKind::FetchCursorStatement, |_| {
                 Sequence::new(vec![
@@ -2097,6 +2161,19 @@ pub fn raw_dialect() -> Dialect {
             .into(),
         ),
     ]);
+
+    dialect.add([(
+        "LinenoStatementSegment".into(),
+        NodeMatcher::new(SyntaxKind::LinenoStatement, |_| {
+            Sequence::new(vec![
+                Ref::keyword("LINENO").to_matchable(),
+                Ref::new("NumericLiteralSegment").to_matchable(),
+            ])
+            .to_matchable()
+        })
+        .to_matchable()
+        .into(),
+    )]);
 
     // RAISERROR is a statement in T-SQL and is commonly used inside trigger
     // bodies.
@@ -3608,6 +3685,7 @@ pub fn raw_dialect() -> Dialect {
             Ref::new("FetchCursorStatementSegment").to_matchable(),
             Ref::new("CloseCursorStatementSegment").to_matchable(),
             Ref::new("DeallocateCursorStatementSegment").to_matchable(),
+            Ref::new("EndConversationStatementSegment").to_matchable(),
             Ref::new("DeclareStatementSegment").to_matchable(),
             Ref::new("DbccStatementSegment").to_matchable(),
             Ref::new("SetContextInfoSegment").to_matchable(),
@@ -3621,6 +3699,7 @@ pub fn raw_dialect() -> Dialect {
             Ref::new("ExecuteScriptSegment").to_matchable(),
             Ref::new("PrintStatementGrammar").to_matchable(),
             Ref::new("RaiserrorStatementSegment").to_matchable(),
+            Ref::new("LinenoStatementSegment").to_matchable(),
             Ref::new("ReturnStatementSegment").to_matchable(),
             Ref::new("IfStatementGrammar").to_matchable(),
             Ref::new("WhileStatementGrammar").to_matchable(),
@@ -6222,6 +6301,26 @@ pub fn raw_dialect() -> Dialect {
                         Ref::new("ForeignKeyGrammar").to_matchable(),
                         Ref::new("ReferencesConstraintGrammar").to_matchable(),
                         Ref::new("CommentClauseSegment").to_matchable(),
+                        // GENERATED ALWAYS AS ROW START/END for temporal
+                        // (system-versioned) tables.
+                        Sequence::new(vec![
+                            Ref::keyword("GENERATED").to_matchable(),
+                            Ref::keyword("ALWAYS").to_matchable(),
+                            Ref::keyword("AS").to_matchable(),
+                            one_of(vec![
+                                Ref::keyword("ROW").to_matchable(),
+                                Ref::keyword("TRANSACTION_ID").to_matchable(),
+                                Ref::keyword("SEQUENCE_NUMBER").to_matchable(),
+                            ])
+                            .to_matchable(),
+                            one_of(vec![
+                                Ref::keyword("START").to_matchable(),
+                                Ref::keyword("END").to_matchable(),
+                            ])
+                            .to_matchable(),
+                            Ref::keyword("HIDDEN").optional().to_matchable(),
+                        ])
+                        .to_matchable(),
                         // COLLATE
                         Sequence::new(vec![
                             Ref::keyword("COLLATE").to_matchable(),
@@ -9164,6 +9263,10 @@ pub fn raw_dialect() -> Dialect {
                     ])
                     .to_matchable(),
                 ])
+                // SQL Server auto-names the history table when this is left
+                // out, so plain `SYSTEM_VERSIONING = ON` with no options is
+                // valid on its own.
+                .config(|this| this.optional())
                 .to_matchable(),
             ])
             .to_matchable(),

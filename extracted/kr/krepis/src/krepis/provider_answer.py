@@ -1,10 +1,8 @@
 """What a provider's refusal of one call means.
 
-Every probe asks a model for one token and reads the answer. A refusal is an
-HTTP status and a body, and the meaning of that pair is the same for the daily
-model probe, the weekly route probe and the hourly depth probe. This module is
-that one reading, so a prepaid account that has run dry reads the same
-everywhere: ``unfunded`` here, ``payment_required`` in the model probe.
+A refusal is an HTTP status and a body, and the meaning of that pair is the same
+for the hourly model check and the router. This module is that one reading, so a
+prepaid account that has run dry reads the same everywhere.
 """
 from __future__ import annotations
 

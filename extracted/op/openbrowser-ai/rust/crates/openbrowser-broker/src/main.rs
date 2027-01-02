@@ -1,7 +1,6 @@
 mod accounts;
-mod auth;
+mod agent_tools;
 mod automations;
-mod connectors;
 mod harnesses;
 mod history;
 mod imports;
@@ -10,6 +9,7 @@ mod preinstall;
 mod projects;
 mod python_data;
 mod remote_transport;
+mod schedule;
 mod secrets;
 mod server;
 mod setup;
@@ -17,7 +17,9 @@ mod skills;
 mod state_stores;
 mod store;
 mod terminal;
+mod thread_commands;
 mod tls;
+mod zone;
 
 use clap::Parser;
 use openbrowser_broker_core::protocol::{is_loopback_host, valid_extension_id};
@@ -48,9 +50,6 @@ struct Args {
 
     #[arg(long)]
     pairing_secret_file: Option<PathBuf>,
-
-    #[arg(long)]
-    provider_config: Option<PathBuf>,
 
     #[arg(long)]
     harness_home: Option<PathBuf>,
@@ -127,6 +126,10 @@ fn no_local_discovery(flag: bool, variable: Option<&str>) -> bool {
 
 #[tokio::main]
 async fn main() {
+    // An agent starts `openbrowser-broker agent-tools` as its MCP server for the tab tools.
+    if std::env::args().nth(1).as_deref() == Some("agent-tools") {
+        std::process::exit(agent_tools::serve_stdio().await);
+    }
     let args = Args::parse();
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
     let data_dir = args
@@ -255,7 +258,6 @@ async fn main() {
         port: args.port,
         extension_id: ext_id,
         pairing_secret: secret,
-        provider_config: args.provider_config,
         harness_home,
         discover_local_harnesses: !no_local_discovery(
             args.no_local_harness_discovery,

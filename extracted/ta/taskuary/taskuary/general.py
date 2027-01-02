@@ -83,6 +83,10 @@ def carry_on(task) -> str:
     "How the owner picks the work back up, in words: typing on a chat task, Continue on a coding one."
     return CARRY_ON if handles(task) else f"{L('continue')} picks it up"
 def is_brief(c) -> bool: return c.get('ActorType') == USER_TYPE and c.get('Actor') == BRIEF_ACTOR
+# ...AND WHAT THE COORDINATOR SENT BACK (metachat._put_right) is a line of its chat and no word of his: kept under his name, its text was his go-ahead to whoever judges a
+# click, and an address in it one he gave - and what it had read may be a stranger's mail
+COORDINATOR = 'metachat'
+def is_his(c) -> bool: return c.get('ActorType') in (USER_TYPE, WAITING_TYPE) and c.get('Actor') not in (BRIEF_ACTOR, COORDINATOR)
 # A LINE THE OWNER SENT, KEPT FOR THE AGENT until a turn takes it (the owner, 2026-11-07: "a word typed is a word kept"): a row of its own on
 # the task, the time it was typed its stamp, {text, files} its body - never a chat turn until a turn takes it (send_prompt), so the
 # conversation the agent continues stays in the order it read it. The page draws these as waiting for the agent (waiting_lines)
@@ -115,7 +119,7 @@ def _kept(body) -> dict:
     except ValueError: return {'text': body}
     return got if isinstance(got, dict) else {}
 def _kept_text(body) -> str: return str(_kept(body).get('text') or '')
-def wait_line(store, tid: int, text: str, files=None, line_id=None, forward=None, run: str = None) -> int:
+def wait_line(store, tid: int, text: str, files=None, line_id=None, forward=None, run: str = None, by: str = 'owner') -> int:
     """Keep the owner's line for the agent now - every screen draws it at once (task-changed): its row id.
     `line_id`: THE NAME THE PAGE GAVE IT (the spine audit, 2026-11-09). The page that sent a line draws it at once and has to know when the
     conversation has it; it knew by its words and by counting, so a line from another window retired one not yet filed, and "ok" sent twice
@@ -124,7 +128,7 @@ def wait_line(store, tid: int, text: str, files=None, line_id=None, forward=None
     # ...`after`: the newest message the store held when it was typed - a stamp is a whole second, and a line and a message of one second
     # stand in the order they came (conversation.hear)
     after = (store._one('SELECT MAX(MessageId) AS m FROM message') or {}).get('m') or 0
-    wid = store.add_comment(tid, 'owner', WAITING_TYPE, json.dumps({'text': text, 'after': after, **({'run': run} if run is not None else {})}), line_id=line_id or new_line_id(), files=files, forward=forward)
+    wid = store.add_comment(tid, by, WAITING_TYPE, json.dumps({'text': text, 'after': after, **({'run': run} if run is not None else {})}), line_id=line_id or new_line_id(), files=files, forward=forward)
     from . import handraise
     handraise.moved(tid)
     return wid
@@ -615,6 +619,12 @@ def picked_cli(store, tid, tr=None) -> str:
     return p[4:] if p.startswith('cli:') and (not tr or when >= str(tr.get('CreatedAt') or '')) else ''
 
 
+def picked_on(store, tid, pick) -> str:
+    "The model he picked for this task on `pick` (his_ai) - '' where he named none, or picked another AI."
+    p, m = his_ai(store, tid)
+    return m if pick and p == pick else ''
+
+
 def place_coding(store, tid: int) -> str:
     """THE CHECKOUT a coding task on an AI card works in - the one its CLI would open in (terminal.guess_repo, the coding profile's map, else
     a search of the code folders), else the task's own folder. Marked as where its work starts (landing.mark_start), which is what
@@ -922,10 +932,27 @@ def own_models(store, pick: str) -> set:
     return {m for m in ((o or {}).get('model'), card[2] if card[0] == pick else '') if m}
 
 
-def chosen_model(store, pick: str, model) -> str:
+def his_ai(store, tid) -> tuple:
+    """(pick, model) he chose for this task in a prompt box, ('', '') where he chose none (the owner, 2027-01-01: "make sure the pick actually works"):
+    a model that is also its AI's default read as nobody's choice and the router ran another, and an AI some level names was moved off it."""
+    s = store.saved_session(int(tid)) if str(tid or '').isdigit() else None
+    try: p, m = json.loads((s or {}).get('Picked') or '["",""]')[:2]
+    except (TypeError, ValueError): return '', ''
+    return p, m
+
+
+def next_ai(store, tid) -> dict:
+    """{pick, model} he chose while its agent was working, {} for none: the turn at work ends on the AI it began on, and his next prompt goes to this one
+    (the owner, 2027-01-01: "does it change the model mid stream or nly for next prompt? probably should be the latter..")."""
+    try: got = json.loads((store.saved_session(int(tid)) or {}).get('Picked') or '[]')[2:]
+    except (TypeError, ValueError): got = []
+    return {'pick': got[0], 'model': got[1]} if len(got) == 2 else {}
+
+
+def chosen_model(store, pick: str, model, tid=None) -> str:
     "`model` when the owner picked it for this task (the picker, Run another agent) - '' when it is only `pick`'s own default."
     m = str(model or '').strip()
-    return '' if not m or m in own_models(store, pick) else m
+    return m if m and his_ai(store, tid) == (pick, m) else '' if not m or m in own_models(store, pick) else m
 
 
 def his_model(store, tid, model, saved: bool = False):
@@ -935,7 +962,7 @@ def his_model(store, tid, model, saved: bool = False):
     task, 2026-12-02). From its saved conversation (`saved`): a model the router itself ran this task's agent on by a level rule - such a
     pin, kept before this - so the router runs the level again."""
     m = str(model or '').strip()
-    if not m or not str(tid or '').isdigit(): return m or None
+    if not m or not str(tid or '').isdigit() or his_ai(store, tid)[1] == m: return m or None
     from . import aiusage
     if not saved: return None if m == aiusage.ran_model(store, tid) else m
     try: rs = store.brain_routes(int(tid), limit=40)
@@ -2792,7 +2819,7 @@ class GeneralSession(Session):
     @property
     def chosen(self) -> str:
         "The model the owner picked for this task, '' for the pick's own default: only a pick goes to the router as one (chosen_model)."
-        return chosen_model(self.store, self.pick, self.model)
+        return chosen_model(self.store, self.pick, self.model, self.task_id)
 
     def _remember_session(self):
         from . import continuity
@@ -2842,7 +2869,7 @@ class GeneralSession(Session):
             to, model, line, back = r.pick, r.model or None, f'Running on {say(r.pick)} - {say(self.pick)} {no}.', back or self.pick
         # ...AND A TASK WHOSE LEVEL MOVED RUNS ON THAT LEVEL'S AI FROM ITS NEXT TURN (set_level, a later mail's triage, his correction): a session
         # on the AI one level is set to moves to the one its level now names - an AI no level names is his own pick, and stays
-        elif self.pick in {v['pick'] for v in brainroute.by_level(self.store).values()} and \
+        elif his_ai(self.store, self.task_id)[0] != self.pick and self.pick in {v['pick'] for v in brainroute.by_level(self.store).values()} and \
                 (r := brainroute.choose(self.store, 'general', self.store.get_task(self.task_id))).level and r.pick != self.pick:
             to, model, line = r.pick, r.model or None, f'Running on {say(r.pick)} - this task is {r.level} work now.'
         else: return
@@ -3830,8 +3857,8 @@ class GeneralSession(Session):
                 'cmd': f'{self.provider or "AI connector"} {self.ran()}'.strip(),
                 'provider': self.provider, 'pick': self.pick,
                 'connector_id': int(self.pick.split(':', 1)[1]) if self.pick.startswith('connector:') else None,
-                'model': self.ran(),
-                'resume_notice': self.resume_notice,
+                'model': picked_on(self.store, self.task_id, self.pick) or self.ran(),      # ...what it runs on next: his pick, before the turn that runs it
+                'resume_notice': self.resume_notice, 'next_ai': next_ai(self.store, self.task_id) or None,
                 **({'tail': self.tail(tail)} if tail else {})}
         if not details: return base
         from . import browserview
@@ -4024,6 +4051,10 @@ def take_line(store, tid: int, text: str, files=None, actor='owner', line_id=Non
     # land together (store.one_write) - no read sees one without the rest, nor his line with no turn starting under it, nor that turn with no
     # start behind it (turnend.start). Kept first, it is heard with its words (chatlog._heard)
     from . import presswait
+    # ...THE AI HE PICKED WHILE IT WORKED TAKES THIS LINE (next_ai) - not one that answers a call held at a card, which is that call's
+    if (n := next_ai(store, tid)) and not presswait.holding(None, at=(store, tid)):
+        from .server import to_next_ai
+        to_next_ai(tid, n); kw = {k: v for k, v in kw.items() if k not in ('pick', 'model', 'connector_id')}
     begun, held = [False], False
     try:
         with store.one_write():
@@ -4055,7 +4086,7 @@ def _keep_line(store, tid: int, text: str, files, actor, line_id, built: bool, b
     """take_line's writes, inside its one transaction: the task open again and his, his line kept and heard, its turn begun (`begun`), and the
     question it answers answered. -> (task, line id, the kept row's id - or the held answer - and the answers, None where it answers nothing)."""
     from . import workerstate as ws
-    keep = lambda: wait_line(store, tid, text, files, line_id, fwd, run)
+    keep = lambda: wait_line(store, tid, text, files, line_id, fwd, run, COORDINATOR if actor == COORDINATOR else 'owner')
     fwd = forwards(store, tid, forward)                      # ...asked again where it is written: a card may have come up as its files were copied
     t = reopen(store, tid, actor)
     if not t: raise ValueError(f'no task {tid}')
@@ -4255,6 +4286,9 @@ def start_session(store, tid: int, connector_id=None, model=None, actor='owner',
     if not session_for(tid) and ingest.mark_browser(store, tid): task = store.get_task(tid) or task
     from . import agentdesktop
     if not session_for(tid) and agentdesktop.mark_from_triage(store, tid): task = store.get_task(tid) or task      # ...and the desktop's
+    # ...a swarm's task nobody steered starts on its lead, and the model kept with it
+    if task.get('SwarmPick') and connector_id is None and not model and not pick and not session_for(tid) and not (store.saved_session(tid) or {}).get('Pick'):
+        pick = task['SwarmPick']; model = picked_on(store, tid, pick) or None
     # A WORKFLOW RUN starts on its workflow's brain - the general agents' own unless it asked for a harder model or more effort
     # (workflows.brain). Only a first start nobody steered: a saved conversation or the owner's pick at the strip stands.
     if task.get('Source') == 'workflow' and connector_id is None and not model and not pick and not (store.saved_session(tid) or {}).get('Pick') and not session_for(tid):

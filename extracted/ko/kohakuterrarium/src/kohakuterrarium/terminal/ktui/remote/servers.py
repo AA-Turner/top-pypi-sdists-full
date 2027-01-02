@@ -12,11 +12,13 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 from kohakuterrarium.utils.config_dir import server_run_dir
 from kohakuterrarium.utils.deferred import deferred, deferred_module
+from kohakuterrarium.utils.file.atomic import read_json
 from kohakuterrarium.utils.logging import get_logger
+from kohakuterrarium.utils.network.address import named
 from kohakuterrarium.utils.network.host_api import is_loopback, ports
 from kohakuterrarium.utils.outside.clients import async_client, client
 from kohakuterrarium.utils.wording.plain import plain_text
@@ -145,14 +147,11 @@ def server_url(explicit: str | None = None) -> str:
         return explicit if "://" in explicit else f"http://{explicit}"
     if os.environ.get("KT_SERVER_URL"):
         return os.environ["KT_SERVER_URL"]
-    try:
-        state = json.loads((server_run_dir() / "web.json").read_text(encoding="utf-8"))
-        url = state.get("url") if isinstance(state, dict) else None
-        if url:
-            # a server bound to every interface is reached on this machine's loopback
-            return str(url).replace("://0.0.0.0", "://127.0.0.1")
-    except (OSError, ValueError):
-        pass
+    state = read_json(server_run_dir() / "web.json")
+    url = state.get("url") if isinstance(state, dict) else None
+    if url:
+        # a server bound to every interface is reached on this machine's loopback
+        return str(url).replace("://0.0.0.0", "://127.0.0.1")
     return DEFAULT_URL
 
 
@@ -218,10 +217,7 @@ def refusal(response: "httpx.Response") -> str:
 def server_log(url: str) -> Path | None:
     """The log file of the server at ``url`` when it is the one ``kt serve`` runs on this
     machine (else None: its log is not here)."""
-    try:
-        state = json.loads((server_run_dir() / "web.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    state = read_json(server_run_dir() / "web.json")
     if not isinstance(state, dict) or not state.get("log_path"):
         return None
     ours = str(state.get("url", "")).replace("://0.0.0.0", "://127.0.0.1").rstrip("/")
@@ -284,15 +280,18 @@ async def mark_session(
     return await _change(url, "PUT", "/api/sessions/marks", body)
 
 
-async def delete_session(url: str, session_id: str, *, artifacts: bool) -> str | None:
+async def delete_session(
+    url: str, session_id: str, *, artifacts: bool, for_good: bool = False
+) -> str | None:
     """Ends and deletes a session that runs in the server, on every machine that has a part
-    of it; the error, or None."""
+    of it, ``for_good`` whatever days are set; the error, or None."""
     query = f"?team=true&artifacts={str(artifacts).lower()}"
+    query += "&for_good=true" if for_good else ""
     return await _change(url, "DELETE", _path(session_id) + query)
 
 
 def _path(session_id: str) -> str:
-    return f"/api/sessions/{quote(session_id, safe='')}"
+    return f"/api/sessions/{named(session_id)}"
 
 
 async def _change(url: str, method: str, path: str, body: Any = None) -> str | None:
@@ -311,7 +310,7 @@ async def stop_session(url: str, session_id: str) -> tuple[str | None, str]:
     its machine is back (empty when all of it stopped)."""
     try:
         async with client_of(url) as http:
-            path = f"/api/sessions/active/{session_id}"
+            path = f"/api/sessions/active/{named(session_id)}"
             response = await http.delete(path, timeout=120)
             response.raise_for_status()
             waiting = response.json().get("waiting") or []
@@ -332,7 +331,7 @@ async def someone_works(url: str, session_id: str) -> bool:
 
     def creatures() -> list[dict]:
         with ask(url) as http:
-            path = f"/api/sessions/active/{quote(session_id, safe='')}"
+            path = f"/api/sessions/active/{named(session_id)}"
             return http.get(path).raise_for_status().json()["creatures"]
 
     try:

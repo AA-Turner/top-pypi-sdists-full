@@ -1,39 +1,36 @@
 #!./env/bin/python3
 # -*- coding: utf-8 -*-
-# Time-stamp: "2024-06-10 20:48:53 (ywatanabe)"
-# /home/ywatanabe/proj/scitex/src/scitex/gen/_mask_api_key.py
 
 
 def mask_api(api_key, n=4):
     """Mask an API key for secure display.
-
-    Replaces the middle portion of an API key with asterisks, keeping only
-    the first and last few characters visible. Useful for logging or displaying
-    API keys without exposing the full key.
 
     Parameters
     ----------
     api_key : str
         The API key to mask.
     n : int, optional
-        Number of characters to show at the beginning and end. Default is 4.
+        The most characters to show at each end. Default is 4.
 
     Returns
     -------
     str
-        Masked API key with format "{first_n}****{last_n}"
+        The first and last characters around ``****``. Both ends together are
+        at most a quarter of the key. A key of fewer than 16 characters, or
+        ``n`` below 1, gives ``****`` alone.
 
     Examples
     --------
-    >>> key = "sk-1234567890abcdefghijklmnop"
-    >>> print(mask_api(key))
-    'sk-1****mnop'
-
-    >>> print(mask_api(key, n=6))
-    'sk-123****lmnop'
-
-    >>> # Safe for logging
-    >>> print(f"Using API key: {mask_api(api_key)}")
-    'Using API key: sk-p****5678'
+    >>> mask_api("abcdefghijklmnopqrstuvwxyz012345")
+    'abcd****2345'
+    >>> mask_api("abcdefghijklmnopqrstuvwxyz012345", n=2)
+    'ab****45'
+    >>> mask_api("abcdefghijklmnop")
+    'ab****op'
+    >>> mask_api("abcdef")
+    '****'
     """
-    return f"{api_key[:n]}****{api_key[-n:]}"
+    shown = min(n, len(api_key) // 8)
+    if shown < 1 or len(api_key) < 16:
+        return "****"
+    return f"{api_key[:shown]}****{api_key[-shown:]}"

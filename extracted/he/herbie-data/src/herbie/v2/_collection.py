@@ -26,6 +26,7 @@ Examples
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import itertools
 import re
@@ -41,7 +42,7 @@ from typing import TYPE_CHECKING, Any, Literal, Never, TypeVar, overload
 import polars as pl
 from rich.progress import track
 
-from herbie.v2 import _http
+from herbie.v2 import _http, _plot
 from herbie.v2._base import HerbieModel
 from herbie.v2._console import console
 from herbie.v2._contents import Contents, example_search, format_size, plural
@@ -71,6 +72,8 @@ if TYPE_CHECKING:
 
     import xarray as xr
     from rich.panel import Panel
+
+    from herbie.v2.preprocess import Function, GribStep, Preprocess
 
 
 OnError = Literal["warn", "raise"]
@@ -111,6 +114,15 @@ class HerbieCollection:
     Go through it, or use ``H[0]``, for the objects themselves. ``H[:3]`` is a
     collection of the first three files.
     """
+
+    def __new__(cls, objects: Sequence[HerbieModel]) -> Self:
+        """Return the kind of collection that fits the files of the model."""
+        if cls is HerbieCollection and objects:
+            from herbie.v2._netcdf import NetCDFCollection, NetCDFModel
+
+            if isinstance(objects[0], NetCDFModel):
+                return super().__new__(NetCDFCollection)  # ty: ignore[invalid-explicit-return]
+        return super().__new__(cls)
 
     def __init__(self, objects: Sequence[HerbieModel]) -> None:
         self.objects = list(objects)
@@ -551,6 +563,7 @@ class HerbieCollection:
         search: Fields | None = None,
         *,
         unique_fields: bool = False,
+        preprocess: GribStep | Sequence[GribStep] | None = None,
         errors: OnError = "warn",
         translate: bool = True,
         max_workers: int = 10,
@@ -570,6 +583,10 @@ class HerbieCollection:
         unique_fields
             Do not download a field again that is the same in the file of another
             product. See :meth:`inventory`.
+        preprocess
+            Change each file before it is saved, for example with
+            ``region((-114, -109, 37, 42))`` to keep only this box. See
+            :mod:`herbie.v2.preprocess`.
         errors
             What to do if a file cannot be had. ``"warn"`` leaves it out and
             always says so; ``"raise"`` stops.
@@ -587,7 +604,10 @@ class HerbieCollection:
         list[Path]
             The local files.
         """
+        from herbie.v2.preprocess import split
+
         refuse_unknown(unknown)
+        steps, _ = split(preprocess, "download")
         if verbose is None:
             verbose = self.objects[0].verbose
         searches: dict[int, Search | None]
@@ -611,6 +631,7 @@ class HerbieCollection:
             try:
                 return model.download(
                     searches[id(model)],
+                    preprocess=steps,
                     # Files share the work; a large one is still split a little.
                     max_workers=3,
                     overwrite=overwrite,
@@ -645,6 +666,7 @@ class HerbieCollection:
         search: Fields | None = ...,
         *,
         unique_fields: bool = ...,
+        preprocess: GribStep | Sequence[GribStep] | None = ...,
         partition_by: None = ...,
         errors: OnError = ...,
         translate: bool = ...,
@@ -659,6 +681,7 @@ class HerbieCollection:
         search: Fields | None = ...,
         *,
         unique_fields: bool = ...,
+        preprocess: GribStep | Sequence[GribStep] | None = ...,
         partition_by: str | Sequence[str],
         errors: OnError = ...,
         translate: bool = ...,
@@ -672,6 +695,7 @@ class HerbieCollection:
         search: Fields | None = None,
         *,
         unique_fields: bool = False,
+        preprocess: GribStep | Sequence[GribStep] | None = None,
         partition_by: str | Sequence[str] | None = None,
         errors: OnError = "warn",
         translate: bool = True,
@@ -695,6 +719,8 @@ class HerbieCollection:
         unique_fields
             Write a field only once if it is the same in the files of several
             products. See :meth:`inventory`.
+        preprocess
+            Same as for :meth:`download`. The file gets the name that you gave it.
         partition_by
             Write one file for each value of these inventory columns, such as
             ``"step"``, ``"date"`` or ``["variable", "member"]``. The value is
@@ -721,7 +747,11 @@ class HerbieCollection:
         --------
         >>> H.write_grib("t2m.grib2", ":TMP:2 m")
         >>> H.write_grib("t2m.grib2", ":TMP:2 m", partition_by="step")
+        >>> utah = region((-114, -109, 37, 42))
+        >>> H.write_grib("utah.grib2", ":TMP:2 m", preprocess=utah)
         """
+        from herbie.v2.preprocess import split
+
         if isinstance(search, str) and search.lower().endswith(_GRIB_ENDINGS):
             raise ValueError(
                 f"{search!r} is not a search. The file comes first: "
@@ -731,8 +761,10 @@ class HerbieCollection:
             verbose = self.objects[0].verbose
         if overwrite is None:
             overwrite = self.objects[0].overwrite
+        steps, _ = split(preprocess, "write_grib")
         written = self._join(
             search,
+            steps=steps,
             unique_fields=unique_fields,
             target=self._target(Path(path), partition_by, overwrite=overwrite),
             partition_by=partition_by,
@@ -750,6 +782,7 @@ class HerbieCollection:
         search: Fields | None,
         *,
         parts: list[_Part] | None = None,
+        steps: Sequence[GribStep] = (),
         unique_fields: bool = False,
         target: Path | None = None,
         partition_by: str | Sequence[str] | None = None,
@@ -762,11 +795,13 @@ class HerbieCollection:
         """
         Join matching fields from every file into one file, or a few.
 
-        *parts* are the fields to join, if they were selected before.
+        *parts* are the fields to join, if they were selected before, and *steps* change
+        each new file before it is saved.
 
         Returns ``(path, True if this call made the file)`` for each output.
         """
-        from herbie.v2._download import download_groups
+        from herbie.v2._download import download_groups, join_files
+        from herbie.v2.preprocess import run_steps, suffix
 
         if parts is None:
             parts = self._select(
@@ -781,7 +816,8 @@ class HerbieCollection:
             raise self._no_fields(search)
 
         folder = self.objects[0].save_dir
-        stem = self._stem(df, search, parts)
+        stem = self._stem(df, search, parts) + suffix(steps)
+        change = functools.partial(run_steps, steps) if steps else None
         if not overwrite:
             df = self._use_saved(df, parts)
         outputs: list[tuple[Path, pl.DataFrame]]
@@ -826,6 +862,13 @@ class HerbieCollection:
                     console.print(f"[dim]Already exists → {path}[/dim]")
                 written.append((path, False))
                 continue
+            if steps and partition_by is None and not overwrite:
+                changed = _changed_before(parts, steps)
+                if changed:
+                    join_files(changed, path, verbose=verbose)
+                    self._add_index(path, verbose=verbose)
+                    written.append((path, True))
+                    continue
             groups = create_download_groups(rows)
             if verbose:
                 remote = any(_http.is_remote(source) for source in groups["source"])
@@ -836,7 +879,9 @@ class HerbieCollection:
                     f"in {plural(groups.height, 'range')} "
                     f"→ [yellow]{path.name}[/yellow]"
                 )
-            download_groups(groups, path, max_workers=max_workers, verbose=verbose)
+            download_groups(
+                groups, path, max_workers=max_workers, verbose=verbose, change=change
+            )
             self._add_index(path, verbose=verbose)
             written.append((path, True))
         return written
@@ -855,7 +900,7 @@ class HerbieCollection:
         for part in parts:
             sources = set(part.rows["source"])
             path = part.model._subset_path(part.search)
-            if sources & done or not path.is_file():
+            if sources & done or not part.model._has_subset(path):
                 continue
             if places := _places_in_subset(
                 df.filter(pl.col("source").is_in(sources)), path
@@ -898,16 +943,18 @@ class HerbieCollection:
         search: Fields | None = None,
         *,
         unique_fields: bool = False,
+        preprocess: Preprocess | None = None,
         write_to: Path | str | bool | None = None,
         partition_by: str | Sequence[str] | None = None,
         engine: Engine = "cfgrib",
         backend_kwargs: dict[str, Any] | None = None,
-        remove_grib: bool = True,
+        remove_file: bool = True,
         errors: OnError = "warn",
         translate: bool = True,
         max_workers: int = 10,
         overwrite: bool | None = None,
         verbose: bool | None = None,
+        remove_grib: bool | None = None,
     ) -> xr.Dataset | xr.DataTree | list[xr.Dataset | xr.DataTree]:
         """
         Download matching fields from every file and open them as one.
@@ -917,6 +964,13 @@ class HerbieCollection:
         unique_fields
             Open a field only once if it is the same in the files of several
             products. See :meth:`inventory`.
+        preprocess
+            Change the data before it is loaded into memory: steps for the GRIB file, as
+            for :meth:`download`, functions that take a Dataset and return one, or a
+            list of both. A function gets the data of all files together, or those of
+            one value of an option, such as one ``member``, if that is a dimension. If
+            the result is a DataTree, it is called for each node. See
+            :mod:`herbie.v2.preprocess`.
         write_to
             Keep the joined file here. An existing file is only replaced with
             ``overwrite=True``. ``True`` makes up a name, in ``save_dir``, that is
@@ -924,9 +978,10 @@ class HerbieCollection:
             used.
         engine, backend_kwargs
             Same as for a single model object.
-        remove_grib
+        remove_file
             Delete files made by this call once they are in memory. Files that
-            were already here are always kept.
+            were already here are always kept. The old name, ``remove_grib``,
+            still works.
         search, partition_by, errors, translate, max_workers, overwrite, verbose
             Same as for :meth:`write_grib`.
 
@@ -939,8 +994,12 @@ class HerbieCollection:
             are not the same.
         """
         from herbie.v2 import _xarray
+        from herbie.v2.preprocess import split
 
         _xarray.check_engine(engine)
+        steps, functions = split(preprocess, "xarray")
+        if remove_grib is not None:
+            remove_file = remove_grib
         if verbose is None:
             verbose = self.objects[0].verbose
         if overwrite is None:
@@ -957,6 +1016,8 @@ class HerbieCollection:
             return self._xarray_by_option(
                 mixed,
                 search,
+                steps=steps,
+                functions=functions,
                 unique_fields=unique_fields,
                 engine=engine,
                 backend_kwargs=backend_kwargs,
@@ -964,12 +1025,13 @@ class HerbieCollection:
                 translate=translate,
                 max_workers=max_workers,
                 overwrite=overwrite,
-                remove_grib=remove_grib,
+                remove_file=remove_file,
                 verbose=verbose,
             )
 
         written = self._join(
             search,
+            steps=steps,
             unique_fields=unique_fields,
             target=target,
             partition_by=partition_by,
@@ -979,9 +1041,9 @@ class HerbieCollection:
             overwrite=overwrite,
             verbose=verbose,
         )
-        remove = remove_grib and not write_to
+        remove = remove_file and not write_to
         opened = [
-            _open(path, engine, backend_kwargs, remove=created and remove)
+            _open(path, engine, backend_kwargs, functions, remove=created and remove)
             for path, created in written
         ]
         return opened[0] if partition_by is None else opened
@@ -991,6 +1053,8 @@ class HerbieCollection:
         names: list[str],
         search: Fields | None,
         *,
+        steps: Sequence[GribStep],
+        functions: Sequence[Function],
         unique_fields: bool,
         engine: Engine,
         backend_kwargs: dict[str, Any] | None,
@@ -998,7 +1062,7 @@ class HerbieCollection:
         translate: bool,
         max_workers: int,
         overwrite: bool,
-        remove_grib: bool,
+        remove_file: bool,
         verbose: bool,
     ) -> xr.Dataset | xr.DataTree:
         """Open the files of each option value on their own, then join them."""
@@ -1024,6 +1088,7 @@ class HerbieCollection:
             return HerbieCollection([part.model for part in several])._join(
                 search,
                 parts=several,
+                steps=steps,
                 errors=errors,
                 translate=translate,
                 max_workers=3,
@@ -1034,12 +1099,20 @@ class HerbieCollection:
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             written = list(pool.map(get, parts.values()))
         opened = [
-            _open(path, engine, backend_kwargs, remove=created and remove_grib)
+            _open(
+                path, engine, backend_kwargs, functions, remove=created and remove_file
+            )
             for path, created in written
         ]
         return _xarray.join_options(names, dict(zip(parts, opened, strict=True)))
 
     # ── File names ─────────────────────────────────────────────────────────
+
+    # ── Plots ──────────────────────────────────────────────────────────────
+
+    plot = _plot.plot
+
+    # ── Names of files ─────────────────────────────────────────────────────
 
     def _stem(
         self, df: pl.DataFrame, search: Fields | None, parts: Sequence[_Part]
@@ -1076,6 +1149,24 @@ class HerbieCollection:
         if partition_by is None and not overwrite:
             _refuse_existing([path])
         return path
+
+
+def _changed_before(
+    parts: Sequence[_Part], steps: Sequence[GribStep]
+) -> list[Path] | None:
+    """
+    Return the files that ``download()`` made with the same steps.
+
+    It is None if one is missing, or if a file has fields of several objects.
+    """
+    sources = [source for part in parts for source in set(part.rows["source"])]
+    if len(set(sources)) < len(sources):
+        return None
+    paths = [part.model._subset_path(part.search, steps) for part in parts]
+    found = all(
+        part.model._has_subset(path) for part, path in zip(parts, paths, strict=True)
+    )
+    return paths if found else None
 
 
 _PLACES = {
@@ -1164,13 +1255,16 @@ def _open(
     path: Path,
     engine: Engine,
     backend_kwargs: dict[str, Any] | None,
+    functions: Sequence[Function] = (),
     *,
     remove: bool,
 ) -> xr.Dataset | xr.DataTree:
     """Open a file, and delete it once it is in memory if *remove* is set."""
     from herbie.v2 import _xarray
+    from herbie.v2.preprocess import apply
 
     ds = _xarray.load_xarray(path, engine=engine, backend_kwargs=backend_kwargs)
+    ds = apply(functions, ds)
     if remove:
         ds = ds.load()
         ds.close()

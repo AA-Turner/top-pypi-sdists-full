@@ -57,10 +57,11 @@ def test_gtkw_dumpfile_noabspath(gtkw: GTKWSave):
     assert gtkw_output(gtkw) == '[dumpfile] "foo"\n'
 
 
-def test_gtkw_dumpfile_mtime(gtkw: GTKWSave):
+@pytest.mark.parametrize("mtime", [1234567890, 1234567890.0])
+def test_gtkw_dumpfile_mtime(gtkw: GTKWSave, mtime: float):
     with pytest.raises((FileNotFoundError, IOError)):
         gtkw.dumpfile_mtime(dump_path="InVaLiD")
-    gtkw.dumpfile_mtime(mtime=1234567890.0)
+    gtkw.dumpfile_mtime(mtime=mtime)
     assert gtkw_output(gtkw) == '[dumpfile_mtime] "Fri Feb 13 23:31:30 2009"\n'
 
 
@@ -69,6 +70,8 @@ def test_gtkw_dumpfile_mtime_gmtime(gtkw: GTKWSave):
         gtkw.dumpfile_mtime(dump_path="InVaLiD")
     with pytest.raises(TypeError):
         gtkw.dumpfile_mtime(mtime="right now")  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError):
+        gtkw.dumpfile_mtime(mtime=True)
     gtkw.dumpfile_mtime(mtime=time.gmtime(1234567890.0))
     assert gtkw_output(gtkw) == '[dumpfile_mtime] "Fri Feb 13 23:31:30 2009"\n'
 
@@ -272,16 +275,37 @@ def test_gtkw_trace_extraflags_deprecation(gtkw: GTKWSave):
         gtkw.trace("a.b.c", datafmt="real", extraflags=None)
 
 
-def test_gtkw_trace_color_deprecation(gtkw: GTKWSave):
-    with pytest.warns(DeprecationWarning):
-        gtkw.trace("a.b.c", color="blue")
+@pytest.mark.filterwarnings("error")
+def test_gtkw_trace_color_name(gtkw: GTKWSave):
+    gtkw.trace("a.b.c", color="blue")
+    gtkw.trace("d.e.f", color="cycle")
 
+    assert gtkw_output(gtkw) == "\n".join(
+        ["@22", "[color] 5", "a.b.c", "[color] 6", "d.e.f", ""]
+    )
+
+
+def test_gtkw_trace_invalid_color_name(gtkw: GTKWSave):
+    with pytest.raises(ValueError, match=r"Invalid color \(yelow\).* yellow"):
+        gtkw.trace("a.b.c", color="yelow")
+
+
+def test_gtkw_trace_color_deprecation(gtkw: GTKWSave):
     with pytest.warns(DeprecationWarning):
         gtkw.trace("d.e.f", color=7)
 
-    assert gtkw_output(gtkw) == "\n".join(
-        ["@22", "[color] 5", "a.b.c", "[color] 7", "d.e.f", ""]
-    )
+    assert gtkw_output(gtkw) == "\n".join(["@22", "[color] 7", "d.e.f", ""])
+
+
+def test_gtkw_deprecations_attributed_to_caller(gtkw: GTKWSave):
+    with pytest.warns(DeprecationWarning) as record:
+        gtkw.trace("a", extraflags=None)
+        gtkw.trace("a", color=3)
+        gtkw.trace_bit(0, "a", color=3)
+        with gtkw.trace_bits("a[1:0]", color=3, extraflags=None):
+            pass
+    assert len(record) >= 5
+    assert {warning.filename for warning in record} == {__file__}
 
 
 def test_gtkw_trace_filter_files(gtkw: GTKWSave):

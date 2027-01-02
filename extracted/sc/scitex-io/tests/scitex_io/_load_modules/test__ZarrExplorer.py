@@ -23,7 +23,6 @@ if __name__ == "__main__":
 # #!/usr/bin/env python3
 # # -*- coding: utf-8 -*-
 # # Timestamp: "2025-07-11 15:45:49 (ywatanabe)"
-# # File: /ssh:sp:~/proj/scitex_repo/src/scitex/io/_ZarrExplorer.py
 # # ----------------------------------------
 # import os
 #
@@ -154,7 +153,7 @@ import pytest
 def test_zarrexplorer_show_stdout_is_exact_and_level_independent(
     tmp_path, capsys, level, disabled
 ):
-    """Use genuine Zarr v2 storage through supported Zarr>=3, preserving its metadata."""
+    """Use genuine Zarr v2 storage through supported Zarr>=3.1, preserving its metadata."""
     # Arrange
     import zarr
 

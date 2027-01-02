@@ -33,7 +33,7 @@ def preview(page, files=None):
         {"path": "build_4_score_cost.py", "status": "A"},
         {"path": "build_figs_3_4_5.py", "status": "A"},
     ]
-    page.eval("held[0].resolve(" + json.dumps({"files": data}) + ")")
+    page.eval("held[0].resolve(" + json.dumps({"files": data, "revision": "shown"}) + ")")
     page.wait_for("!dialog.querySelector('.rewind-confirm').disabled")
 
 
@@ -98,7 +98,7 @@ def test_rewind_names_kept_and_overwritten_changes_and_asks_to_revert_anyway(pag
               "void confirmRewind('fixture', 0).then(value => answer = value)")
     click(page, '[name=revert-files]')
     page.wait_for("held.length === 1")
-    page.eval("held[0].resolve(" + json.dumps({"files": [
+    page.eval("held[0].resolve(" + json.dumps({"revision": "shown", "files": [
         {"path": "a.txt", "status": "M", "added": 1, "deleted": 1, "conflict": True},
         {"path": "b.txt", "status": "M", "added": 2, "deleted": 2, "kept": True},
         {"path": "c.txt", "status": "M", "added": 1, "deleted": 1}]}) + ")")
@@ -114,7 +114,7 @@ def test_rewind_names_kept_and_overwritten_changes_and_asks_to_revert_anyway(pag
     review_screenshots(page, "rewind-conflict")
     click(page, '.rewind-confirm')
     page.wait_for("!dialog.open")
-    assert page.eval("answer") == {"what": "both", "force": True}
+    assert page.eval("answer") == {"what": "both", "force": True, "revision": "shown"}
 
 
 @pytest.mark.parametrize("method", ["cancel", "close", "outside", "escape"])
@@ -142,7 +142,7 @@ def test_rewind_preview_failure_retry_and_late_result(page):
     assert page.eval("dialog.querySelector('.rewind-confirm').disabled")
     page.eval("held[0].reject(new Error('Preview unavailable'))")
     page.wait_for("Boolean(dialog.querySelector('.rewind-status button'))")
-    assert page.eval("!dialog.querySelector('.rewind-confirm').disabled && "
+    assert page.eval("dialog.querySelector('.rewind-confirm').disabled && "
                      "!dialog.querySelector('[name=revert-files]').disabled && "
                      "dialog.querySelector('[name=revert-files]').checked")
     click(page, '.rewind-status button')
@@ -237,7 +237,7 @@ def test_preview_failure_and_retry_keep_the_explicit_conversation_only_choice(pa
     click(page, '[name=revert-files]')
     click(page, '.rewind-status button')
     page.wait_for("held.length === 2")
-    page.eval("held[1].resolve({files:[{path:'sample.txt',status:'A'}]})")
+    page.eval("held[1].resolve({revision:'shown',files:[{path:'sample.txt',status:'A'}]})")
     page.wait_for("Boolean(dialog.querySelector('.rewind-file'))")
     assert page.eval("!dialog.querySelector('[name=revert-files]').checked")
     assert page.eval("!dialog.querySelector('.rewind-error-detail') && !dialog.querySelector('.rewind-status button')")

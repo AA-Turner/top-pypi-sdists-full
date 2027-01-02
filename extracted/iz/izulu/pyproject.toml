@@ -9,10 +9,16 @@ readme = "README.rst"
 
 requires-python = ">=3.11"
 classifiers = [
-  "Programming Language :: Python :: 3",
-  "Operating System :: OS Independent",
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Topic :: Software Development :: Libraries",
   "Topic :: Software Development :: Libraries :: Python Modules",
   "Typing :: Typed",
@@ -20,19 +26,19 @@ classifiers = [
 keywords = ["error", "exception", "oop", "izulu"]
 
 [project.urls]
-homepage = "https://github.com/pyctrl/izulu"
-source = "https://github.com/pyctrl/izulu"
-documentation = "https://izulu.readthedocs.io/en/latest/"
-issues = "https://github.com/pyctrl/izulu/issues"
+Homepage = "https://izulu.readthedocs.io/"
+Documentation = "https://izulu.readthedocs.io/en/latest/"
+Repository = "https://github.com/pyctrl/izulu"
+Issues = "https://github.com/pyctrl/izulu/issues"
 
 
 [dependency-groups]
 dev = [
   "ipython",
-  "ruff",
   "mypy",
   "gitlint",
   { include-group = "docs" },
+  { include-group = "lint" },
   { include-group = "tests" },
 ]
 
@@ -40,11 +46,6 @@ tests = [
   "pytest",
   "pytest-cov",
 ]
-
-#rst = ["restructuredtext_lint", "Pygments"]
-## readme:
-##   rst
-##   docutils = `docutils README.rst README.html`
 
 docs = [
   # base
@@ -59,6 +60,9 @@ docs = [
   "sphinx-togglebutton",
 ]
 
+# new ruff releases add rules to selected families and break lint
+lint = ["ruff==0.17.8"]
+
 ## release
 build = ["build", "twine"]
 upload = ["twine"]
@@ -71,89 +75,23 @@ build-backend = "hatchling.build"
 [tool.hatch.version]
 source = "vcs"
 
-
-[tool.ruff]
-line-length = 79
-extend-exclude = [".git", ".venv", "docs"]
-
-[tool.ruff.lint]
-preview = true
-extend-select = ["ALL"]
-extend-ignore = [
-  "D10",                                          # missing documentation
-  "incorrect-blank-line-before-class-docstring",  # 1 of conflicting code-styles
-  "multiline-docstring-summary-on-separate-line", # 1 of conflicting code-styles
-  "unnecessary-collection-call",                  # allow `dict()` instead of literal
-  "missing-todo-link",
-  # Completely disable
-  "FIX",
-  "CPY",
-  # formatter conflict rules
-  "tab-indentation",
-  "indentation-with-invalid-multiple",
-  "indentation-with-invalid-multiple-comment",
-  "over-indented",
-  "string-literal-in-exception",
-  "f-string-in-exception",
-  "docstring-tab-indentation",
-  "unconventional-docstring-quotes",
-  "missing-docstring-returns-section",
-  "missing-docstring-yields-section",
-  "bad-quotes-inline-string",
-  "bad-quotes-multiline-string",
-  "bad-quotes-docstring",
-  "avoidable-escaped-quote",
-  "missing-trailing-comma",
-  "unnecessary-trailing-comma",
-  "single-line-implicit-string-concatenation",
-  "multi-line-implicit-string-concatenation",
-  "raise-exception-with-message",
-  "non-pep585-annotation",
-  "non-pep604-annotation-union",
-  "deprecated-import",
-  "non-pep604-annotation-optional",
-  "future-rewritable-type-annotation",
+# default takes every non-ignored file, linter configs included;
+# pyproject.toml, README, LICENSE and .gitignore are added anyway
+[tool.hatch.build.targets.sdist]
+only-include = [
+  "src",
+  "tests",
 ]
-
-[tool.ruff.lint.extend-per-file-ignores]
-"**/tests/*" = [
-  "assert",
-  "private-member-access",
-  "ANN",                            # annotations not required in tests
-  "too-many-parameters",
-  "too-many-positional-parameters",
-  "import-private-name",
-]
-"tests/error/test_dumping.py" = ["suspicious-pickle-usage", "suspicious-pickle-import"]
-
-[tool.ruff.lint.flake8-import-conventions.extend-aliases]
-"datetime" = "dtm"
-"typing" = "t"
-
-[tool.ruff.lint.flake8-import-conventions]
-banned-from = ["typing"]
-
-[tool.ruff.lint.isort]
-force-single-line = true
-
-[tool.ruff.lint.flake8-tidy-imports]
-ban-relative-imports = "all"
-
-[tool.ruff.lint.flake8-builtins]
-builtins-ignorelist = ["id"]
-
-[tool.ruff.format]
-quote-style = "double"
-indent-style = "space"
 
 
 [tool.coverage.run]
 branch = true
 
+[tool.coverage.paths]
+source = ["src/izulu", "*/site-packages/izulu"]
+
 [tool.coverage.report]
 include_namespace_packages = true
-# Regexes for lines to exclude from consideration
-omit = ["*/.venv/*"]
 exclude_also = [
   # Don't complain about missing debug-only code:
   "def __repr__",
@@ -172,255 +110,4 @@ exclude_also = [
 
 [tool.mypy]
 strict = true
-exclude = ["docs", "tests", ".venv"]
-
-
-#[tool.tox]
-## requires = ["tox>4.23", "tox-uv>=1.13"]
-## runner = "uv-venv-lock-runner"
-#requires = ["tox>4.23"]
-#env_list = ["pep8", "rst", "py312", "mypy"]
-#use_develop = true
-
-#[tool.tox.env.rst]
-#skip_install = true
-#dependency_groups = ["rst"]
-#commands = [
-#  [
-#    "rst-lint",
-#    { replace = "posargs", extend = true },
-#    "{tox_root}{/}README.rst",
-#  ],
-#]
-
-[tool.tox.env.build]
-skip_install = true
-dependency_groups = ["build"]
-commands = [
-  [
-    "python3",
-    "-m",
-    "build",
-    { replace = "posargs", extend = true },
-  ],
-  [
-    "python3",
-    "-m",
-    "twine",
-    "check",
-    { replace = "posargs", extend = true },
-    "dist{/}*",
-  ],
-]
-
-[tool.tox.env.upload_test]
-skip_install = true
-dependency_groups = ["upload"]
-commands = [
-  [
-    "python3",
-    "-m",
-    "twine",
-    "upload",
-    { replace = "posargs", extend = true },
-    "--repository",
-    "{env:PYPI_REPOSITORY:testpypi}",
-    "dist{/}*",
-  ],
-]
-
-[tool.tox.env.upload_prod]
-base = ["upload_test"]
-set_env.PYPI_REPOSITORY = "pypi"
-
-
-# Tox config
-[tool.tox]
-requires = ["tox>=4.39", "tox-uv>=1.13"]
-runner = "uv-venv-lock-runner"
-skip_missing_interpreters = true
-env_list = [
-  "py311",
-  "py312",
-  "py313",
-  "py314",
-  "py315",
-  "fmt-py",
-  "fmt-toml",
-  "fmt-readme",
-  "lint-py",
-  "lint-mypy",
-  "lint-toml",
-  "lint-yaml",
-  "lint-readme",
-  "lint-git",
-  "coverage",
-]
-
-[tool.tox.labels]
-fmt = [
-  "fmt-py",
-  "fmt-toml",
-  "fmt-readme",
-]
-lint = [
-  "lint-py",
-  "lint-mypy",
-  "lint-toml",
-  "lint-yaml",
-  "lint-readme",
-  "lint-git",
-]
-
-[tool.tox.env_run_base]
-description = "Run unit tests with coverage report ({env_name})"
-dependency_groups = ["tests"]
-commands = [
-  [
-    "pytest",
-    "--cov={[project]name}",
-    "--cov-branch",
-    "--cov-report=term-missing:skip-covered",
-    "tests",
-    { replace = "posargs", default = ["--cov-report=xml:coverage.xml"], extend = true },
-  ],
-]
-
-
-[tool.tox.env.init]
-description = "Configure developer's environment"
-skip_install = true
-commands = [
-  ["uv", "--quiet", "run", "pre-commit", "install"],
-  ["uv", "--quiet", "run", "gitlint", "install-hook"],
-]
-
-[tool.tox.env.lint-py]
-description = "Lint python files"
-deps = ["ruff"]
-skip_install = true
-commands = [
-  ["ruff", "format", "--diff", { replace = "posargs", default = ["{tox_root}"], extend = true }],
-  ["ruff", "check", { replace = "posargs", default = ["{tox_root}"], extend = true }],
-]
-
-[tool.tox.env.lint-mypy]
-description = "Type checking"
-deps = ["mypy"]
-commands = [["mypy", { replace = "posargs", default = ["{tox_root}"], extend = true }]]
-
-[tool.tox.env.lint-toml]
-description = "Lint TOML files"
-allowlist_externals = ["taplo"]
-skip_install = true
-commands = [
-  ["taplo", "lint", { replace = "posargs", extend = true }],
-  ["taplo", "format", "--check", "--diff", { replace = "posargs", extend = true }],
-]
-
-[tool.tox.env.lint-yaml]
-description = "Lint YAML files"
-deps = ["yamllint"]
-skip_install = true
-commands = [["yamllint", "--strict", { replace = "posargs", default = ["{tox_root}"], extend = true }]]
-
-[tool.tox.env.lint-readme]
-description = "Check README file is up to date"
-dependency_groups = []
-deps = ["hatch-fancy-pypi-readme"]
-skip_install = true
-allowlist_externals = ["diff"]
-commands = [
-  ["python", "-m", "hatch_fancy_pypi_readme", "{tox_root}/readme.toml", "-o", "{env_tmp_dir}/README.rst"],
-  ["diff", "-u", "{tox_root}/README.rst", "{env_tmp_dir}/README.rst"],
-]
-
-[tool.tox.env.lint-git]
-description = "Lint git branch commits"
-skip_install = true
-commands = [["uv", "--quiet", "run", "gitlint", "--commits", "HEAD~10..HEAD"]]
-
-[tool.tox.env.pre-commit]
-description = "Run pre-commit"
-skip_install = true
-deps = ["pre-commit-uv"]
-commands = [
-  [
-    "pre-commit",
-    "run",
-    { replace = "posargs", default = ["--all-files", "--show-diff-on-failure"], extend = true },
-  ],
-]
-
-[tool.tox.env.fmt-py]
-description = "Format python files"
-deps = ["ruff"]
-skip_install = true
-commands = [
-  [
-    "ruff",
-    "format",
-    { replace = "posargs", default = ["{tox_root}"], extend = true },
-  ],
-  [
-    "ruff",
-    "check",
-    "--fix",
-    "--show-fixes",
-    { replace = "posargs", default = ["{tox_root}"], extend = true },
-  ],
-]
-
-[tool.tox.env.fmt-toml]
-description = "Format TOML files"
-allowlist_externals = ["taplo"]
-skip_install = true
-commands = [["taplo", "format", { replace = "posargs", extend = true }]]
-
-[tool.tox.env.fmt-readme]
-description = "Render README file"
-dependency_groups = []
-deps = ["hatch-fancy-pypi-readme"]
-skip_install = true
-commands = [["python", "-m", "hatch_fancy_pypi_readme", "{tox_root}/readme.toml", "-o", "{tox_root}/README.rst"]]
-
-[tool.tox.env.docs]
-dependency_groups = ["docs"]
-commands = [
-  [
-    "sphinx-build",
-    "-M",
-    "html",
-    "{tox_root}/docs/source",
-    "{tox_root}/docs/build",
-    "--fail-on-warning",
-  ],
-]
-
-[tool.tox.env.docs-serve]
-dependency_groups = ["docs"]
-commands = [
-  [
-    "sphinx-autobuild",
-    "-M",
-    "html",
-    "{tox_root}/docs/source",
-    "{tox_root}/docs/build",
-    "--fail-on-warning",
-  ],
-]
-
-[tool.tox.env.clean]
-dependency_groups = []
-skip_install = true
-allowlist_externals = ["rm"]
-commands = [
-  [
-    "rm",
-    "-rf",
-    "{tox_root}/.coverage",
-    "{tox_root}/coverage.xml",
-    "{tox_root}/dist/",
-    "{tox_root}/docs/build/",
-  ],
-]
+files = ["src"]

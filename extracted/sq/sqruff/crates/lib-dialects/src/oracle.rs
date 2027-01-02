@@ -1509,14 +1509,408 @@ pub fn raw_dialect() -> Dialect {
         (
             "SqlplusSetStatementSegment".into(),
             NodeMatcher::new(SyntaxKind::SqlplusSetStatement, |_| {
+                // A SQL*Plus `SET` command. Only valid in SQL*Plus, not in the SQL
+                // language itself. Covers the system variables commonly used in
+                // deployment scripts. Each accepts its full name or its shortest
+                // documented abbreviation, and one command can set several of them,
+                // e.g. SET ECHO OFF FEEDBACK OFF.
+                //
+                // https://docs.oracle.com/en/database/oracle/oracle-database/26/sqpug/SET-system-variable-summary.html
+                let on_off = one_of(vec![
+                    Ref::keyword("ON").to_matchable(),
+                    Ref::keyword("OFF").to_matchable(),
+                ])
+                .to_matchable();
+                // Unquoted text is a single word, which may be a reserved word (SET
+                // NULL NULL). It isn't an identifier or keyword, so capitalisation
+                // rules leave it alone. Double-quoted text is a literal too, not a
+                // quoted identifier.
+                let text = one_of(vec![
+                    Ref::new("QuotedLiteralSegment").to_matchable(),
+                    TypedParser::new(SyntaxKind::DoubleQuote, SyntaxKind::QuotedLiteral)
+                        .to_matchable(),
+                    RegexParser::new(r#"[^\s;/'"]+"#, SyntaxKind::SqlplusText).to_matchable(),
+                ])
+                .to_matchable();
+                let integer =
+                    RegexParser::new(r"[0-9]+", SyntaxKind::NumericLiteral).to_matchable();
+                // A single non-alphanumeric character, bare or quoted, e.g. SET DEFINE
+                // & or '^'. A bare `;` or `/` is left alone so it still ends the
+                // statement or batch.
+                let character_on_off = one_of(vec![
+                    Ref::keyword("ON").to_matchable(),
+                    Ref::keyword("OFF").to_matchable(),
+                    RegexParser::new(r"'[^\w\s']'", SyntaxKind::QuotedLiteral).to_matchable(),
+                    RegexParser::new(r"[^\w\s;/]", SyntaxKind::SqlplusCharacter).to_matchable(),
+                ])
+                .to_matchable();
+
                 Sequence::new(vec![
                     Ref::keyword("SET").to_matchable(),
-                    StringParser::new("SCAN", SyntaxKind::Keyword).to_matchable(),
-                    one_of(vec![
-                        Ref::keyword("ON").to_matchable(),
-                        Ref::keyword("OFF").to_matchable(),
+                    AnyNumberOf::new(vec![
+                        one_of(vec![
+                            // SET DEFINE {& | c | ON | OFF}, abbreviated DEF
+                            Sequence::new(vec![
+                                one_of(vec![
+                                    Ref::keyword("DEFINE").to_matchable(),
+                                    Ref::keyword("DEF").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                character_on_off.clone(),
+                            ])
+                            .to_matchable(),
+                            // SET ECHO {ON | OFF}
+                            Sequence::new(vec![
+                                Ref::keyword("ECHO").to_matchable(),
+                                on_off.clone(),
+                            ])
+                            .to_matchable(),
+                            // SET ESC[APE] {\ | c | ON | OFF}
+                            Sequence::new(vec![
+                                one_of(vec![
+                                    Ref::keyword("ESCAPE").to_matchable(),
+                                    Ref::keyword("ESC").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                character_on_off.clone(),
+                            ])
+                            .to_matchable(),
+                            // SET FEED[BACK] {6 | n | ON | OFF | ONLY} [SQL_ID]
+                            Sequence::new(vec![
+                                one_of(vec![
+                                    Ref::keyword("FEEDBACK").to_matchable(),
+                                    Ref::keyword("FEED").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                one_of(vec![
+                                    Ref::keyword("ON").to_matchable(),
+                                    Ref::keyword("OFF").to_matchable(),
+                                    Ref::keyword("ONLY").to_matchable(),
+                                    integer.clone(),
+                                ])
+                                .to_matchable(),
+                                Ref::keyword("SQL_ID").optional().to_matchable(),
+                            ])
+                            .to_matchable(),
+                            // SET FLAGGER {OFF | ENTRY | INTERMED[IATE] | FULL}
+                            Sequence::new(vec![
+                                Ref::keyword("FLAGGER").to_matchable(),
+                                one_of(vec![
+                                    Ref::keyword("OFF").to_matchable(),
+                                    Ref::keyword("ENTRY").to_matchable(),
+                                    Ref::keyword("INTERMEDIATE").to_matchable(),
+                                    Ref::keyword("INTERMED").to_matchable(),
+                                    Ref::keyword("FULL").to_matchable(),
+                                ])
+                                .to_matchable(),
+                            ])
+                            .to_matchable(),
+                            // SET HEA[DING] {ON | OFF}
+                            Sequence::new(vec![
+                                one_of(vec![
+                                    Ref::keyword("HEADING").to_matchable(),
+                                    Ref::keyword("HEA").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                on_off.clone(),
+                            ])
+                            .to_matchable(),
+                            // SET LIN[ESIZE] {80 | n | WINDOW}
+                            Sequence::new(vec![
+                                one_of(vec![
+                                    Ref::keyword("LINESIZE").to_matchable(),
+                                    Ref::keyword("LIN").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                one_of(vec![
+                                    Ref::keyword("WINDOW").to_matchable(),
+                                    integer.clone(),
+                                ])
+                                .to_matchable(),
+                            ])
+                            .to_matchable(),
+                            // SET LONG {80 | n}
+                            Sequence::new(vec![
+                                Ref::keyword("LONG").to_matchable(),
+                                integer.clone(),
+                            ])
+                            .to_matchable(),
+                            // SET NULL text
+                            Sequence::new(vec![Ref::keyword("NULL").to_matchable(), text.clone()])
+                                .to_matchable(),
+                            // SET PAGES[IZE] {14 | n}
+                            Sequence::new(vec![
+                                one_of(vec![
+                                    Ref::keyword("PAGESIZE").to_matchable(),
+                                    Ref::keyword("PAGES").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                integer.clone(),
+                            ])
+                            .to_matchable(),
+                            // SET SCAN {ON | OFF}
+                            Sequence::new(vec![
+                                Ref::keyword("SCAN").to_matchable(),
+                                on_off.clone(),
+                            ])
+                            .to_matchable(),
+                            // SET SERVEROUT[PUT] {ON | OFF} [SIZE {n | UNL[IMITED]}]
+                            //   [FOR[MAT] {WRA[PPED] | WOR[D_WRAPPED] | TRU[NCATED]}]
+                            Sequence::new(vec![
+                                one_of(vec![
+                                    Ref::keyword("SERVEROUTPUT").to_matchable(),
+                                    Ref::keyword("SERVEROUT").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                on_off.clone(),
+                                Sequence::new(vec![
+                                    Ref::keyword("SIZE").to_matchable(),
+                                    one_of(vec![
+                                        Ref::keyword("UNLIMITED").to_matchable(),
+                                        Ref::keyword("UNL").to_matchable(),
+                                        integer.clone(),
+                                    ])
+                                    .to_matchable(),
+                                ])
+                                .config(|this| this.optional())
+                                .to_matchable(),
+                                Sequence::new(vec![
+                                    one_of(vec![
+                                        Ref::keyword("FORMAT").to_matchable(),
+                                        Ref::keyword("FOR").to_matchable(),
+                                    ])
+                                    .to_matchable(),
+                                    one_of(vec![
+                                        Ref::keyword("WRAPPED").to_matchable(),
+                                        Ref::keyword("WRA").to_matchable(),
+                                        Ref::keyword("WORD_WRAPPED").to_matchable(),
+                                        Ref::keyword("WOR").to_matchable(),
+                                        Ref::keyword("TRUNCATED").to_matchable(),
+                                        Ref::keyword("TRU").to_matchable(),
+                                    ])
+                                    .to_matchable(),
+                                ])
+                                .config(|this| this.optional())
+                                .to_matchable(),
+                            ])
+                            .to_matchable(),
+                            // SET SQLBL[ANKLINES] {ON | OFF}
+                            Sequence::new(vec![
+                                one_of(vec![
+                                    Ref::keyword("SQLBLANKLINES").to_matchable(),
+                                    Ref::keyword("SQLBL").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                on_off.clone(),
+                            ])
+                            .to_matchable(),
+                            // SET SUF[FIX] {SQL | text}
+                            Sequence::new(vec![
+                                one_of(vec![
+                                    Ref::keyword("SUFFIX").to_matchable(),
+                                    Ref::keyword("SUF").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                text.clone(),
+                            ])
+                            .to_matchable(),
+                            // SET TERM[OUT] {ON | OFF}
+                            Sequence::new(vec![
+                                one_of(vec![
+                                    Ref::keyword("TERMOUT").to_matchable(),
+                                    Ref::keyword("TERM").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                on_off.clone(),
+                            ])
+                            .to_matchable(),
+                            // SET TI[ME] {ON | OFF}
+                            Sequence::new(vec![
+                                one_of(vec![
+                                    Ref::keyword("TIME").to_matchable(),
+                                    Ref::keyword("TI").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                on_off.clone(),
+                            ])
+                            .to_matchable(),
+                            // SET TIMI[NG] {ON | OFF}
+                            Sequence::new(vec![
+                                one_of(vec![
+                                    Ref::keyword("TIMING").to_matchable(),
+                                    Ref::keyword("TIMI").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                on_off.clone(),
+                            ])
+                            .to_matchable(),
+                            // SET TRIMS[POOL] {ON | OFF}
+                            Sequence::new(vec![
+                                one_of(vec![
+                                    Ref::keyword("TRIMSPOOL").to_matchable(),
+                                    Ref::keyword("TRIMS").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                on_off.clone(),
+                            ])
+                            .to_matchable(),
+                            // SET VER[IFY] {ON | OFF}
+                            Sequence::new(vec![
+                                one_of(vec![
+                                    Ref::keyword("VERIFY").to_matchable(),
+                                    Ref::keyword("VER").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                on_off.clone(),
+                            ])
+                            .to_matchable(),
+                        ])
+                        .to_matchable(),
+                    ])
+                    .config(|config| {
+                        config.min_times = 1;
+                    })
+                    .to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+        // SQL*Plus SHOW commands belong to batches, rather than SQL statements.
+        (
+            "SqlplusShowStatementSegment".into(),
+            NodeMatcher::new(SyntaxKind::SqlplusShowStatement, |_| {
+                let errors_object_type = one_of(vec![
+                    Sequence::new(vec![
+                        Ref::keyword("ANALYTIC").to_matchable(),
+                        Ref::keyword("VIEW").to_matchable(),
                     ])
                     .to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("ATTRIBUTE").to_matchable(),
+                        Ref::keyword("DIMENSION").to_matchable(),
+                    ])
+                    .to_matchable(),
+                    Ref::keyword("HIERARCHY").to_matchable(),
+                    Ref::keyword("FUNCTION").to_matchable(),
+                    Ref::keyword("PROCEDURE").to_matchable(),
+                    Ref::keyword("TRIGGER").to_matchable(),
+                    Ref::keyword("VIEW").to_matchable(),
+                    Ref::keyword("DIMENSION").to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("PACKAGE").to_matchable(),
+                        Ref::keyword("BODY").optional().to_matchable(),
+                    ])
+                    .to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("TYPE").to_matchable(),
+                        Ref::keyword("BODY").optional().to_matchable(),
+                    ])
+                    .to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("JAVA").to_matchable(),
+                        Ref::keyword("CLASS").to_matchable(),
+                    ])
+                    .to_matchable(),
+                ])
+                .to_matchable();
+                let mut options = vec![
+                    Sequence::new(vec![
+                        one_of(vec![
+                            Ref::keyword("ERRORS").to_matchable(),
+                            Ref::keyword("ERR").to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Sequence::new(vec![
+                            errors_object_type,
+                            Ref::new("ObjectReferenceSegment").to_matchable(),
+                        ])
+                        .config(|this| this.optional())
+                        .to_matchable(),
+                    ])
+                    .to_matchable(),
+                    Sequence::new(vec![
+                        one_of(vec![
+                            Ref::keyword("PARAMETERS").to_matchable(),
+                            Ref::keyword("PARAMETER").to_matchable(),
+                            Ref::keyword("SPPARAMETERS").to_matchable(),
+                            Ref::keyword("SPPARAMETER").to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Ref::new("ParameterNameSegment").optional().to_matchable(),
+                    ])
+                    .to_matchable(),
+                    Sequence::new(vec![
+                        one_of(vec![
+                            Ref::keyword("RECYCLEBIN").to_matchable(),
+                            Ref::keyword("RECYC").to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Ref::new("ObjectReferenceSegment").optional().to_matchable(),
+                    ])
+                    .to_matchable(),
+                    Sequence::new(vec![
+                        one_of(vec![
+                            Ref::keyword("CONNECTION").to_matchable(),
+                            Ref::keyword("CONN").to_matchable(),
+                        ])
+                        .to_matchable(),
+                        one_of(vec![
+                            Ref::keyword("NETSERVICENAMES").to_matchable(),
+                            Ref::keyword("NETS").to_matchable(),
+                        ])
+                        .to_matchable(),
+                        AnyNumberOf::new(vec![Ref::new("ObjectReferenceSegment").to_matchable()])
+                            .to_matchable(),
+                    ])
+                    .to_matchable(),
+                ];
+                options.extend(
+                    [
+                        "ALL",
+                        "USER",
+                        "SGA",
+                        "PDBS",
+                        "EDITION",
+                        "HISTORY",
+                        "LNO",
+                        "PNO",
+                        "SQLCODE",
+                        "CON_ID",
+                        "CON_NAME",
+                        "XQUERY",
+                        "RELEASE",
+                        "REL",
+                        "BTITLE",
+                        "BTI",
+                        "TTITLE",
+                        "TTI",
+                        "REPFOOTER",
+                        "REPF",
+                        "REPHEADER",
+                        "REPH",
+                        "LOBPREFETCH",
+                        "LOBPREF",
+                        "ROWPREFETCH",
+                        "ROWPREF",
+                        "SPOOL",
+                        "SPOO",
+                        "STATEMENTCACHE",
+                        "STATEMENTC",
+                    ]
+                    .into_iter()
+                    .map(|word| Ref::keyword(word).to_matchable()),
+                );
+                // Other SET system variables, such as LINESIZE or PAGESIZE.
+                options.push(Ref::new("SingleIdentifierGrammar").to_matchable());
+                Sequence::new(vec![
+                    one_of(vec![
+                        Ref::keyword("SHOW").to_matchable(),
+                        Ref::keyword("SHO").to_matchable(),
+                    ])
+                    .to_matchable(),
+                    one_of(options).to_matchable(),
                 ])
                 .to_matchable()
             })
@@ -1798,7 +2192,7 @@ pub fn raw_dialect() -> Dialect {
         // FunctionNameSegment
         (
             "FunctionNameSegment".into(),
-            NodeMatcher::new(SyntaxKind::OracleFunctionName, |_| {
+            NodeMatcher::new(SyntaxKind::FunctionName, |_| {
                 Sequence::new(vec![
                     AnyNumberOf::new(vec![
                         Sequence::new(vec![
@@ -4497,6 +4891,7 @@ pub fn raw_dialect() -> Dialect {
                     Delimited::new(vec![
                         one_of(vec![
                             Ref::new("SqlplusSetStatementSegment").to_matchable(),
+                            Ref::new("SqlplusShowStatementSegment").to_matchable(),
                             Ref::new("StatementSegment").to_matchable(),
                         ])
                         .to_matchable(),
@@ -4657,6 +5052,47 @@ pub fn raw_dialect() -> Dialect {
         .config(|this| {
             this.parse_mode(ParseMode::GreedyOnceStarted);
         })
+        .to_matchable(),
+    );
+
+    // Oracle can limit the fetched rows by a percentage. Keep PERCENT
+    // unreserved so it can also be the row-count expression.
+    oracle.replace_grammar(
+        "FetchClauseSegment",
+        Sequence::new(vec![
+            Ref::keyword("FETCH").to_matchable(),
+            one_of(vec![
+                Ref::keyword("FIRST").to_matchable(),
+                Ref::keyword("NEXT").to_matchable(),
+            ])
+            .to_matchable(),
+            Sequence::new(vec![
+                one_of(vec![
+                    Ref::new("NumericLiteralSegment").to_matchable(),
+                    Ref::new("ExpressionSegment")
+                        .exclude(Ref::keyword("ROW"))
+                        .to_matchable(),
+                ])
+                .to_matchable(),
+                Ref::keyword("PERCENT").optional().to_matchable(),
+            ])
+            .config(|this| this.optional())
+            .to_matchable(),
+            one_of(vec![
+                Ref::keyword("ROW").to_matchable(),
+                Ref::keyword("ROWS").to_matchable(),
+            ])
+            .to_matchable(),
+            one_of(vec![
+                Ref::keyword("ONLY").to_matchable(),
+                Sequence::new(vec![
+                    Ref::keyword("WITH").to_matchable(),
+                    Ref::keyword("TIES").to_matchable(),
+                ])
+                .to_matchable(),
+            ])
+            .to_matchable(),
+        ])
         .to_matchable(),
     );
 
@@ -4838,7 +5274,7 @@ pub fn raw_dialect() -> Dialect {
     );
 
     // ---- FromClauseTerminatorGrammar ----
-    // Add FOR (for FOR UPDATE), CONNECT, START, PIVOT, UNPIVOT as FROM clause terminators
+    // Include Oracle query clauses and DML RETURNING as FROM clause terminators.
     oracle.replace_grammar(
         "FromClauseTerminatorGrammar",
         one_of(vec![
@@ -4879,6 +5315,7 @@ pub fn raw_dialect() -> Dialect {
             .to_matchable(),
             Ref::keyword("PIVOT").to_matchable(),
             Ref::keyword("UNPIVOT").to_matchable(),
+            Ref::new("ReturningClauseSegment").to_matchable(),
         ])
         .to_matchable(),
     );
@@ -5001,7 +5438,33 @@ pub fn raw_dialect() -> Dialect {
             Ref::new("SetClauseListSegment").to_matchable(),
             MetaSegment::dedent().to_matchable(),
             Ref::new("WhereClauseSegment").optional().to_matchable(),
+            Sequence::new(vec![
+                Ref::keyword("DELETE").to_matchable(),
+                Ref::new("WhereClauseSegment").to_matchable(),
+            ])
+            .config(|config| {
+                config.optional();
+            })
+            .to_matchable(),
             Ref::new("ReturningClauseSegment").optional().to_matchable(),
+        ])
+        .to_matchable(),
+    );
+
+    // Oracle `INSERT` clause within `MERGE` requires a VALUES clause and
+    // permits an optional WHERE clause.
+    // https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/MERGE.html
+    oracle.replace_grammar(
+        "MergeInsertClauseSegment",
+        Sequence::new(vec![
+            Ref::keyword("INSERT").to_matchable(),
+            MetaSegment::indent().to_matchable(),
+            Ref::new("BracketedColumnReferenceListGrammar")
+                .optional()
+                .to_matchable(),
+            MetaSegment::dedent().to_matchable(),
+            Ref::new("ValuesClauseSegment").to_matchable(),
+            Ref::new("WhereClauseSegment").optional().to_matchable(),
         ])
         .to_matchable(),
     );
@@ -5029,14 +5492,26 @@ pub fn raw_dialect() -> Dialect {
         .into(),
     )]);
 
-    // ---- DeleteStatementSegment: add RETURNING clause ----
-    // SQLFluff: ansi.DeleteStatementSegment.match_grammar.copy(insert=[Ref("ReturningClauseSegment", optional=True)])
+    // Oracle permits DELETE targets with or without FROM.
+    oracle.add([(
+        "DeleteFromClauseSegment".into(),
+        NodeMatcher::new(SyntaxKind::FromClause, |_| {
+            Sequence::new(vec![
+                Ref::keyword("FROM").optional().to_matchable(),
+                Ref::new("FromExpressionSegment").to_matchable(),
+            ])
+            .to_matchable()
+        })
+        .to_matchable()
+        .into(),
+    )]);
+
     oracle.add([(
         "DeleteStatementSegment".into(),
         NodeMatcher::new(SyntaxKind::OracleDeleteStatement, |_| {
             Sequence::new(vec![
                 Ref::keyword("DELETE").to_matchable(),
-                Ref::new("FromClauseSegment").to_matchable(),
+                Ref::new("DeleteFromClauseSegment").to_matchable(),
                 Ref::new("WhereClauseSegment").optional().to_matchable(),
                 Ref::new("ReturningClauseSegment").optional().to_matchable(),
             ])
@@ -7323,6 +7798,23 @@ pub fn raw_dialect() -> Dialect {
             Bracketed::new(vec![Ref::new("SelectableGrammar").to_matchable()]).to_matchable(),
             Bracketed::new(vec![Ref::new("MergeStatementSegment").to_matchable()]).to_matchable(),
             Ref::new("SubstitutionVariableSegment").to_matchable(),
+        ])
+        .to_matchable(),
+    );
+
+    // ---- TemporalQuerySegment: flashback query `AS OF TIMESTAMP|SCN <expr>` ----
+    // https://docs.oracle.com/en/database/oracle/oracle-database/23/sqlrf/SELECT.html
+    oracle.replace_grammar(
+        "TemporalQuerySegment",
+        Sequence::new(vec![
+            Ref::keyword("AS").to_matchable(),
+            Ref::keyword("OF").to_matchable(),
+            one_of(vec![
+                Ref::keyword("SCN").to_matchable(),
+                Ref::keyword("TIMESTAMP").to_matchable(),
+            ])
+            .to_matchable(),
+            Ref::new("ExpressionSegment").to_matchable(),
         ])
         .to_matchable(),
     );

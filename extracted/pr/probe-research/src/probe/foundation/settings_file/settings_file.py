@@ -18,7 +18,7 @@ from typing import Any
 from probe.foundation.durable.durable import file_lock, write_text_atomic
 from probe.foundation.service_api import procid
 from probe.foundation.version_policy.version_policy import config_path
-from probe.generated.settings_vocabulary import SetBy, SettingKey
+from probe.generated.settings_vocabulary import RetiredSettingKey, SetBy, SettingKey
 from probe.generated.units import SECONDS_PER_HOUR
 
 FILE_NAME = "settings.json"
@@ -69,16 +69,6 @@ class ApplyError:
     is_retryable: bool
 
 
-@dataclass(frozen=True)
-class LogEntry:
-    """One published transcripts value, kept until applied so a quick on-off-on still seals its off stretch."""
-
-    revision: int
-    value: Any
-    by: str
-    at: str
-
-
 @dataclass
 class Setting:
     """One setting's record: the newest choice and the applier's bookkeeping."""
@@ -90,23 +80,18 @@ class Setting:
     at: str | None = None
     context: str | None = None
     account_id: str | None = None
-    log: list[LogEntry] = field(default_factory=list)
     claim: Claim | None = None
     applied: Applied | None = None
     error: ApplyError | None = None
     #: The record this choice took the place of, for `restore`: on what `publish` returned only, never in the file.
     replaced: Setting | None = field(default=None, repr=False, compare=False)
+    #: The same, for a record this version could not read: as it was in the file.
+    replaced_unreadable: Any = field(default=None, repr=False, compare=False)
 
     @property
     def is_pending(self) -> bool:
         """Published but not yet applied at its newest revision."""
         return self.revision > 0 and (self.applied is None or self.applied.revision < self.revision)
-
-    @property
-    def unapplied_log(self) -> list[LogEntry]:
-        """Transcripts entries newer than what was applied, oldest first."""
-        done = self.applied.revision if self.applied else 0
-        return [entry for entry in self.log if entry.revision > done]
 
 
 @dataclass
@@ -166,6 +151,8 @@ class SettingsFile:
         self.folder = Path(folder) if folder is not None else get_default_folder()
         self.path = self.folder / FILE_NAME
         self.lock_path = self.folder / LOCK_NAME
+        #: Where the next write moves one it cannot read.
+        self.unreadable_path = self.folder / (FILE_NAME + UNREADABLE_SUFFIX)
 
     def load(self) -> SettingsDoc:
         """The file as it is now (no lock): an absent file is an empty document."""
@@ -178,32 +165,30 @@ class SettingsFile:
         return parse_text(text)
 
     def publish(self, key: SettingKey, value: Any, *, by: SetBy, context: str | None = None,
-                account_id: str | None = None, then: Callable[[Setting], None] | None = None,
-                is_claimed: bool = False, is_merged: bool = False) -> Setting:
-        """A new choice: the next revision, its value, who and when. `then` runs inside the same locked
-        step after the file is written (transcripts off drops its markers there). `is_claimed`: this process
-        applies it itself, claimed in the same step, so no keeper takes it meanwhile. `is_merged`: a per-agent value
-        names only the agents it changes, merged into the newest value under the lock. Returns the record."""
+                account_id: str | None = None, before: Callable[[], None] | None = None,
+                is_claimed: bool = False) -> Setting:
+        """A new choice: the next revision, its value, who and when. `before` runs inside the same locked step before the
+        file is written, and nothing is written if it raises (Runs only: every agent's chats are off by then). `is_claimed`: this process applies it
+        itself, claimed in the same step, so no keeper takes it meanwhile. Returns the record."""
         with self._hold_document() as doc:
             record = doc.get(key)
-            record.replaced = replace(record, log=list(record.log))
+            record.replaced = replace(record)
+            record.replaced_unreadable = doc.unknown.pop(key.value, None)
             record.revision += 1
-            record.value = {**(record.value or {}), **value} if is_merged and isinstance(value, dict) else value
+            record.value = value
             record.by = SetBy(by).value
             record.at = get_now_iso()
             if key is SettingKey.WORKSPACE:
                 record.context, record.account_id = context, account_id
-            if key is SettingKey.TRANSCRIPTS:
-                record.log.append(LogEntry(record.revision, value, record.by, record.at))
             if record.error is not None and record.error.revision < record.revision:
                 record.error = None  # a new choice replaces the old one's failure
             if is_claimed:
                 pid = os.getpid()
                 record.claim = Claim(record.revision, pid, procid.start_time(pid) or "", record.at)
             doc.settings[key] = record
+            if before is not None:
+                before()
             self._write(doc)
-            if then is not None:
-                then(record)
             return record
 
     def claim(self, key: SettingKey, *, pid: int | None = None, start: str | None = None) -> Setting | None:
@@ -237,7 +222,6 @@ class SettingsFile:
             done = applied_revision if applied_revision is not None else claim.revision
             if error is None and (record.applied is None or record.applied.revision < done):
                 record.applied = Applied(done, applied_value, get_now_iso())
-                record.log = [entry for entry in record.log if entry.revision > done]
                 if record.error is not None and record.error.revision <= done:
                     record.error = None
             if error is not None and error.revision == record.revision:
@@ -269,6 +253,8 @@ class SettingsFile:
                     before, revision=revision, claim=None,
                     applied=before.applied if before.is_pending else replace(before.applied, revision=revision),
                     error=before.error and replace(before.error, revision=revision))
+            elif refused.replaced_unreadable is not None:
+                doc.unknown[refused.key.value] = refused.replaced_unreadable
             self._write(doc)
 
     def adopt(self, key: SettingKey, value: Any) -> Setting:
@@ -281,7 +267,6 @@ class SettingsFile:
             record.at = get_now_iso()
             record.applied = Applied(record.revision, value, record.at)
             record.error = None
-            record.log = []
             doc.settings[key] = record
             self._write(doc)
             return record
@@ -304,6 +289,21 @@ class SettingsFile:
                 self._write(doc)
             return added
 
+    def delete_retired(self, key: RetiredSettingKey) -> bool:
+        """Delete a setting only older Probes obey. True when none is left that one would read: no file, no record, or
+        a newer Probe's file, which they never read. An OSError raises: it is still there."""
+        try:
+            if key.value not in self.load().unknown:
+                return True
+        except SettingsTooNew:
+            return True
+        except SettingsUnreadable:
+            pass  # set aside below: an older Probe would refill it from the live homes
+        with self._hold_document() as doc:
+            doc.unknown.pop(key.value, None)
+            self._write(doc)
+        return True
+
     @contextmanager
     def hold_apply(self, key: SettingKey, *, timeout: float = APPLY_WAIT_S) -> Iterator[None]:
         """One save of `key` at a time, from its publish or claim to its write in the live home: a slower one never
@@ -313,17 +313,23 @@ class SettingsFile:
             yield
 
     @contextmanager
-    def _hold_document(self) -> Iterator[SettingsDoc]:
-        """The document under settings.lock. Held only for a read-modify-write, never across network I/O."""
+    def hold(self) -> Iterator[None]:
+        """No setting changes meanwhile: what reads one and then acts on it. Never across network I/O."""
         self._ensure_folder()
         with file_lock(self.lock_path):
+            yield
+
+    @contextmanager
+    def _hold_document(self) -> Iterator[SettingsDoc]:
+        """The document under settings.lock. Held only for a read-modify-write, never across network I/O."""
+        with self.hold():
             try:
                 doc = self.load()
             except SettingsTooNew:
                 raise  # a newer Probe's file: this one writes nothing over it
             except SettingsUnreadable:
                 # Kept for a look, never lost; the live homes still hold every value (`seed` refills them).
-                os.replace(self.path, self.path.with_name(FILE_NAME + UNREADABLE_SUFFIX))
+                os.replace(self.path, self.unreadable_path)
                 doc = SettingsDoc()
             yield doc
 
@@ -362,8 +368,6 @@ def _build_wire(doc: SettingsDoc) -> dict:
         }
         if key is SettingKey.WORKSPACE:
             wire["context"], wire["account_id"] = record.context, record.account_id
-        if key is SettingKey.TRANSCRIPTS:
-            wire["log"] = [{"revision": e.revision, "value": e.value, "by": e.by, "at": e.at} for e in record.log]
         settings[key.value] = wire
     return {"settings": {**doc.unknown, **settings}, "version": doc.version}
 
@@ -381,7 +385,6 @@ def _parse_record(key: SettingKey, raw: object) -> Setting:
             at=raw.get("at"),
             context=raw.get("context"),
             account_id=raw.get("account_id"),
-            log=[LogEntry(int(e["revision"]), e.get("value"), e["by"], e["at"]) for e in raw.get("log") or []],
             claim=None if claim is None else Claim(int(claim["revision"]), int(claim["pid"]),
                                                    str(claim["start"]), str(claim["since"])),
             applied=None if applied is None else Applied(int(applied["revision"]), applied.get("value"),

@@ -52,9 +52,10 @@ class NavPullRequestCount:
                 someone to approve them (`awaitingWorkflowApproval`). Nothing
                 failed, so they are not in `failed`.
             behind_base (int): How many of them are behind their base branch with something left
-                to merge (`outOfDate`) and have CI that is not failing. Any kind of
-                pull request counts, on every page. Not a part of `total`: it is
-                the sum of the pull requests' `navBehind`.
+                to merge (`outOfDate`), are not in conflict with it and have CI
+                that is not failing. Any kind of pull request counts, on every
+                page. A conflicting one is in `inConflict` only. Not a part of
+                `total`: it is the sum of the pull requests' `navBehind`.
             in_conflict (int): How many of them are in conflict with their base branch, whatever
                 their CI. Not a part of `total`: it is the sum of the pull requests'
                 `navConflict`.

@@ -7,6 +7,7 @@ from jinja2 import Environment, FileSystemLoader, meta
 from pytest_mock import MockerFixture
 
 from asgi_webdav import __version__
+from asgi_webdav.constants import DAV_SYMLINK_CONTENT_TYPE
 from asgi_webdav.template import (
     _BUNDLED_TEMPLATES_DIR,
     TEMPLATE_MANIFEST,
@@ -57,6 +58,24 @@ def test_bundled_template_renders_with_html_escaping() -> None:
     )
 
     assert "&lt;file&gt;" in rendered
+
+
+def test_bundled_template_marks_symlink_and_escapes_name() -> None:
+    loader = TemplateLoader()
+
+    rendered = loader.get_template("dir_browser", "row_file.html").render(
+        item={
+            "href": "/link",
+            "name": "<link>",
+            "type": DAV_SYMLINK_CONTENT_TYPE,
+            "size": 0,
+            "modified": "today",
+            "is_symlink": True,
+        }
+    )
+
+    assert "&lt;link&gt;" in rendered
+    assert "(symlink)" in rendered
 
 
 def test_custom_template_falls_back_per_file(tmp_path: Path) -> None:

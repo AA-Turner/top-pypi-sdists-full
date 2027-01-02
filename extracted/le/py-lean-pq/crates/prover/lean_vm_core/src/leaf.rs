@@ -37,10 +37,13 @@ pub enum Coord {
     /// Column `s` of the stacked bytecode (§sec:e2e-bc, [`isa::Program::stacked_bytecode`]): public, not committed,
     /// both parties form its MLE.
     Public(usize),
+    /// Limb `k` of the public input's half `z`, on the two rows of its reads (§sec:memchan): public, like
+    /// [`Coord::Public`].
+    Input(usize),
     /// A sum of `Const`/`Col`/`Scaled`/`Prod` terms: any degree-2 form over the
     /// table's columns, which is all §sec:m3 asks of a coordinate. This is what
     /// carries a value a row DERIVES from its columns (an `XOR`/`MUL` result, a
-    /// `DEREF` store, a `JUMP` successor) without committing a column for it. Like [`Coord::Prod`],
+    /// `JUMP` successor) without committing a column for it. Like [`Coord::Prod`],
     /// only a table's blocks may carry one: the table sumcheck settles them,
     /// while a framework block has to split into per-column openings.
     Sum(Vec<Coord>),
@@ -55,7 +58,18 @@ impl Coord {
             Coord::Scaled(i, k) => *k * col(*i),
             Coord::Prod(i, j, k) => *k * col(*i) * col(*j),
             Coord::Sum(cs) => cs.iter().map(|c| c.value(col)).sum(),
-            Coord::Index | Coord::Public(_) => unreachable!("a table's bus block carries no virtual coordinate"),
+            Coord::Index | Coord::Public(_) | Coord::Input(_) => {
+                unreachable!("a table's bus block carries no virtual coordinate")
+            }
+        }
+    }
+
+    /// The coordinate with its products with a column of `zero` as zeros.
+    fn without_zero_products(&self, zero: &[bool]) -> Self {
+        match self {
+            Coord::Prod(i, j, _) if zero[*i] || zero[*j] => Coord::Const(F64::ZERO),
+            Coord::Sum(cs) => Coord::Sum(cs.iter().map(|c| c.without_zero_products(zero)).collect()),
+            _ => self.clone(),
         }
     }
 }
@@ -76,6 +90,15 @@ impl Block {
             kappa,
             rows: 1 << kappa,
             coords,
+        }
+    }
+
+    /// The same leaves without the products with a column of `zero`, which neither the leaves nor the table sumcheck
+    /// then compute.
+    fn without_zero_products(&self, zero: &[bool]) -> Self {
+        Self {
+            coords: self.coords.iter().map(|c| c.without_zero_products(zero)).collect(),
+            ..*self
         }
     }
 }
@@ -158,8 +181,9 @@ fn add_term(terms: &mut Vec<Term>, (source, coeff): Term) {
 }
 
 /// Flatten one coordinate into leaf terms at coefficient `w`, the stacked bytecode's
-/// columns numbered from `public`. A [`Coord::Sum`] spreads its children over the
-/// SAME `w`: they are one coordinate, so they share its `α`-power.
+/// columns numbered from `public`, then the public input's limbs. A [`Coord::Sum`]
+/// spreads its children over the SAME `w`: they are one coordinate, so they share its
+/// `α`-power.
 fn push_terms(c: &Coord, w: F192, public: usize, terms: &mut Vec<Term>, constant: &mut F192) {
     match *c {
         Coord::Const(v) => *constant += w.mul_base(v),
@@ -168,6 +192,7 @@ fn push_terms(c: &Coord, w: F192, public: usize, terms: &mut Vec<Term>, constant
         Coord::Prod(i, j, k) => add_term(terms, (Source::Prod(i, j), w.mul_base(k))),
         Coord::Index => add_term(terms, (Source::Index, w)),
         Coord::Public(s) => add_term(terms, (Source::Col(public + s), w)),
+        Coord::Input(k) => add_term(terms, (Source::Col(public + (1 << BUS_BITS) + k), w)),
         Coord::Sum(ref cs) => {
             for c in cs {
                 push_terms(c, w, public, terms, constant);
@@ -217,6 +242,8 @@ impl LeafBlock {
         for &(source, c) in &self.terms {
             acc ^= c.mul_base_unreduced(match source {
                 Source::Col(i) => cols[i][z],
+                // A product with a zero factor adds nothing: of a `KECCAK` row's flags, two are set.
+                Source::Prod(i, j) if cols[i][z].is_zero() || cols[j][z].is_zero() => continue,
                 Source::Prod(i, j) => cols[i][z] * cols[j][z],
                 Source::Index => index,
             });
@@ -277,7 +304,14 @@ impl LeafBlock {
             for (&(source, _), &c) in self.terms.iter().zip(&coeffs) {
                 match source {
                     Source::Col(i) => acc.add(c, load(cols[i], z)),
-                    Source::Prod(i, j) => acc.add(c, load(cols[i], z) * load(cols[j], z)),
+                    Source::Prod(i, j) => {
+                        // A product one of whose factors is zero on these rows adds nothing: of a `KECCAK` row's
+                        // flags, two are set.
+                        let (a, b) = (load(cols[i], z), load(cols[j], z));
+                        if !a.is_zero() && !b.is_zero() {
+                            acc.add(c, a * b);
+                        }
+                    }
                     Source::Index => acc.add(c, index),
                 }
             }
@@ -323,6 +357,11 @@ fn padded_products<'d>(src: &[F192], dst: &'d mut [MaybeUninit<F192>]) -> &'d mu
     // SAFETY: the products wrote `dst[..full]`, and the incomplete tuple's (the empty product for an empty one) the
     // one slot after them, if any.
     unsafe { dst.assume_init_mut() }
+}
+
+/// Which columns are zero on every row: a `KECCAK` flag's, when no row of the execution sets it.
+fn zero_columns(cols: &[&[F64]]) -> Vec<bool> {
+    parallel::map_collect(cols.len(), |c| cols[c].iter().all(|v| v.is_zero()))
 }
 
 /// Build every tree's leaves: block `b` row `z` holds `β − Σ_i w_i c_i(z)` for the
@@ -594,7 +633,7 @@ fn accumulate_form(c: &Coord, w: F192, base: usize, form: &mut BusForm) {
                 accumulate_form(c, w, base, form);
             }
         }
-        Coord::Index | Coord::Public(_) => {
+        Coord::Index | Coord::Public(_) | Coord::Input(_) => {
             unreachable!("a table's bus block carries no virtual coordinate")
         }
     }
@@ -721,14 +760,25 @@ pub(crate) fn prove_balance(
     count: &[Block],
     cols: &[&[F64]],
     stacked_bytecode: &[u64],
+    public_input: [F192; 2],
     owners: &[Vec<Option<(usize, usize)>>; 3],
     tables: &[(usize, usize)],
     ps: &mut ProverState,
 ) -> BusProof {
-    // The columns [`Coord::Public`] names.
+    // The columns [`Coord::Public`] names, then the [`Coord::Input`] limbs, each a column of the two halves.
+    let [first, second] = public_input.map(|half| half.to_limbs().map(F64));
+    let input: [[F64; 2]; 3] = std::array::from_fn(|k| [first[k], second[k]]);
     let public: Vec<&[F64]> = cast_slice(stacked_bytecode)
         .chunks_exact(stacked_bytecode.len() >> BUS_BITS)
+        .chain(input.iter().map(|limb| &limb[..]))
         .collect();
+    let zero = zero_columns(cols);
+    let [push, pull, count] = &[push, pull, count].map(|blocks| {
+        blocks
+            .iter()
+            .map(|b| b.without_zero_products(&zero))
+            .collect::<Vec<_>>()
+    });
     let push_lay = layout(push);
     let pull_lay = layout(pull);
     let mut count_lay = layout(count);
@@ -739,7 +789,7 @@ pub(crate) fn prove_balance(
     let count_w = count_weights();
     // The leaves keep the all-one padding implicit; decomposition uses the full logical depth.
     count_lay.mu = push_lay.mu;
-    let blocks = [push, pull, count];
+    let blocks = [&push[..], pull, count];
     let lays = [&push_lay, &pull_lay, &count_lay];
     let sides = sides(blocks, lays, &w, &count_w, beta);
     let leaves = crate::stage!("Bus leaves", || build_leaves(sides, cols, &public));
@@ -834,12 +884,37 @@ mod tests {
         leaves
     }
 
+    /// A product is left out if one of its factors is zero on every row, and only then.
+    #[test]
+    fn products_with_a_zero_column_are_left_out() {
+        let (ones, zeros, mixed) = (
+            [F64::ONE; 4],
+            [F64::ZERO; 4],
+            [F64::ZERO, F64::ZERO, F64::ZERO, F64::ONE],
+        );
+        let zero = zero_columns(&[&ones, &zeros, &mixed]);
+        assert_eq!(zero, [false, true, false]);
+        let products = [(0, 1), (1, 2), (0, 2), (1, 1)].map(|(i, j)| Coord::Prod(i, j, F64::G));
+        let block = Block::full(
+            2,
+            vec![Coord::Sum(products.to_vec()), products[0].clone(), Coord::Col(1)],
+        );
+        let mut form = BusForm::new(3);
+        for c in &block.without_zero_products(&zero).coords {
+            accumulate_form(c, F192::ONE, 0, &mut form);
+        }
+        assert_eq!(form.prods, [(0, 2, F192::from(F64::G))]);
+        assert_eq!(form.coeffs, [F192::ZERO, F192::ONE, F192::ZERO]);
+    }
+
     /// The builder's leaves and products are their definitions, and its identity runs
     /// leave the proof as it is.
     #[test]
     fn built_leaves_match_the_definition() {
         let mut rng = StdRng::seed_from_u64(0x9E37_79B9_7F4A_7C15);
-        let columns: Vec<Vec<F64>> = (0..6).map(|_| (0..1 << 12).map(|_| rng.random()).collect()).collect();
+        let mut columns: Vec<Vec<F64>> = (0..6).map(|_| (0..1 << 12).map(|_| rng.random()).collect()).collect();
+        // Column 6 is zero, so its products are skipped.
+        columns.push(vec![F64::ZERO; 1 << 12]);
         let cols: Vec<&[F64]> = columns.iter().map(Vec::as_slice).collect();
         let bytecode: Vec<F64> = (0..1 << 11).map(|_| rng.random()).collect();
         let public = [bytecode.as_slice()];
@@ -851,7 +926,7 @@ mod tests {
                 Index,
                 count,
                 Prod(0, 2, g_pow(1)),
-                Sum(vec![Col(4), Scaled(5, g_pow(3))]),
+                Sum(vec![Col(4), Scaled(5, g_pow(3)), Prod(0, 6, g_pow(2))]),
             ]
         };
         let narrow = |count: Coord| vec![Const(F64(7)), Col(3), count, Public(0)];

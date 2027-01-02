@@ -61,6 +61,22 @@ class TimelineEventRole(StrEnum):
     SUBMITTER = "submitter"
 
 
+class TimelineEventExitVia(StrEnum):
+    """`attributes.via` of a process's `exit` event: how our own writers saw it end. Another word is kept as sent, and is never
+    read as a stop signal."""
+
+    #: A stop signal (SIGTERM) told it to end, whatever code it then left with.
+    SIGNAL = "signal"
+    #: The script called `sys.exit`.
+    SYS_EXIT = "sys.exit"
+    #: An exception nobody caught ended it.
+    EXCEPTHOOK = "excepthook"
+    #: A `SystemExit` left the run's own `with` block.
+    SYSTEM_EXIT = "SystemExit"
+    #: Whoever closed the run gave the code: `run.finish(exit_code=...)`.
+    EXIT_CODE = "exit_code"
+
+
 class TimelineEventSource(StrEnum):
     """`attributes.source` of a run's own events: who reported it. None: the run's own client."""
 

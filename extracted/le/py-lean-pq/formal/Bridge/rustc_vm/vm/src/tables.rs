@@ -1,23 +1,19 @@
-//! Phase 4, the table sumcheck (`NativeVm/Model/Tables.lean`), and phase 5, the public input
-//! (`NativeVm/Model/PublicInput.lean`).
+//! The table sumcheck (`NativeVm/Model/Tables.lean`).
 
 use crate::buf::Buf;
 use crate::bus::BusW;
 use crate::data::{TABLE_CLAIM_COUNT, TABLES, WIDTH_CAP};
-use crate::field::{EW, ONE, ZERO, dot, multilinear_eval, powers};
+use crate::field::{EW, ONE, ZERO, dot, powers};
 use crate::gkr::N_TREES;
-use crate::layout::{
-    FormBuf, LayoutW, MAX_TABLE_LOG, MEMORY_0, MEMORY_1, MEMORY_2, N_TABLES, evaluate, global_column_base,
-    is_virtual_column,
-};
+use crate::layout::{FormBuf, LayoutW, MAX_TABLE_LOG, N_TABLES, evaluate, global_column_base, is_virtual_column};
 use crate::stack::{CLAIM_CAP, ClaimsW, push_claim};
 use crate::transcript::{TState, require};
 
 /// `tablePointCap`: a table's point, at most `30` coordinates.
 pub const TABLE_POINT_CAP: usize = MAX_TABLE_LOG;
 
-// Five bus claims and three public input claims precede stack opening.
-const _: () = assert!(5 + TABLE_CLAIM_COUNT + 3 <= CLAIM_CAP);
+// The bus's five claims precede the tables'.
+const _: () = assert!(5 + TABLE_CLAIM_COUNT <= CLAIM_CAP);
 
 /// `EvalsAt`'s entry: a table's point and its evaluations.
 #[repr(C)]
@@ -92,7 +88,7 @@ fn table_sumcheck(
     require(final_sum == claim)
 }
 
-/// **Phase 4** (`tablePhase`): each table's point and evaluations into `evals`.
+/// **The table sumcheck** (`tablePhase`): each table's point and evaluations into `evals`.
 #[inline(never)]
 pub fn table_phase(t: &mut TState, layout: &LayoutW, bus: &BusW, evals: &mut [TableEvalW; N_TABLES]) -> Option<()> {
     let xi = t.sample_challenge();
@@ -102,7 +98,7 @@ pub fn table_phase(t: &mut TState, layout: &LayoutW, bus: &BusW, evals: &mut [Ta
     table_sumcheck(t, &layout.table_log_heights, bus, &form_powers, target, evals)
 }
 
-/// `tableColumnClaims`: append each table claim except the virtual words bound in phase 6.
+/// `tableColumnClaims`: append each table claim except the virtual words, which `keccak_phase` binds.
 #[inline(never)]
 pub fn table_column_claims(evals: &[TableEvalW; N_TABLES], claims: &mut ClaimsW) -> Option<()> {
     for (t, e) in evals.iter().enumerate() {
@@ -115,28 +111,4 @@ pub fn table_column_claims(evals: &[TableEvalW; N_TABLES], claims: &mut ClaimsW)
         }
     }
     Some(())
-}
-
-/// **Phase 5** (`publicInputPhase`): the three memory columns' claims at `(c, 0, …, 0)`, appended.
-#[inline(never)]
-pub fn public_input_phase(
-    t: &mut TState,
-    layout: &LayoutW,
-    public_input: &[u64; 4],
-    claims: &mut ClaimsW,
-) -> Option<()> {
-    let public_challenge = t.sample_challenge();
-    let limb = |l: usize| {
-        multilinear_eval(
-            &[EW::of_k(public_input[l]), EW::of_k(public_input[2 + l])],
-            &[public_challenge],
-        )
-    };
-    let mut point = [ZERO; TABLE_POINT_CAP + 1];
-    let n = 1 + layout.placement(MEMORY_0).variable_count.saturating_sub(1);
-    let point = point.get_mut(..n)?;
-    point[0] = public_challenge;
-    push_claim(claims, MEMORY_0, point, limb(0))?;
-    push_claim(claims, MEMORY_1, point, limb(1))?;
-    push_claim(claims, MEMORY_2, point, ZERO)
 }

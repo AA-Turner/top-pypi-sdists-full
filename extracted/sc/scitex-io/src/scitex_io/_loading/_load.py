@@ -112,7 +112,7 @@ def _load_impl(
 
     Supported Extensions
     -------------------
-    - Data formats: .csv, .tsv, .xls, .xlsx, .xlsm, .xlsb, .json, .yaml, .yml
+    - Data formats: .csv, .tsv, .xls, .xlsx, .xlsm, .xlsb, .json, .jsonl, .yaml, .yml
     - Scientific: .npy, .npz, .mat, .hdf5, .con
     - ML/DL: .pth, .pt, .cbm, .joblib, .pkl
     - Documents: .txt, .log, .event, .md, .docx, .pdf, .xml
@@ -192,13 +192,12 @@ def _load_impl(
     if ext is not None:
         detected_ext = ext.lstrip(".")
     else:
-        # Compound extensions contributed by optional providers (e.g.
-        # figrecipe's .fig.zip / .plt.zip) take precedence over the bare
-        # last-segment extension.
+        # Match archive formats on their full suffix before the bare ".zip".
+        from .._builtin_handlers import ZARR_ZIP_EXT
         from .._optional_providers import OPTIONAL_COMPOUND_EXTS
 
         _lpath_lower = lpath.lower()
-        for _compound in OPTIONAL_COMPOUND_EXTS:
+        for _compound in (ZARR_ZIP_EXT, *OPTIONAL_COMPOUND_EXTS):
             if _lpath_lower.endswith(_compound):
                 compound_ext = _compound
                 break

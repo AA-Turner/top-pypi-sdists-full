@@ -2,22 +2,34 @@
 
 """Unit tests for the music service data structures."""
 
+import importlib
+import sys
+import warnings
 from xml.sax.saxutils import escape
 
 import pytest
 
+import soco
 from soco.exceptions import DIDLMetadataError
-from soco.ms_data_structures import (
-    MSAlbum,
-    MSAlbumList,
-    MSArtist,
-    MSArtistTracklist,
-    MSCollection,
-    MSFavorites,
-    MSPlaylist,
-    MSTrack,
-)
 from soco.xml import XML
+
+# The deprecation warning on import is tested explicitly below
+with warnings.catch_warnings():
+    warnings.filterwarnings(
+        "ignore",
+        message="The soco.ms_data_structures module is deprecated",
+        category=DeprecationWarning,
+    )
+    from soco.ms_data_structures import (
+        MSAlbum,
+        MSAlbumList,
+        MSArtist,
+        MSArtistTracklist,
+        MSCollection,
+        MSFavorites,
+        MSPlaylist,
+        MSTrack,
+    )
 
 ##############################################################################
 # Example XML and the content dict to compare with for MS items              #
@@ -215,7 +227,7 @@ class FakeMusicService:
         """Form the URI."""
         mime_type_to_extension = {"audio/aac": "mp4"}
         uris = {
-            MSTrack: "x-sonos-http:{item_id}.{extension}?sid={service_id}&" "flags=32",
+            MSTrack: "x-sonos-http:{item_id}.{extension}?sid={service_id}&flags=32",
             MSAlbum: "x-rincon-cpcontainer:{extended_id}",
             MSAlbumList: "x-rincon-cpcontainer:{extended_id}",
             MSPlaylist: "x-rincon-cpcontainer:{extended_id}",
@@ -253,7 +265,7 @@ def common_tests(class_, xml_, dict_, parent_id, helpers):
     assert item_from_dict.to_dict == dict_
 
     # MusicServiceItem.didl_metadata
-    # NOTE! These tests is reliant on the attributes being put in the same
+    # NOTE! These tests are reliant on the attributes being put in the same
     # order by ElementTree and so it might fail if that changes
     if item_from_xml.can_play:
         dict_encoded = {}
@@ -326,7 +338,7 @@ def test_ms_album_search(helpers):
 
 
 def test_ms_artist_search(helpers):
-    """Test the MSAlbum item when instantiated from a search."""
+    """Test the MSArtist item when instantiated from a search."""
     common_tests(
         MSArtist,
         MS_ARTIST_SEARCH_XML,
@@ -337,7 +349,7 @@ def test_ms_artist_search(helpers):
 
 
 def test_ms_playlist_search(helpers):
-    """Test the MSAlbum item when instantiated from a search."""
+    """Test the MSAlbumList item when instantiated from a search."""
     item_from_xml, item_from_dict = common_tests(
         MSAlbumList,
         MS_PLAYLIST_SEARCH_XML,
@@ -364,3 +376,13 @@ def test_ms_item_repr_is_text():
     assert str(item) == repr(item)
     item.content["title"] = None
     assert repr(item).startswith("<MSTrack '{'")
+
+
+def test_deprecation_warning_on_import(monkeypatch):
+    """Test that importing the module issues a deprecation warning."""
+    # Import a fresh copy of the module, and restore the original module (in
+    # sys.modules and on the soco package) after the test
+    monkeypatch.delitem(sys.modules, "soco.ms_data_structures")
+    monkeypatch.setattr(soco, "ms_data_structures", soco.ms_data_structures)
+    with pytest.warns(DeprecationWarning, match="soco.music_services.data_structures"):
+        importlib.import_module("soco.ms_data_structures")

@@ -7,8 +7,8 @@
 //!   the GIL can be released for the whole evaluation;
 //! * reproducing the `pycocotools.mask` surface exactly (see `mask.rs`).
 //!
-//! Segmentation conversion is chunked: raw polygons/RLE strings are read under
-//! the GIL a chunk at a time and rasterised without it, so peak memory is
+//! Segmentation conversion is chunked: raw polygons/RLE strings are read from
+//! Python a chunk at a time and rasterised in Rust, so peak memory is
 //! "one chunk of raw geometry + the finished RLEs" rather than "every polygon
 //! in the dataset + every RLE".
 
@@ -29,7 +29,6 @@ use pyo3::types::{PyBytes, PyDict, PyFloat, PyInt, PyList, PyString};
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 use std::time::Instant;
 use ufcoco_core::eval::{
     EvalParams, Evaluator as CoreEvaluator, GeomStore, ImgEval, Instances, IouType,
@@ -471,7 +470,7 @@ fn attach_masks(geom: &mut GeomStore, built: BuiltMasks) {
 }
 
 fn rasterise_chunks(
-    chunks: std::sync::mpsc::Receiver<Vec<(RawSegm, u32, u32)>>,
+    chunks: impl IntoIterator<Item = Vec<(RawSegm, u32, u32)>>,
     want_boundary: bool,
     boundary_dilation: f64,
     timings: &ExtractTimings,
@@ -481,9 +480,21 @@ fn rasterise_chunks(
         masks: Vec::with_capacity(capacity),
         boundaries: Vec::with_capacity(if want_boundary { capacity } else { 0 }),
     };
-    while let Ok(chunk) = chunks.recv() {
+    for chunk in chunks {
         let t = Instant::now();
         if !want_boundary {
+            if chunk.len() <= 4 {
+                // Small per-image calls can reuse a single polygon scratch
+                // without a round trip through the Rayon worker pool.
+                let mut scratch = rle::PolyScratch::default();
+                for (raw, h, w) in &chunk {
+                    out.masks.push(raw_to_rle(raw, *h, *w, &mut scratch));
+                }
+                timings
+                    .rasterise_ns
+                    .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                continue;
+            }
             // Indexed parallel extension writes directly into the reserved
             // final column; no per-chunk pair vector or header copy is needed.
             out.masks.par_extend(
@@ -524,7 +535,7 @@ fn rasterise_chunks(
 
 /// Read both annotation sets, rasterising behind a single worker.
 ///
-/// Reading annotations out of Python needs the GIL; rasterising them does not.
+/// Reading annotations requires an attached Python thread. Rasterising them does not.
 /// So one worker thread takes finished chunks and rasterises them across the
 /// rayon pool while this thread keeps reading, and total time becomes
 /// max(read, rasterise) instead of their sum.
@@ -548,7 +559,7 @@ fn extract_both(
     boundary_dilation: f64,
 ) -> PyResult<(Instances, Instances, ExtractTimings)> {
     let keys = Keys::new(py);
-    let timings: Arc<ExtractTimings> = Arc::default();
+    let timings = ExtractTimings::default();
     let needs_mask = matches!(iou_type, IouType::Segm | IouType::Boundary);
     let mut gt = new_instances(gt_anns.len(), iou_type, boundary_dilation);
     let mut dt = new_instances(dt_anns.len(), iou_type, boundary_dilation);
@@ -561,67 +572,49 @@ fn extract_both(
         0
     };
 
-    let (gt_masks, dt_masks) = std::thread::scope(|scope| -> PyResult<(BuiltMasks, BuiltMasks)> {
-        let (tx_raw, rx_raw) = std::sync::mpsc::sync_channel::<Vec<(RawSegm, u32, u32)>>(2);
-        let worker_timings = Arc::clone(&timings);
-        let worker = scope.spawn(move || {
-            rasterise_chunks(
-                rx_raw,
-                false,
-                boundary_dilation,
-                &worker_timings,
-                mask_count,
-            )
-        });
-
-        let mut raw_chunk: Vec<(RawSegm, u32, u32)> = Vec::with_capacity(CHUNK);
-        let outcome = read_annotations(
-            gt_anns,
-            true,
-            iou_type,
-            img_sizes,
-            img_slot,
-            cat_slot,
-            &keys,
-            needs_mask,
-            &mut gt,
-            &mut raw_chunk,
-            &tx_raw,
-            &timings,
-            true,
-        )
-        .and_then(|()| {
+    let mut read = |chunk: &mut Vec<_>, sender: Option<&ChunkSender>| -> PyResult<()> {
+        for (anns, is_gt, inst) in [(gt_anns, true, &mut gt), (dt_anns, false, &mut dt)] {
             read_annotations(
-                dt_anns,
-                false,
-                iou_type,
-                img_sizes,
-                img_slot,
-                cat_slot,
-                &keys,
-                needs_mask,
-                &mut dt,
-                &mut raw_chunk,
-                &tx_raw,
+                anns, is_gt, iou_type, img_sizes, img_slot, cat_slot, &keys, inst, chunk, sender,
                 &timings,
-                false,
-            )
-        });
-        if outcome.is_ok() && !raw_chunk.is_empty() {
-            let _ = tx_raw.send(raw_chunk);
+            )?;
         }
-        // Closing the channel is what lets the worker finish; it must
-        // happen on the error path too.
-        drop(tx_raw);
-        let mut built = worker.join().expect("mask worker panicked");
-        outcome?;
-        let dt_masks = built.split_off(gt_mask_count.min(built.masks.len()));
-        Ok((built, dt_masks))
-    })?;
+        Ok(())
+    };
 
-    attach_masks(&mut gt.geom, gt_masks);
+    // Without a second chunk there is no overlap to exploit. Boxes and
+    // keypoints never produce masks, and compact inputs supply empty lists.
+    // Preserve GT before DT, the same split point, and detached Rayon work.
+    let mut raw_chunk = Vec::with_capacity(mask_count.min(CHUNK));
+    let mut built = if mask_count <= CHUNK {
+        read(&mut raw_chunk, None)?;
+        if raw_chunk.is_empty() {
+            return Ok((gt, dt, timings));
+        }
+        py.detach(|| rasterise_chunks([raw_chunk], false, boundary_dilation, &timings, mask_count))
+    } else {
+        std::thread::scope(|scope| -> PyResult<BuiltMasks> {
+            let (tx, rx) = std::sync::mpsc::sync_channel(2);
+            let worker = scope
+                .spawn(|| rasterise_chunks(rx, false, boundary_dilation, &timings, mask_count));
+            let outcome = read(&mut raw_chunk, Some(&tx));
+            // Close the channel even on conversion errors. Do not block
+            // interpreter synchronization while the worker drains the queue.
+            let flush = outcome.is_ok() && !raw_chunk.is_empty();
+            let built = py.detach(move || {
+                if flush {
+                    let _ = tx.send(raw_chunk);
+                }
+                drop(tx);
+                worker.join().expect("mask worker panicked")
+            });
+            outcome?;
+            Ok(built)
+        })?
+    };
+    let dt_masks = built.split_off(gt_mask_count.min(built.masks.len()));
+    attach_masks(&mut gt.geom, built);
     attach_masks(&mut dt.geom, dt_masks);
-    let timings = Arc::try_unwrap(timings).unwrap_or_default();
     Ok((gt, dt, timings))
 }
 
@@ -630,7 +623,7 @@ fn extract_both(
 /// `read` and `rasterise` overlap by design, so they do not sum to the total.
 /// `read_blocked` is the part of `read` spent waiting for the rasteriser to
 /// catch up: if it is large the rasteriser is the bottleneck, if it is ~0 the
-/// GIL-bound reading is.
+/// annotation reader is.
 #[derive(Default)]
 struct ExtractTimings {
     gt_read_ns: AtomicU64,
@@ -639,7 +632,9 @@ struct ExtractTimings {
     rasterise_ns: AtomicU64,
 }
 
-/// The GIL-bound half of extraction: scalar fields straight into `inst`, raw
+type ChunkSender = std::sync::mpsc::SyncSender<Vec<(RawSegm, u32, u32)>>;
+
+/// The Python half of extraction: scalar fields straight into `inst`, raw
 /// geometry batched out to the rasteriser.
 #[allow(clippy::too_many_arguments)]
 fn read_annotations(
@@ -650,12 +645,10 @@ fn read_annotations(
     img_slot: &SlotMap,
     cat_slot: &SlotMap,
     keys: &Keys<'_>,
-    needs_mask: bool,
     inst: &mut Instances,
     raw_chunk: &mut Vec<(RawSegm, u32, u32)>,
-    tx_raw: &std::sync::mpsc::SyncSender<Vec<(RawSegm, u32, u32)>>,
+    tx_raw: Option<&ChunkSender>,
     timings: &ExtractTimings,
-    is_gt_side: bool,
 ) -> PyResult<()> {
     let t_read = Instant::now();
     for (i, item) in anns.iter().enumerate() {
@@ -778,12 +771,12 @@ fn read_annotations(
             }
         }
 
-        if needs_mask && raw_chunk.len() >= CHUNK {
+        if let Some(tx_raw) = tx_raw.filter(|_| raw_chunk.len() >= CHUNK) {
             // Blocks once the worker is two chunks behind, which is the
             // backpressure that bounds raw-geometry memory.
             let chunk = std::mem::replace(raw_chunk, Vec::with_capacity(CHUNK));
             let t_block = Instant::now();
-            let sent = tx_raw.send(chunk);
+            let sent = anns.py().detach(|| tx_raw.send(chunk));
             timings
                 .read_blocked_ns
                 .fetch_add(t_block.elapsed().as_nanos() as u64, Ordering::Relaxed);
@@ -792,7 +785,7 @@ fn read_annotations(
             }
         }
     }
-    let counter = if is_gt_side {
+    let counter = if is_gt {
         &timings.gt_read_ns
     } else {
         &timings.dt_read_ns
@@ -1431,9 +1424,10 @@ fn append_index(
     Ok(())
 }
 
-// Python object extraction and blocking rasterizer joins have not been audited
-// for free-threaded execution. Require the GIL until that audit is complete.
-#[pymodule(gil_used = true)]
+// Each evaluator owns its state. Python objects stay on the calling thread,
+// and rasteriser workers receive only owned Rust geometry. Callers must not
+// mutate shared inputs or use the same mutable evaluator concurrently.
+#[pymodule(gil_used = false)]
 fn _ufcoco(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Evaluator>()?;
     m.add("OUTCOME_IGNORED", ufcoco_core::IGNORED)?;

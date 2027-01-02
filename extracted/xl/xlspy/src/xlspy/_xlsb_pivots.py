@@ -29,7 +29,15 @@ from typing import Any
 from ._xlsb_metadata import read_wide, records, replace_records, wide_string
 from .biff_utils import build_record
 from .excel_dates import datetime_to_serial
-from .pivots import _BLANK, PivotRender, _is_number, _sort_key, _Stats
+from .pivots import (
+    _BLANK,
+    _XLSB_SHOW_VALUES_AS_CODES,
+    PivotRender,
+    _is_number,
+    _show_as_parts,
+    _sort_key,
+    _Stats,
+)
 from .refs import column_label, parse_cell_range
 
 CT_PIVOT_TABLE_BIN = "application/vnd.ms-excel.pivotTable"
@@ -395,14 +403,16 @@ def pivot_layout_bin(render: PivotRender, data_field_format_ids: list[int | None
         parts.append(build_record(_END_PIS))
     parts.append(build_record(_DIS, struct.pack("<I", len(render.value_captions))))
     for column, spec, numfmt in zip(render.value_indices, pivot.value_specs, data_field_format_ids):
+        show_name, base_field, base_item = _show_as_parts(spec, render.column_names, render.row_field)
+        show_code = _XLSB_SHOW_VALUES_AS_CODES.get(show_name, 0)
         payload = (
             struct.pack(
                 "<6I",
                 column,
                 _XLSB_SUBTOTAL_CODES[spec.function],
-                0,
-                0,
-                0,
+                show_code,
+                base_field,
+                base_item,
                 numfmt or 0,
             )
             + b"\x01"
@@ -633,9 +643,7 @@ def decode_pivot_table(data: bytes) -> dict[str, Any]:
             facts["page_fields"].append(struct.unpack_from("<I", payload, 0)[0])
         elif kind == _DI and len(payload) >= 25:
             # The three DWORDs after the subtotal code carry the "show values
-            # as" calculation (showAs/baseField/baseItem); xlspy writes zeros
-            # there and rewrites them as zeros when a pivot is edited, so a
-            # nonzero triple marks a calculation the edit path cannot keep.
+            # as" calculation (showAs/baseField/baseItem, [MS-XLSB] 2.4.244).
             column, code, show_as, base_field, base_item, numfmt = struct.unpack_from("<i5I", payload, 0)
             caption = _wide_at(payload, 25)
             function = _XLSB_CODE_FUNCTIONS.get(code, f"code{code}")

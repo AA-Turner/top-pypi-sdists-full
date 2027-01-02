@@ -207,7 +207,7 @@ class GroundTravelNamespace:
         mode train.
 
         Example:
-            res = client.ground_travel.search(date="2027-01-31", destination="Prague", origin="Berlin")
+            res = client.ground_travel.search(date="2027-02-01", destination="Prague", origin="Berlin")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "ground_travel.search", dict(input), options
@@ -264,7 +264,7 @@ class AsyncGroundTravelNamespace:
         mode train.
 
         Example:
-            res = client.ground_travel.search(date="2027-01-31", destination="Prague", origin="Berlin")
+            res = client.ground_travel.search(date="2027-02-01", destination="Prague", origin="Berlin")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "ground_travel.search", dict(input), options

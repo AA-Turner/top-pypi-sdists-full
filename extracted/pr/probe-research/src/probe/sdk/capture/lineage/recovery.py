@@ -87,11 +87,17 @@ def recover_orphans(client: Any, *, now: float | None = None, late_only: bool = 
             owner = {}
         if not isinstance(owner, dict):
             continue
-        if not offline:
-            if owner.get("base_url") and url and not is_same_service(owner["base_url"], url):
-                continue
-            if owner.get("token_id") and token and owner["token_id"] != token:
-                continue
+        # A test worker can leave a spool without an owner. The next login
+        # must never adopt it, even for an empty report or a late hash.
+        if not offline and not (
+            owner.get("run_id") == run_id
+            and is_same_service(owner.get("base_url"), url)
+            and token
+            and owner.get("token_id") == token
+        ):
+            if not owner and not late_only:
+                _clear_dead_folder(directory, now)
+            continue
         noted = owner.get("writes") is True
         # Late hashes first: a closed run's, complete when written.
         if _late_files(directory):
@@ -103,7 +109,7 @@ def recover_orphans(client: Any, *, now: float | None = None, late_only: bool = 
             elif offline or takes_late:
                 late_reads = True if offline else bool(takes_reads)
                 late_writes = noted and (True if offline else bool(takes_writes))
-                if _resend_late(run_id, late_to, reads=late_reads, writes=late_writes):
+                if _resend_late(run_id, directory, late_to, reads=late_reads, writes=late_writes):
                     sent += 1
         if late_only:
             continue
@@ -111,7 +117,7 @@ def recover_orphans(client: Any, *, now: float | None = None, late_only: bool = 
         # exec launcher waiting on its child) may still write or send these.
         if _live_here(directory):
             continue
-        spools = _collectable_spools(run_id)
+        spools = _collectable_spools(directory)
         if any(_spool_owner(s) == (host, me) for s in spools):
             continue
         try:
@@ -162,9 +168,10 @@ def _recover_one(
 ) -> bool:
     """Send (or, when nothing takes them, drop) one dead run's leftover spools
     to ``target``. True when lists were queued."""
+    directory = spools[0].parent
     if not reads and not writes:
-        _consumed[run_id] = spools
-        discard(run_id)
+        _consumed[directory] = spools, False
+        discard(run_id, directory=directory)
         return False
     try:
         got = collect_all(
@@ -174,6 +181,7 @@ def _recover_one(
             reads=reads,
             writes=writes,
             recovered=True,
+            directory=directory,
         )
         got.inputs_coverage["recovered"] = True
         got.outputs_coverage["recovered"] = True
@@ -181,13 +189,14 @@ def _recover_one(
             target,
             run_id,
             got,
+            directory=directory,
             reads=reads,
             writes=writes,
             observations=_server_takes(target, OBSERVATIONS_FEATURE) is True,
         )
         return True
     except Exception:  # noqa: BLE001
-        _consumed.pop(run_id, None)
+        _consumed.pop(directory, None)
         return False
 
 
@@ -205,16 +214,16 @@ def recover_offline(run_id: str, queue_dir: str | os.PathLike) -> bool:
     try:
         if not directory.is_dir() or run_id in _active:
             return False
-        owner = _read_owner(run_id)
+        owner = _read_owner(directory)
         queued = bool(
             _late_files(directory)
             and _resend_late(
-                run_id, _OfflineQueue(os.fspath(queue_dir)), reads=True, writes=owner.get("writes") is True
+                run_id, directory, _OfflineQueue(os.fspath(queue_dir)), reads=True, writes=owner.get("writes") is True
             )
         )
         if _live_here(directory):
             return queued
-        spools = _collectable_spools(run_id)
+        spools = _collectable_spools(directory)
         if not spools:
             return queued
         return queued | _recover_one(
@@ -256,7 +265,7 @@ def _clear_dead_bindings() -> None:
 def _clear_dead_folder(directory: Path, now: float) -> None:
     """A run folder with no spool left: remove it once no process may still
     write its first -- no live marker, and older than ORPHAN_AGE_S."""
-    if any(directory.glob("*.jsonl")) or _late_files(directory) or _live_elsewhere(directory):
+    if any(directory.glob("*.jsonl")) or any(directory.glob("late.*.json")) or _live_elsewhere(directory):
         return
     try:
         age = now - directory.stat().st_mtime

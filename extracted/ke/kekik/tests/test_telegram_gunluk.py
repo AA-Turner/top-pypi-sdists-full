@@ -19,7 +19,7 @@ class GunlukTesti(GunlukKurulumu):
         bot.client.send_message = AsyncMock()
         await bot.hata_log(KeyError("gizli"), hedef)
         await asyncio.gather(*bot._gunlukler)
-        hedef.edit.assert_awaited_once_with("⚠️ Bir sorun oluştu. Birkaç dakika sonra yeniden deneyin.")
+        hedef.edit.assert_awaited_once_with("⚠️ Bir sorun oluştu. Birkaç dakika sonra yeniden dene.")
         self.assertIn("gizli", bot.client.send_message.await_args.args[1])
 
         bot.client.send_message.reset_mock()

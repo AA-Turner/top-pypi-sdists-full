@@ -19,7 +19,10 @@ and the match itself (``scenario.route.*``) as overrides
 sun, scenario parameters -- from the ODD, aimed at what earlier runs left
 uncovered when asked to (:mod:`autoware_carla_scenario.odd.sampler`); with
 constraints or a route search too, each drawn case takes one of their cases
--- in turn, unless the map decides some of the ODD's attributes (below).
+-- in turn, in a canonical order (each case's overrides sorted by key and
+value), so a case gets the same draw whatever order the sweep writes its
+keys in (#4623), unless the map decides some of the ODD's attributes
+(below).
 The run's own overrides may not set what a drawn case sets
 (:func:`expand_sweep`).
 A batch expanding several scenarios hands each the cases the earlier ones
@@ -265,7 +268,9 @@ def expand_sweep(
 
     With ``sweep.odd_sample``, ``count`` cases are drawn from the ODD
     (``odd_sample.odd``, else *odd*, the run's) and each is given a lanelet
-    case or route match -- in turn unless the map decides some of the ODD's
+    case or route match -- in turn, in the canonical order of
+    :func:`_canonical_order` (the order the keys are written in does not
+    matter, #4623), unless the map decides some of the ODD's
     attributes (docs/odd.md, "The road a case is on"): then each is put on a
     case in the buckets it drew, so a case may run more than once or not at
     all -- or none, when the sweep has neither. Without a ``count``, one case
@@ -1380,13 +1385,15 @@ def _with_relations_holding(
 #: The overrides of a route case that say where it stands among the others
 #: (:func:`expand_route`), left out of its draws' seed so that a case keeps
 #: its values when the map gains or loses another match (#2607).
-#: ``scenario.route.kerb_offset_m`` is the match's own, measured on the map:
-#: left out so that a sweep that starts measuring it draws as before.
+#: ``scenario.route.kerb_offset_m`` and ``scenario.route.speed_limit_kmh``
+#: are the match's own, measured on the map: left out so that a sweep that
+#: starts measuring one draws as before.
 _UNSEEDED_KEYS = frozenset(
     {
         "scenario.route.index",
         "scenario.route.case_count",
         "scenario.route.kerb_offset_m",
+        "scenario.route.speed_limit_kmh",
     }
 )
 
@@ -1705,6 +1712,29 @@ def _sweep_set_keys(
     return keys
 
 
+def _override_order(override: str) -> tuple[str, int, float, str]:
+    """Where *override* sorts among a case's overrides: by its key, then its
+    value -- a finite number by its value (``9`` before ``10``), before any
+    other value, by its text."""
+    key, _, value = override.partition("=")
+    try:
+        number = float(value)
+    except ValueError:
+        number = math.nan
+    if math.isfinite(number):
+        return key, 0, number, value
+    return key, 1, 0.0, value
+
+
+def _canonical_order(base_cases: Sequence[Sequence[str]]) -> list[int]:
+    """The indices of *base_cases* sorted by their overrides, each case's
+    sorted (:func:`_override_order`): an order that does not depend on the
+    order a sweep writes its keys in, nor its overrides within a case
+    (#4623).  Equal cases keep their order."""
+    keys = [sorted(_override_order(o) for o in case) for case in base_cases]
+    return sorted(range(len(base_cases)), key=keys.__getitem__)
+
+
 def _with_odd_samples(
     base_cases: list[list[str]],
     odd_sample: Mapping[Any, Any],
@@ -1728,7 +1758,11 @@ def _with_odd_samples(
     With *lanelet_map*, the attributes the map decides are drawn as well and
     each case is put on a base case in the buckets drawn (the module
     docstring), so a base case may run more than once, or not at all; without
-    it, the base cases are taken in turn.  The map reads each base case's
+    it, the base cases are taken in turn.  Either way the samples go with the
+    base cases in their canonical order (:func:`_canonical_order`), so a base
+    case gets the same sample whatever order the sweep writes its keys in
+    (#4623); taken in turn, the cases run as *base_cases* orders them, round
+    by round.  The map reads each base case's
     lanelet, one of *lanelets* (the constraints' pick, not the lanelet a
     walk-back moved its spawn to), or, without them, its
     ``ego.spawn_lanelet_id``, else its first ``*lanelet_id`` override
@@ -1781,6 +1815,15 @@ def _with_odd_samples(
             )
         ):
             raw[name] = False
+    # The base cases in a canonical order, whatever order the sweep writes
+    # its keys or their overrides in: the samples are paired with them in
+    # this order, so a combination keeps its ODD sample when the grid's keys
+    # are swapped (#4623).  *written* is each one's position as the sweep
+    # wrote it, which the runs keep.
+    written = _canonical_order(base_cases)
+    base_cases = [base_cases[j] for j in written]
+    if lanelets is not None:
+        lanelets = [lanelets[j] for j in written]
     readings: list[dict[str, tuple[str, Any]]] = []
     buckets: list[dict[str, str]] = []
     map_attributes: list[str] = []
@@ -1884,9 +1927,20 @@ def _with_odd_samples(
         )
     # Each run gets its case, to record with its outcome in its coverage file:
     # as it runs it, on the lanelet it is put on.
-    return [
+    runs = [
         [*case, *sample.overrides, odd_case]
         for case, sample, odd_case in zip(cases, samples, odd_cases)
+    ]
+    if map_attributes:
+        return runs
+    # Taken in turn, the base cases run in the order the sweep wrote them,
+    # each round of them as the one before: only which sample each gets
+    # follows the canonical order.  A last round short of a sample for every
+    # base case runs those first in the canonical order.
+    n = len(base_cases)
+    return [
+        runs[i]
+        for i in sorted(range(len(runs)), key=lambda i: (i // n, written[i % n]))
     ]
 
 
@@ -2894,8 +2948,12 @@ def _route_placer(
         kerb_pass_fits,
         road_users_fit,
     )
-    from ..route.model import KERB_OFFSET_KEY  # noqa: PLC0415
-    from ..route.positions import kerb_offset_m, route_anchor_s  # noqa: PLC0415
+    from ..route.model import KERB_OFFSET_KEY, SPEED_LIMIT_KEY  # noqa: PLC0415
+    from ..route.positions import (  # noqa: PLC0415
+        kerb_offset_m,
+        route_anchor_s,
+        start_speed_limit_kmh,
+    )
 
     excluded = _excluded_overrides({"exclude": exclude})
 
@@ -2918,6 +2976,7 @@ def _route_placer(
                 side=spec.ego_spawn_side,
                 ego_width_m=spec.ego_width_m,
                 ego_length_m=spec.ego_length_m,
+                ego_path_radius_m=spec.ego_path_radius_m,
             )
         except ValueError as exc:
             if quiet:
@@ -3000,6 +3059,30 @@ def _route_placer(
             # Written with ``++``: a package exported before the key existed
             # declares no such key (as DRAWN_PARAMS_KEY).
             values[f"++{KERB_OFFSET_KEY}"] = round(offset, 4)
+        if spec.speed_limit:
+            # The road the ego starts on: from its spawn to the first
+            # junction or the first segment's end.  A lower limit further on
+            # it reaches with room to slow down.
+            limit = start_speed_limit_kmh(
+                frame,
+                spec.ego_spawn_s,
+                route_anchor_s(frame, "segment:0:end"),
+                spawn[0],
+            )
+            if limit is None:
+                # A lanelet without a limit holds any segment speed_limit
+                # range, but a relation can read no unbounded value, and a
+                # run falls back to the simulator's limit there: skipped, as
+                # a match with no kerb to measure is.
+                logger.log(
+                    logging.DEBUG if quiet else logging.INFO,
+                    "Route match %s has no posted speed limit between the "
+                    "ego's spawn and the first junction or the end of its "
+                    "first segment; skipping it.",
+                    list(match.lanelet_ids),
+                )
+                return None
+            values[f"++{SPEED_LIMIT_KEY}"] = round(limit, 4)
         timeout = spec.timeout_seconds(match)
         if timeout is not None:
             # The route's own timeout (sweep.route.timeout): its time at the

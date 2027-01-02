@@ -4,6 +4,7 @@ import ast
 import bisect
 import builtins
 import csv
+import http.client
 import io
 import json
 import logging
@@ -28,6 +29,10 @@ except ModuleNotFoundError:  # pragma: no cover - Python < 3.11
     import tomli as tomllib
 
 from skylos.constants import DEFAULT_EXCLUDE_FOLDERS, get_non_library_dir_kind
+from skylos.core.dependency_registry_coverage import (
+    open_registry_url,
+    response_http_status,
+)
 from skylos.core.file_discovery import discover_source_files
 from skylos.core.python_distributions import (
     CURATED_IMPORT_PATHS,
@@ -828,6 +833,45 @@ def _context_has_local_python_file(ctx, relative_path):
     if _supports_directory_fd_access():
         return _is_local_python_file(ctx["repo_root"], relative_path)
     return relative_path in ctx["known_python_files"]
+
+
+def _local_dotted_module(ctx, dotted):
+    if len(dotted) > MAX_DEPENDENCY_SCOPE_PATH_CHARS:
+        return False
+    parts = dotted.split(".")
+    if not 2 <= len(parts) <= MAX_DEPENDENCY_SCOPE_COMPONENTS:
+        return False
+    if not all(part.isidentifier() for part in parts):
+        return False
+    module = Path(*parts)
+    if not (
+        _context_has_local_python_file(ctx, module.with_suffix(".py"))
+        or _context_has_local_python_file(ctx, module / "__init__.py")
+    ):
+        return False
+    # A plain module takes precedence over a namespace directory, so a
+    # matching leaf underneath it cannot satisfy a dotted import.
+    for parent in module.parents:
+        if (
+            parent.parts
+            and _context_has_local_python_file(ctx, parent.with_suffix(".py"))
+            and not _context_has_local_python_file(ctx, parent / "__init__.py")
+        ):
+            return False
+    return True
+
+
+def _local_namespace_import(ctx, mod, required_paths, from_imports):
+    """Prove each imported module when a namespace is outside the file list."""
+    if not required_paths or mod in ctx["installed_mapping"]:
+        return False
+    paths = set(required_paths)
+    for base, names in from_imports:
+        paths.update(f"{base}.{name}" for name in names)
+    return all(
+        path.startswith(mod + ".") and _local_dotted_module(ctx, path)
+        for path in paths
+    )
 
 
 def _configured_python_path(candidate):
@@ -3063,6 +3107,9 @@ def _save_pypi_cache(repo_root, cache_path, cache):
         logger.debug("Failed to save PyPI cache %s", cache_path)
 
 
+_PYPI_ALLOWED_HOSTS = frozenset({"pypi.org"})
+
+
 def _check_pypi_status(package_name, cache):
     normalized = _normalize_name(package_name)
 
@@ -3084,10 +3131,15 @@ def _check_pypi_status(package_name, cache):
         try:
             req = urllib.request.Request(url, method="GET")
             req.add_header("User-Agent", "skylos-dep-scanner/1.0")
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                if getattr(resp, "status", 200) == 200:
+            with open_registry_url(
+                req, allowed_hosts=_PYPI_ALLOWED_HOSTS, timeout=5
+            ) as resp:
+                status = response_http_status(resp)
+                if status == 200:
                     cache[normalized] = "exists"
                     return "exists"
+                cache[normalized] = "unknown"
+                return "unknown"
 
         except urllib.error.HTTPError as e:
             if e.code == 404:
@@ -3095,7 +3147,13 @@ def _check_pypi_status(package_name, cache):
             cache[normalized] = "unknown"
             return "unknown"
 
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        except (
+            urllib.error.URLError,
+            http.client.HTTPException,
+            TimeoutError,
+            OSError,
+            ValueError,
+        ):
             cache[normalized] = "unknown"
             return "unknown"
 
@@ -3205,6 +3263,10 @@ def _build_dependency_context(repo_root, py_files=None):
         # Repository caches are untrusted input, never absence/provider proof.
         "pypi_cache": {},
         "registry_unreachable": False,
+        "registry_failures": 0,
+        "registry_deadline": None,
+        "registry_lookup_seconds": 0.0,
+        "registry_unverified": set(),
         "environment_providers": None,
         "environment_inventories": {},
         "dist_modules": {},
@@ -3213,10 +3275,40 @@ def _build_dependency_context(repo_root, py_files=None):
     }
 
 
-def _tracked_pypi_status(name, ctx):
-    status = _check_pypi_status(name, ctx["pypi_cache"])
+def _budgeted_pypi_status(name, ctx):
+    import time
+
+    normalized = _normalize_name(name)
+    cache = ctx["pypi_cache"]
+    if normalized in cache:
+        return cache[normalized]
+    # File analysis can run for minutes between lookups. Charge only the
+    # registry calls to their budget and still honor an explicit deadline.
+    started = time.monotonic()
+    elapsed = ctx.get("registry_lookup_seconds", 0.0)
+    deadline = ctx.get("registry_deadline")
+    if (
+        ctx.get("registry_failures", 0) >= 3
+        or elapsed >= 30.0
+        or (deadline is not None and started >= deadline)
+    ):
+        return "unknown"
+    status = _check_pypi_status(name, cache)
+    ctx["registry_lookup_seconds"] = elapsed + (time.monotonic() - started)
+    if status == "unknown":
+        ctx["registry_failures"] = ctx.get("registry_failures", 0) + 1
+    else:
+        ctx["registry_failures"] = 0
+    return status
+
+
+def _tracked_pypi_status(name, ctx, *, subject=None):
+    status = _budgeted_pypi_status(name, ctx)
     if status == "unknown":
         ctx["registry_unreachable"] = True
+        label = subject or name
+        if label:
+            ctx.setdefault("registry_unverified", set()).add(str(label))
     return status
 
 
@@ -3643,6 +3735,7 @@ def _check_declared_providers(
         return None
     if unchecked and ctx["dist_lookups_failed"]:
         ctx["registry_unreachable"] = True
+        ctx.setdefault("registry_unverified", set()).add(mod)
     # Distribution naming, partial installed metadata and source-only/private
     # declarations cannot disprove an arbitrary module alias. Uncertainty is
     # not a finding: report only when no declared distribution is even
@@ -4561,8 +4654,12 @@ def _classify_import(
         direct_script=direct_script,
         local_fallbacks=local_fallbacks,
         submodules=submodules,
+        required_paths=required_paths,
+        from_imports=from_imports,
         root_only=root_only,
         external_ros_import=ros_runtime_paths.issuperset(required_paths or (mod,)),
+        optional_imports=optional_imports,
+        uncertain_imports=uncertain_imports,
     )
     if template is None:
         return None
@@ -4596,6 +4693,7 @@ def _classify_import(
                 )
             ):
                 _record_unverified(ctx, mod, "declared_environment_registry_unavailable")
+                ctx.setdefault("registry_unverified", set()).add(mod)
                 return None
     checked = _check_declared_providers(
         mod, template, ctx, required_paths=required_paths, from_imports=from_imports
@@ -4655,8 +4753,12 @@ def _classify_import_names(
     direct_script,
     local_fallbacks,
     submodules,
+    required_paths,
+    from_imports,
     root_only,
     external_ros_import,
+    optional_imports=frozenset(),
+    uncertain_imports=frozenset(),
 ):
     if not mod or mod.startswith("_"):
         return None
@@ -4684,6 +4786,7 @@ def _classify_import_names(
         or _is_file_local_import(mod, ctx, importer, direct_script=direct_script)
         or _is_nested_project_import(mod, ctx, importer)
         or mod in local_fallbacks
+        or _local_namespace_import(ctx, mod, required_paths, from_imports)
     ):
         return None
 
@@ -4728,6 +4831,15 @@ def _classify_import_names(
                 mod,
                 f"Undeclared ROS import '{mod}' in package.xml or Python manifest.",
             )
+        return None
+
+    if not manifest_context and (
+        mod in optional_imports or mod in ctx.get("repo_modules", ())
+    ):
+        return None
+
+    if mod in uncertain_imports:
+        _record_unverified(ctx, mod, "guarded_import_fallback_unproven")
         return None
 
     return _classify_registry_import(mod, ctx, manifest_context, submodules)
@@ -5101,6 +5213,12 @@ def _classify_mapped_import(mod, ctx, *, root_only=True):
 def _classify_registry_import(mod, ctx, manifest_context, submodules=frozenset()):
     pypi_status = _tracked_pypi_status(mod, ctx)
 
+    if pypi_status == "unknown":
+        ctx.setdefault("registry_unverified", set()).add(mod)
+        if not manifest_context:
+            _record_unverified(ctx, mod, "registry_unreachable")
+            return None
+
     if pypi_status == "missing":
         namespace_dist = _namespace_distribution(mod, submodules, ctx)
         if namespace_dist is not None:
@@ -5290,11 +5408,22 @@ class DependencyImportFindings(list):
 
     ``unverified_imports`` maps an import root to why it could not be
     verified; callers may show the count as a summary note.
+    ``registry_unreachable`` and ``registry_unverified`` record failed public
+    registry lookups so callers can fail closed instead of passing silently.
     """
 
-    def __init__(self, findings=(), *, unverified_imports=None):
+    def __init__(
+        self,
+        findings=(),
+        *,
+        unverified_imports=None,
+        registry_unreachable=False,
+        registry_unverified=(),
+    ):
         super().__init__(findings)
         self.unverified_imports = dict(unverified_imports or {})
+        self.registry_unreachable = bool(registry_unreachable)
+        self.registry_unverified = tuple(sorted(set(registry_unverified)))
 
 
 def scan_python_dependency_hallucinations(repo_root, py_files):
@@ -5399,6 +5528,8 @@ def scan_python_dependency_hallucinations(repo_root, py_files):
     return DependencyImportFindings(
         findings,
         unverified_imports=dict(sorted(unverified.items())),
+        registry_unreachable=bool(ctx.get("registry_unreachable")),
+        registry_unverified=ctx.get("registry_unverified", ()),
     )
 
 

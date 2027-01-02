@@ -1,4 +1,5 @@
 import hashlib
+import io
 import os
 import posixpath
 import secrets
@@ -6,7 +7,6 @@ import shutil
 import stat
 import warnings
 from concurrent import futures
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from importlib.metadata import entry_points
 from pathlib import Path
@@ -14,17 +14,20 @@ from types import SimpleNamespace
 
 import asyncssh
 import fsspec
+import mockssh.sftp
 import pytest
 from asyncssh import OPEN_REQUEST_SESSION_FAILED, ChannelOpenError
 from asyncssh.sftp import (
     SFTPAttrs,
     SFTPClient,
+    SFTPClientFile,
     SFTPFailure,
     SFTPFileAlreadyExists,
     SFTPNoSuchFile,
     SFTPNoSuchPath,
     SFTPOpUnsupported,
 )
+from fsspec.asyn import get_loop, sync
 
 from sshfs import SSHFileSystem
 from sshfs.file import SSHFile
@@ -87,6 +90,30 @@ def fs_hard_queue(ssh_server, user="user"):
         client_keys=[USERS[user]],
         pool_type=SFTPHardChannelPool,
     )
+
+
+@pytest.fixture
+def asyncssh_fs(request):
+    # mockssh only supports SFTP v3
+    server = sync(
+        get_loop(),
+        asyncssh.listen,
+        "127.0.0.1",
+        port=0,
+        server_host_keys=[USERS["user"]],
+        authorized_client_keys=f"{USERS['user']}.pub",
+        sftp_factory=True,
+        sftp_version=request.param,
+    )
+    host, port = server.sockets[0].getsockname()
+    yield SSHFileSystem(
+        host=host,
+        port=port,
+        username="user",
+        client_keys=[USERS["user"]],
+        sftp_client_kwargs={"sftp_version": request.param},
+    )
+    get_loop().call_soon_threadsafe(server.close)
 
 
 @pytest.fixture
@@ -219,13 +246,30 @@ def test_info_timestamps_are_tz_aware_utc(fs, remote_dir):
         assert details[key].tzinfo == UTC
 
 
-def test_decode_attributes_missing_timestamps(fs):
-    attrs = SFTPAttrs(
-        permissions=0o100644, size=0, uid=0, gid=0, atime=None, mtime=None
-    )
+def test_decode_attributes_missing_fields(fs):
+    attrs = SFTPAttrs(type=asyncssh.FILEXFER_TYPE_DIRECTORY)
     details = fs._decode_attributes(attrs)
+    assert details["type"] == "directory"
     assert details["time"] is None
     assert details["mtime"] is None
+
+
+@pytest.mark.parametrize("asyncssh_fs", [3, 4, 5, 6], indirect=True)
+def test_find_returns_file_types(asyncssh_fs, tmp_path):
+    (tmp_path / "dir").mkdir()
+    (tmp_path / "dir" / "file").touch()
+    (tmp_path / "link").symlink_to("dir")
+    os.mkfifo(tmp_path / "fifo")
+
+    found = asyncssh_fs.find(str(tmp_path), withdirs=True, detail=True)
+    types = {os.path.relpath(k, tmp_path): v["type"] for k, v in found.items()}
+    assert types == {
+        ".": "directory",
+        "dir": "directory",
+        "dir/file": "file",
+        "link": "link",
+        "fifo": "unknown",
+    }
 
 
 @pytest.fixture
@@ -374,6 +418,47 @@ def test_rm(fs, remote_dir):
     fs.touch(remote_dir + "/dir/c/a/")
     fs.rm(remote_dir + "/dir", recursive=True)
     assert not fs.exists(remote_dir + "/dir")
+
+
+def test_rm_glob(fs, remote_dir, plain_remote_dir):
+    for name in ["a.txt", "b.txt", "c.csv"]:
+        fs.touch(remote_dir + "/" + name)
+    fs.mkdir(remote_dir + "/dir.txt")
+    fs.touch(remote_dir + "/dir.txt/d")
+
+    fs.rm(remote_dir + "/*.txt", recursive=True)
+    assert os.listdir(plain_remote_dir) == ["c.csv"]
+
+    with pytest.raises(FileNotFoundError):
+        fs.rm(remote_dir + "/*.txt")
+
+
+def test_rm_existing_name_with_glob_characters(
+    fs, remote_dir, plain_remote_dir
+):
+    fs.touch(remote_dir + "/photo[1].jpg")
+    fs.touch(remote_dir + "/photo1.jpg")
+
+    fs.rm(remote_dir + "/photo[1].jpg")
+    assert os.listdir(plain_remote_dir) == ["photo1.jpg"]
+
+
+def test_rm_recursive_glob_with_nested_matches(
+    fs, remote_dir, plain_remote_dir
+):
+    fs.makedirs(remote_dir + "/dir/sub")
+    fs.touch(remote_dir + "/dir/a")
+    fs.touch(remote_dir + "/dir/sub/b")
+
+    fs.rm(remote_dir + "/dir/**", recursive=True)
+    assert os.listdir(plain_remote_dir) == []
+
+
+def test_rm_overlapping_paths(fs, remote_dir, plain_remote_dir):
+    fs.touch(remote_dir + "/a.txt")
+
+    fs.rm([remote_dir + "/*.txt", remote_dir + "/a.txt"])
+    assert os.listdir(plain_remote_dir) == []
 
 
 def test_rmdir_removes_directory(fs, remote_dir):
@@ -820,9 +905,11 @@ def test_open_block_size(fs, remote_dir):
     fs.touch(remote_dir + "/a.txt")
     with fs.open(remote_dir + "/a.txt", "rb") as file:
         assert file.blocksize == READ_BLOCK_SIZE * file.max_requests
+    with fs.open(remote_dir + "/a.txt", "rb", block_size=0) as file:
+        assert file.blocksize == READ_BLOCK_SIZE * file.max_requests
     with fs.open(remote_dir + "/b.txt", "wb") as file:
         assert file.blocksize == WRITE_BLOCK_SIZE * file.max_requests
-    # An explicit block_size always wins.
+    # An explicit block_size wins, unless it's 0.
     with fs.open(remote_dir + "/c.txt", "wb", block_size=4096) as file:
         assert file.blocksize == 4096 * file.max_requests
 
@@ -856,6 +943,99 @@ def test_determine_block_size():
     # asyncssh without the limits API at all.
     assert determine(reader, SimpleNamespace()) == READ_BLOCK_SIZE
     assert determine(writer, SimpleNamespace()) == WRITE_BLOCK_SIZE
+
+
+def test_open_size(fs, remote_dir):
+    path = remote_dir + "/a.txt"
+    with fs.open(path, "wb") as stream:
+        stream.write(b"0123456789")
+        assert stream.size == 10
+    with fs.open(path, "rb") as stream:
+        stream.read(4)
+        assert stream.size == 10
+
+
+def test_read_block(fs, remote_dir):
+    path = remote_dir + "/a.txt"
+    fs.pipe_file(path, b"one\ntwo\nthree\n")
+    assert fs.read_block(path, 0, 6, b"\n") == b"one\ntwo\n"
+    assert fs.read_block(path, 6, 20, b"\n") == b"three\n"
+    assert fs.read_block(path, 4, None) == b"two\nthree\n"
+
+
+def test_open_readinto(fs, remote_dir):
+    path = remote_dir + "/a.txt"
+    fs.pipe_file(path, b"0123456789")
+    with fs.open(path, "rb") as stream:
+        buffer = bytearray(6)
+        assert stream.readinto(buffer) == 6
+        assert buffer == b"012345"
+        assert stream.readinto(buffer) == 4
+        assert buffer == b"678945"
+        assert stream.readinto(buffer) == 0
+
+    with io.BufferedReader(fs.open(path, "rb")) as stream:
+        assert stream.read(3) == b"012"
+        assert stream.peek(1).startswith(b"3")
+        assert stream.seek(-2, io.SEEK_END) == 8
+        assert stream.read() == b"89"
+
+
+@pytest.mark.parametrize("mode, data", [("x", "data"), ("xb", b"data")])
+def test_open_x(fs, remote_dir, mode, data):
+    path = remote_dir + "/a.txt"
+    with fs.open(path, mode) as stream:
+        assert stream.writable()
+        assert not stream.readable()
+        stream.write(data)
+    assert fs.cat_file(path) == b"data"
+
+
+def test_open_x_existing_file(fs, remote_dir):
+    path = remote_dir + "/a.txt"
+    fs.pipe_file(path, b"data")
+    with pytest.raises(FileExistsError):
+        fs.open(path, "xb")
+    assert fs.cat_file(path) == b"data"
+
+
+def test_open_x_broken_link(fs, plain_remote_dir):
+    path = Path(plain_remote_dir, "link")
+    path.symlink_to("missing")
+    with pytest.raises(FileExistsError):
+        fs.open(str(path), "xb")
+
+
+def test_open_x_after_concurrent_delete(fs, plain_remote_dir, monkeypatch):
+    path = Path(plain_remote_dir, "a.txt")
+    path.touch()
+    original_open = SFTPClient.open
+
+    async def open(self, *args, **kwargs):
+        try:
+            return await original_open(self, *args, **kwargs)
+        except SFTPFailure:
+            path.unlink()
+            raise
+
+    monkeypatch.setattr(SFTPClient, "open", open)
+    fs.open(str(path), "xb").close()
+    assert path.exists()
+
+
+def test_open_x_other_failure(fs, remote_dir, monkeypatch):
+    # Such as a full disk
+    async def open(*args, **kwargs):
+        raise SFTPFailure("Failure")
+
+    monkeypatch.setattr(SFTPClient, "open", open)
+    with pytest.raises(SFTPFailure):
+        fs.open(remote_dir + "/a.txt", "xb")
+
+
+def test_open_w_directory(fs, remote_dir):
+    with pytest.raises(SFTPFailure):
+        fs.open(remote_dir, "wb")
 
 
 def test_open_rw(fs, remote_dir):
@@ -894,6 +1074,70 @@ def test_open_rwa(fs, remote_dir):
 
     with fs.open(remote_dir + "/c.txt", "rb") as stream:
         assert stream.read() == data * 400
+
+
+@pytest.fixture
+def remote_reads(monkeypatch):
+    """The sizes that the files ask the server for"""
+    sizes = []
+    read = SFTPClientFile.read
+
+    async def spy(self, size=-1, offset=None):
+        sizes.append(size)
+        return await read(self, size, offset)
+
+    monkeypatch.setattr(SFTPClientFile, "read", spy)
+    return sizes
+
+
+def test_read_lines(fs, remote_dir, remote_reads):
+    path = remote_dir + "/a.txt"
+    lines = [b"x" * (i % 100) + b"\n" for i in range(2000)]
+    fs.pipe_file(path, b"".join(lines))
+    with fs.open(path, "rb") as stream:
+        assert list(stream) == lines
+    # Not a request for every byte
+    assert len(remote_reads) < 5
+
+
+@pytest.mark.parametrize("block_size", [None, 4096, 2**20])
+def test_read_lines_while_file_grows(
+    fs, plain_remote_dir, monkeypatch, block_size
+):
+    path = Path(plain_remote_dir, "a.txt")
+    line = b"x" * 99 + b"\n"
+    path.write_bytes(line * 5_000)
+    original_read = mockssh.sftp.SFTPHandle.read
+
+    def read(self, offset, length):
+        data = original_read(self, offset, length)
+        if offset > 500_000:
+            # The file grows right after a read past its end
+            path.write_bytes(line * 20_000)
+        return data
+
+    monkeypatch.setattr(mockssh.sftp.SFTPHandle, "read", read)
+    with fs.open(str(path), "rb", block_size=block_size) as stream:
+        # asyncssh fills gaps between parallel reads with zeros
+        assert set(stream) == {line}
+
+
+def test_read_after_readline(fs, remote_dir):
+    path = remote_dir + "/a.txt"
+    fs.pipe_file(path, b"one\ntwo\n" + b"x" * 200_000)
+    with fs.open(path, "rb") as stream:
+        assert stream.readline() == b"one\n"
+        assert stream.tell() == 4
+        assert stream.read(2) == b"tw"
+        assert stream.read() == b"o\n" + b"x" * 200_000
+
+
+def test_read_whole_file_at_once(fs, remote_dir, remote_reads):
+    path = remote_dir + "/a.txt"
+    fs.pipe_file(path, b"data")
+    with fs.open(path, "rb") as stream:
+        assert stream.read() == b"data"
+    assert len(remote_reads) == 1
 
 
 def test_open_r_seek(fs, remote_dir):
@@ -944,6 +1188,27 @@ def test_put_file(fs, remote_dir, file_path, tmp_path):
 
     with fs.open(remote_dir + f"/{file_path}") as stream:
         assert stream.read() == b"data"
+
+
+def test_put_file_from_symlink(fs, plain_remote_dir, tmp_path):
+    (tmp_path / "local.txt").write_bytes(b"data")
+    link = tmp_path / "link.txt"
+    link.symlink_to("local.txt")
+    path = Path(plain_remote_dir, "file.txt")
+    fs.put_file(str(link), str(path))
+    assert not path.is_symlink()
+    assert path.read_bytes() == b"data"
+
+
+def test_put_recursive_without_following_symlinks(
+    fs, plain_remote_dir, tmp_path
+):
+    (tmp_path / "private.txt").write_bytes(b"private")
+    (tmp_path / "tree").mkdir()
+    (tmp_path / "tree" / "link.txt").symlink_to("../private.txt")
+    remote = plain_remote_dir + "/tree/"
+    fs.put(f"{tmp_path}/tree/", remote, recursive=True, follow_symlinks=False)
+    assert os.readlink(remote + "link.txt") == "../private.txt"
 
 
 @pytest.fixture
@@ -1013,6 +1278,7 @@ def test_get_recursive(fs, remote_dir, plain_remote_dir, tmp_path):
     (remote / "empty").mkdir()
     (remote / "a.txt").write_bytes(b"a")
     (remote / "dir" / "b.txt").write_bytes(b"b")
+    (remote / "link.txt").symlink_to("a.txt")
     local = tmp_path / "local"
 
     fs.get(remote_dir + "/", str(local) + "/", recursive=True)
@@ -1020,6 +1286,8 @@ def test_get_recursive(fs, remote_dir, plain_remote_dir, tmp_path):
     assert (local / "a.txt").read_bytes() == b"a"
     assert (local / "dir" / "b.txt").read_bytes() == b"b"
     assert (local / "empty").is_dir()
+    assert not (local / "link.txt").is_symlink()
+    assert (local / "link.txt").read_bytes() == b"a"
 
 
 def test_concurrency_for_raw_commands(fs, remote_dir):
@@ -1063,6 +1331,75 @@ def test_cat_file_sync(fs, remote_dir, plain_remote_dir):
     ), "The content read from the file does not match the content written."
 
 
+@pytest.mark.parametrize(
+    "start, end",
+    [
+        (3, 10),
+        (3, None),
+        (None, 5),
+        (3, 0),
+        (-6, -1),
+        (-100, None),
+        (15, 100),
+        (100, None),
+    ],
+)
+def test_cat_file_range(fs, plain_remote_dir, start, end):
+    content = b"0123456789abcdefghij"
+    path = Path(plain_remote_dir) / "a.txt"
+    path.write_bytes(content)
+    assert fs.cat_file(str(path), start=start, end=end) == content[start:end]
+
+
+def test_cat_file_range_reads_only_the_range(
+    fs, plain_remote_dir, monkeypatch
+):
+    # Larger than one SFTP read, so the range takes several requests
+    content = secrets.token_bytes(500_000)
+    path = Path(plain_remote_dir) / "a.bin"
+    path.write_bytes(content)
+
+    lengths = []
+    original_read = mockssh.sftp.SFTPHandle.read
+
+    def read(self, offset, length):
+        lengths.append(length)
+        return original_read(self, offset, length)
+
+    monkeypatch.setattr(mockssh.sftp.SFTPHandle, "read", read)
+
+    # Compared outside the assert, since pytest's diff of them is huge
+    data = fs.cat_file(str(path), start=1000, end=301_000)
+    matches = data == content[1000:301_000]
+    assert matches
+    assert sum(lengths) == 300_000
+
+
+def test_cat_file_range_past_end_of_growing_file(
+    fs, plain_remote_dir, monkeypatch
+):
+    path = Path(plain_remote_dir) / "a.log"
+    path.write_bytes(b"x" * 1000)
+    original_read = mockssh.sftp.SFTPHandle.read
+
+    def read(self, offset, length):
+        data = original_read(self, offset, length)
+        if offset > 1000:
+            # The file grows right after a read past its end
+            path.write_bytes(b"x" * 100_000)
+        return data
+
+    monkeypatch.setattr(mockssh.sftp.SFTPHandle, "read", read)
+    assert b"\0" not in fs.cat_file(str(path), start=0, end=100_000)
+
+
+def test_cat_ranges(fs, plain_remote_dir):
+    path = Path(plain_remote_dir) / "a.txt"
+    path.write_bytes(b"0123456789")
+    ranges = fs.cat_ranges([str(path)] * 2, [0, -4], [5, None])
+    assert ranges == [b"01234", b"6789"]
+
+
 def test_pipe_file(fs, remote_dir):
     test_data = b"Test data for pipe_file" * (2**20)  # 1 MB of test data
     test_file_path = remote_dir + "/test_pipe_file.txt"
@@ -1073,6 +1410,77 @@ def test_pipe_file(fs, remote_dir):
         assert (
             f.read() == test_data
         ), "The data read from the file does not match the data written."
+
+
+def pipe_file(fs, tmp_path, path, data, **kwargs):
+    fs.pipe_file(path, data, **kwargs)
+
+
+def put_file(fs, tmp_path, path, data, **kwargs):
+    local = tmp_path / "local.txt"
+    local.write_bytes(data)
+    fs.put_file(str(local), path, **kwargs)
+
+
+@pytest.mark.parametrize("upload", [pipe_file, put_file])
+def test_create_after_file_exists_keeps_it(fs, remote_dir, tmp_path, upload):
+    path = remote_dir + "/new/file.txt"
+    upload(fs, tmp_path, path, b"first", mode="create")
+    with pytest.raises(FileExistsError):
+        upload(fs, tmp_path, path, b"second", mode="create")
+    assert fs.cat_file(path) == b"first"
+
+    upload(fs, tmp_path, path, b"third")
+    assert fs.cat_file(path) == b"third"
+
+
+@pytest.mark.parametrize("upload", [pipe_file, put_file])
+def test_create_existing_directory(fs, plain_remote_dir, tmp_path, upload):
+    with pytest.raises(FileExistsError):
+        upload(fs, tmp_path, plain_remote_dir, b"data", mode="create")
+
+
+@pytest.mark.parametrize("upload", [pipe_file, put_file])
+def test_create_without_overwriting(fs, plain_remote_dir, tmp_path, upload):
+    # New files are read-only, so they can't be opened again for writing
+    umask = os.umask(0o222)
+    try:
+        path = plain_remote_dir + "/file.txt"
+        upload(fs, tmp_path, path, b"data", mode="create")
+    finally:
+        os.umask(umask)
+    assert fs.cat_file(path) == b"data"
+
+
+def test_create_without_following_symlinks(fs, plain_remote_dir, tmp_path):
+    link = tmp_path / "link.txt"
+    link.symlink_to("local.txt")
+    path = plain_remote_dir + "/new/link.txt"
+    options = {"mode": "create", "follow_symlinks": False}
+    fs.put_file(str(link), path, **options)
+    assert os.readlink(path) == "local.txt"
+
+    existing = plain_remote_dir + "/file.txt"
+    fs.pipe_file(existing, b"data")
+    with pytest.raises(asyncssh.SFTPFailure):
+        fs.put_file(str(link), existing, **options)
+    assert fs.cat_file(existing) == b"data"
+
+
+def test_put_file_create_progress(fs, remote_dir, tmp_path):
+    local = tmp_path / "local.txt"
+    local.write_bytes(b"data")
+    callback = fsspec.Callback()
+    path = remote_dir + "/file.txt"
+    fs.put_file(str(local), path, callback=callback, mode="create")
+    assert (callback.size, callback.value) == (4, 4)
+
+
+def test_create_from_directory_leaves_no_file(fs, plain_remote_dir, tmp_path):
+    path = plain_remote_dir + "/file.txt"
+    with pytest.raises(IsADirectoryError):
+        fs.put_file(str(tmp_path), path, mode="create")
+    assert not fs.exists(path)
 
 
 def test_pipe_file_existing_directory(fs, plain_remote_dir, makedirs_calls):
@@ -1118,12 +1526,17 @@ def test_pipe_file_top_level_path(fs, monkeypatch):
         def __init__(self, path):
             self.path = path
 
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc_info):
+            pass
+
         async def write(self, data):
             written[self.path] = data
 
-    @asynccontextmanager
     async def open(self, path, mode):
-        yield File(path)
+        return File(path)
 
     monkeypatch.setattr(SFTPClient, "open", open)
     fs.pipe_file("/a.txt", b"data")

@@ -1005,6 +1005,33 @@ pub fn raw_dialect() -> Dialect {
         // Base Expression element is the right thing to reference for everything
         // which functions as an expression, but could include literals.
         (
+            "FunctionNameExclusionGrammar".into(),
+            one_of(vec![
+                Ref::new("DatePartFunctionNameSegment").to_matchable(),
+                Ref::new("ColumnsExpressionFunctionNameSegment").to_matchable(),
+                Ref::new("ValuesClauseSegment").to_matchable(),
+            ])
+            .to_matchable()
+            .into(),
+        ),
+        // Dialects such as MySQL allow only specific typed literals, e.g. DATE '...'.
+        (
+            "TypedLiteralGrammar".into(),
+            Sequence::new(vec![
+                Ref::new("DatatypeSegment").to_matchable(),
+                one_of(vec![
+                    Ref::new("QuotedLiteralSegment").to_matchable(),
+                    Ref::new("NumericLiteralSegment").to_matchable(),
+                    Ref::new("BooleanLiteralGrammar").to_matchable(),
+                    Ref::new("NullLiteralSegment").to_matchable(),
+                    Ref::new("DateTimeLiteralGrammar").to_matchable(),
+                ])
+                .to_matchable(),
+            ])
+            .to_matchable()
+            .into(),
+        ),
+        (
             "BaseExpressionElementGrammar".into(),
             one_of(vec![
                 Ref::new("LiteralGrammar").to_matchable(),
@@ -1565,11 +1592,7 @@ pub fn raw_dialect() -> Dialect {
                     Sequence::new(vec![
                         Sequence::new(vec![
                             Ref::new("FunctionNameSegment")
-                                .exclude(one_of(vec![
-                                    Ref::new("DatePartFunctionNameSegment").to_matchable(),
-                                    Ref::new("ColumnsExpressionFunctionNameSegment").to_matchable(),
-                                    Ref::new("ValuesClauseSegment").to_matchable(),
-                                ]))
+                                .exclude(Ref::new("FunctionNameExclusionGrammar"))
                                 .to_matchable(),
                             Ref::new("FunctionContentsSegment").to_matchable(),
                         ])
@@ -4597,10 +4620,7 @@ pub fn raw_dialect() -> Dialect {
                         .to_matchable(),
                     ])
                     .config(|this| {
-                        this.terminators = vec![
-                            Ref::new("LimitClauseSegment").to_matchable(),
-                            Ref::new("FrameClauseUnitGrammar").to_matchable(),
-                        ]
+                        this.terminators = vec![Ref::new("LimitClauseSegment").to_matchable()]
                     })
                     .to_matchable(),
                     MetaSegment::dedent().to_matchable(),
@@ -5202,18 +5222,7 @@ pub fn raw_dialect() -> Dialect {
                         .to_matchable(),
                     ])
                     .to_matchable(),
-                    Sequence::new(vec![
-                        Ref::new("DatatypeSegment").to_matchable(),
-                        one_of(vec![
-                            Ref::new("QuotedLiteralSegment").to_matchable(),
-                            Ref::new("NumericLiteralSegment").to_matchable(),
-                            Ref::new("BooleanLiteralGrammar").to_matchable(),
-                            Ref::new("NullLiteralSegment").to_matchable(),
-                            Ref::new("DateTimeLiteralGrammar").to_matchable(),
-                        ])
-                        .to_matchable(),
-                    ])
-                    .to_matchable(),
+                    Ref::new("TypedLiteralGrammar").to_matchable(),
                     Ref::new("LocalAliasSegment").to_matchable(),
                     Ref::new("ListComprehensionGrammar").to_matchable(),
                 ])
@@ -6010,11 +6019,7 @@ pub(super) fn numeric_literal(cursor: &mut Cursor) -> bool {
             }
 
             let next_char = cursor.peek();
-            if next_char == '.' || next_char.is_ascii_alphanumeric() || next_char == '_' {
-                return false;
-            }
-
-            true
+            !(next_char == '.' || next_char.is_ascii_alphanumeric() || next_char == '_')
         }
         _ => false,
     }

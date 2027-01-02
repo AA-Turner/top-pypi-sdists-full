@@ -59,15 +59,6 @@ pub struct Execution {
     /// Legitimate unconstrained cells are absent by construction, not by
     /// exemption: a range-check touch only links its two cells, reading neither,
     /// and an arithmetic back-solve writes its operand before reading it.
-    ///
-    /// A placed `KECCAK` write is the exception this list does not show: it keeps its
-    /// cells' bytes outside the 20-byte value (`fill_b`, `part_b`, `part_a`,
-    /// `fill_a`) without an instruction read, so in a cell nothing wrote before they
-    /// are zero here and prover-chosen in a proof. The program must pin them: never
-    /// read such a cell, read it only as a `val` slot of a value placed at byte 0,
-    /// whose bytes 20 to 32 the row pins to zero, or write the cell whole with a
-    /// value it computes. A whole write of a hinted value pins them only as far as
-    /// the program constrains the hint.
     pub unconstrained_reads: Vec<u32>,
     pub(crate) trace: Trace, // rows + final access-count columns, emitted in the same walk
 }
@@ -197,17 +188,13 @@ pub enum Fault {
     HaltOutsideMain { fp: u32 },
     /// Too many instructions: runaway recursion, or a loop that never ends.
     StepLimit,
-    /// A `KECCAK` cell holds bits its read form pins otherwise.
+    /// A word a `KECCAK` reads holds a byte beyond those its layout gives it.
     KeccakInput { cell: u32 },
 }
 
-/// The longest run the interpreter executes: at most the longest a stack can commit, every step a row of at least
-/// `MIN_COMMITTED_COLUMNS` committed columns, and short enough for every access count to fit the `u32` exponent.
-pub(super) const MAX_STEPS: usize = {
-    let commit = (1 << verifier::MAX_STACKED_LOG) / crate::tables::MIN_COMMITTED_COLUMNS;
-    let counts = (u32::MAX as usize - 1) / crate::keccak::ROW_CELLS;
-    if commit < counts { commit } else { counts }
-};
+/// The longest run the interpreter executes, the longest a stack can commit: every step is a row of at least
+/// `MIN_COMMITTED_COLUMNS` committed columns.
+pub(super) const MAX_STEPS: usize = (1 << verifier::MAX_STACKED_LOG) / crate::tables::MIN_COMMITTED_COLUMNS;
 
 impl ExecError {
     #[cold]
@@ -231,11 +218,6 @@ impl std::error::Error for ExecError {}
 /// A word as its limbs, most significant first.
 fn word(w: F192) -> String {
     format!("{:x}:{:x}:{:x}", w.c2, w.c1, w.c0)
-}
-
-/// A `KECCAK` cell's word from its two lanes: its top limb is zero.
-fn cell_word([c0, c1]: isa::Limbs) -> F192 {
-    F192::new(c0, c1, 0)
 }
 
 /// Bit `j` of a word read as a 192-bit integer, `c0` its low limb.
@@ -266,7 +248,7 @@ impl std::fmt::Display for Fault {
             ),
             Self::NotInK { what, value } => write!(f, "{what} is not a K-valued word ({})", word(*value)),
             Self::NotAGPower { what, value } => write!(f, "{what} is not a g-power in range (0x{:016x})", value.0),
-            Self::BackSolveThroughZero => write!(f, "cannot back-solve MUL through a zero operand"),
+            Self::BackSolveThroughZero => write!(f, "cannot back-solve GFMUL through a zero operand"),
             Self::Witness(problem) => write!(f, "{problem}"),
             Self::OutOfMemory => write!(
                 f,
@@ -275,7 +257,7 @@ impl std::fmt::Display for Fault {
             ),
             Self::HaltOutsideMain { fp } => write!(f, "the halt pc reached in frame {fp}, not main's"),
             Self::StepLimit => write!(f, "step limit of {MAX_STEPS} exceeded (runaway recursion?)"),
-            Self::KeccakInput { cell } => write!(f, "KECCAK: cell {cell} holds bits its form pins otherwise"),
+            Self::KeccakInput { cell } => write!(f, "KECCAK: cell {cell} holds a byte beyond its layout's"),
         }
     }
 }
@@ -500,8 +482,8 @@ pub(super) trait Machine {
     fn put(&mut self, cell: u32, v: F192) -> Result<(), ExecError>;
     /// Read the running access count and advance it.
     fn bump(&mut self, cell: u32) -> u32;
-    /// `DEREF` in cell mode: the equality `m[a2] == m[a3]`.
-    fn deref_cell(&mut self, a2: u32, a3: u32) -> Result<(), ExecError>;
+    /// `DEREF`: the equality `m[a2] == m[a3]`.
+    fn equate(&mut self, a2: u32, a3: u32) -> Result<(), ExecError>;
     /// The counts read since the last call went to row `row` of `table`.
     #[inline(always)]
     fn row(&mut self, _table: Table, _row: usize) {}
@@ -515,9 +497,9 @@ pub(super) trait Machine {
     fn abandoned(&self) -> bool {
         false
     }
-    fn g_note(&mut self, k: usize);
+    /// `g^k`, announced: an address about to be stored in memory.
+    fn g_note(&mut self, k: usize) -> F64;
     fn g_grow(&mut self, upto: usize);
-    fn g_pow(&mut self, k: usize) -> F64;
     /// The discrete log of `x`, if it is a g-power below `bound` (at most `MAX_INDEX`).
     fn g_log_below(&mut self, x: F64, bound: usize) -> Option<u32>;
 
@@ -675,8 +657,9 @@ impl Machine for Mem<'_> {
         let c = self.at(cell);
         let (word, count, fresh) = (c.word, c.count, c.state != State::Written);
         c.state = State::Written;
-        c.count = count + 1;
-        self.counts = self.counts.max(count + 1);
+        let next = count.wrapping_add(1);
+        c.count = next;
+        self.counts = self.counts.max(next);
         if fresh {
             self.unwritten_reads.push(cell);
         }
@@ -689,21 +672,24 @@ impl Machine for Mem<'_> {
         }
         Ok(())
     }
-    // The column's `×g`, on the exponent. A run makes fewer than `2^32` accesses in all, so
-    // it cannot wrap.
+    // The column's `×g`, on the exponent. Every access commits a count word of its own, among other columns, so a run
+    // whose layout the prover accepts makes fewer than `2^32` accesses in all and no count reaches `2^32`. A run of
+    // more can wrap a count, here or where `read` and the segments increment one: the prover refuses it by its row
+    // counts alone, before it uses any access count.
     #[inline(always)]
     fn bump(&mut self, cell: u32) -> u32 {
         let c = self.at(cell);
         let count = c.count;
-        c.count = count + 1;
-        self.counts = self.counts.max(count + 1);
+        let next = count.wrapping_add(1);
+        c.count = next;
+        self.counts = self.counts.max(next);
         count
     }
     // Carry a written side to the other (`put` checks it when both are), or link two
     // unwritten sides until either is written. A range-check touch may leave both
     // unwritten for good: only the validity of `a2` matters there.
     #[inline(always)]
-    fn deref_cell(&mut self, a2: u32, a3: u32) -> Result<(), ExecError> {
+    fn equate(&mut self, a2: u32, a3: u32) -> Result<(), ExecError> {
         if self.is_written(a2) {
             self.put(a3, self.word(a2))
         } else if self.is_written(a3) {
@@ -722,16 +708,12 @@ impl Machine for Mem<'_> {
         self.dbg_hint = hint;
     }
     #[inline(always)]
-    fn g_note(&mut self, k: usize) {
-        self.g.note(k);
+    fn g_note(&mut self, k: usize) -> F64 {
+        self.g.note(k)
     }
     #[inline(always)]
     fn g_grow(&mut self, upto: usize) {
         self.g.grow_to(upto);
-    }
-    #[inline(always)]
-    fn g_pow(&mut self, k: usize) -> F64 {
-        self.g.pow(k)
     }
     #[inline(always)]
     fn g_log_below(&mut self, x: F64, bound: usize) -> Option<u32> {
@@ -772,7 +754,7 @@ fn bits_base<M: Machine>(m: &mut M, fp: u32, dest: BitsDest, len: u32, what: &'s
 
 /// Run the program in write-once *fill* mode to produce its [`Execution`]:
 /// the final memory image and the step count, or why it has none. The public
-/// input seeds the first two memory cells `m[0], m[1]` (§sec:e2e-pi), and `witness`
+/// input seeds the first two memory cells `m[0], m[1]` (§sec:memchan), and `witness`
 /// names the streams of the program's `hint_witness` calls, each with one entry per
 /// call, in the order they are popped, and no two with one name. It may dispatch on the
 /// pool, so a pool task never calls it.
@@ -831,8 +813,8 @@ fn execute_once(
     }
 
     // The write-once data memory, each cell's access count and write state with its word,
-    // and g^j, covering the pcs and return targets and the main frame, then grown by each
-    // reservation and each lookup past it, with its reverse index g^j ↦ j.
+    // and g^j, covering the pcs and the main frame, then grown by each reservation and
+    // each lookup past it, with its reverse index g^j ↦ j.
     let n0 = program.main_frame.max(2) as usize;
     let (plan, streams) = Plan::new(program, witness);
     let mut m = Mem {
@@ -844,19 +826,20 @@ fn execute_once(
         program,
         dbg_pc: 0,
         dbg_hint: None,
-        g: GPow::new((program.prog.len() + 2).max(program.main_frame as usize)),
+        g: GPow::new(program.prog.len().max(program.main_frame as usize)),
     };
     m.ensure(n0 - 1);
-    // Seed the public input into m[0], m[1] (addresses g^0, g^1, §sec:e2e-pi).
-    m.put(0, public_input[0])?;
-    m.put(1, public_input[1])?;
+    // Seed the public input into m[0], m[1] (addresses g^0, g^1), and take the verifier's boundary reads of them as
+    // their first reads (§sec:memchan).
+    for (cell, half) in (0..).zip(public_input) {
+        m.put(cell, half)?;
+        m.bump(cell);
+    }
 
     let mut run = Run::new(0, 0, program.main_frame, streams, program.prog.len());
-    // `DBG_PROF=1`: per-pc step counts, printed as a per-function cycle
+    // `DBG_PROF=1`, with the `dbg-env` feature: per-pc step counts, printed as a per-function cycle
     // profile after the run (needs `fn_ranges`, i.e. a compiled program).
-    run.prof = std::env::var("DBG_PROF")
-        .is_ok()
-        .then(|| vec![0u64; program.prog.len()]);
+    run.prof = (cfg!(feature = "dbg-env") && std::env::var("DBG_PROF").is_ok()).then(|| vec![0u64; program.prog.len()]);
     // A profile and a print see every step in serial order.
     if segments && run.prof.is_none() && !plan.printing {
         if !super::segments::run(&plan, &mut m, &mut run, keccak_steps)? {
@@ -999,7 +982,6 @@ pub(super) fn walk<M: Machine>(
                     RHint::Alloc { .. } => "Alloc",
                     RHint::AllocDyn { .. } => "AllocDyn",
                     RHint::AllocArm { .. } => "AllocArm",
-                    RHint::CellAddress { .. } => "CellAddress",
                     RHint::WitnessStack { .. } => "WitnessStack",
                     RHint::WitnessHeap { .. } => "WitnessHeap",
                     RHint::Log2Ceil { .. } => "Log2Ceil",
@@ -1014,12 +996,6 @@ pub(super) fn walk<M: Machine>(
                 match h {
                     RHint::FrameAddress { offset } => {
                         m.g_note(at(fp, *offset)? as usize);
-                    }
-                    RHint::CellAddress { ptr, cell } => {
-                        let cell = at(fp, *cell)? as usize;
-                        m.g_grow(cell);
-                        let address = m.g_pow(cell);
-                        m.put(at(fp, *ptr)?, F192::from(address))?;
                     }
                     // A fresh region: write its base `g^{next_free}` into the
                     // pointer cell (once) and reserve `size` cells, the last below
@@ -1084,12 +1060,11 @@ pub(super) fn walk<M: Machine>(
                         let base = next_free;
                         next_free = run_at(base, size, 0).map_err(fail)?;
                         m.g_grow(next_free as usize);
-                        // The base is about to become a pointer in memory.
-                        m.g_note(base as usize);
                         if next_free > base {
                             m.ensure(next_free as usize - 1);
                         }
-                        let p = m.g_pow(base as usize);
+                        // The base becomes a pointer in memory.
+                        let p = m.g_note(base as usize);
                         m.put(cell, F192::from(p))?;
                     }
                     RHint::Print { label, cell } => {
@@ -1157,7 +1132,6 @@ pub(super) fn walk<M: Machine>(
                         m.put(at(fp, *dst)?, F192::from(primitives::field::g_pow(mu as usize)))?;
                     }
                     RHint::BitDecompose { value, bits, nbits } => {
-                        assert!(*nbits <= 192, "a machine word has 192 bits");
                         let v = m.get(at(fp, *value)?);
                         let bb = bits_base(m, fp, *bits, *nbits, "decompose pointer").map_err(fail)?;
                         for j in 0..*nbits {
@@ -1184,9 +1158,6 @@ pub(super) fn walk<M: Machine>(
                         width,
                         count,
                     } => {
-                        // In `u64`, where the sum cannot wrap back below the word's bits.
-                        let end = u64::from(*start) + u64::from(*width) * u64::from(*count);
-                        assert!(end <= 192, "a machine word has 192 bits");
                         let v = m.get(at(fp, *value)?);
                         let bb =
                             bits_base(m, fp, *dest, offset.saturating_add(*count), "windows pointer").map_err(fail)?;
@@ -1230,7 +1201,6 @@ pub(super) fn walk<M: Machine>(
                         }
                     }
                     RHint::FieldLimbs { value, base, len } => {
-                        assert!((1..=3).contains(len), "an F192 value has three K limbs");
                         let v = m.get(at(fp, *value)?);
                         let limbs = v.to_limbs();
                         let base = run(fp, *base, *len)?;
@@ -1246,8 +1216,6 @@ pub(super) fn walk<M: Machine>(
                 m.hint(None);
             }
         }
-        // Cover the g-powers this step may index (g²·pc return target, g^fp).
-        m.g_grow((pc as usize + 2).max(fp as usize));
 
         let bytecode_read = {
             let v = bytecode_count[pc as usize];
@@ -1320,7 +1288,7 @@ pub(super) fn walk<M: Machine>(
                 });
                 pc += 1;
             }
-            Op::Deref { o1, o2, o3, mode } => {
+            Op::Deref { o1, o2, o3 } => {
                 let a1 = at(fp, o1)?;
                 let (p, r1) = m.read(a1);
                 let p_addr = p.as_base().ok_or_else(|| fail(Fault::WildPointer { value: p }))?;
@@ -1334,21 +1302,7 @@ pub(super) fn walk<M: Machine>(
                         .ok_or_else(|| fail(Fault::WildPointer { value: p }))?,
                 };
                 let a3 = at(fp, o3)?;
-                match mode {
-                    DerefMode::Cell => m.deref_cell(a2, a3)?,
-                    DerefMode::Pc => {
-                        // The return target and the frame base are stored as
-                        // addresses, and JUMP reads them back.
-                        m.g_note(pc as usize + 2);
-                        let v = F192::from(m.g_pow(pc as usize + 2));
-                        m.put(a2, v)?;
-                    }
-                    DerefMode::Fp => {
-                        m.g_note(fp as usize);
-                        let v = F192::from(m.g_pow(fp as usize));
-                        m.put(a2, v)?;
-                    }
-                }
+                m.equate(a2, a3)?;
                 let r2 = m.bump(a2);
                 let r3 = m.bump(a3);
                 m.row(Table::Deref, deref.len());
@@ -1369,7 +1323,7 @@ pub(super) fn walk<M: Machine>(
                 // literal zeros above it (§sec:tab-jump), which the bus would
                 // otherwise not balance. A guest branches on g-powers; the one
                 // idiom that once branched on a word, `assert a != b`, takes an
-                // inverse hint instead (§sec:prog-div-ne).
+                // inverse hint instead.
                 let mut read = |what, cell| {
                     let (v, count) = m.read(cell);
                     Ok::<_, Fault>((in_k(what, v)?, count))
@@ -1408,63 +1362,35 @@ pub(super) fn walk<M: Machine>(
                     pc += 1;
                 }
             }
-            Op::Keccak { .. } => {
-                use crate::keccak::ROW_CELLS;
-                use verifier::layout::KECCAK_READ_CELLS;
-                let k = isa::KeccakOp::of(&op);
-                let fl = k.flags;
+            Op::Keccak { o, out, flags } => {
                 // The counts in flush order, so a cell two operands alias still pairs each access with its own count.
-                // A cell not written keeps count 0.
-                let mut r = [0; ROW_CELLS];
-                // The message cells, then the capacity cells, then the value slots' cells.
-                let mut reads = [[0; 2]; KECCAK_READ_CELLS];
-                let mut cells = [0u32; KECCAK_READ_CELLS];
+                // A word not written keeps count 0.
+                let mut r = [0; verifier::layout::KECCAK_COUNTS];
+                let mut reads = [[0; 3]; isa::KECCAK_WORDS];
+                let mut cells = [0u32; isa::KECCAK_WORDS];
                 for (c, cell) in cells.iter_mut().enumerate() {
-                    let (offset, step) = k.cell_parts(c);
-                    *cell = at(at(fp, offset)?, step)?;
+                    let i = c.min(isa::KECCAK_O9);
+                    *cell = at(at(fp, o[i])?, (c - i) as u32)?;
                 }
                 for (c, read) in reads.iter_mut().enumerate() {
                     let (word, count) = m.read(cells[c]);
-                    // A cell's read carries a zero top limb, so a word with one set has no row.
-                    if word.c2 != 0 {
-                        return Err(fail(Fault::KeccakInput { cell: cells[c] }));
-                    }
-                    (*read, r[c]) = ([word.c0, word.c1], count);
+                    (*read, r[c]) = (word.to_limbs(), count);
                 }
-                let (mut lanes, fill) =
-                    isa::keccak_input(fl, &reads).map_err(|c| fail(Fault::KeccakInput { cell: cells[c] }))?;
+                let mut lanes =
+                    isa::keccak_input(flags.input, &reads).map_err(|c| fail(Fault::KeccakInput { cell: cells[c] }))?;
                 keccak_steps.push(lanes);
                 primitives::hash::keccak_f(&mut lanes);
-                // The written cells' counts follow the reads'.
-                let writes = KECCAK_READ_CELLS;
-                let base = at(fp, k.out())?;
-                let placed = if let Some(o) = fl.place {
-                    // A prior top limb that is set conflicts with the write's zero one.
-                    let low = |w: F192| [w.c0, w.c1];
-                    let cells = (0..fl.written() as u32)
-                        .map(|c| at(base, c))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let prior: Vec<_> = cells.iter().map(|&c| low(m.get(c))).collect();
-                    let (words, fills) = isa::place_value(&prior, &lanes, o.into());
-                    for (j, (&cell, word)) in cells.iter().zip(words).enumerate() {
-                        r[writes + j] = m.put_counted(cell, cell_word(word))?;
-                    }
-                    fills
-                } else {
-                    let state = isa::cells_of_state(fl.out_odd, &lanes);
-                    for (j, word) in state.into_iter().take(fl.written()).enumerate() {
-                        r[writes + j] = m.put_counted(at(base, j as u32)?, cell_word(word))?;
-                    }
-                    [0; 4]
-                };
+                // The written words' counts follow the reads'.
+                let base = at(fp, out)?;
+                for (j, word) in isa::keccak_writes(flags.output, &lanes).enumerate() {
+                    r[isa::KECCAK_WORDS + j] = m.put_counted(at(base, j as u32)?, F192::from_limbs(word))?;
+                }
                 m.row(Table::Keccak, keccak.len());
                 keccak.push(Krow {
                     pc,
                     fp,
                     r,
                     bytecode_read,
-                    fill,
-                    placed,
                 });
                 pc += 1;
             }

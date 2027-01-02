@@ -31,6 +31,7 @@ from .enums import (  # noqa: F401 - re-exported
     Id,
     Id1,
     AnchorLevel,
+    AnswerReasonState,
     AnswerStyle,
     ArtifactKind,
     ArtifactScope,
@@ -147,6 +148,7 @@ from .enums import (  # noqa: F401 - re-exported
     EpisodeTaskPart,
     EpisodeTaskSort,
     EpisodeTrendAxis,
+    EvalColumn,
     ContentType,
     State2,
     ExampleProfile,
@@ -232,8 +234,8 @@ from .enums import (  # noqa: F401 - re-exported
     MaskEvidence,
     MatchRule,
     MatchSource,
-    MessageAnswer,
     MessageCode,
+    MessageDecision,
     MessageLevel,
     MessageRefusal,
     MessageSource,
@@ -257,7 +259,9 @@ from .enums import (  # noqa: F401 - re-exported
     NoteKind,
     NoteOrder,
     NoteSource,
+    NoticeDelivery,
     NoticeSource,
+    NoticeState,
     NoticeSurface,
     OccupantKind,
     OnSlugTaken,
@@ -386,7 +390,6 @@ from .enums import (  # noqa: F401 - re-exported
     Smoothing,
     SourceReadContract1Enum,
     XAxis,
-    Decision2,
     SessionOrder,
     Severity,
     ShownSplit,
@@ -494,6 +497,7 @@ from .sdk_models import (  # noqa: F401 - re-exported
     ConstNode,
     Contributor,
     CoordinateOut,
+    CurrentComputerOut,
     DatasetPinRef,
     DayMark,
     CodeRef,
@@ -530,7 +534,10 @@ from .sdk_models import (  # noqa: F401 - re-exported
     InheritedFileOut,
     InlineArtifact,
     InputMatchOut,
+    InstallationCapabilitiesOut,
     InstallationCaptureOut,
+    InstallationReportOut,
+    InstallationReportTimeOut,
     IntentOut,
     KeptCoordinate,
     KeyMetric,
@@ -760,7 +767,7 @@ from .sdk_models import (  # noqa: F401 - re-exported
     ChartSettingsOut,
     CitationLinkOut,
     ClientCapabilitiesOut,
-    ClientMessage,
+    ClientMessageOut,
     CodeSourceOut,
     CommitCard,
     CommitsPage,
@@ -1501,6 +1508,7 @@ class CanvasGroupsOut(BaseModel):
     """
 
     groups: list[CanvasGroup] = Field(..., title='Groups')
+    members_included: bool | None = Field(True, title='Members Included')
     semantic_map: bool = Field(..., title='Semantic Map')
 
 
@@ -1603,12 +1611,6 @@ class CaptureCredentialIn(BaseModel):
     source: Source = Field(..., title='Source')
 
 
-class CaptureCredentialOut(BaseModel):
-    capture_source: str = Field(..., title='Capture Source')
-    device_id: str = Field(..., title='Device Id')
-    token: str = Field(..., title='Token')
-
-
 class CaptureItem(BaseModel):
     """
     One captured file. `name` is the manifest's full relative path -- the
@@ -1646,11 +1648,6 @@ class CaptureRepairAppliedIn(BaseModel):
     kept_off: list[str] | None = Field([], title='Kept Off')
     requested_at: str = Field(..., title='Requested At')
     unsupported: list[str] | None = Field([], title='Unsupported')
-
-
-class CaptureRepairOut(BaseModel):
-    credentials: list[CaptureCredentialOut] = Field(..., title='Credentials')
-    requested_at: str | None = Field(..., title='Requested At')
 
 
 class CatalogSummariesIn(BaseModel):
@@ -2374,7 +2371,7 @@ class CurvePoint(BaseModel):
 
 class DaemonUpdateOut(BaseModel):
     """
-    A machine's probe-node is older than the newest release, and how to update it.
+    A machine's probe-node, or the Helm chart that runs it, is older than the newest release needs, and how to update it.
     """
 
     command: str | None = Field(..., title='Command')
@@ -2382,6 +2379,7 @@ class DaemonUpdateOut(BaseModel):
     later_note: str | None = Field(None, title='Later Note')
     latest_version: str = Field(..., title='Latest Version')
     note: str = Field(..., title='Note')
+    title: str | None = Field('Probe is out of date', title='Title')
     token_command: str | None = Field(..., title='Token Command')
 
 
@@ -2882,6 +2880,16 @@ class EditTarget(BaseModel):
     step_events: bool | None = Field(False, title='Step Events')
     to_step: int | None = Field(None, title='To Step')
     to_time: AwareDatetime | None = Field(None, title='To Time')
+
+
+class EditedNotice(BaseModel):
+    """
+    The notice an edit is of, as it was read.
+    """
+
+    created_at: AwareDatetime = Field(..., title='Created At')
+    message_id: str = Field(..., title='Message Id')
+    revision: int = Field(..., title='Revision')
 
 
 class EmailChoiceUpdate(BaseModel):
@@ -3836,9 +3844,11 @@ class GalleryLens(BaseModel):
 
 
 class GalleryOpeningRequest(BaseModel):
+    gallery_labels: bool | None = Field(False, title='Gallery Labels')
     hidden: bool | None = Field(None, title='Hidden')
     keys: GalleryKeys
     max_wait_ms: int | None = Field(2000, ge=1, le=2000, title='Max Wait Ms')
+    only_charted: bool | None = Field(False, title='Only Charted')
     saved_lens: GalleryLens | None = None
     source_read_contract: Literal['coverage-v1'] = Field(
         ..., title='Source Read Contract'
@@ -3848,6 +3858,7 @@ class GalleryOpeningRequest(BaseModel):
 class GalleryProject(BaseModel):
     id: UUID = Field(..., title='Id')
     name: str = Field(..., title='Name')
+    palette_index: int | None = Field(None, title='Palette Index')
 
 
 class Key1(RootModel[str]):
@@ -4312,6 +4323,29 @@ class InstallationNameOut(BaseModel):
     renamed: bool = Field(..., title='Renamed')
 
 
+class InstalledVersionOut(BaseModel):
+    """
+    One team's machines of one kind on one version. `last_report_at` is the newest of theirs.
+    """
+
+    customer_id: str = Field(..., title='Customer Id')
+    daemon_version: str | None = Field(None, title='Daemon Version')
+    install_mode: InstallMode
+    last_report_at: AwareDatetime | None = Field(None, title='Last Report At')
+    machine_count: int = Field(..., title='Machine Count')
+    reporting_count: int = Field(..., title='Reporting Count')
+
+
+class InstalledVersionsOut(BaseModel):
+    """
+    Every team's machines by version, the oldest first. One that never said its version comes before them all.
+    """
+
+    newest_version: str = Field(..., title='Newest Version')
+    oldest_supported: str = Field(..., title='Oldest Supported')
+    versions: list[InstalledVersionOut] = Field(..., title='Versions')
+
+
 class IntegrationCapabilities(BaseModel):
     cloud_agent_connections: bool | None = Field(False, title='Cloud Agent Connections')
     detail_pages: bool = Field(..., title='Detail Pages')
@@ -4558,16 +4592,17 @@ class LiveCardMetric(BaseModel):
 
 class LiveCardRun(BaseModel):
     """
-    The run's facts a card shows; `config` holds only the keys that declare a total step count.
+    The run's facts a card shows.
     """
 
-    config: dict[str, Any] = Field(..., title='Config')
     created_by: str | None = Field(..., title='Created By')
+    current_step: int | None = Field(..., title='Current Step')
     hidden: bool = Field(..., title='Hidden')
     id: UUID = Field(..., title='Id')
     name: str = Field(..., title='Name')
     started_at: AwareDatetime | None = Field(..., title='Started At')
     status: str = Field(..., title='Status')
+    total_steps: int | None = Field(..., title='Total Steps')
 
 
 class LiveCardsIn(BaseModel):
@@ -4853,6 +4888,17 @@ class Member(BaseModel):
     user_id: UUID = Field(..., title='User Id')
 
 
+class MemberLabel(BaseModel):
+    """
+    The identity shown beside a result, without access or billing fields.
+    """
+
+    email: str = Field(..., title='Email')
+    name: str | None = Field(None, title='Name')
+    picture: str | None = Field(None, title='Picture')
+    user_id: UUID = Field(..., title='User Id')
+
+
 class MemoryPartOut(BaseModel):
     """
     The CPU and RAM.
@@ -5086,6 +5132,65 @@ class NoteRestore(BaseModel):
     """
 
     base_version: BaseVersion | None = Field(None, title='Base Version')
+
+
+class NoticePerson(BaseModel):
+    """
+    One person an `until_read` message may be for.
+    """
+
+    email: str = Field(..., title='Email')
+    name: str | None = Field(None, title='Name')
+    team_ids: list[str] = Field(..., title='Team Ids')
+    user_id: UUID = Field(..., title='User Id')
+
+
+class NoticeReach(BaseModel):
+    """
+    How far an `until_read` message got, each number in people. Every person is in exactly one of
+    `queued`, `received`, `delivered`, `expired` (`MessageState`) and `turned_off`.
+    """
+
+    accept: int | None = Field(0, title='Accept')
+    decline: int | None = Field(0, title='Decline')
+    delivered: int | None = Field(0, title='Delivered')
+    done: int | None = Field(0, title='Done')
+    expired: int | None = Field(0, title='Expired')
+    people: int | None = Field(0, title='People')
+    queued: int | None = Field(0, title='Queued')
+    received: int | None = Field(0, title='Received')
+    teams: int | None = Field(0, title='Teams')
+    turned_off: int | None = Field(0, title='Turned Off')
+    unanswered: int | None = Field(0, title='Unanswered')
+    waiting: int | None = Field(0, title='Waiting')
+
+
+class NoticeRecipient(BaseModel):
+    """
+    One person an `until_read` message is for, and how far it got with them.
+    """
+
+    answer: MessageDecision | None = None
+    answer_reason: str | None = Field(None, title='Answer Reason')
+    answer_reason_state: AnswerReasonState | None = None
+    answered_at: AwareDatetime | None = Field(None, title='Answered At')
+    email: str = Field(..., title='Email')
+    is_turned_off: bool | None = Field(False, title='Is Turned Off')
+    name: str | None = Field(None, title='Name')
+    read_at: AwareDatetime | None = Field(None, title='Read At')
+    state: MessageState
+    team_ids: list[str] = Field(..., title='Team Ids')
+    user_id: UUID = Field(..., title='User Id')
+
+
+class NoticeTeam(BaseModel):
+    """
+    One team an `until_read` message may be for.
+    """
+
+    customer_id: str = Field(..., title='Customer Id')
+    display_name: str = Field(..., title='Display Name')
+    people: int = Field(..., title='People')
 
 
 class OccupantRun(BaseModel):
@@ -6060,6 +6165,19 @@ class ProjectArtifactCreate(BaseModel):
     uri: str | None = Field(None, title='Uri')
 
 
+class ProjectChoice(BaseModel):
+    """
+    A choice in an existing project control, without a project's run details.
+    """
+
+    choice_label: str = Field(..., title='Choice Label')
+    id: UUID = Field(..., title='Id')
+    name: str = Field(..., title='Name')
+    slug: str = Field(..., title='Slug')
+    workspace_id: UUID | None = Field(..., title='Workspace Id')
+    writable: bool = Field(..., title='Writable')
+
+
 class ProjectContributorAdd(BaseModel):
     """
     Hand-add one person to a project's contributors.
@@ -6273,6 +6391,14 @@ class ProjectReferenceCreate(BaseModel):
     reason: Reason5 | None = Field(None, title='Reason')
     relation: Relation1 | None = Field('references', title='Relation')
     to_project_id: UUID = Field(..., title='To Project Id')
+
+
+class PickerLanguage(RootModel[str]):
+    root: str = Field(..., max_length=35, min_length=2, title='Picker Language')
+
+
+class PickerPrefix(RootModel[str]):
+    root: str = Field(..., max_length=1024, min_length=1, title='Picker Prefix')
 
 
 class ProjectIds(RootModel[list[UUID]]):
@@ -7026,6 +7152,7 @@ class RunCapabilities(BaseModel):
 
     custom: list[str] | None = Field(None, title='Custom')
     has_unswept_outputs: bool | None = Field(False, title='Has Unswept Outputs')
+    is_producer: bool | None = Field(None, title='Is Producer')
     kinds: list[CommandKind] | None = Field(None, title='Kinds')
 
 
@@ -7045,6 +7172,10 @@ class Alias(RootModel[str]):
     root: str = Field(
         ..., max_length=1088, pattern='^[a-z][a-z0-9_]{0,63}:\\S.{0,1023}$'
     )
+
+
+class EarlierRunKey(RootModel[str]):
+    root: str = Field(..., pattern='^[0-9a-f]{64}$', title='Earlier Run Key')
 
 
 class RunKey(RootModel[str]):
@@ -7908,6 +8039,15 @@ class SeatsOut(BaseModel):
     seats_used: int = Field(..., title='Seats Used')
 
 
+class SeenNotice(BaseModel):
+    """
+    Which notice, in which state, somebody read: a write on it is refused once either differs.
+    """
+
+    created_at: AwareDatetime = Field(..., title='Created At')
+    revision: int = Field(..., title='Revision')
+
+
 class SemanticBoard(BaseModel):
     """
     Exactly one of `workspace_id`, `all`, `project_id`: the board the
@@ -8151,13 +8291,13 @@ class RunIds1(RootModel[list[UUID]]):
 
 class SessionMessageAnswerIn(BaseModel):
     """
-    The session's answer to a Probe compute message (0559).
+    The session's answer to a message of Probe compute's (0559) or of the Probe team's.
     """
 
     model_config = ConfigDict(
         extra='forbid',
     )
-    decision: Decision2 = Field(..., title='Decision')
+    decision: MessageDecision
     reason: Reason9 | None = Field(None, title='Reason')
     run_ids: RunIds1 | None = Field(None, title='Run Ids')
 
@@ -8165,7 +8305,7 @@ class SessionMessageAnswerIn(BaseModel):
 class SessionMessageAnswerOut(BaseModel):
     action_id: UUID | None = Field(None, title='Action Id')
     answered_at: AwareDatetime = Field(..., title='Answered At')
-    decision: Decision2 = Field(..., title='Decision')
+    decision: MessageDecision
     message_id: UUID = Field(..., title='Message Id')
 
 
@@ -8197,6 +8337,8 @@ class SessionMessageOut(BaseModel):
 
     about: str | None = Field(None, title='About')
     acked_at: AwareDatetime | None = Field(None, title='Acked At')
+    answer: MessageDecision | None = None
+    answer_reason: str | None = Field(None, title='Answer Reason')
     body: str = Field(..., title='Body')
     created_at: AwareDatetime = Field(..., title='Created At')
     delivered_to_agent_at: AwareDatetime | None = Field(
@@ -8217,6 +8359,8 @@ class SessionMessageSentOut(BaseModel):
 
     about: str | None = Field(None, title='About')
     acked_at: AwareDatetime | None = Field(None, title='Acked At')
+    answer: MessageDecision | None = None
+    answer_reason: str | None = Field(None, title='Answer Reason')
     body: str = Field(..., title='Body')
     created_at: AwareDatetime = Field(..., title='Created At')
     daemon_polled_at: AwareDatetime | None = Field(None, title='Daemon Polled At')
@@ -8940,6 +9084,26 @@ class TeamOut(BaseModel):
     role_label: str = Field(..., title='Role Label')
 
 
+class PngBase64(RootModel[str]):
+    root: str = Field(..., max_length=409600, title='Png Base64')
+
+
+class TeamPictureEdit(BaseModel):
+    """
+    A base64-encoded PNG up to 256 pixels square, or null to remove it.
+    """
+
+    png_base64: PngBase64 | None = Field(..., title='Png Base64')
+
+
+class TeamPictureOut(BaseModel):
+    """
+    The version to show in the team header and workspace switcher.
+    """
+
+    picture_sha256: str | None = Field(None, title='Picture Sha256')
+
+
 class TeamSupervisorOut(BaseModel):
     granted_at: AwareDatetime = Field(..., title='Granted At')
     granted_by: UUID = Field(..., title='Granted By')
@@ -9391,7 +9555,7 @@ class UpdatesInStep(RootModel[int]):
 
 class UpdateOrder(BaseModel):
     """
-    The server offers this machine a newer probe-node (host mode only, D11-D13).
+    The server offers this machine a newer probe-node (host and cluster mode).
     """
 
     model_config = ConfigDict(
@@ -9973,7 +10137,7 @@ class AccountPlan(BaseModel):
 
 class ActionAnswerOut(BaseModel):
     answered_at: AwareDatetime | None = Field(..., title='Answered At')
-    decision: MessageAnswer
+    decision: MessageDecision
     reason: str | None = Field(..., title='Reason')
 
 
@@ -10226,6 +10390,19 @@ class CanvasExperimentEffortOut(BaseModel):
     run_h: CanvasWindowHoursOut
 
 
+class CanvasLinkedRun(BaseModel):
+    """
+    A visible endpoint of a recorded link between experiments in this project.
+    """
+
+    description: str | None = Field(None, title='Description')
+    id: UUID = Field(..., title='Id')
+    name: str = Field(..., title='Name')
+    silence_reason: SilenceReason | None = None
+    status: str = Field(..., title='Status')
+    waiting_again_since: AwareDatetime | None = Field(None, title='Waiting Again Since')
+
+
 class CanvasMetricOut(BaseModel):
     goal: MetricGoal
     key: str = Field(..., title='Key')
@@ -10329,6 +10506,15 @@ class CaptureBatchResponse(BaseModel):
     run_id: UUID = Field(..., title='Run Id')
 
 
+class CaptureOffOut(BaseModel):
+    """
+    An off that an answer ended: its computer never sends what was written since `changed_at`.
+    """
+
+    changed_at: AwareDatetime = Field(..., title='Changed At')
+    changed_by: ChangedBy
+
+
 class CaptureReason(BaseModel):
     code: CaptureReasonCode
     expected: int | None = Field(None, title='Expected')
@@ -10351,6 +10537,7 @@ class CaptureSettingOut(BaseModel):
     capture_device_id: str | None = Field(..., title='Capture Device Id')
     changed_at: AwareDatetime | None = Field(..., title='Changed At')
     changed_by: ChangedBy | None
+    ended_off: CaptureOffOut | None = None
     last_machine_key_upload_at: AwareDatetime | None = Field(
         None, title='Last Machine Key Upload At'
     )
@@ -10461,16 +10648,6 @@ class ClientInfo(BaseModel):
     mode: ClientMode | None = 'daemon'
 
 
-class ClientMessageList(BaseModel):
-    """
-    `GET /v1/client/messages`: the notices that apply to the caller now. `set_revision` is the
-    `X-Probe-Notices` value for this set (None when it is empty); refetch when the header differs.
-    """
-
-    messages: list[ClientMessage] = Field(..., title='Messages')
-    set_revision: str | None = Field(None, title='Set Revision')
-
-
 class ClientMessageView(BaseModel):
     """
     One message: the sentence clients get now (`text`), its default, and who last changed it.
@@ -10508,8 +10685,12 @@ class ClientStatusOut(BaseModel):
 class ClientVersionOut(BaseModel):
     advisory: str | None = Field(None, title='Advisory')
     cli: VersionPair | None = Field({}, validate_default=True)
+    is_stopped_list_partial: bool | None = Field(False, title='Is Stopped List Partial')
     operator: Operator | None = None
     plugin: VersionPair | None = Field({}, validate_default=True)
+    stopped_probe_node_versions: list[str] | None = Field(
+        None, title='Stopped Probe Node Versions'
+    )
     tap: VersionPair | None = Field({}, validate_default=True)
 
 
@@ -10917,6 +11098,7 @@ class DeviceGrantOut(BaseModel):
 
     capture_source: CaptureSource | None = Field(None, title='Capture Source')
     device_id: str | None = Field(None, title='Device Id')
+    ended_off: CaptureOffOut | None = None
     grant: Grant
     token: str = Field(..., title='Token')
     token_id: UUID | None = Field(None, title='Token Id')
@@ -10945,8 +11127,10 @@ class DeviceTokenCreated(BaseModel):
     clients: list[ObservedClientOut] | None = Field(None, title='Clients')
     created_at: AwareDatetime | None = Field(None, title='Created At')
     expires_at: AwareDatetime | None = Field(None, title='Expires At')
+    expiry_group_size: int | None = Field(None, title='Expiry Group Size')
     grants: list[DeviceGrantOut] | None = Field(None, title='Grants')
     id: UUID | None = Field(None, title='Id')
+    is_expired: bool | None = Field(None, title='Is Expired')
     last_used_at: AwareDatetime | None = Field(None, title='Last Used At')
     minted_by_token_id: UUID | None = Field(None, title='Minted By Token Id')
     name: str | None = Field(None, title='Name')
@@ -11076,6 +11260,7 @@ class EntitySearchPlan(BaseModel):
 
 
 class EntitySearchResult(BaseModel):
+    contributor_user_ids: list[UUID] | None = Field(None, title='Contributor User Ids')
     created_at: AwareDatetime | None = Field(None, title='Created At')
     created_by: str | None = Field(
         None,
@@ -11335,8 +11520,11 @@ class EpisodeTaskTotals(BaseModel):
 
 
 class EvalListOut(BaseModel):
+    available_tags: list[str] | None = Field(None, title='Available Tags')
     items: list[EvalRow] = Field(..., title='Items')
     next_cursor: str | None = Field(None, title='Next Cursor')
+    previous_cursor: str | None = Field(None, title='Previous Cursor')
+    selected_version_error: str | None = Field(None, title='Selected Version Error')
     total: int | None = Field(None, title='Total')
 
 
@@ -11640,6 +11828,7 @@ class GalleryRun(BaseModel):
     current_step: int | None = Field(None, title='Current Step')
     ended_at: AwareDatetime | None = Field(None, title='Ended At')
     hidden: bool | None = Field(False, title='Hidden')
+    hidden_with_experiment: bool | None = Field(False, title='Hidden With Experiment')
     id: UUID = Field(..., title='Id')
     name: str = Field(..., title='Name')
     project_id: UUID = Field(..., title='Project Id')
@@ -11656,8 +11845,11 @@ class GalleryRun(BaseModel):
 
 class GalleryRunPage(BaseModel):
     count: int = Field(..., title='Count')
+    members: list[MemberLabel] | None = Field(None, title='Members')
     next_cursor: str | None = Field(..., title='Next Cursor')
+    projects: list[GalleryProject] | None = Field(None, title='Projects')
     rows: list[GalleryRun] = Field(..., title='Rows')
+    unfiltered_cursor: str | None = Field(None, title='Unfiltered Cursor')
 
 
 class Generation(BaseModel):
@@ -12569,10 +12761,9 @@ class NodeAccess(BaseModel):
     write: ProjectSetting | None = 'inherit'
 
 
-class NoticeContent(BaseModel):
+class NoticeEditIn(BaseModel):
     """
-    What staff set on a notice: what it says, who sees it and when. `check_notice_content` holds
-    the rules; a PUT replaces the whole of it.
+    The PUT's body: it is saved only over the notice as it was read.
     """
 
     model_config = ConfigDict(
@@ -12582,21 +12773,25 @@ class NoticeContent(BaseModel):
     audience: Audience | None = 'both'
     client_kinds: list[ClientKind] | None = Field(None, title='Client Kinds')
     code: MessageCode
+    confirmed_people: int | None = Field(None, title='Confirmed People')
+    delivery: NoticeDelivery | None = 'shown'
     docs_url: str | None = Field(None, title='Docs Url')
     ends_at: AwareDatetime | None = Field(None, title='Ends At')
     max_version: str | None = Field(None, title='Max Version')
     min_version: str | None = Field(None, title='Min Version')
+    seen: SeenNotice
     severity: Severity | None = 'info'
     starts_at: AwareDatetime | None = Field(None, title='Starts At')
     surfaces: list[NoticeSurface] | None = Field(None, title='Surfaces')
     team_ids: list[str] | None = Field(None, title='Team Ids')
     text: str = Field(..., title='Text')
+    user_ids: list[UUID] | None = Field(None, title='User Ids')
 
 
 class NoticeIn(BaseModel):
     """
-    The POST's body: the content, and the id clients' seen ledgers will key on (generated when
-    left out). JSON only, which is also the CSRF guard: a cross-site form cannot send it.
+    The POST's body, with the id clients' seen ledgers will key on (generated when left out). Sent again with the
+    same id, it answers the message that is there.
     """
 
     model_config = ConfigDict(
@@ -12606,6 +12801,8 @@ class NoticeIn(BaseModel):
     audience: Audience | None = 'both'
     client_kinds: list[ClientKind] | None = Field(None, title='Client Kinds')
     code: MessageCode
+    confirmed_people: int | None = Field(None, title='Confirmed People')
+    delivery: NoticeDelivery | None = 'shown'
     docs_url: str | None = Field(None, title='Docs Url')
     ends_at: AwareDatetime | None = Field(None, title='Ends At')
     max_version: str | None = Field(None, title='Max Version')
@@ -12616,6 +12813,71 @@ class NoticeIn(BaseModel):
     surfaces: list[NoticeSurface] | None = Field(None, title='Surfaces')
     team_ids: list[str] | None = Field(None, title='Team Ids')
     text: str = Field(..., title='Text')
+    user_ids: list[UUID] | None = Field(None, title='User Ids')
+
+
+class NoticePreviewIn(BaseModel):
+    """
+    The preview's body: a PUT's or a POST's content.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    action: Action | None = 'none'
+    audience: Audience | None = 'both'
+    client_kinds: list[ClientKind] | None = Field(None, title='Client Kinds')
+    code: MessageCode
+    delivery: NoticeDelivery | None = 'shown'
+    docs_url: str | None = Field(None, title='Docs Url')
+    edit_of: EditedNotice | None = None
+    ends_at: AwareDatetime | None = Field(None, title='Ends At')
+    max_version: str | None = Field(None, title='Max Version')
+    min_version: str | None = Field(None, title='Min Version')
+    severity: Severity | None = 'info'
+    starts_at: AwareDatetime | None = Field(None, title='Starts At')
+    surfaces: list[NoticeSurface] | None = Field(None, title='Surfaces')
+    team_ids: list[str] | None = Field(None, title='Team Ids')
+    text: str = Field(..., title='Text')
+    user_ids: list[UUID] | None = Field(None, title='User Ids')
+
+
+class NoticePreviewOut(BaseModel):
+    """
+    What saving an `until_read` message would do now. The numbers are None for a `shown` one, which is not counted.
+    """
+
+    ends_at: AwareDatetime | None = Field(..., title='Ends At')
+    must_confirm: bool = Field(..., title='Must Confirm')
+    named_people: list[NoticePerson] = Field(..., title='Named People')
+    named_teams: list[NoticeTeam] = Field(..., title='Named Teams')
+    people: int | None = Field(..., title='People')
+    runs_again: bool = Field(..., title='Runs Again')
+    state: NoticeState
+    teams: int | None = Field(..., title='Teams')
+    unread: int | None = Field(..., title='Unread')
+
+
+class NoticeReachOut(BaseModel):
+    """
+    How far an `until_read` message got, and with whom: those who read it first, the newest on top, at most
+    `reach.MAX_RECIPIENTS` of `people`.
+    """
+
+    accept: int | None = Field(0, title='Accept')
+    decline: int | None = Field(0, title='Decline')
+    delivered: int | None = Field(0, title='Delivered')
+    done: int | None = Field(0, title='Done')
+    expired: int | None = Field(0, title='Expired')
+    message_id: str = Field(..., title='Message Id')
+    people: int | None = Field(0, title='People')
+    queued: int | None = Field(0, title='Queued')
+    received: int | None = Field(0, title='Received')
+    recipients: list[NoticeRecipient] = Field(..., title='Recipients')
+    teams: int | None = Field(0, title='Teams')
+    turned_off: int | None = Field(0, title='Turned Off')
+    unanswered: int | None = Field(0, title='Unanswered')
+    waiting: int | None = Field(0, title='Waiting')
 
 
 class NoticeView(BaseModel):
@@ -12630,20 +12892,26 @@ class NoticeView(BaseModel):
     code: str = Field(..., title='Code')
     created_at: AwareDatetime = Field(..., title='Created At')
     created_by: str = Field(..., title='Created By')
+    delivery: NoticeDelivery | None = 'shown'
     docs_url: str | None = Field(None, title='Docs Url')
     ends_at: AwareDatetime | None = Field(None, title='Ends At')
     is_live: bool = Field(..., title='Is Live')
     max_version: str | None = Field(None, title='Max Version')
     message_id: str = Field(..., title='Message Id')
     min_version: str | None = Field(None, title='Min Version')
-    revision: int | None = Field(0, title='Revision')
+    people: list[NoticePerson] = Field(..., title='People')
+    reach: NoticeReach | None = None
+    revision: int = Field(..., title='Revision')
     severity: Severity
     starts_at: AwareDatetime | None = Field(None, title='Starts At')
+    state: NoticeState
     surfaces: list[NoticeSurface] = Field(..., title='Surfaces')
     team_ids: list[str] = Field(..., title='Team Ids')
-    text: str = Field(..., max_length=500, title='Text')
+    teams: list[NoticeTeam] = Field(..., title='Teams')
+    text: str = Field(..., max_length=2000, title='Text')
     updated_at: AwareDatetime = Field(..., title='Updated At')
     updated_by: str = Field(..., title='Updated By')
+    user_ids: list[UUID] | None = Field(None, title='User Ids')
 
 
 class OccupantOut(BaseModel):
@@ -13179,14 +13447,25 @@ class ProjectRowRun(BaseModel):
 
 class ProjectRowsIn(BaseModel):
     creator_ids: list[UUID] | None = Field(None, title='Creator Ids')
+    creators_only: bool | None = Field(False, title='Creators Only')
+    cursor: str | None = Field(None, title='Cursor')
     descending: bool | None = Field(True, title='Descending')
+    group_id: UUID | None = Field(None, title='Group Id')
+    ids_only: bool | None = Field(False, title='Ids Only')
     include_creators: bool | None = Field(False, title='Include Creators')
+    include_members: bool | None = Field(False, title='Include Members')
     include_timeline: bool | None = Field(False, title='Include Timeline')
+    is_picker: bool | None = Field(None, title='Is Picker')
     limit: int | None = Field(50, ge=1, le=200, title='Limit')
     offset: int | None = Field(0, ge=0, le=2147483647, title='Offset')
+    picker_after: UUID | None = Field(None, title='Picker After')
+    picker_language: PickerLanguage | None = Field(None, title='Picker Language')
+    picker_prefix: PickerPrefix | None = Field(None, title='Picker Prefix')
+    pins_first: bool | None = Field(False, title='Pins First')
     project_ids: ProjectIds | None = Field(None, title='Project Ids')
     run_types: list[RunType] | None = Field(None, title='Run Types')
     runs_hidden: bool | None = Field(False, title='Runs Hidden')
+    should_require_write: bool | None = Field(None, title='Should Require Write')
     sort: ProjectRowSort | None = 'created'
     statuses: list[ProjectRowStatus] | None = Field(None, title='Statuses')
     workspace_id: UUID | None = Field(None, title='Workspace Id')
@@ -13648,6 +13927,7 @@ class RunClaim(BaseModel):
         extra='forbid',
     )
     aliases: list[Alias] | None = Field(None, max_length=16, title='Aliases')
+    earlier_run_key: EarlierRunKey | None = Field(None, title='Earlier Run Key')
     experiment_id: UUID | None = Field(None, title='Experiment Id')
     external_id: str = Field(..., max_length=1024, min_length=3, title='External Id')
     project_id: UUID = Field(..., title='Project Id')
@@ -14120,7 +14400,7 @@ class ServiceTokenCreated(BaseModel):
 class SessionMessageSenderOut(BaseModel):
     """
     Who the agent is told sent it. `kind` comes from the credential (A26), or is
-    `compute` for Probe compute's own message (experiment); `session_title` names the
+    `compute` for Probe compute's own message (experiment), or `probe` for the Probe team's; `session_title` names the
     sending agent session only when the same person owns it; `about`, compute only,
     is the GPU job it is about, as the server wrote it.
     """
@@ -14680,6 +14960,7 @@ class WriterRelease(BaseModel):
     Body of `POST /v1/runs/{id}/writers/{session}/release` (2.8).
     """
 
+    capabilities: RunCapabilities | None = None
     exit_status: ExitStatus = Field(..., title='Exit Status')
     write_epoch: int = Field(..., ge=1, title='Write Epoch')
     writer: WriterLeaseFields | None = None
@@ -14793,6 +15074,7 @@ class CanvasExperiment(BaseModel):
     created_at: AwareDatetime = Field(..., title='Created At')
     hidden: bool | None = Field(False, title='Hidden')
     id: UUID = Field(..., title='Id')
+    linked_runs: list[CanvasLinkedRun] | None = Field(None, title='Linked Runs')
     live_run_count: int | None = Field(
         0,
         description="The experiment's live runs: started and still open, regardless of recent reporting; paused runs are excluded.",
@@ -14827,6 +15109,7 @@ class CanvasExperiment(BaseModel):
         title='Status',
     )
     status_counts: dict[str, int] | None = Field({}, title='Status Counts')
+    status_groups: dict[str, int] | None = Field(None, title='Status Groups')
     tags: list[str] | None = Field([], title='Tags')
     updated_at: AwareDatetime = Field(..., title='Updated At')
 
@@ -14859,6 +15142,18 @@ class Capture(BaseModel):
     unsupported: dict[str, dict[CaptureField, Unsupported]] | None = Field(
         None, title='Unsupported'
     )
+
+
+class CaptureCredentialOut(BaseModel):
+    capture_source: str = Field(..., title='Capture Source')
+    device_id: str = Field(..., title='Device Id')
+    ended_off: CaptureOffOut | None = None
+    token: str = Field(..., title='Token')
+
+
+class CaptureRepairOut(BaseModel):
+    credentials: list[CaptureCredentialOut] = Field(..., title='Credentials')
+    requested_at: str | None = Field(..., title='Requested At')
 
 
 class ChatChoiceOut(BaseModel):
@@ -14919,6 +15214,16 @@ class CheckpointAnswer(BaseModel):
     error: SummaryError | None = None
     ref: str = Field(..., title='Ref')
     summary: CheckpointSummary | None = None
+
+
+class ClientMessageList(BaseModel):
+    """
+    `GET /v1/client/messages`: the notices that apply to the caller now. `set_revision` is the
+    `X-Probe-Notices` value for this set (None when it is empty); refetch when the header differs.
+    """
+
+    messages: list[ClientMessageOut] = Field(..., title='Messages')
+    set_revision: str | None = Field(None, title='Set Revision')
 
 
 class CommandList(BaseModel):
@@ -15069,6 +15374,7 @@ class EntitySearchRequest(BaseModel):
         None, min_length=1, title='Entity Types'
     )
     filters: EntityFilters | None = None
+    include_members: bool | None = Field(False, title='Include Members')
     include_semantic: bool | None = Field(True, title='Include Semantic')
     limit: int | None = Field(30, ge=1, le=50, title='Limit')
     project_id: UUID | None = Field(None, title='Project Id')
@@ -15079,6 +15385,7 @@ class EntitySearchRequest(BaseModel):
 
 
 class EntitySearchResponse(BaseModel):
+    members: list[MemberLabel] | None = Field(None, title='Members')
     next_cursor: str | None = Field(None, title='Next Cursor')
     notices: list[str] | None = Field(None, title='Notices')
     plan: EntitySearchPlan | None = None
@@ -15209,6 +15516,7 @@ class GalleryOpening(BaseModel):
     customer_id: str = Field(..., title='Customer Id')
     first: GalleryFirstSeries | None = None
     hidden: bool | None = Field(None, title='Hidden')
+    members: list[MemberLabel] | None = Field(None, title='Members')
     projects: list[GalleryProject] = Field(..., title='Projects')
     running: GalleryRunPage
     scope: UUID | Literal['all'] = Field(..., title='Scope')
@@ -15751,7 +16059,9 @@ class ProjectOpeningRows(BaseModel):
 class ProjectRowOut(BaseModel):
     created_at: AwareDatetime = Field(..., title='Created At')
     created_by: str | None = Field(..., title='Created By')
+    group_id: UUID | None = Field(None, title='Group Id')
     id: UUID = Field(..., title='Id')
+    is_pinned: bool | None = Field(None, title='Is Pinned')
     live_count: int = Field(..., title='Live Count')
     name: str = Field(..., title='Name')
     run: ProjectRowRun | None
@@ -15763,8 +16073,12 @@ class ProjectRowOut(BaseModel):
 
 
 class ProjectRowsOut(BaseModel):
+    choices: list[ProjectChoice] | None = Field(None, title='Choices')
     creators: list[str] | None = Field(None, title='Creators')
+    members: list[MemberLabel] | None = Field(None, title='Members')
+    next_cursor: str | None = Field(None, title='Next Cursor')
     next_offset: int | None = Field(..., title='Next Offset')
+    project_ids: list[UUID] | None = Field(None, title='Project Ids')
     rows: list[ProjectRowOut] = Field(..., title='Rows')
 
 
@@ -16214,6 +16528,7 @@ class RunReopenReceipt(BaseModel):
 
 
 class RunSectionsOut(BaseModel):
+    chart_runs: list[RunListLightOut] | None = Field(None, title='Chart Runs')
     experiments: list[ExperimentSection] = Field(..., title='Experiments')
     key_metrics: list[dict[str, Any]] | None = Field(None, title='Key Metrics')
     runs: list[RunListLightOut] = Field(..., title='Runs')
@@ -16331,6 +16646,7 @@ class TaskList(BaseModel):
 class ThreadBoard(BaseModel):
     columns: list[ThreadColumn] = Field(..., title='Columns')
     live_cursor: int | None = Field(..., title='Live Cursor')
+    page_revision: str | None = Field(None, title='Page Revision')
 
 
 class ThreadEvent(BaseModel):
@@ -16467,6 +16783,39 @@ class EpisodeTurn(BaseModel):
     turn: Turn
 
 
+class LayoutItem(BaseModel):
+    """
+    One placement. Its index is its position, even while unpinned.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: UUID | None = Field(None, title='Id')
+    is_pinned: bool = Field(..., title='Is Pinned')
+    ref: (
+        PaneRef | MetricChartRef | KeyMetricsRef | ParallelCoordinatesRef | VisualRef
+    ) = Field(..., discriminator='kind', title='Ref')
+    width: PaneWidth
+
+
+class PageLayout(BaseModel):
+    """
+    An ordered, team-owned arrangement for one page.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    items: list[LayoutItem] = Field(..., title='Items')
+    revision: int = Field(..., ge=0, title='Revision')
+    section_settings: dict[str, list[str]] | None = Field(
+        None, title='Section Settings'
+    )
+    updated_at: AwareDatetime | None = Field(None, title='Updated At')
+    uses_default_metrics: bool | None = Field(False, title='Uses Default Metrics')
+
+
 class PaneEvalSampleRow(BaseModel):
     """
     One eval row: one test item at one checkpoint (`key` carries both, `utt-0042@50000`).
@@ -16489,15 +16838,6 @@ class PaneEvalSamplesData(BaseModel):
     rows: list[PaneEvalSampleRow] | None = Field(None, title='Rows')
     source: Literal['eval_samples'] = Field('eval_samples', title='Source')
     state: PaneSourceState
-
-
-class PinList(BaseModel):
-    """
-    `GET /v1/projects/{id}/pins`: the pins the project page shows (or, with `run_id`, that run's
-    page), oldest first (at most `MAX_LISTED_PINS`); pinned tasks and datasets only when `kinds` asks.
-    """
-
-    pins: list[PinOut] = Field(..., title='Pins')
 
 
 class PlanOut(BaseModel):
@@ -16569,42 +16909,6 @@ class PublicScopeGroup(BaseModel):
 
     items: list[PublicScopeItem] = Field(..., title='Items')
     project: PublicScopeAddress | None = None
-
-
-class RunOpening(BaseModel):
-    """
-    `include=opening`: what the page reads beside its bundle as it opens, each as its own route answers it. None: that
-    read failed here, so the page sends its own.
-    """
-
-    data: dict[str, Any] | None = Field(None, title='Data')
-    edits: RunEditList | None = None
-    project: ProjectDetailOut | None = None
-    project_pins: PinList | None = None
-
-
-class RunPageFacts(BaseModel):
-    """
-    What the run page needs to draw its frame and tabs, so a tab's own read waits until the tab opens.
-    """
-
-    can_pin_experiments: bool = Field(..., title='Can Pin Experiments')
-    can_pin_runs: bool = Field(..., title='Can Pin Runs')
-    can_share: bool = Field(..., title='Can Share')
-    coordinate_axes: list[str] = Field(..., title='Coordinate Axes')
-    flagged: RunFlagsOut | None = None
-    has_compute: bool = Field(..., title='Has Compute')
-    has_config: bool = Field(..., title='Has Config')
-    has_data_edits: bool = Field(..., title='Has Data Edits')
-    has_edits: bool = Field(..., title='Has Edits')
-    has_logs: bool = Field(..., title='Has Logs')
-    has_panes: bool = Field(..., title='Has Panes')
-    live_cursor: int | None = Field(None, title='Live Cursor')
-    missing_data: MissingData | None = None
-    opening: RunOpening | None = None
-    run_data_at: AwareDatetime | None = Field(None, title='Run Data At')
-    timeline_revision: str | None = Field(None, title='Timeline Revision')
-    writable: bool = Field(..., title='Writable')
 
 
 class SampleOut(BaseModel):
@@ -16892,6 +17196,18 @@ class EpisodeRollout(BaseModel):
     verdict_source: VerdictSource | None = 'none'
 
 
+class LayoutMetadata(BaseModel):
+    """
+    The page is independent of the source of each view.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    layout: PageLayout
+    page: PinAnchor
+
+
 class PaneData(BaseModel):
     """
     A recipe resolved: the run set, then each entry by its recipe id, in recipe order.
@@ -16909,6 +17225,16 @@ class PaneData(BaseModel):
     is_live: bool | None = Field(False, title='Is Live')
     revision: AwareDatetime | None = Field(None, title='Revision')
     runs: list[PaneRun] = Field(..., title='Runs')
+
+
+class PinList(BaseModel):
+    """
+    `GET /v1/projects/{id}/pins`: the pins the project page shows (or, with `run_id`, that run's
+    page), oldest first (at most `MAX_LISTED_PINS`); pinned tasks and datasets only when `kinds` asks.
+    """
+
+    metadata: LayoutMetadata | None = None
+    pins: list[PinOut] = Field(..., title='Pins')
 
 
 class PublicScopeData(BaseModel):
@@ -16933,32 +17259,41 @@ class PublicScopeData(BaseModel):
     )
 
 
-class RunPageBundle(BaseModel):
+class RunOpening(BaseModel):
     """
-    `GET /v1/runs/{ref}/bundle?include=page`. `run.config` is always `{}` (`page.has_config`).
+    `include=opening`: what the page reads beside its bundle as it opens, each as its own route answers it. None: that
+    read failed here, so the page sends its own.
     """
 
-    artifact_total: int = Field(..., title='Artifact Total')
-    artifacts: list[ArtifactOut] = Field(..., title='Artifacts')
-    catalog_revision: str | None = Field(None, title='Catalog Revision')
-    catalog_series_count: int | None = Field(0, title='Catalog Series Count')
-    chart_settings: list[ChartSettingsOut] | None = Field(None, title='Chart Settings')
-    child_run_ids: list[UUID] | None = Field(None, title='Child Run Ids')
-    complete_catalog: bool | None = Field(True, title='Complete Catalog')
-    event_types: list[TimelineEventTypeCount] = Field(..., title='Event Types')
-    hierarchy: list[HierarchyPathSegment] | None = Field(None, title='Hierarchy')
-    key_metrics: list[KeyMetric] | None = Field(None, title='Key Metrics')
-    mirror: MirrorBlock | None = None
-    page: RunPageFacts
-    parent_run_id: UUID | None = Field(None, title='Parent Run Id')
-    pins: list[PinOut] | None = Field(None, title='Pins')
-    rl_views: RLViews | None = None
-    run: RunDetailOut
-    series: list[MetricSeriesOut] = Field(..., title='Series')
-    session_total: int | None = Field(0, title='Session Total')
-    sessions: list[AgentSessionOut] | None = Field(None, title='Sessions')
-    source_error: SourceReadErrorOut | None = None
-    views: list[MetricViewOut] | None = Field(None, title='Views')
+    data: dict[str, Any] | None = Field(None, title='Data')
+    edits: RunEditList | None = None
+    project: ProjectDetailOut | None = None
+    project_pins: PinList | None = None
+
+
+class RunPageFacts(BaseModel):
+    """
+    What the run page needs to draw its frame and tabs, so a tab's own read waits until the tab opens.
+    """
+
+    can_pin_experiments: bool = Field(..., title='Can Pin Experiments')
+    can_pin_runs: bool = Field(..., title='Can Pin Runs')
+    can_share: bool = Field(..., title='Can Share')
+    coordinate_axes: list[str] = Field(..., title='Coordinate Axes')
+    flagged: RunFlagsOut | None = None
+    has_compute: bool = Field(..., title='Has Compute')
+    has_config: bool = Field(..., title='Has Config')
+    has_data_edits: bool = Field(..., title='Has Data Edits')
+    has_edits: bool = Field(..., title='Has Edits')
+    has_logs: bool = Field(..., title='Has Logs')
+    has_panes: bool = Field(..., title='Has Panes')
+    layout: PageLayout | None = None
+    live_cursor: int | None = Field(None, title='Live Cursor')
+    missing_data: MissingData | None = None
+    opening: RunOpening | None = None
+    run_data_at: AwareDatetime | None = Field(None, title='Run Data At')
+    timeline_revision: str | None = Field(None, title='Timeline Revision')
+    writable: bool = Field(..., title='Writable')
 
 
 class SampleBatchIn(BaseModel):
@@ -17052,3 +17387,31 @@ class EpisodeDetail(BaseModel):
     timestamp: AwareDatetime | None = Field(None, title='Timestamp')
     try_count: int | None = Field(None, title='Try Count')
     try_number: int | None = Field(None, title='Try Number')
+
+
+class RunPageBundle(BaseModel):
+    """
+    `GET /v1/runs/{ref}/bundle?include=page`. `run.config` is always `{}` (`page.has_config`).
+    """
+
+    artifact_total: int = Field(..., title='Artifact Total')
+    artifacts: list[ArtifactOut] = Field(..., title='Artifacts')
+    catalog_revision: str | None = Field(None, title='Catalog Revision')
+    catalog_series_count: int | None = Field(0, title='Catalog Series Count')
+    chart_settings: list[ChartSettingsOut] | None = Field(None, title='Chart Settings')
+    child_run_ids: list[UUID] | None = Field(None, title='Child Run Ids')
+    complete_catalog: bool | None = Field(True, title='Complete Catalog')
+    event_types: list[TimelineEventTypeCount] = Field(..., title='Event Types')
+    hierarchy: list[HierarchyPathSegment] | None = Field(None, title='Hierarchy')
+    key_metrics: list[KeyMetric] | None = Field(None, title='Key Metrics')
+    mirror: MirrorBlock | None = None
+    page: RunPageFacts
+    parent_run_id: UUID | None = Field(None, title='Parent Run Id')
+    pins: list[PinOut] | None = Field(None, title='Pins')
+    rl_views: RLViews | None = None
+    run: RunDetailOut
+    series: list[MetricSeriesOut] = Field(..., title='Series')
+    session_total: int | None = Field(0, title='Session Total')
+    sessions: list[AgentSessionOut] | None = Field(None, title='Sessions')
+    source_error: SourceReadErrorOut | None = None
+    views: list[MetricViewOut] | None = Field(None, title='Views')

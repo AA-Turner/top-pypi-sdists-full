@@ -8,6 +8,7 @@ from .status import (
     ExperimentStatus,
     get_experiment_status,
     get_experiment_status_word,
+    get_status_from_groups,
 )
 from .vocabulary import ExperimentOutcome, FieldSource, ParentVia
 
@@ -22,4 +23,5 @@ __all__ = [
     "ParentVia",
     "get_experiment_status",
     "get_experiment_status_word",
+    "get_status_from_groups",
 ]

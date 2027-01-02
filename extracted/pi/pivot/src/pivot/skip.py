@@ -7,7 +7,16 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 import pydantic
 
-from pivot import display, exceptions, gc_guard, parameters, run_history, types
+from pivot import (
+    config,
+    display,
+    exceptions,
+    gc_guard,
+    lock_record,
+    parameters,
+    run_history,
+    types,
+)
 from pivot.types import (
     ArtifactIdentity,
     ChangeDecision,
@@ -71,6 +80,9 @@ UNCHANGED_REASON = "unchanged"
 RESTORE_REASON = "restore outputs from cache"
 LOCAL_RUN_CACHE_REASON = "local run cache"
 REMOTE_RUN_CACHE_REASON = "remote run cache"
+
+NOT_KNOWN = "it is not known whether something else it used changed"
+"""In the reason of a stage that is kept though nobody can tell that (``make_decision``)."""
 
 UPSTREAM_STALE_REASON_PREFIX = "Upstream stale"
 """Reason prefix for a stage that is current on its own but has a stale upstream."""
@@ -210,6 +222,13 @@ class Observer(RestartProofs, Protocol):
         ``params`` and ``hashes``, the decision's; the miss; or None."""
         ...
 
+    def undeclared_change(
+        self, name: str, run_key: str, lock_data: LockData
+    ) -> types.UndeclaredAnswer:
+        """Whether the result ``lock_data`` records at ``run_key`` still holds, of what the run
+        that made it used without declaring it (``undeclared.Asker``)."""
+        ...
+
 
 def will_run(outcome: types.DecisionOutcome) -> bool:
     """Whether a stage decided ``outcome`` shows stale: it runs, cannot run or waits."""
@@ -250,11 +269,17 @@ def make_decision(  # noqa: PLR0913 - keep the outcome and its explanation consi
     row: RowFound | None = None,
     miss: run_cache.RowMiss | None = None,
     recovery: Recovery | None = None,
+    unknown: Sequence[str] = (),
 ) -> Decision:
     """The decision of ``outcome`` for stage ``stage_name``, with the explanation that names
     the same outcome, reason, run key, source, producers it waits on and recovery: the one
     constructor of every decision, ``decide``'s and a failed step's
-    (``decision_inputs.failed_decision``)."""
+    (``decision_inputs.failed_decision``). ``unknown`` says why nobody knows whether something
+    else that the result used changed. The reason of a result that is kept then says so, and never
+    ``unchanged``; of one that only a pull would bring back (``recovery``) it says why it runs."""
+    if unknown and not will_run(outcome):
+        kept = "kept" if reason == UNCHANGED_REASON else reason
+        reason = f"{kept}; {NOT_KNOWN}: {'; '.join(unknown)}"
     waiting = list(waits_on)
     explanation = types.StageExplanation(
         stage_name=stage_name,
@@ -279,6 +304,8 @@ def make_decision(  # noqa: PLR0913 - keep the outcome and its explanation consi
         explanation["source"] = source
     if recovery is not None:
         explanation["recovery"] = recovery
+    if unknown:
+        explanation["unknown"] = list(unknown)
     return Decision(
         outcome=outcome,
         reason=reason,
@@ -425,7 +452,7 @@ def decide(  # noqa: PLR0913 - the stage and its observations beside where its p
                 if identity not in unknown
             }
         changes = check_stage(compared, stage.fingerprint, params, hashes, out_paths, force=force)
-        recovery = _waiting_recovery(stage, lock_data, changes, observer)
+        recovery = _waiting_recovery(stage, params, hashes, lock_data, changes, observer)
         return make_decision(
             stage.name,
             "waits",
@@ -471,6 +498,7 @@ def decide(  # noqa: PLR0913 - the stage and its observations beside where its p
     )
     reason = changes["reason"]
     recovery = None
+    unknown = ()
     matching_lock = not changes["changed"]
     if matching_lock or "recovery" in changes:
         assert lock_data is not None, "a matching or recoverable stage has a lock"
@@ -483,6 +511,19 @@ def decide(  # noqa: PLR0913 - the stage and its observations beside where its p
                 stage.name,
                 "cannot_run",
                 str(error),
+                force=force,
+                run_key=run_key,
+                params=params,
+                dep_hashes=hashes,
+                changes=changes,
+            )
+        undeclared = observer.undeclared_change(stage.name, run_key, lock_data)
+        if undeclared.changed is not None:
+            # No stored run is looked for: the newest one with this run key is this result
+            return make_decision(
+                stage.name,
+                "run",
+                undeclared.changed,
                 force=force,
                 run_key=run_key,
                 params=params,
@@ -503,6 +544,7 @@ def decide(  # noqa: PLR0913 - the stage and its observations beside where its p
                     changes=changes,
                     source="local",
                     to_restore=outputs.to_restore,
+                    unknown=undeclared.unknown,
                 )
             reason = (
                 observer.unavailable_outputs_reason(outputs.unavailable)
@@ -513,6 +555,8 @@ def decide(  # noqa: PLR0913 - the stage and its observations beside where its p
                 recovery = Recovery.PULL_OUTPUTS
         elif pullable and "recovery" in changes:
             recovery = changes["recovery"]
+        if recovery is not None:
+            unknown = undeclared.unknown
 
     row = None
     miss = None
@@ -534,18 +578,22 @@ def decide(  # noqa: PLR0913 - the stage and its observations beside where its p
                     "{reason}; remote run cache: {detail}", reason=reason, detail=remote.detail
                 )
     if row is not None:
-        return make_decision(
-            stage.name,
-            "run_cache",
-            LOCAL_RUN_CACHE_REASON if row.source == "local" else REMOTE_RUN_CACHE_REASON,
-            force=force,
-            run_key=run_key,
-            params=params,
-            dep_hashes=hashes,
-            changes=changes,
-            source=row.source,
-            row=row,
-        )
+        undeclared = observer.undeclared_change(stage.name, run_key, row.lock_data)
+        if undeclared.changed is None:
+            return make_decision(
+                stage.name,
+                "run_cache",
+                LOCAL_RUN_CACHE_REASON if row.source == "local" else REMOTE_RUN_CACHE_REASON,
+                force=force,
+                run_key=run_key,
+                params=params,
+                dep_hashes=hashes,
+                changes=changes,
+                source=row.source,
+                row=row,
+                unknown=undeclared.unknown,
+            )
+        reason = undeclared.changed
     return make_decision(
         stage.name,
         "run",
@@ -557,6 +605,7 @@ def decide(  # noqa: PLR0913 - the stage and its observations beside where its p
         changes=changes,
         miss=miss,
         recovery=recovery,
+        unknown=unknown,
     )
 
 
@@ -581,13 +630,19 @@ def _waits_reason(waits_on: Sequence[str]) -> str:
     return f"{UPSTREAM_STALE_REASON_PREFIX} ({', '.join(waits_on)})"
 
 
-def _waiting_recovery(
-    stage: DecisionStage, lock_data: LockData | None, changes: ChangeDecision, observer: Observer
+def _waiting_recovery(  # noqa: PLR0913 - what the lock's run key is made of beside the decision's
+    stage: DecisionStage,
+    params: dict[str, Any],
+    hashes: Mapping[types.ArtifactIdentity, HashInfo],
+    lock_data: LockData | None,
+    changes: ChangeDecision,
+    observer: Observer,
 ) -> Recovery | None:
     """What brings a waiting stage up to date without running it, once each producer it waits
     on is brought up to date: where its lock matches, a pull of the outputs it lacks
     (``Recovery.PULL_OUTPUTS``), or nothing more than its producers' recovery
-    (``Recovery.UPSTREAM``) where its outputs are in place; None where it runs on its own.
+    (``Recovery.UPSTREAM``) where its outputs are in place; None where it runs on its own, or
+    something its result used without declaring it changed.
     ``decide`` keeps it only where each producer it waits on has a recovery."""
     if changes["changed"]:
         return None
@@ -596,6 +651,14 @@ def _waiting_recovery(
         outputs = observer.outputs(stage, lock_data)
     except exceptions.UnreadableLinkError:
         return None
+    # The key its result has once its producers bring back what its lock records
+    found = {**lock_data["dep_hashes"], **hashes}
+    if all(ref.identity in found for ref in stage.deps.values()):
+        run_key = run_history.stage_run_key(
+            strip_rerun_marks(stage.fingerprint), params, stage.deps.values(), found, stage.outs
+        )
+        if observer.undeclared_change(stage.name, run_key, lock_data).changed is not None:
+            return None
     if not outputs.unavailable and not outputs.empty_dirs_unrecorded:
         return Recovery.UPSTREAM
     if outputs.unavailable and _pull_restores_all(
@@ -678,9 +741,9 @@ def _mark_reason(
     manifest: dict[str, str], prefixes: tuple[str, ...], *, current: bool = False
 ) -> str | None:
     for key in manifest:
-        for prefix in prefixes:
-            if key.startswith(prefix):
-                return f"{_RERUN_MARK_REASONS[prefix][int(current)]}: {key.removeprefix(prefix)}"
+        if key.startswith(prefixes):
+            prefix = next(one for one in prefixes if key.startswith(one))
+            return f"{_RERUN_MARK_REASONS[prefix][int(current)]}: {key.removeprefix(prefix)}"
     return None
 
 
@@ -749,6 +812,9 @@ def check_stage(
     is changed, with ``NO_EXECUTABLE_BITS_REASON`` only when no other reason applies: ``force``,
     code or a rerun mark, params, a dependency, output paths and unavailable reads each win.
 
+    With ``core.watch_undeclared`` on and its packages installed, the engine says what changed
+    (``lock_record.changes``), and Pivot compares only where the engine has a fault.
+
     ``decide`` passes ``unavailable_reads`` for the lock it passes, and reads the stage's
     run-cache rows only after this returns changed=True.
     """
@@ -758,13 +824,30 @@ def check_stage(
     if lock_data is None:
         return ChangeDecision(changed=True, reason=current_mark or "No previous run")
 
-    code_changes = diff_code_manifests(lock_data["code_manifest"], fingerprint)
-    param_changes = diff_params(lock_data["params"], params)
-    dep_changes = diff_dep_hashes(lock_data["dep_hashes"], dep_hashes)
-
-    locked_out_paths = sorted(lock_data["output_hashes"].keys())
-    out_changed = sorted(out_paths) != locked_out_paths
     without_bits = records_no_executable_bits(lock_data)
+    told: lock_record.Changes | None = None
+    if config.get_watch_undeclared() and lock_record.has_engine():
+        try:
+            told = lock_record.changes(
+                lock_data,
+                fingerprint,
+                params,
+                dep_hashes,
+                out_paths,
+                source_trusted=current_mark is None,
+                reads_available=unavailable_reads is None,
+                bits_recorded=not without_bits,
+            )
+        except lock_record.EngineError as fault:  # which never fails a stage
+            lock_record.warn_unasked(str(fault))
+    if told is not None:
+        holds, code_changes, param_changes, dep_changes, out_changed = told
+    else:
+        code_changes = diff_code_manifests(lock_data["code_manifest"], fingerprint)
+        param_changes = diff_params(lock_data["params"], params)
+        dep_changes = diff_dep_hashes(lock_data["dep_hashes"], dep_hashes)
+        out_changed = sorted(out_paths) != sorted(lock_data["output_hashes"].keys())
+        holds = not (without_bits or code_changes or param_changes or dep_changes or out_changed)
 
     if not (code_changes or param_changes or dep_changes or out_changed) and (
         unavailable_reads is not None
@@ -772,9 +855,7 @@ def check_stage(
         decision = _unavailable_reads_decision(unavailable_reads)
     else:
         decision = ChangeDecision(
-            changed=force
-            or without_bits
-            or bool(code_changes or param_changes or dep_changes or out_changed),
+            changed=force or not holds,
             reason=marked_reason
             or _first_reason(code_changes, param_changes, dep_changes, out_changed, force)
             or (NO_EXECUTABLE_BITS_REASON if without_bits else ""),
@@ -943,7 +1024,7 @@ def diff_dep_hashes(
                 )
             )
         else:
-            if not _records_match(old[key], new[key]):
+            if not records_match(old[key], new[key]):
                 changes.append(
                     DepChange(
                         identity=key,
@@ -955,11 +1036,12 @@ def diff_dep_hashes(
     return changes
 
 
-def _records_match(old: HashInfo, new: HashInfo) -> bool:
-    """Whether a dependency's locked record ``old`` and its current record ``new`` are the same
-    input: a directory's whole records, and a file's hash and executable bit, where a bit unknown
-    on either side (``isexec`` None: the lock's, in a lock written before Pivot recorded the bit,
-    or the current one, taken from such a producer lock) agrees with any (``types.bits_agree``)."""
+def records_match(old: HashInfo, new: HashInfo) -> bool:
+    """Whether a lock's record ``old`` of an input or an output and its current record ``new`` are
+    the same: a directory's whole records, and a file's hash and executable bit, where a bit
+    unknown on either side (``isexec`` None: the lock's, in a lock written before Pivot recorded
+    the bit, or the current one, taken from such a producer lock) agrees with any
+    (``types.bits_agree``)."""
     if "nfiles" in old or "nfiles" in new:
         return old == new
     return old["hash"] == new["hash"] and types.bits_agree(old["isexec"], new["isexec"])

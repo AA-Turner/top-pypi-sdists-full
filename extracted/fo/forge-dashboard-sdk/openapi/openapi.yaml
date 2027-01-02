@@ -991,7 +991,12 @@ paths:
         off leaves both as they were. Drafts, release-please pull requests,
         ignored repositories and Dependabot pull requests without commands are
         still left alone. Turning it on starts a pass at once, without waiting
-        for the next refresh. A covered pull request says `page` in
+        for the next refresh. Turning `bots` on answers with what it found
+        behind. A Dependabot pull request asked to rebase an hour or more ago
+        with nothing pushed since, or one Dependabot has pushed to that is
+        still behind, is asked once more; a refresh or a webhook never asks
+        again. One with a Dependabot request still pending is counted as
+        waiting and is not asked. A covered pull request says `page` in
         `autoUpdate.source`, and `pageAutoUpdate` on the dashboard carries both
         settings. Both start off. Idempotent.
       tags: [dashboard]
@@ -1003,8 +1008,14 @@ paths:
             schema:
               $ref: "#/components/schemas/PageAutoUpdateRequest"
       responses:
+        "200":
+          description: The `bots` setting is saved and on.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageAutoUpdateOutcome"
         "204":
-          description: The setting is saved.
+          description: The setting is saved, for any other page or when turned off.
         "400":
           description: The request body wasn't valid JSON, `page` wasn't a known page, or `enabled` was missing.
           content:
@@ -4710,7 +4721,9 @@ paths:
 
         The server collects this in the background, within each forge's request
         budget, so this request reads no repository from a forge. A GitHub App
-        installation's permissions may be asked for, to fill `runByHand`. A workflow that was deleted
+        installation's permissions may be asked for, to fill `runByHand`. A
+        read carrying `X-Background-Read` asks for none, and says a run by
+        hand is available without that check. A workflow that was deleted
         drops out on the next read. A repository with no scheduled workflow is
         not listed again until its default branch moves, or after an hour where
         the forge doesn't say which commit that is.
@@ -4722,6 +4735,8 @@ paths:
         runs. An older one is reported as `outOfReach`.
       tags: [dashboard]
       security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/HeaderBackgroundRead"
       responses:
         "200":
           description: The scheduled workflows, and the repositories that could not be read.
@@ -10071,7 +10086,7 @@ components:
           type: string
           maxLength: 32
           description: >-
-            The kind of fact. Open-ended, so a new kind is not a breaking change; today `check`, `push`, `review`, `comment`, `issueComment`, `release`, `releaseRemoved`, `advisory`, `branchRule`, `ruleset`, `visibility`, `archived`, `pullRequestClosed`, `pullRequestMerged`, `pullRequestReopened`, `pullRequestLabels`, `pullRequestTitle`, `issueClosed`, `issueReopened`, `issueLabels`, `issueTitle` and `commentList`. The last counts full reads of a thread set against the comments held from deliveries.
+            The kind of fact. Open-ended, so a new kind is not a breaking change; today `check`, `push`, `review`, `comment`, `issueComment`, `release`, `releaseRemoved`, `advisory`, `branchRule`, `ruleset`, `visibility`, `archived`, `pullRequestClosed`, `pullRequestMerged`, `pullRequestReopened`, `pullRequestLabels`, `pullRequestTitle`, `issueClosed`, `issueReopened`, `issueLabels`, `issueTitle`, `reviewThread` and `commentList`. The last counts full reads of a thread set against the comments held from deliveries.
         agreed:
           type: integer
           minimum: 0
@@ -10086,6 +10101,28 @@ components:
             The fields that differed, ordered by name. Empty when none did.
           items:
             $ref: "#/components/schemas/WebhookFactFieldDifference"
+        pullRequestHeads:
+          description: >-
+            Of kind `push` only: pushes compared with a pull request's head, one per push. Trust in marking by head rests on these alone. Absent until one was compared.
+          allOf:
+            - $ref: "#/components/schemas/WebhookFactSubsetCount"
+        pullRequestBases:
+          description: >-
+            The same for pushes compared with a pull request's base commit.
+          allOf:
+            - $ref: "#/components/schemas/WebhookFactSubsetCount"
+    WebhookFactSubsetCount:
+      type: object
+      required: [agreed, differed]
+      properties:
+        agreed:
+          type: integer
+          minimum: 0
+          description: Comparisons where the read said what the fact said.
+        differed:
+          type: integer
+          minimum: 0
+          description: Comparisons where it did not.
     WebhookFactFieldDifference:
       type: object
       required: [field, differed]
@@ -10707,6 +10744,14 @@ components:
           description: |
             The numbers of the open pull requests stacked directly on this
             one. Always a list, empty when none.
+        autoRebaseRequestedAt:
+          type: string
+          format: date-time
+          description: |
+            When the auto-update pass last asked Dependabot to rebase this pull
+            request. Present while it is still behind and nothing has been
+            pushed since. Held in memory per account: a server restart forgets
+            it.
         botRequest:
           description: |
             A Dependabot or Renovate rebase asked for through this app and not
@@ -11152,8 +11197,9 @@ components:
           type: boolean
           description: |
             True when this pull request is in its page's `behindBase` nav
-            count: behind its base branch with something left to merge, CI not
-            failing, not a draft, not hidden. Always present.
+            count: behind its base branch with something left to merge, not in
+            conflict with it, CI not failing, not a draft, not hidden. Always
+            present.
         navConflict:
           type: boolean
           description: |
@@ -11451,6 +11497,25 @@ components:
         message:
           type: string
           description: Only on `skipped` and `failed`. Plain words safe to show a person.
+    PageAutoUpdateOutcome:
+      type: object
+      description: |
+        What turning the `bots` page on found behind its base branch. All zero
+        when nothing is.
+      required: [asked, waiting, failed]
+      properties:
+        asked:
+          type: integer
+          minimum: 0
+          description: Pull requests asked to rebase, or updated, now.
+        waiting:
+          type: integer
+          minimum: 0
+          description: Pull requests asked already and not pushed yet.
+        failed:
+          type: integer
+          minimum: 0
+          description: Pull requests whose branch update failed and is not due to be tried again yet.
     BotRequest:
       type: object
       required: [bot, action, phase, requestedAt, expiresAt]
@@ -12447,9 +12512,10 @@ components:
           minimum: 0
           description: |
             How many of them are behind their base branch with something left
-            to merge (`outOfDate`) and have CI that is not failing. Any kind of
-            pull request counts, on every page. Not a part of `total`: it is
-            the sum of the pull requests' `navBehind`.
+            to merge (`outOfDate`), are not in conflict with it and have CI
+            that is not failing. Any kind of pull request counts, on every
+            page. A conflicting one is in `inConflict` only. Not a part of
+            `total`: it is the sum of the pull requests' `navBehind`.
         inConflict:
           type: integer
           minimum: 0

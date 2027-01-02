@@ -1234,6 +1234,163 @@ def requeue_after_conflict_fix(
     )
 
 
+#: #4563 (quadraui#4103): how many CONSECUTIVE no-op conflict-fix legs a
+#: branch tolerates before the drive stops relaunching that leg type and
+#: routes to a ci-fix (red CI) or an escalation (anything else) instead.
+#: Two, not one — a single no-op can be a live race (the leg ran while CI
+#: was still settling, or another actor pushed a fix between the probe and
+#: the dispatch), so one no-op alone is not yet evidence of a stuck loop;
+#: two in a row against an UNCHANGED head is.
+CONFLICT_FIX_NOOP_STREAK_CEILING = 2
+
+#: #4563: the three things a drive can do once a branch's conflict-fix
+#: no-op streak reaches :data:`CONFLICT_FIX_NOOP_STREAK_CEILING` — see
+#: :func:`next_action_for_conflict_fix_noop_streak`.
+CONFLICT_FIX_ACTION_CONFLICT_FIX = "conflict-fix"
+CONFLICT_FIX_ACTION_CI_FIX = "ci-fix"
+CONFLICT_FIX_ACTION_ESCALATE = "escalate"
+#: Nothing further to do THIS tick — the streak is over ceiling, CI is not
+#: red, and this branch has already been escalated once (see
+#: :func:`is_conflict_fix_noop_escalated_reason`) — never re-escalated on
+#: every subsequent tick just because the same stuck state persists.
+CONFLICT_FIX_ACTION_NONE = "none"
+
+#: Marker :func:`conflict_fix_noop_escalation_reason` stamps into the
+#: escalation text, and :func:`is_conflict_fix_noop_escalated_reason` reads
+#: back — same "write a recognisable marker, read it back with a substring
+#: check" convention as :data:`_PERMANENT_BLOCK_MARKERS`/
+#: `is_fix_round_ceiling_reason`, so a caller can tell "already escalated
+#: this streak, don't do it again" from the reason text alone, with no new
+#: persisted column.
+CONFLICT_FIX_NOOP_ESCALATE_MARKER = "(#4563)"
+
+
+def conflict_fix_leg_was_noop(
+    *, head_unmoved: bool, mergeable: bool | None,
+) -> bool:
+    """#4563: did a just-finished ``type="conflict-fix"`` leg accomplish
+    nothing?
+
+    Two conditions, BOTH required:
+
+    * *head_unmoved* — the branch's head never moved, so no commit/rebase
+      was ever pushed. This is the SAME verdict
+      :func:`coord.reconcile._head_unmoved_verdict` already computes (a
+      fresh GitHub read compared against the SHA recorded at dispatch) —
+      deliberately taken as a plain ``bool`` rather than re-derived from a
+      pair of SHAs here, so there is exactly one function in this codebase
+      that answers "did this leg's branch move?" Two answers to that
+      question is how the #3871/#3887 head-unmoved park/redispatch path
+      and this streak logic could disagree about the very same leg.
+    * *mergeable* reads ``True`` — GitHub's OWN confirmed verdict
+      (:func:`coord.github_ops.check_pr_mergeable`'s vocabulary) that there
+      is no content conflict for a conflict-fix leg to resolve in the
+      first place.
+
+    Both are checked because a head that moved IS real progress regardless
+    of the mergeable reading (a rebase that landed but whose push raced a
+    fresh GitHub mergeability recompute), and an unmoved head is not
+    automatically a no-op either — ``mergeable=False``/``None`` both leave
+    open the possibility the leg correctly found a conflict it could not
+    yet resolve (a merge race, a capability gap), which is a REAL failure
+    to surface on its own terms, not silently folded into "no-op".
+
+    quadraui#4103: four conflict-fix legs in a row against a branch whose
+    head never moved, dispatched onto a PR that was mergeable the entire
+    time — the real problem (red CI) was never a conflict at all, but
+    every one of those legs still counted as a completed relaunch.
+    """
+    if not head_unmoved:
+        return False
+    return mergeable is True
+
+
+def update_conflict_fix_noop_streak(streak: int, leg_was_noop: bool) -> int:
+    """#4563: the branch's new consecutive-no-op count after one more
+    conflict-fix leg finishes, given *streak* (the count BEFORE this leg)
+    and *leg_was_noop* (:func:`conflict_fix_leg_was_noop`'s verdict for it).
+
+    A leg that moved the head or resolved a real conflict is progress —
+    resets the streak to ``0``, exactly like any other retry counter in
+    this module (:data:`QueueEntry.resumes`, ``attempts``) resets once the
+    condition it is counting actually changes. A no-op extends it by one.
+    """
+    return streak + 1 if leg_was_noop else 0
+
+
+def next_action_for_conflict_fix_noop_streak(
+    streak: int, *, ci_red: bool, already_escalated: bool = False,
+) -> str:
+    """#4563: what the drive should do next for a branch carrying
+    *streak* consecutive no-op conflict-fix legs (:func:`
+    update_conflict_fix_noop_streak`).
+
+    * Below :data:`CONFLICT_FIX_NOOP_STREAK_CEILING`:
+      :data:`CONFLICT_FIX_ACTION_CONFLICT_FIX` — still worth one more try;
+      a single no-op is not yet distinguishable from a live race (see
+      that constant's own comment).
+    * At or past the ceiling, with *ci_red* ``True``:
+      :data:`CONFLICT_FIX_ACTION_CI_FIX` — the conflict-fix legs found
+      nothing to do because there was never a conflict; red CI on the
+      branch's own tests is the actual, fixable problem.
+    * At or past the ceiling, CI not red, and not yet escalated:
+      :data:`CONFLICT_FIX_ACTION_ESCALATE` — no conflict, no red CI, and
+      relaunching the same leg type has already proven twice it does
+      nothing; this needs a human decision, not a third identical leg.
+    * At or past the ceiling, CI not red, and *already_escalated* is
+      ``True``: :data:`CONFLICT_FIX_ACTION_NONE` — already escalated once
+      for this streak; escalating again on every subsequent tick just
+      because the same stuck state persists would only page the same
+      operator repeatedly for the same, already-reported fact.
+    """
+    if streak < CONFLICT_FIX_NOOP_STREAK_CEILING:
+        return CONFLICT_FIX_ACTION_CONFLICT_FIX
+    if ci_red:
+        return CONFLICT_FIX_ACTION_CI_FIX
+    if already_escalated:
+        return CONFLICT_FIX_ACTION_NONE
+    return CONFLICT_FIX_ACTION_ESCALATE
+
+
+def conflict_fix_noop_escalation_reason(leg_identifiers: Sequence[str]) -> str:
+    """#4563: the escalation text for
+    :data:`CONFLICT_FIX_ACTION_ESCALATE`, naming *leg_identifiers* — the
+    session names/assignment ids of the no-op legs themselves — so an
+    operator reading the alert sees exactly which legs ran for nothing,
+    not just a bare count. Carries :data:`CONFLICT_FIX_NOOP_ESCALATE_MARKER`
+    so :func:`is_conflict_fix_noop_escalated_reason` can recognise this
+    exact escalation on a later tick and refuse to repeat it.
+    """
+    names = (
+        ", ".join(leg_identifiers) if leg_identifiers else "its recent conflict-fix legs"
+    )
+    # #4563 review (nit): an empty *leg_identifiers* has no observed count
+    # to report — say "unknown" rather than fabricating one from the
+    # ceiling constant, which a caller passing no identifiers never
+    # actually confirmed.
+    count = str(len(leg_identifiers)) if leg_identifiers else "unknown"
+    return (
+        f"{count} consecutive conflict-fix leg(s) ({names}) finished with "
+        "the branch head unchanged and no conflict for them to resolve, "
+        "and CI is not red — this needs a human decision, not another "
+        f"conflict-fix relaunch {CONFLICT_FIX_NOOP_ESCALATE_MARKER}"
+    )
+
+
+def is_conflict_fix_noop_escalated_reason(reason: str | None) -> bool:
+    """#4563: does *reason* already carry
+    :func:`conflict_fix_noop_escalation_reason`'s own marker — i.e. has
+    this branch's no-op streak already been escalated once?
+
+    Marker-based, same convention as :func:`is_fix_round_ceiling_reason`:
+    the one function that writes the marker is the one this reads it back
+    from, so a substring check is exact, never a heuristic guess.
+    """
+    if not reason:
+        return False
+    return CONFLICT_FIX_NOOP_ESCALATE_MARKER in reason
+
+
 def is_checks_stale_race_giveup_reason(reason: str | None) -> bool:
     """#3859: does *reason* name a drive-session give-up whose LAST diagnostic
     was CI staleness — the exhausted-merge-attempts shape (:data:`_die`'s
@@ -7793,8 +7950,12 @@ def is_dispatch_failure_reason(reason: str | None) -> bool:
 # carried the correctly re-authored work, merged into no branch yet but every
 # CI check green. Relaunching would have, at best, wasted work re-authoring
 # what already existed, at worst clobbered it mid-flight. See the two
-# chokepoints both `coord drive-queue add` and the tick's escalation writer
-# (`coord.commands.drive_queue._blocked_escalation_command`) funnel through.
+# chokepoints the tick's escalation writer
+# (`coord.commands.drive_queue._blocked_escalation_command`) funnels
+# through via `existing_pr_relaunch_remedy`, and `coord drive-queue add`
+# itself funnels through via `existing_pr_add_resume_note` (#4554) — `add`
+# stopped refusing on this account; only the escalation message still
+# recommends a human inspect or merge by hand instead of relaunching.
 
 
 def conventional_branch_patterns(issue: int) -> list[str]:
@@ -7846,12 +8007,21 @@ class ExistingPrMatch:
 def existing_pr_relaunch_remedy(
     repo: str, issue: int, match: "ExistingPrMatch | None"
 ) -> dict[str, str] | None:
-    """#2377/#3539: the option (and `drive-queue add` refusal message)
-    *match* recommends INSTEAD OF a blind ``remove && add`` relaunch — or
-    ``None`` when *match* is ``None`` (no PR on the conventional branch
-    name(s), start fresh) OR when *match* is green but still carries
-    unrecorded gates (#3539 — see below): both ``None`` shapes mean "let
-    this `add` proceed", not "nothing was found".
+    """#2377/#3539: the option a HUMAN reading an escalation message
+    should take INSTEAD OF a blind ``remove && add`` relaunch — or ``None``
+    when *match* is ``None`` (no PR on the conventional branch name(s),
+    start fresh) OR when *match* is green but still carries unrecorded
+    gates (#3539 — see below).
+
+    #4554: `coord drive-queue add` itself no longer consults this function
+    for whether to refuse — it never refuses on an existing PR's account
+    any more (see :func:`existing_pr_add_resume_note`, its replacement for
+    that call site). This function's OWN remaining caller is
+    `coord.commands.drive_queue._blocked_escalation_command`, which still
+    wants exactly this "what should a human do instead" framing for a
+    `blocked`/`oscillating` row's escalation text, where refusing (or
+    recommending a merge) IS the right advice to print. Kept and tested
+    unchanged for that caller; do not widen it back into `add`'s own path.
 
     Three shapes:
 
@@ -7905,6 +8075,108 @@ def existing_pr_relaunch_remedy(
             "relaunching a fresh drive over it."
         ),
     }
+
+
+def existing_pr_add_resume_note(
+    repo: str, issue: int, match: "ExistingPrMatch | None"
+) -> str:
+    """#4554: the INFORMATIONAL note ``coord drive-queue add`` echoes for
+    *match* — never a refusal, unlike :func:`existing_pr_relaunch_remedy`
+    right above, which stays exactly as it was for its one remaining
+    caller, `coord.commands.drive_queue._blocked_escalation_command` (an
+    escalation message read by a HUMAN, who is free to just inspect or
+    merge by hand instead of re-adding).
+
+    `add` itself must never refuse and leave the issue unowned: the
+    quadraui#4102 and quadraui#4139 incidents were exactly `add` refusing a
+    re-add — once on a red PR ("fix it forward"), once on a fully green one
+    ("merge it instead") — which dropped the row entirely and left every
+    dependent chained via `--after` waiting on a prerequisite nothing owned
+    any more. `add` now always queues the row; this only describes what the
+    NEXT dispatch will do with it, for the same reason #3539's resume note
+    exists — so an operator watching the CLI output is not left guessing
+    whether this just launched a brand-new Work leg over the existing PR.
+
+    Only reached once the CALLER (`coord.commands.drive_queue.
+    drive_queue_add`) has already confirmed the board carries a WORK_LIKE
+    row for *repo*/*issue* — see :func:`existing_pr_add_refusal_without_board_work`
+    right below, raised instead of this note when that confirmation fails.
+    With that confirmed, `decide()` (`coord/drive.py`) only ever dispatches
+    a fresh Work leg when ``state.work_aid`` is unset, which it is not here,
+    so the next dispatch resumes on the SAME branch every time; only where
+    it ends up differs, by shape:
+
+    * ``None`` — no PR found; ordinary fresh add, nothing to say.
+    * not `all_green` — CI is red (or still running). Depending on the
+      latest work/test/review state, the next dispatch may be Test, a
+      `coord fix`, or `coord merge`'s own `_dispatch_ci_fixes` — the red
+      check is fixed forward via the normal Test/Review/Merge path, never
+      through a new Work leg, never through a blind relaunch.
+    * `all_green`, `missing_gates` non-empty — #3539's own shape, unchanged:
+      CI is green but Test and/or Review were never recorded; the next
+      dispatch runs only the missing stage(s).
+    * `all_green`, no missing gates — every gate already satisfied;
+      `decide()` walks straight to the Merge stage and dispatches `coord
+      merge --only` itself, with no separate operator step required.
+    """
+    if match is None:
+        return ""
+    if not match.all_green:
+        return (
+            f"\nresuming on existing PR #{match.number} ({match.branch}) — "
+            "CI is not all green; this add will resume on that branch and "
+            "fix forward via the normal Test/Review/Merge path (never a "
+            "new Work leg) instead of refusing the add and leaving the "
+            "issue unowned (#4554)."
+        )
+    if match.missing_gates:
+        gates_list = " and ".join(match.missing_gates)
+        return (
+            f"\nresuming on existing PR #{match.number} ({match.branch}) — "
+            f"CI is green but {gates_list} "
+            f"{'gate is' if len(match.missing_gates) == 1 else 'gates are'} "
+            "not yet recorded; this add will dispatch only the missing "
+            f"stage(s) on that branch, never a new Work leg (coord "
+            f"gates {repo} {issue} shows the live detail)."
+        )
+    return (
+        f"\nresuming on existing PR #{match.number} ({match.branch}) — "
+        "every check is green and every gate is already clear; this add "
+        "queues the row straight onto the Merge stage — the next dispatch "
+        f"runs `coord merge --only {entry_key(repo, issue)}` itself — "
+        "instead of refusing the add and leaving the issue unowned (#4554)."
+    )
+
+
+def existing_pr_add_refusal_without_board_work(
+    repo: str, issue: int, match: "ExistingPrMatch"
+) -> str:
+    """#4554 review: the refusal ``coord drive-queue add`` raises when
+    *match* names a real open PR but the board carries no WORK_LIKE
+    (``coord.models.WORK_LIKE_TYPES``) row for *repo*/*issue* — the one
+    case :func:`existing_pr_add_resume_note`'s "safe to resume" claim does
+    NOT hold.
+
+    `project()` (`coord/drive_state.py`) takes ``work_aid`` from the
+    board's OWN assignment rows matched on ``repo_name``/``issue_number``,
+    never from the PR itself — a PR can sit on an ``issue-{N}-*`` branch
+    with no matching board row at all: one a human authored by hand, one
+    filed under a different issue key, or one created outside the
+    coordinator entirely. For any of those, `decide()` (`coord/drive.py`)
+    falls into `_dispatch_work_stage` and starts a FRESH Work leg over the
+    existing branch the moment this add queues it — exactly the clobber
+    #2377 guarded against before #4554 removed its blanket refusal. Refuse
+    instead, the same shape #2377 originally refused, until an operator has
+    looked at the PR and decided by hand whether it is safe to resume on.
+    """
+    return (
+        f"refusing to queue {entry_key(repo, issue)} — PR #{match.number} "
+        f"({match.branch}) already exists on that branch, but the board "
+        f"has no work/fix leg on record for {entry_key(repo, issue)}; "
+        "queuing here would start a brand-new Work leg over it instead of "
+        "safely resuming. Inspect the PR by hand, then either queue once a "
+        "work/fix leg for it is on the board, or close/replace the PR first."
+    )
 
 
 @dataclass(frozen=True)

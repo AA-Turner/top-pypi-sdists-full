@@ -55,12 +55,80 @@ def test_preview_lists_owned_files_and_counts_without_changing_anything(project)
     assert files['new.py']['status'] == 'A' and files['removed.py']['status'] == 'D'
     assert {path.name: path.read_bytes() for path in c.cwd.iterdir() if path.is_file()} == before
     assert c.snaps.entries() == checkpoints and c.agent.items == items
-    status, data = project.request(f'/api/sessions/{c.dir.name}/rewind', {'n': 0, 'what': 'both'})
+    body = {'n': 0, 'what': 'both', 'revision': data['revision']}
+    status, data = project.request(f'/api/sessions/{c.dir.name}/rewind', body)
     assert status == 200 and data['files'] == 3
     assert (c.cwd / 'notes.md').read_text() == 'keep\nold\n'
     assert (c.cwd / 'removed.py').read_text() == 'restore me\n'
     assert not (c.cwd / 'new.py').exists()
     assert (c.cwd / 'personal.txt').read_text() == 'my later edit\n'
+
+
+@pytest.mark.parametrize('what', ['both', 'code'])
+@pytest.mark.parametrize('force', [False, True])
+def test_file_rewind_without_a_revision_keeps_unreviewed_files_and_history(project, what, force):
+    c = conversation(project)
+    first = message(c, 'First')
+    (c.cwd / 'first.txt').write_text('one')
+    finish(c, first)
+    assert [f['path'] for f in preview(project, c)['files']] == ['first.txt']
+    second = message(c, 'Second')
+    (c.cwd / 'second.txt').write_text('two')
+    finish(c, second)
+    before = c.snaps.entries(), c.messages()
+    body = {'n': 0, 'what': what, 'force': force}
+    status, data = project.request(f'/api/sessions/{c.dir.name}/rewind', body)
+    assert status == 409 and data['code'] == 'stale_preview'
+    assert (c.cwd / 'first.txt').read_text() == 'one' and (c.cwd / 'second.txt').read_text() == 'two'
+    assert (c.snaps.entries(), c.messages()) == before and len(c.asked()) == 2
+
+
+def test_new_turn_invalidates_a_file_rewind_preview(project):
+    c = conversation(project)
+    at = f'/api/sessions/{c.dir.name}/rewind'
+    a, b = c.cwd / 'first.txt', c.cwd / 'second.txt'
+    first = message(c, 'First')
+    a.write_text('one')
+    finish(c, first)
+    shown = preview(project, c)
+    assert [f['path'] for f in shown['files']] == [a.name]
+    second = message(c, 'Second')
+    b.write_text('two')
+    finish(c, second)
+    body = {'n': 0, 'what': 'both', 'revision': shown.get('revision'), 'force': True}
+    status, data = project.request(at, body)
+    assert status == 409 and 'preview' in data['error']
+    assert a.read_text() == 'one' and b.read_text() == 'two' and len(c.asked()) == 2
+    updated = preview(project, c)
+    assert {f['path'] for f in updated['files']} == {a.name, b.name}
+    assert project.request(at, {**body, 'revision': updated['revision']})[0] == 200
+    assert not a.exists() and not b.exists() and not c.asked()
+
+
+@pytest.mark.parametrize('edited', ['first.txt', 'second.txt'])
+def test_forced_rewind_rechecks_edits_after_the_preview(project, edited):
+    c = conversation(project)
+    at = f'/api/sessions/{c.dir.name}/rewind'
+    a, b = c.cwd / 'first.txt', c.cwd / 'second.txt'
+    commit = message(c, 'Create two files')
+    a.write_text('one')
+    b.write_text('two')
+    finish(c, commit)
+    a.write_text('my first edit')
+    shown = preview(project, c)
+    assert [f['path'] for f in shown['files'] if f['conflict']] == [a.name]
+    # The same conflict can change again, or another file can gain a conflict.
+    (c.cwd / edited).write_text('my newer edit')
+    body = {'n': 0, 'what': 'both', 'revision': shown['revision'], 'force': True}
+    status, data = project.request(at, body)
+    assert status == 409 and data['code'] == 'stale_preview'
+    assert a.exists() and b.exists() and (c.cwd / edited).read_text() == 'my newer edit'
+    assert len(c.asked()) == 1 and c.snaps.has_checkpoint(commit)
+    updated = preview(project, c)
+    other = c.cwd / 'unrelated.txt'
+    other.write_text('unrelated')
+    assert project.request(at, {**body, 'revision': updated['revision']})[0] == 200
+    assert not a.exists() and not b.exists() and other.read_text() == 'unrelated'
 
 
 def test_preview_uses_the_selected_message_not_just_the_latest_turn(project):
@@ -88,8 +156,10 @@ def test_rewind_matches_preview_when_a_message_contains_a_line_separator(project
     finish(c, second)
 
     expected = {"first.txt", "second.txt"}
-    assert {f["path"] for f in preview(project, c, 0)["files"]} == expected
-    status, data = project.request(f"/api/sessions/{c.dir.name}/rewind", {"n": 0, "what": "both"})
+    shown = preview(project, c, 0)
+    assert {f["path"] for f in shown["files"]} == expected
+    body = {"n": 0, "what": "both", "revision": shown["revision"]}
+    status, data = project.request(f"/api/sessions/{c.dir.name}/rewind", body)
     assert status == 200
     assert data["text"] == text
     assert data["files"] == len(expected)
@@ -119,11 +189,12 @@ def test_a_conflict_stops_the_rewind_until_forced_and_the_change_can_be_put_back
     finish(c, commit)
     (c.cwd / 'changed.txt').write_text('my later edit\n')
     at = f'/api/sessions/{c.dir.name}'
-    status, data = project.request(at + '/rewind', {'n': 1, 'what': 'code'})
+    body = {'n': 1, 'what': 'code', 'revision': preview(project, c, 1)['revision']}
+    status, data = project.request(at + '/rewind', body)
     assert status == 409 and 'changed after the agent edited it' in data['error']
     assert (c.cwd / 'changed.txt').read_text() == 'my later edit\n'
     assert project.request(at + '/put-back', {})[0] == 409
-    status, data = project.request(at + '/rewind', {'n': 1, 'what': 'code', 'force': True})
+    status, data = project.request(at + '/rewind', {**body, 'force': True})
     assert status == 200 and data['overwritten'] == ['changed.txt']
     assert (c.cwd / 'changed.txt').read_text() == 'start\n'
     status, data = project.request(at + '/put-back', {})

@@ -66,11 +66,15 @@ class FirstVisitFormat:
     max_encoded_length: int
     id_pattern: str
     host_pattern: str
+    #: The identity provider's own page: everyone who signs in comes back from it, so it is no source.
+    sign_in_host: str
     page_pattern: str
     ref_pattern: str
     utm_pattern: str
     #: The page a QR code at our stand opens, `host + page`: such a visit names its source itself.
     event_page_pattern: str
+    #: Found anywhere in a User-Agent, in any case: a crawler or a script-driven browser, with no person at it.
+    bot_pattern: str
     #: The hosts whose pages take a mark off the address; only a link to one of them gets one.
     marked_hosts: tuple[str, ...]
     earliest_at: int

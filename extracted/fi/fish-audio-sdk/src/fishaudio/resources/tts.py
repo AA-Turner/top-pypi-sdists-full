@@ -1,5 +1,6 @@
 """TTS (Text-to-Speech) namespace client."""
 
+import asyncio
 import base64
 import binascii
 import contextlib
@@ -22,7 +23,7 @@ from fishaudio.core import (
     WebSocketOptions,
 )
 from fishaudio.core._sse import ServerSentEvent, SSEDecoder
-from fishaudio.core._ws_utils import drain_reader
+from fishaudio.core._ws_utils import SyncSession, drain_reader
 from fishaudio.core.client_wrapper import (
     _handshake_headers,
     _MappedConnect,
@@ -36,7 +37,7 @@ from fishaudio.core.iterators import (
     TTSTimestampStream,
 )
 from fishaudio.core.models import _endpoint
-from fishaudio.core.websocket_options import httpx_ws_kwargs
+from fishaudio.core.websocket_options import httpx_ws_kwargs, warn_if_queue_size_set
 from fishaudio.exceptions import APIError, TTSStreamError, _trace_id
 from fishaudio.types import (
     AudioFormat,
@@ -55,6 +56,7 @@ from fishaudio.types import (
 from fishaudio.types.shared import warn_if_deprecated_model
 
 from .realtime import (
+    _AUDIO_QUEUE_SIZE,
     AUTO_FLUSH_DEFAULT,
     AsyncTTSAudioStream,
     AsyncTTSSession,
@@ -312,9 +314,8 @@ class TTSClient:
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use. Deprecated models ("s1", which will be
-                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
-                emit a FutureWarning.
+            model: TTS model to use. "s1", which has been retired, and the
+                deprecated "speech-1.5"/"speech-1.6" emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -400,9 +401,8 @@ class TTSClient:
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use. Deprecated models ("s1", which will be
-                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
-                emit a FutureWarning.
+            model: TTS model to use. "s1", which has been retired, and the
+                deprecated "speech-1.5"/"speech-1.6" emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -484,9 +484,8 @@ class TTSClient:
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use. Deprecated models ("s1", which will be
-                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
-                emit a FutureWarning.
+            model: TTS model to use. "s1", which has been retired, and the
+                deprecated "speech-1.5"/"speech-1.6" emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -601,9 +600,8 @@ class TTSClient:
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use. Deprecated models ("s1", which will be
-                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
-                emit a FutureWarning.
+            model: TTS model to use. "s1", which has been retired, and the
+                deprecated "speech-1.5"/"speech-1.6" emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -692,9 +690,8 @@ class TTSClient:
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use. Deprecated models ("s1", which will be
-                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
-                emit a FutureWarning.
+            model: TTS model to use. "s1", which has been retired, and the
+                deprecated "speech-1.5"/"speech-1.6" emit a FutureWarning.
             max_workers: ThreadPoolExecutor workers for concurrent sender
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
                 For example, a longer wait for the answer to a keepalive ping.
@@ -726,6 +723,9 @@ class TTSClient:
                 kept), or the connection closed before the server finished.
             TypeError: ``text_stream`` cannot be read; raised by this call,
                 before any connection is opened.
+            RuntimeError: ``text_stream`` is a generator that has already
+                finished, for example one that an earlier call has closed;
+                raised when the audio is read. Create a new one for each call.
             Exception: Whatever ``text_stream`` raises, as the same object,
                 unchanged.
 
@@ -849,6 +849,7 @@ class TTSClient:
                                 self._client.url("/v1/tts/live"),
                                 client=self._client.client,
                                 headers=headers,
+                                session_class=SyncSession,
                                 **ws_kwargs,
                             )
                         )
@@ -909,9 +910,8 @@ class AsyncTTSClient:
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use. Deprecated models ("s1", which will be
-                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
-                emit a FutureWarning.
+            model: TTS model to use. "s1", which has been retired, and the
+                deprecated "speech-1.5"/"speech-1.6" emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -998,9 +998,8 @@ class AsyncTTSClient:
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use. Deprecated models ("s1", which will be
-                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
-                emit a FutureWarning.
+            model: TTS model to use. "s1", which has been retired, and the
+                deprecated "speech-1.5"/"speech-1.6" emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -1083,9 +1082,8 @@ class AsyncTTSClient:
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use. Deprecated models ("s1", which will be
-                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
-                emit a FutureWarning.
+            model: TTS model to use. "s1", which has been retired, and the
+                deprecated "speech-1.5"/"speech-1.6" emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -1204,9 +1202,8 @@ class AsyncTTSClient:
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use. Deprecated models ("s1", which will be
-                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
-                emit a FutureWarning.
+            model: TTS model to use. "s1", which has been retired, and the
+                deprecated "speech-1.5"/"speech-1.6" emit a FutureWarning.
             request_options: Request-level overrides
 
         Returns:
@@ -1299,9 +1296,8 @@ class AsyncTTSClient:
             speed: Speech speed multiplier, e.g. 1.5 for 1.5x speed (overrides config.prosody.speed if provided)
             language: BCP-47 tag of the text, e.g. "es-MX", for text normalization (overrides config.language if provided)
             config: TTS configuration (audio settings, voice, model parameters)
-            model: TTS model to use. Deprecated models ("s1", which will be
-                retired on December 31, 2026, and "speech-1.5"/"speech-1.6")
-                emit a FutureWarning.
+            model: TTS model to use. "s1", which has been retired, and the
+                deprecated "speech-1.5"/"speech-1.6" emit a FutureWarning.
             ws_options: WebSocket connection options for configuring timeouts, message size limits, etc.
                 For example, a longer wait for the answer to a keepalive ping.
                 See WebSocketOptions class for available parameters.
@@ -1333,6 +1329,9 @@ class AsyncTTSClient:
                 kept), or the connection closed before the server finished.
             TypeError: ``text_stream`` cannot be read; raised by this call,
                 before any connection is opened.
+            RuntimeError: ``text_stream`` is a generator that has already
+                finished, for example one that an earlier call has closed;
+                raised when the audio is read. Create a new one for each call.
             Exception: Any ``Exception`` that ``text_stream`` raises, as the same
                 object. A ``CancelledError`` from it becomes ``WebSocketError``.
 
@@ -1405,6 +1404,8 @@ class AsyncTTSClient:
             ```
         """
 
+        warn_if_queue_size_set(ws_options)
+
         # An async generator cannot be closed from another task while a read
         # waits; AsyncTTSAudioStream can (its aclose() is a stop request).
         async def run(stop: StopRequest) -> AsyncGenerator[bytes, None]:
@@ -1449,6 +1450,7 @@ class AsyncTTSClient:
                 # _checked_when_called made a str into an async iterable.
                 cast("AsyncIterable[Union[str, TextEvent, FlushEvent]]", text_stream),
                 auto_flush,
+                _AUDIO_QUEUE_SIZE,
             )
             # Nothing above awaits, so no other task can have closed the
             # stream since this read began (aclose() before it ends the read
@@ -1457,6 +1459,11 @@ class AsyncTTSClient:
             session.start()
             try:
                 while True:
+                    # A chunk that already waits is returned without a pause. A
+                    # caller who does not wait between chunks would then keep
+                    # every other task, one that interrupts this stream
+                    # included, from running until the last of them.
+                    await asyncio.sleep(0)
                     audio_chunk = await session.next_audio()
                     if audio_chunk is None:
                         return

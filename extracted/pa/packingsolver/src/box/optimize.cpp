@@ -139,6 +139,7 @@ void optimize_dual_feasible_functions(
     DualFeasibleFunctionsParameters dff_parameters;
     dff_parameters.verbosity_level = 0;
     dff_parameters.timer = parameters.timer;
+    dff_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
     dff_parameters.new_solution_callback
         = [&algorithm_formatter](
                 const box::Output& dff_output)
@@ -465,30 +466,6 @@ void optimize_column_generation(
 }
 
 /**
- * Prove the instance infeasible if an item type doesn't fit in any bin type:
- * with every objective but 'Knapsack', every item must be packed.
- *
- * Only uses 'Instance::fits_some_bin', which is a cheap necessary condition.
- */
-void optimize_item_types_fit(
-        const Instance& instance,
-        AlgorithmFormatter& algorithm_formatter)
-{
-    if (instance.objective() == Objective::Knapsack)
-        return;
-    for (ItemTypeId item_type_id = 0;
-            item_type_id < instance.number_of_item_types();
-            ++item_type_id) {
-        if (instance.item_type(item_type_id).copies == 0)
-            continue;
-        if (!instance.fits_some_bin(item_type_id)) {
-            algorithm_formatter.update_is_proven_infeasible("item fit");
-            return;
-        }
-    }
-}
-
-/**
  * Post-processes for BinPackingWithLeftovers in a not-anytime mode.
  *
  * Last bin post-process: re-optimize just the last bin of 'solution_best'
@@ -540,6 +517,7 @@ void optimize_last_bin_post_process(
             < parameters.post_process_last_bin_maximum_number_of_items) {
         OptimizeParameters last_bin_parameters;
         last_bin_parameters.timer = parameters.timer;
+        last_bin_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
         last_bin_parameters.optimization_mode = parameters.optimization_mode;
         last_bin_parameters.not_anytime_tree_search_queue_size = parameters.not_anytime_tree_search_queue_size;
         last_bin_parameters.linear_programming_solver_name = parameters.linear_programming_solver_name;
@@ -566,6 +544,8 @@ void optimize_other_bins_post_process(
     // The solutions of the post-process are reported through the algorithm
     // formatter.
     post_process_parameters.new_solution_callback = [](const packingsolver::box::Output&) { };
+    // Monitored by 'optimize', which stops it through the end boolean.
+    post_process_parameters.memory_limit_megabytes = 0;
     post_process_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
     // A bin may contain many items: the tree search would take much longer
     // than the algorithm which found it.
@@ -585,14 +565,13 @@ packingsolver::box::Output packingsolver::box::optimize(
 {
     box::Output output(instance);
     AlgorithmFormatter algorithm_formatter(instance, parameters, output);
+    MemoryMonitor memory_monitor(
+            parameters.memory_limit_megabytes,
+            parameters.timer,
+            output.maximum_memory_megabytes,
+            algorithm_formatter.end_boolean());
     algorithm_formatter.start();
     algorithm_formatter.print_header();
-
-    optimize_item_types_fit(instance, algorithm_formatter);
-    if (output.is_proven_infeasible) {
-        algorithm_formatter.end();
-        return output;
-    }
 
     // Instance reduction (see 'Reduction'): applied once, upfront, wrapping
     // the whole dispatch logic below uniformly for every algorithm.
@@ -602,6 +581,7 @@ packingsolver::box::Output packingsolver::box::optimize(
     if (parameters.reduction_parameters.reduce) {
         ReductionParameters reduction_parameters = parameters.reduction_parameters;
         reduction_parameters.timer = parameters.timer;
+        reduction_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
         Reduction reduction(instance, reduction_parameters);
 
         if (reduction.proven_infeasible()) {
@@ -637,6 +617,9 @@ packingsolver::box::Output packingsolver::box::optimize(
         OptimizeParameters reduced_parameters = parameters;
         reduced_parameters.verbosity_level = 0;
         reduced_parameters.reduction_parameters.reduce = false;
+        // Monitored by this call, which stops it through the end boolean.
+        reduced_parameters.memory_limit_megabytes = 0;
+        reduced_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
         // Forward every solution/bound the recursive solve finds to the
         // original 'algorithm_formatter' as soon as it is found, rather
         // than only once at the very end.
@@ -647,7 +630,6 @@ packingsolver::box::Output packingsolver::box::optimize(
         // for anything that doesn't improve on what is already recorded.
         report_reduced_output(reduced_output);
         algorithm_formatter.add_algorithm_output("Reduction", reduced_output);
-        algorithm_formatter.update_maximum_memory(reduced_output.maximum_memory_megabytes);
 
         algorithm_formatter.end();
         return output;
@@ -701,7 +683,6 @@ packingsolver::box::Output packingsolver::box::optimize(
                 {
                     Output equivalent_output = packingsolver::box::optimize(equivalent_instance, equivalent_parameters);
                     algorithm_formatter.add_algorithm_output("EquivalentObjective", equivalent_output);
-                    algorithm_formatter.update_maximum_memory(equivalent_output.maximum_memory_megabytes);
                     return equivalent_output;
                 })) {
         algorithm_formatter.end();

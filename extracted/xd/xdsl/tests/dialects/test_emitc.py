@@ -3,18 +3,25 @@ import pytest
 from xdsl.dialects.builtin import (
     DYNAMIC_INDEX,
     FloatAttr,
+    IndexType,
     IntegerAttr,
     StringAttr,
+    TensorType,
     UnitAttr,
+    f16,
     f32,
+    i1,
     i32,
     i64,
 )
 from xdsl.dialects.emitc import (
+    CmpPredicate,
     EmitC_AddressOfOp,
     EmitC_ArrayType,
     EmitC_AssignOp,
     EmitC_CallOpaqueOp,
+    EmitC_CastOp,
+    EmitC_CmpOp,
     EmitC_ConstantOp,
     EmitC_DereferenceOp,
     EmitC_IncludeOp,
@@ -29,11 +36,19 @@ from xdsl.dialects.emitc import (
     EmitC_SizeT,
     EmitC_VariableOp,
     EmitC_VerbatimOp,
+    are_cast_compatible,
     parse_format_string,
     verify_initialization_attribute,
 )
 from xdsl.ir import Attribute
-from xdsl.traits import ConstantLike, is_side_effect_free
+from xdsl.traits import (
+    ConstantLike,
+    EffectInstance,
+    MemoryEffectKind,
+    get_effects,
+    is_side_effect_free,
+    is_speculatable,
+)
 from xdsl.utils.exceptions import VerifyException
 from xdsl.utils.test_value import create_ssa_value
 
@@ -70,6 +85,92 @@ def test_assign_op_init():
     assert op.var is var
     assert op.value is value
     assert not op.results
+
+
+def test_cast_op_init():
+    source = create_ssa_value(i32)
+    op = EmitC_CastOp(source, f32)
+
+    op.verify()
+    assert op.source is source
+    assert op.dest.type == f32
+    assert op.pure is None
+    assert not is_speculatable(op)
+    assert get_effects(op) == {
+        EffectInstance(MemoryEffectKind.READ),
+        EffectInstance(MemoryEffectKind.WRITE),
+    }
+
+
+def test_cast_op_init_pure():
+    source = create_ssa_value(i32)
+    op = EmitC_CastOp(source, f32, pure=True)
+
+    op.verify()
+    assert op.pure == UnitAttr()
+    assert is_speculatable(op)
+    assert is_side_effect_free(op)
+
+
+@pytest.mark.parametrize(
+    "source_type, dest_type",
+    [
+        (i32, f32),
+        (f32, i32),
+        (i32, IndexType()),
+        (EmitC_SizeT(), i64),
+        (EmitC_OpaqueType(StringAttr("int")), i32),
+        (
+            EmitC_PointerType(EmitC_OpaqueType(StringAttr("void"))),
+            EmitC_PointerType(i32),
+        ),
+        (EmitC_PointerType(i32), i64),
+        (EmitC_ArrayType([3], i32), EmitC_PointerType(i32)),
+    ],
+)
+def test_are_cast_compatible(source_type: Attribute, dest_type: Attribute):
+    assert are_cast_compatible(source_type, dest_type)
+
+
+@pytest.mark.parametrize(
+    "source_type, dest_type",
+    [
+        (TensorType(f32, []), TensorType(f32, [])),
+        (TensorType(f32, []), f32),
+        (f32, EmitC_ArrayType([4], f32)),
+        (EmitC_PointerType(i32), EmitC_ArrayType([3], i32)),
+        (EmitC_ArrayType([3], i32), i32),
+        (EmitC_ArrayType([1, 2], i32), EmitC_PointerType(i32)),
+        (EmitC_ArrayType([0], i32), EmitC_PointerType(i32)),
+        (EmitC_ArrayType([3], i32), EmitC_PointerType(f16)),
+    ],
+)
+def test_are_cast_incompatible(source_type: Attribute, dest_type: Attribute):
+    assert not are_cast_compatible(source_type, dest_type)
+
+
+@pytest.mark.parametrize(
+    "predicate, value",
+    [
+        (CmpPredicate.EQ, 0),
+        (CmpPredicate.NE, 1),
+        (CmpPredicate.LT, 2),
+        (CmpPredicate.LE, 3),
+        (CmpPredicate.GT, 4),
+        (CmpPredicate.GE, 5),
+        (CmpPredicate.THREE_WAY, 6),
+    ],
+)
+def test_cmp_op_init(predicate: CmpPredicate, value: int):
+    lhs = create_ssa_value(i32)
+    rhs = create_ssa_value(i32)
+    op = EmitC_CmpOp(predicate, lhs, rhs, i1)
+
+    op.verify()
+    assert op.predicate == IntegerAttr(value, i64)
+    assert op.lhs is lhs
+    assert op.rhs is rhs
+    assert op.result.type == i1
 
 
 def test_constant_op_init():

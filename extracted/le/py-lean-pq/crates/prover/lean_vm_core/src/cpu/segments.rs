@@ -13,7 +13,7 @@
 //! for the next segment's first frame. The merge replays each segment against memory in serial order: it checks that the
 //! segment ended where the next one was predicted to start, turns the counts it read on overlay cells into serial ones,
 //! adds the links its own cells hold to memory's, replays its links and stores on overlay cells through the serial
-//! `deref_cell` and `put`, and checks that no cell it saw unwritten had been written before its turn. Once every link is
+//! `equate` and `put`, and checks that no cell it saw unwritten had been written before its turn. Once every link is
 //! in place, a class of linked cells holds the one value any of its cells was given, in whatever order the links and
 //! stores came, so the image is the serial one; a segment gives up where its own decisions could depend on that order (a
 //! read of a cell it did not see written, a test of a linked own cell or of a linked cell of the next segment's first
@@ -418,7 +418,7 @@ fn merge(
             // that cell already holds the argument predicted for it, which this segment was checked to agree with,
             // so serially both ends end up written with one word.
             Event::Link(a2, a3) => match (skip(a2), skip(a3)) {
-                (false, false) => m.deref_cell(a2, a3).is_ok(),
+                (false, false) => m.equate(a2, a3).is_ok(),
                 (true, true) => false,
                 _ => m.is_written(a2) && m.is_written(a3) && m.cell(a2).word == m.cell(a3).word,
             },
@@ -431,8 +431,9 @@ fn merge(
     for (&cell, o) in &seg.overlay {
         // An instruction's access, which covers the cell as the serial run's would.
         if o.cell.count != o.init && !skip(cell) {
-            m.at(cell).count = o.cell.count + o.delta;
-            m.counts = m.counts.max(o.cell.count + o.delta);
+            let count = o.cell.count.wrapping_add(o.delta);
+            m.at(cell).count = count;
+            m.counts = m.counts.max(count);
         }
     }
     m.counts = m.counts.max(seg.counts);
@@ -448,7 +449,8 @@ fn merge(
 fn finish(run: &mut Run<'_>, outs: &mut [Out], steps: &mut Vec<Lanes>) {
     parallel::for_each_mut(outs, |_, (r, seg, _)| {
         for f in &seg.fixups {
-            *r.rows.count(f.table, f.row as usize, f.field as usize) += seg.overlay[&f.cell].delta;
+            let count = r.rows.count(f.table, f.row as usize, f.field as usize);
+            *count = count.wrapping_add(seg.overlay[&f.cell].delta);
         }
     });
     // Each segment's per-pc counts become the serial counts before it, its rows' offsets.
@@ -661,9 +663,10 @@ impl Machine for Segment<'_> {
         let own = self.own(cell);
         let c = self.slot(cell);
         let count = c.count;
-        c.count = count + 1;
+        let next = count.wrapping_add(1);
+        c.count = next;
         if own {
-            self.counts = self.counts.max(count + 1);
+            self.counts = self.counts.max(next);
         } else {
             self.pending.push((self.nbump, cell));
         }
@@ -671,7 +674,7 @@ impl Machine for Segment<'_> {
         count
     }
     #[inline(always)]
-    fn deref_cell(&mut self, a2: u32, a3: u32) -> Result<(), ExecError> {
+    fn equate(&mut self, a2: u32, a3: u32) -> Result<(), ExecError> {
         if !self.own(a2) || !self.own(a3) {
             self.events.push(Event::Link(a2, a3));
         }
@@ -701,25 +704,19 @@ impl Machine for Segment<'_> {
     fn abandoned(&self) -> bool {
         self.abandoned
     }
-    fn g_note(&mut self, k: usize) {
+    fn g_note(&mut self, k: usize) -> F64 {
         if self.g.covers(k) {
-            self.cache.insert(self.g.pow(k).0, k as u32);
+            let p = self.g.pow(k);
+            self.cache.insert(p.0, k as u32);
+            p
         } else {
             self.abandoned = true;
+            F64::ONE
         }
     }
     #[inline(always)]
     fn g_grow(&mut self, upto: usize) {
         self.abandoned |= !self.g.covers(upto);
-    }
-    #[inline(always)]
-    fn g_pow(&mut self, k: usize) -> F64 {
-        if self.g.covers(k) {
-            self.g.pow(k)
-        } else {
-            self.abandoned = true;
-            F64::ONE
-        }
     }
     #[inline(always)]
     fn g_log_below(&mut self, x: F64, bound: usize) -> Option<u32> {

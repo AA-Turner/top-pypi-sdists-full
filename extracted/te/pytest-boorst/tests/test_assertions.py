@@ -3,7 +3,9 @@ import builtins
 import collections
 import importlib.util
 import json
+import subprocess
 import sys
+import sysconfig
 import threading
 import warnings
 from contextlib import contextmanager
@@ -12,11 +14,17 @@ from types import CodeType, FunctionType
 
 import pytest
 from _pytest.assertion import rewrite
-from pytest_boorst import _assertions, _native
+from pytest_boorst import (
+    _assertion_fingerprints,
+    _assertion_schema,
+    _assertions,
+    _native,
+)
 
 NATIVE_RUNTIME = (
     sys.implementation.name == "cpython"
-    and sys.version_info[:2] == (3, 14)
+    and sys.version_info[:2] in {(3, 14), (3, 15)}
+    and not sysconfig.get_config_var("Py_GIL_DISABLED")
     and getattr(sys, "_is_gil_enabled", lambda: True)()
 )
 SUPPORTED = NATIVE_RUNTIME and pytest.__version__ in {"9.1.1", "9.2.0"}
@@ -56,7 +64,7 @@ def activated(*, required=True, config=None):
 @pytest.fixture
 def native_plan():
     if not NATIVE_RUNTIME:
-        pytest.skip("native assertion schema requires supported CPython 3.14")
+        pytest.skip("native assertion schema requires supported CPython 3.14 or 3.15")
     return _assertions.make_plan(_native)
 
 
@@ -499,7 +507,7 @@ def test_modified_iteration_dependencies_keep_current_behavior(
 
 @pytest.mark.skipif(
     not (NATIVE_RUNTIME and pytest.__version__ == "9.2.0"),
-    reason="source-hash pyc headers require pytest 9.2.0 on CPython 3.14",
+    reason="source-hash pyc headers require pytest 9.2.0 on CPython 3.14 or 3.15",
 )
 @pytest.mark.parametrize("when", ["before", "after"])
 def test_modified_source_hash_helper_keeps_current_behavior(
@@ -592,10 +600,17 @@ def test_constructor_field_type_mutation_preserves_stock_warnings(
         with activated(required=when == "after") as controller:
             if when == "after":
                 changed.setitem(ast.Constant._field_types, "kind", int)
-            expected, messages = rewritten_file(path)
-            actual, actual_messages = rewritten_file(path, rewrite._rewrite_test)
-            assert bytecode(actual) == bytecode(expected)
-            assert actual_messages == messages
+            if sys.version_info[:2] >= (3, 15):
+                with pytest.raises(TypeError) as expected_exc:
+                    rewritten_file(path)
+                with pytest.raises(TypeError) as actual_exc:
+                    rewritten_file(path, rewrite._rewrite_test)
+                assert str(actual_exc.value) == str(expected_exc.value)
+            else:
+                expected, messages = rewritten_file(path)
+                actual, actual_messages = rewritten_file(path, rewrite._rewrite_test)
+                assert bytecode(actual) == bytecode(expected)
+                assert actual_messages == messages
             assert controller.counts["accepted"] == 0
 
 
@@ -1574,7 +1589,9 @@ def test_rewritten_markers_are_not_shared_across_modules_and_partial_plan_works(
     assert snapshot(untouched) == before
 
 
-@pytest.mark.skipif(not NATIVE_RUNTIME, reason="requires CPython 3.14 native schema")
+@pytest.mark.skipif(
+    not NATIVE_RUNTIME, reason="requires CPython 3.14 or 3.15 native schema"
+)
 def test_shared_walrus_target_declines_pytest_911_mode(native_plan):
     tree = ast.parse(
         "def check():\n"
@@ -1589,3 +1606,337 @@ def test_shared_walrus_target_declines_pytest_911_mode(native_plan):
     before = snapshot(tree)
     assert native_plan.rewrite_module(tree, False) is None
     assert snapshot(tree) == before
+
+
+@pytest.mark.skipif(not SUPPORTED, reason="native assertion adapter boundary")
+def test_real_config_lookup_guard_activates_and_rejects_tampered_config(
+    tmp_path, monkeypatch, request
+):
+    path = tmp_path / "test_real_config.py"
+    path.write_bytes(b"def test_ok():\n    assert 1 + 1 == 2\n")
+    expected_code, expected_warnings = rewritten_file(path)
+    with activated(config=request.config) as controller:
+        actual_code, actual_warnings = rewritten_file(
+            path, rewrite._rewrite_test, config=request.config
+        )
+        assert actual_warnings == expected_warnings
+        assert bytecode(actual_code) == bytecode(expected_code)
+        assert controller.counts["accepted"] == 1
+
+    with monkeypatch.context() as changed:
+        changed.setattr(
+            _assertions.Config, "__getattr__", lambda self, name: None, raising=False
+        )
+        with activated(required=False, config=request.config) as controller:
+            assert not controller.active
+
+    class CustomDictConfig:
+        @property
+        def __dict__(self):
+            return {}
+
+    with pytest.raises(ValueError, match="modified config lookup"):
+        _assertions._lookup_checks(CustomDictConfig, ("_parser", "_inicache"))
+
+
+@pytest.mark.skipif(not SUPPORTED, reason="native assertion adapter boundary")
+def test_cross_minor_fingerprint_and_schema_mismatch_fall_back(monkeypatch):
+    current = sys.version_info[:2]
+    other = (3, 15) if current == (3, 14) else (3, 14)
+    other_spec = _assertion_fingerprints.PYTHON_VERSIONS[other]
+    with monkeypatch.context() as changed:
+        changed.setitem(
+            _assertion_fingerprints.PYTHON_VERSIONS,
+            current,
+            {
+                **_assertion_fingerprints.PYTHON_VERSIONS[current],
+                "ast_sha256": other_spec["ast_sha256"],
+            },
+        )
+        with activated(required=False) as controller:
+            assert not controller.active
+
+    with monkeypatch.context() as changed:
+        changed.setitem(
+            _assertion_schema._ROWS_OVERRIDES,
+            current,
+            _assertion_schema._ROWS_OVERRIDES[other],
+        )
+        with activated(required=False) as controller:
+            assert not controller.active
+
+
+PYTHON_315_DIFFERENTIAL_CASES = {
+    "lazy_import_first": (
+        "lazy import math\ndef check():\n    assert math.sqrt(4) == 2\n"
+    ),
+    "lazy_from_and_preamble": (
+        '"""Module docstring."""\n'
+        "from __future__ import annotations\n"
+        "lazy import math\n"
+        "lazy from math import sqrt as root\n"
+        "def check():\n"
+        "    assert math.sqrt(9) == root(9)\n"
+    ),
+    "pep798_dictcomp_unpack": (
+        'def check(ds):\n    assert {**d for d in ds} == {"a": 1, "b": 2}\n'
+    ),
+    "pep798_list_set_gen_and_call_unpack": (
+        "def check(fn, xss):\n"
+        "    assert [*xs for xs in xss] == [1, 2, 3]\n"
+        "    assert {*xs for xs in xss} == {1, 2, 3}\n"
+        "    assert list((*xs for xs in xss)) == [1, 2, 3]\n"
+        "    assert fn(*xs for xs in xss) == 6\n"
+    ),
+    "pep798_async_comprehensions": (
+        "async def check(f, ait):\n"
+        "    assert [*(await f(x)) async for x in ait] == [1, 2]\n"
+        '    assert {**(await f(x)) async for x in ait} == {"a": 1}\n'
+    ),
+    "pep798_walrus_unpack": (
+        "def check(ds, xss):\n"
+        "    x = [0]\n"
+        "    assert x == [*(x := row) for row in xss]\n"
+        '    d = {"a": 0}\n'
+        "    assert d == {**(d := item) for item in ds}\n"
+        '    assert {**item for item in ds if (last := item)} == {"a": 1}\n'
+        "    assert last == ds[-1]\n"
+    ),
+}
+
+
+@pytest.mark.skipif(
+    not (SUPPORTED and sys.version_info[:2] >= (3, 15)),
+    reason="Python 3.15 syntax differential cases",
+)
+@pytest.mark.parametrize("case_name", tuple(PYTHON_315_DIFFERENTIAL_CASES))
+def test_python_315_differential_rewrite_matrix(tmp_path, native_plan, case_name):
+    raw = PYTHON_315_DIFFERENTIAL_CASES[case_name].encode("utf-8")
+    filename = str(tmp_path / f"test_py315_{case_name}.py")
+    Path(filename).write_bytes(raw)
+
+    stock_tree = ast.parse(raw, filename=filename)
+    rust_tree = ast.parse(raw, filename=filename)
+    rewrite.AssertionRewriter(filename, None, raw).run(stock_tree)
+    rewritten = native_plan.rewrite_module(rust_tree, pytest.__version__ == "9.2.0")
+    assert rewritten is not None and rewritten >= 1
+    assert ast.dump(rust_tree, include_attributes=True) == ast.dump(
+        stock_tree, include_attributes=True
+    )
+
+    if case_name in {"lazy_import_first", "lazy_from_and_preamble"}:
+        stock_imports = [
+            node
+            for node in stock_tree.body
+            if isinstance(node, ast.Import)
+            and any(
+                alias.asname in {"@py_builtins", "@pytest_ar"} for alias in node.names
+            )
+        ]
+        rust_imports = [
+            node
+            for node in rust_tree.body
+            if isinstance(node, ast.Import)
+            and any(
+                alias.asname in {"@py_builtins", "@pytest_ar"} for alias in node.names
+            )
+        ]
+        assert len(stock_imports) == len(rust_imports) == 2
+        for stock_imp, rust_imp in zip(stock_imports, rust_imports, strict=True):
+            assert "is_lazy" not in vars(stock_imp)
+            assert "is_lazy" not in vars(rust_imp)
+            assert set(vars(rust_imp)) == set(vars(stock_imp))
+
+    expected_code, expected_warnings = rewritten_file(Path(filename))
+    with activated() as controller:
+        actual_code, actual_warnings = rewritten_file(
+            Path(filename), rewrite._rewrite_test
+        )
+        assert actual_warnings == expected_warnings
+        assert bytecode(actual_code) == bytecode(expected_code)
+        assert controller.counts["accepted"] == 1
+        assert controller.counts["assertions"] == rewritten
+
+
+@pytest.mark.skipif(
+    not (SUPPORTED and sys.version_info[:2] >= (3, 15)),
+    reason="Python 3.15 runtime failure parity",
+)
+def test_python_315_pep798_walrus_failure_explanation_matches_stock(tmp_path):
+    raw = (
+        b"def fail_list():\n"
+        b"    x = [0]\n"
+        b"    assert x == [*(x := row) for row in [[1], [2]]]\n"
+        b"def fail_dict():\n"
+        b'    d = {"a": 0}\n'
+        b'    assert d == {**(d := row) for row in [{"a": 1}, {"b": 2}]}\n'
+        b"def fail_unpack():\n"
+        b'    ds = [{"a": 1}]\n'
+        b'    assert {**d for d in ds} == {"a": 2}\n'
+        b"def rebind_single_row():\n"
+        b"    x = [0]\n"
+        b"    assert x == [*(x := row) for row in [[1]]]\n"
+    )
+    path = tmp_path / "test_py315_failures.py"
+    path.write_bytes(raw)
+    expected_code, _ = rewritten_file(path)
+    with activated() as controller:
+        actual_code, _ = rewritten_file(path, rewrite._rewrite_test)
+        assert controller.counts["accepted"] == 1
+
+    stock_ns = {}
+    native_ns = {}
+    exec(expected_code, stock_ns)
+    exec(actual_code, native_ns)
+    for fn_name in ("fail_list", "fail_dict", "fail_unpack"):
+        with pytest.raises(AssertionError) as stock_exc:
+            stock_ns[fn_name]()
+        with pytest.raises(AssertionError) as native_exc:
+            native_ns[fn_name]()
+        assert str(native_exc.value) == str(stock_exc.value)
+
+    if pytest.__version__ == "9.2.0":
+        with pytest.raises(AssertionError) as stock_exc:
+            stock_ns["rebind_single_row"]()
+        with pytest.raises(AssertionError) as native_exc:
+            native_ns["rebind_single_row"]()
+        assert str(native_exc.value) == str(stock_exc.value)
+    else:
+        assert stock_ns["rebind_single_row"]() is None
+        assert native_ns["rebind_single_row"]() is None
+
+
+@pytest.mark.skipif(
+    not (SUPPORTED and sys.version_info[:2] >= (3, 15)),
+    reason="Python 3.15 synthetic lazy future import parity",
+)
+def test_python_315_synthetic_lazy_future_import_parity(native_plan):
+    raw = b"from __future__ import annotations\nassert 1 == 1\n"
+    stock_tree = ast.parse(raw, filename="synthetic.py")
+    rust_tree = ast.parse(raw, filename="synthetic.py")
+    stock_tree.body[0].is_lazy = 1
+    rust_tree.body[0].is_lazy = 1
+    rewrite.AssertionRewriter("synthetic.py", None, raw).run(stock_tree)
+    rewritten = native_plan.rewrite_module(rust_tree, pytest.__version__ == "9.2.0")
+    assert rewritten == 1
+    assert ast.dump(rust_tree, include_attributes=True) == ast.dump(
+        stock_tree, include_attributes=True
+    )
+
+
+@pytest.mark.skipif(
+    not (SUPPORTED and sys.version_info[:2] >= (3, 15)),
+    reason="Python 3.15 schema mutation guards",
+)
+@pytest.mark.parametrize(
+    "cls,field",
+    [(ast.Import, "is_lazy"), (ast.ImportFrom, "is_lazy"), (ast.DictComp, "value")],
+)
+def test_python_315_schema_metadata_mutation_declines(monkeypatch, cls, field):
+    with monkeypatch.context() as changed:
+        changed.setitem(cls._field_types, field, str)
+        with activated(required=False) as controller:
+            assert not controller.active
+
+
+@pytest.mark.skipif(
+    not (SUPPORTED and sys.version_info[:2] >= (3, 15)),
+    reason="Python 3.15 global lazy imports mode",
+)
+def test_python_315_global_lazy_imports_mode_fails_closed(tmp_path):
+    sample = tmp_path / "test_lazy_sample.py"
+    sample.write_bytes(b"def test_ok():\n    assert 1 + 1 == 2\n")
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-X",
+            "lazy_imports=all",
+            "-c",
+            (
+                "import json\n"
+                "from pathlib import Path\n"
+                "from _pytest.assertion import rewrite\n"
+                "from pytest_boorst import _assertions, _native\n"
+                "sample = Path(" + repr(str(sample)) + ")\n"
+                "original = rewrite._rewrite_test\n"
+                "cold = _assertions.install_native(_native)\n"
+                "cold_active = cold.active\n"
+                "cold_unchanged = rewrite._rewrite_test is original\n"
+                "cold.restore()\n"
+                "rewrite._rewrite_test(sample, None)\n"
+                "warm = _assertions.install_native(_native)\n"
+                "warm_active = warm.active\n"
+                "warm_unchanged = rewrite._rewrite_test is original\n"
+                "warm.restore()\n"
+                "print(json.dumps({\n"
+                "    'cold_active': cold_active,\n"
+                "    'cold_unchanged': cold_unchanged,\n"
+                "    'warm_active': warm_active,\n"
+                "    'warm_unchanged': warm_unchanged,\n"
+                "}))\n"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload == {
+        "cold_active": False,
+        "cold_unchanged": True,
+        "warm_active": False,
+        "warm_unchanged": True,
+    }
+
+    expected_code, expected_warnings = rewritten_file(sample)
+    previous_mode = sys.get_lazy_imports()
+    with activated() as controller:
+        try:
+            sys.set_lazy_imports("all")
+            actual_code, actual_warnings = rewritten_file(sample, rewrite._rewrite_test)
+        finally:
+            sys.set_lazy_imports(previous_mode)
+        assert actual_warnings == expected_warnings
+        assert bytecode(actual_code) == bytecode(expected_code)
+        assert controller.counts["accepted"] == 0
+        assert controller.counts["guard_fallback"] == 1
+
+
+@pytest.mark.skipif(
+    not (SUPPORTED and sys.version_info[:2] >= (3, 15)),
+    reason="Python 3.15 end-to-end lazy import and PEP 798 subprocess",
+)
+def test_python_315_end_to_end_boorst_activates_on_new_syntax(pytester, monkeypatch):
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    monkeypatch.delenv("PYTEST_BOORST", raising=False)
+    pytester.makepyfile(
+        test_warmup="def test_warmup():\n    assert 1 == 1\n",
+        test_py315_syntax="""
+            lazy import math
+            lazy from math import sqrt
+
+            def test_lazy_and_pep798():
+                ds = [{"a": 1}, {"b": 2}]
+                assert {**d for d in ds} == {"a": 1, "b": 2}
+                assert [*row for row in [[1, 2], [3]]] == [1, 2, 3]
+                assert math.sqrt(9) == sqrt(9) == 3.0
+        """,
+    )
+    result = pytester.runpytest_subprocess(
+        "-q",
+        "-p",
+        "pytest_boorst.plugin",
+        "--boorst",
+        "-W",
+        "error::pytest.PytestAssertRewriteWarning",
+        "test_warmup.py",
+        "test_py315_syntax.py",
+    )
+    result.assert_outcomes(passed=2)
+    result.stdout.fnmatch_lines(
+        [
+            "*boorst: assertions active (verified native assertion rewriting), 1 native module batches (3 assertions), 1 stock batches*"
+        ]
+    )

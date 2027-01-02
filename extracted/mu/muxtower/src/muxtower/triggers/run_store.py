@@ -10,12 +10,14 @@ from typing import Any
 
 from muxtower.infra.db import Database
 from muxtower.teams.repository import TEXT_KEPT
+from muxtower.triggers.event_store import EventStore
 from muxtower.triggers.plan_store import moment, stamp
 from muxtower.triggers.plans import NEW_REASONS, SHOWN_RUNS, RunBy, RunReason, RunResult, RunState, TriggerRun
 
 logger = logging.getLogger("muxtower.triggers")
 
 KEPT_RUNS = 500  # per trigger, its newest
+STOPPED = 0  # the `round` of one that was skipped because it would go round again
 # The run with the highest number of each name: kept whatever goes, so that no number is given twice to a name.
 _LAST_NUMBERS = (
     "SELECT id FROM (SELECT id, MAX(number) FROM trigger_runs WHERE number IS NOT NULL GROUP BY name)"  # its very row
@@ -32,6 +34,16 @@ class Clear(StrEnum):
     NEEDLESS = "needless"  # nothing was there to clear: the run goes in, and nothing is said of it
 
 
+def waits_again(run: TriggerRun) -> bool:
+    """A reminder that no device took yet (`reminders.py`). Any other run that waits has no number."""
+    return run.state is RunState.WAITING and run.number is not None
+
+
+def counts(run: TriggerRun) -> bool:
+    """Whether it counts toward its plan's end: its time came, or an event set it off. Not the owner's Run now."""
+    return run.by is not RunBy.NOW
+
+
 def _why(reason: RunReason | str | None) -> dict[str, str | None]:
     """Its columns: a word that a daemon from before does not know stands apart, or the run would end there."""
     new = reason in NEW_REASONS
@@ -45,6 +57,7 @@ def _run(r: sqlite3.Row) -> TriggerRun:
         result=r["result"], handed_at=moment(r["handed_at"]), ended_at=moment(r["ended_at"]), late=bool(r["late"]),
         reason=r["waits"] or r["reason"], times=r["times"], detail=r["detail"],
         fresh=r["fresh"] if r["fresh"] in (Clear.CLEARED, Clear.FAILED) else None,
+        round=r["round"] or None, stopped="round" if r["round"] == STOPPED else None,
     )  # fmt: skip
 
 
@@ -59,6 +72,7 @@ class Taken(Enum):
 class RunStore:
     def __init__(self, db: Database) -> None:
         self.db = db
+        self.events = EventStore(db)
         self._told: set[int] = set()  # those not readable, logged once each
 
     def _read(self, rows: Iterable[sqlite3.Row]) -> list[TriggerRun]:
@@ -72,6 +86,9 @@ class RunStore:
                     self._told.add(r["id"])
                     logger.warning("run %s of trigger %s cannot be read here (%s): left out",
                                    r["id"], r["trigger_id"], type(exc).__name__)  # fmt: skip
+        if by_event := [r.id for r in found if r.by is RunBy.EVENT]:
+            told = self.events.told(by_event)
+            found = [r.model_copy(update={"told": told[r.id]}) if r.id in told else r for r in found]
         return found
 
     def _first(self, row: sqlite3.Row | None) -> TriggerRun | None:
@@ -118,21 +135,22 @@ class RunStore:
             return run
 
     def skip(
-        self, trigger_id: str, name: str, planned_at: datetime, at: datetime, reason: RunReason, times: int = 1,
-        detail: str | None = None,
+        self, trigger_id: str, name: str, planned_at: datetime, at: datetime, reason: RunReason | None, times: int = 1,
+        detail: str | None = None, by: RunBy = RunBy.PLAN, came_round: int | None = None,
     ) -> None:  # fmt: skip
         """Planned times that never went in, from `planned_at` on. Right after others skipped for the same reason,
         they are counted on that row."""
         with self.db.transaction() as conn:
             last = conn.execute(
-                "SELECT id, by, result, COALESCE(waits, reason) AS reason FROM trigger_runs WHERE trigger_id = ?"
+                "SELECT id, by, result, round, COALESCE(waits, reason) AS reason FROM trigger_runs WHERE trigger_id = ?"
                 " ORDER BY id DESC LIMIT 1",
                 (trigger_id,),
             ).fetchone()
-            if last is not None and (last["by"], last["result"], last["reason"]) == (
-                RunBy.PLAN,
+            if last is not None and (last["by"], last["result"], last["reason"], last["round"]) == (
+                by,
                 RunResult.SKIPPED,
                 reason,
+                came_round,
             ):
                 conn.execute("UPDATE trigger_runs SET times = times + ?, ended_at = ?, detail = ? WHERE id = ?",
                              (times, stamp(at), detail, last["id"]))  # fmt: skip
@@ -140,15 +158,21 @@ class RunStore:
             why = _why(reason)
             conn.execute(
                 "INSERT OR IGNORE INTO trigger_runs (trigger_id, name, by, planned_at, state, result, ended_at, reason,"
-                " waits, times, chain, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (trigger_id, name, RunBy.PLAN, stamp(planned_at), RunState.ENDED, RunResult.SKIPPED, stamp(at),
-                 why["reason"], why["waits"], times, json.dumps([trigger_id]), detail),
+                " waits, times, chain, detail, round) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (trigger_id, name, by, stamp(planned_at), RunState.ENDED, RunResult.SKIPPED, stamp(at),
+                 why["reason"], why["waits"], times, json.dumps([trigger_id]), detail,
+                 came_round),
             )  # fmt: skip
             self._trim(conn, trigger_id)
 
-    def drop(self, run_id: int, at: datetime, reason: RunReason, detail: str | None = None) -> bool:
+    def stopped(self, trigger_id: str, name: str, at: datetime, now: datetime) -> None:
+        """What would have set it off came straight of its own run: told in its history, and no more."""
+        self.skip(trigger_id, name, at, now, None, by=RunBy.EVENT, came_round=STOPPED)
+
+    def drop(self, run_id: int, at: datetime, reason: RunReason, detail: str | None = None, keep: bool = False) -> bool:
         """A run that waits, or stands among the tasks and is not typed yet, will not go in: skipped, counted as
-        `skip` does (Run now: in its own row). Whether it was not typed yet."""
+        `skip` does (Run now: in its own row). What it was to tell goes with it; with `keep` it waits for the next
+        run, and this one was never there. Whether it was not typed yet."""
         with self.db.transaction() as conn:
             self.give_back(run_id)
             run = self.get(run_id)
@@ -157,9 +181,35 @@ class RunStore:
             if run.by is RunBy.NOW:
                 return self.set(run_id, [RunState.WAITING], state=RunState.ENDED, result=RunResult.SKIPPED,
                                 ended_at=at, reason=reason, detail=detail)  # fmt: skip
+            self.events.free(run_id)  # first: `skip` clears away what belongs to no run
             conn.execute("DELETE FROM trigger_runs WHERE id = ?", (run_id,))
-            self.skip(run.trigger_id, run.name, run.planned_at, at, reason, detail=detail)
+            if run.by is RunBy.EVENT:
+                if keep:  # told later: nothing was skipped
+                    return True
+                self.events.drop(run.trigger_id)
+            self.skip(run.trigger_id, run.name, run.planned_at, at, reason, detail=detail, by=run.by)
             return True
+
+    def unclaim(self, run_id: int) -> None:
+        """One that waits, and has nothing left to tell: as if it had never been."""
+        with self.db.connect() as conn:
+            conn.execute("DELETE FROM trigger_runs WHERE id = ? AND state = 'waiting' AND by = 'event'", (run_id,))
+
+    def going_in(self) -> set[str]:
+        """The sessions a run is typed into, or goes in."""
+        with self.db.connect() as conn:
+            rows = conn.execute("SELECT session_id FROM trigger_runs WHERE state IN ('typing', 'going')").fetchall()
+        return {r["session_id"] for r in rows if r["session_id"]}
+
+    def quiet_since(self, session_id: str, at: datetime) -> list[TriggerRun]:
+        """Those that ended there since with nothing new, and no other message in their turn, which was read."""
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM trigger_runs WHERE session_id = ? AND result = 'nothing_new' AND others = 0"
+                " AND ended_at >= ? ORDER BY ended_at",
+                (session_id, stamp(at)),
+            ).fetchall()
+        return self._read(rows)
 
     def give_back(self, run_id: int) -> bool:
         """Out of its session's tasks: as if it had never been handed over, its number and its count too, for nobody
@@ -174,10 +224,21 @@ class RunStore:
                 " WHERE run_id = ? AND status = 'held'",
                 (TEXT_KEPT, run_id),
             )
-            if run.by is RunBy.PLAN:
+            if counts(run):
                 conn.execute("UPDATE trigger_plans SET runs = MAX(0, runs - 1) WHERE trigger_id = ?", (run.trigger_id,))
             return self.set(run_id, [RunState.QUEUED], state=RunState.WAITING, number=None, handed_at=None, late=0,
                             reason=None)  # fmt: skip
+
+    def no_reminder(self, run_id: int) -> bool:
+        """One that waits to be tried again (`waits_again`) is a reminder no more: an ordinary run that waits, its
+        number and its count given back, for no device took it."""
+        with self.db.transaction() as conn:
+            run = self.get(run_id)
+            if run is None or not waits_again(run):
+                return False
+            if counts(run):
+                conn.execute("UPDATE trigger_plans SET runs = MAX(0, runs - 1) WHERE trigger_id = ?", (run.trigger_id,))
+            return self.set(run_id, [RunState.WAITING], number=None, handed_at=None, late=0, reason=None)
 
     def not_started(self, run_id: int, reason: RunReason | None = None) -> bool:
         """Its new session was not started, for certain: it waits again, as if it had never been given a number."""
@@ -185,7 +246,7 @@ class RunStore:
             run = self.get(run_id)
             if run is None or run.state is not RunState.TYPING or run.session_id is not None:
                 return False
-            if run.by is RunBy.PLAN:
+            if counts(run):
                 conn.execute("UPDATE trigger_plans SET runs = MAX(0, runs - 1) WHERE trigger_id = ?", (run.trigger_id,))
             return self.set(run_id, [RunState.TYPING], state=RunState.WAITING, number=None, handed_at=None, late=0,
                             reason=reason)  # fmt: skip
@@ -269,6 +330,7 @@ class RunStore:
             f" AND id NOT IN ({_LAST_NUMBERS})",
             (trigger_id, trigger_id, KEPT_RUNS),
         )
+        self.events.tidy(trigger_id)
 
     def next_number(self, trigger_id: str, name: str) -> int:
         """Higher than any this trigger or this name ever had. Read in the transaction that gives it."""
@@ -287,12 +349,14 @@ class RunStore:
         columns = ", ".join(f"{name} = ?" for name in texts)  # names from this code alone, checked below
         assert texts.keys() <= {"number", "name", "session_id", "state", "result", "handed_at", "ended_at", "late",
                                 "reason", "waits", "detail", "said", "unread", "held_push", "fresh",
-                                "fresh_at", "seen_wrote_at", "made"}  # fmt: skip
+                                "fresh_at", "seen_wrote_at", "made", "chain", "others", "round"}  # fmt: skip
         with self.db.connect() as conn:
             cur = conn.execute(
                 f"UPDATE trigger_runs SET {columns} WHERE id = ? AND state IN ({','.join('?' * len(states))})",  # noqa: S608
                 (*texts.values(), run_id, *states),
             )
+            if cur.rowcount == 1 and values.get("state") is RunState.ENDED:
+                self.events.over(run_id)
             return cur.rowcount == 1
 
     def get(self, run_id: int) -> TriggerRun | None:
@@ -442,3 +506,4 @@ class RunStore:
                 " WHERE trigger_id = ?",
                 (trigger_id,),
             )
+            self.events.forget(trigger_id)

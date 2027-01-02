@@ -215,6 +215,7 @@ from .needs_you_count import NeedsYouCount
 from .needs_you_list import NeedsYouList
 from .notice import Notice
 from .page_auto_update import PageAutoUpdate
+from .page_auto_update_outcome import PageAutoUpdateOutcome
 from .page_auto_update_request import PageAutoUpdateRequest
 from .page_auto_update_request_page import PageAutoUpdateRequestPage
 from .person import Person
@@ -324,6 +325,7 @@ from .webhook_ensure_request import WebhookEnsureRequest
 from .webhook_fact_comparison import WebhookFactComparison
 from .webhook_fact_field_difference import WebhookFactFieldDifference
 from .webhook_fact_stats import WebhookFactStats
+from .webhook_fact_subset_count import WebhookFactSubsetCount
 from .workflow_input import WorkflowInput
 
 __all__ = (
@@ -542,6 +544,7 @@ __all__ = (
     "NeedsYouList",
     "Notice",
     "PageAutoUpdate",
+    "PageAutoUpdateOutcome",
     "PageAutoUpdateRequest",
     "PageAutoUpdateRequestPage",
     "Person",
@@ -651,5 +654,6 @@ __all__ = (
     "WebhookFactComparison",
     "WebhookFactFieldDifference",
     "WebhookFactStats",
+    "WebhookFactSubsetCount",
     "WorkflowInput",
 )

@@ -10,11 +10,12 @@ from probe.generated.api_paths import (
     PROJECT_README,
     SHARED_FILES,
     WORKSPACE_FILES,
+    WORKSPACES,
 )
 
 from ...sdk import errors
 from ...sdk.artifact.anchors import Anchor
-from probe.mcp.source.people import PeopleFilters, read_owner_headers, read_query_note_header
+from probe.mcp.source.people import PeopleFilters, get_directory_page, read_owner_headers, read_query_note_header
 
 
 class ProjectReadsMixin:
@@ -154,10 +155,10 @@ class ProjectReadsMixin:
 
     # -- flat listings (browse modes other than `projects`) ------------------------
 
-    def workspaces(self) -> list[dict]:
-        """``GET /v1/workspaces``: every workspace, whole and in server order
-        (creation is capped tenant-wide, so the route does not page)."""
-        return self.client.list_workspaces()
+    def workspaces(self, *, limit: int, after: tuple[str, str] | None) -> list[dict]:
+        """One window in browse order, or the full workspace list from an older server."""
+        rows = get_directory_page(self.client.transport, WORKSPACES, limit, after)
+        return [row for row in rows or [] if isinstance(row, dict)]
 
     def files(
         self,

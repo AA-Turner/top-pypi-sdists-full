@@ -9,6 +9,7 @@ from ...types import Response, UNSET
 from ... import errors
 
 from ...models.error import Error
+from ...models.page_auto_update_outcome import PageAutoUpdateOutcome
 from ...models.page_auto_update_request import PageAutoUpdateRequest
 from typing import cast
 
@@ -40,7 +41,14 @@ def _get_kwargs(
 
 
 
-def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> Any | Error | None:
+def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> Any | Error | PageAutoUpdateOutcome | None:
+    if response.status_code == 200:
+        response_200 = PageAutoUpdateOutcome.from_dict(response.json())
+
+
+
+        return response_200
+
     if response.status_code == 204:
         response_204 = cast(Any, None)
         return response_204
@@ -72,7 +80,7 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Re
         return None
 
 
-def _build_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> Response[Any | Error]:
+def _build_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> Response[Any | Error | PageAutoUpdateOutcome]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -86,7 +94,7 @@ def sync_detailed(
     client: AuthenticatedClient,
     body: PageAutoUpdateRequest,
 
-) -> Response[Any | Error]:
+) -> Response[Any | Error | PageAutoUpdateOutcome]:
     """ Keep every pull request on one page up to date
 
      Turns one page's auto-update setting on or off: `pullRequests` for the
@@ -98,7 +106,12 @@ def sync_detailed(
     off leaves both as they were. Drafts, release-please pull requests,
     ignored repositories and Dependabot pull requests without commands are
     still left alone. Turning it on starts a pass at once, without waiting
-    for the next refresh. A covered pull request says `page` in
+    for the next refresh. Turning `bots` on answers with what it found
+    behind. A Dependabot pull request asked to rebase an hour or more ago
+    with nothing pushed since, or one Dependabot has pushed to that is
+    still behind, is asked once more; a refresh or a webhook never asks
+    again. One with a Dependabot request still pending is counted as
+    waiting and is not asked. A covered pull request says `page` in
     `autoUpdate.source`, and `pageAutoUpdate` on the dashboard carries both
     settings. Both start off. Idempotent.
 
@@ -110,7 +123,7 @@ def sync_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Any | Error]
+        Response[Any | Error | PageAutoUpdateOutcome]
      """
 
 
@@ -130,7 +143,7 @@ def sync(
     client: AuthenticatedClient,
     body: PageAutoUpdateRequest,
 
-) -> Any | Error | None:
+) -> Any | Error | PageAutoUpdateOutcome | None:
     """ Keep every pull request on one page up to date
 
      Turns one page's auto-update setting on or off: `pullRequests` for the
@@ -142,7 +155,12 @@ def sync(
     off leaves both as they were. Drafts, release-please pull requests,
     ignored repositories and Dependabot pull requests without commands are
     still left alone. Turning it on starts a pass at once, without waiting
-    for the next refresh. A covered pull request says `page` in
+    for the next refresh. Turning `bots` on answers with what it found
+    behind. A Dependabot pull request asked to rebase an hour or more ago
+    with nothing pushed since, or one Dependabot has pushed to that is
+    still behind, is asked once more; a refresh or a webhook never asks
+    again. One with a Dependabot request still pending is counted as
+    waiting and is not asked. A covered pull request says `page` in
     `autoUpdate.source`, and `pageAutoUpdate` on the dashboard carries both
     settings. Both start off. Idempotent.
 
@@ -154,7 +172,7 @@ def sync(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Any | Error
+        Any | Error | PageAutoUpdateOutcome
      """
 
 
@@ -169,7 +187,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient,
     body: PageAutoUpdateRequest,
 
-) -> Response[Any | Error]:
+) -> Response[Any | Error | PageAutoUpdateOutcome]:
     """ Keep every pull request on one page up to date
 
      Turns one page's auto-update setting on or off: `pullRequests` for the
@@ -181,7 +199,12 @@ async def asyncio_detailed(
     off leaves both as they were. Drafts, release-please pull requests,
     ignored repositories and Dependabot pull requests without commands are
     still left alone. Turning it on starts a pass at once, without waiting
-    for the next refresh. A covered pull request says `page` in
+    for the next refresh. Turning `bots` on answers with what it found
+    behind. A Dependabot pull request asked to rebase an hour or more ago
+    with nothing pushed since, or one Dependabot has pushed to that is
+    still behind, is asked once more; a refresh or a webhook never asks
+    again. One with a Dependabot request still pending is counted as
+    waiting and is not asked. A covered pull request says `page` in
     `autoUpdate.source`, and `pageAutoUpdate` on the dashboard carries both
     settings. Both start off. Idempotent.
 
@@ -193,7 +216,7 @@ async def asyncio_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Any | Error]
+        Response[Any | Error | PageAutoUpdateOutcome]
      """
 
 
@@ -213,7 +236,7 @@ async def asyncio(
     client: AuthenticatedClient,
     body: PageAutoUpdateRequest,
 
-) -> Any | Error | None:
+) -> Any | Error | PageAutoUpdateOutcome | None:
     """ Keep every pull request on one page up to date
 
      Turns one page's auto-update setting on or off: `pullRequests` for the
@@ -225,7 +248,12 @@ async def asyncio(
     off leaves both as they were. Drafts, release-please pull requests,
     ignored repositories and Dependabot pull requests without commands are
     still left alone. Turning it on starts a pass at once, without waiting
-    for the next refresh. A covered pull request says `page` in
+    for the next refresh. Turning `bots` on answers with what it found
+    behind. A Dependabot pull request asked to rebase an hour or more ago
+    with nothing pushed since, or one Dependabot has pushed to that is
+    still behind, is asked once more; a refresh or a webhook never asks
+    again. One with a Dependabot request still pending is counted as
+    waiting and is not asked. A covered pull request says `page` in
     `autoUpdate.source`, and `pageAutoUpdate` on the dashboard carries both
     settings. Both start off. Idempotent.
 
@@ -237,7 +265,7 @@ async def asyncio(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Any | Error
+        Any | Error | PageAutoUpdateOutcome
      """
 
 

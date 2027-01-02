@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import warnings
 from typing import TYPE_CHECKING, AsyncGenerator, NamedTuple
+
+from httpx import TransportError
 
 if TYPE_CHECKING:
     from .client.client import Client
@@ -17,6 +20,14 @@ class StreamingSession:
         The ID or the session.
     topics : set[:class:`str`]
         The topics to stream.
+
+    Note
+    ----
+    A session belongs to the account that opened it. Once the client is
+    given the cookies of another one, iterating, reconnecting and updating
+    the subscriptions raise :class:`.ClientTransactionError`; open a new
+    session for the new account. A loop already waiting for an event raises
+    when the next line arrives.
 
     See Also
     --------
@@ -34,16 +45,27 @@ class StreamingSession:
         self.subscription_ttl_millis: int | None = None
         self._renewer: asyncio.Task | None = None
         self._closed = False
+        self._closing = asyncio.Event()
+        self._account = client.http.cookies
+        # One change of the subscriptions at a time: a renewal still on its
+        # way brought back a topic that was unsubscribed meanwhile.
+        self._updating = asyncio.Lock()
 
     async def reconnect(self) -> tuple[str, Payload]:
         """
         Reconnects the session.
         """
-        stream = self._client._stream(self.topics)
-        config_event = await anext(stream)
-        self.id = config_event[1].config.session_id
-        self.subscription_ttl_millis = config_event[1].config.subscription_ttl_millis
-        self._stream = stream
+        async with self._updating:
+            stream, config_event = await self._client._open_stream(
+                self.topics, self._account
+            )
+            self.id = config_event[1].config.session_id
+            self.subscription_ttl_millis = config_event[1].config.subscription_ttl_millis
+            self._stream = stream
+        if self._closed:
+            # close() ran while this was connecting and could only reach the
+            # stream being replaced.
+            await stream.aclose()
         return config_event
 
     async def _renew_subscriptions(self) -> None:
@@ -53,8 +75,11 @@ class StreamingSession:
         # half the TTL.
         while True:
             await asyncio.sleep((self.subscription_ttl_millis or 120000) / 2000)
+            if self._client.http.cookies is not self._account:
+                return
             try:
-                await self._client._update_subscriptions(self, set(self.topics))
+                async with self._updating:
+                    await self._client._update_subscriptions(self, set(self.topics))
             except Exception:
                 # A dead session shows up on the stream itself.
                 pass
@@ -85,7 +110,7 @@ class StreamingSession:
         >>> unsubscribe_topics = {
         ...     Topic.tweet_engagement('17396176529'),
         ...     Topic.dm_update('17544932482-174455537996'),
-        ...     Topic.dm_typing('17544932482-174455537996)'
+        ...     Topic.dm_typing('17544932482-174455537996')
         ... }
         >>> await session.update_subscriptions(
         ...     subscribe_topics, unsubscribe_topics
@@ -99,22 +124,58 @@ class StreamingSession:
         --------
         .Topic
         """
-        return await self._client._update_subscriptions(
-            self, subscribe, unsubscribe
-        )
+        async with self._updating:
+            return await self._client._update_subscriptions(
+                self, subscribe, unsubscribe
+            )
 
     async def __aiter__(self) -> AsyncGenerator[tuple[str, Payload]]:
         renewer = self._renewer = asyncio.create_task(self._renew_subscriptions())
+        loop = asyncio.get_running_loop()
+        connected_at = loop.time()
+        delay = 0
         try:
             while True:
-                async for event in self._stream:
-                    if self._closed:
-                        break
-                    yield event
+                try:
+                    async for event in self._stream:
+                        if self._closed:
+                            break
+                        yield event
+                except TransportError:
+                    # Only a clean end of the stream used to be reconnected;
+                    # a dropped connection ended the iteration.
+                    if not self.auto_reconnect and not self._closed:
+                        raise
                 if not self.auto_reconnect or self._closed:
                     await self._stream.aclose()
                     break
-                yield await self.reconnect()
+                # At once after a connection that held, then 1, 2, 4... up to
+                # 60 seconds apart for as long as they keep failing.
+                if loop.time() - connected_at > 60:
+                    delay = 0
+                event = None
+                while event is None:
+                    try:
+                        # Ends early when close() is called.
+                        await asyncio.wait_for(self._closing.wait(), delay)
+                    except asyncio.TimeoutError:
+                        pass
+                    if self._closed:
+                        return
+                    delay = min(delay * 2 or 1, 60)
+                    try:
+                        event = await self.reconnect()
+                    except TransportError as e:
+                        # Without a word a wrong proxy looks like a quiet
+                        # stream, since the attempts never end.
+                        warnings.warn(
+                            'The stream is disconnected and could not be '
+                            f'reopened ({type(e).__name__}); still trying.'
+                        )
+                if self._closed:
+                    break
+                connected_at = loop.time()
+                yield event
         finally:
             renewer.cancel()
 
@@ -125,7 +186,8 @@ class StreamingSession:
         Note
         ----
         Called while another task is waiting on the stream, the connection
-        is released when the next line arrives, not immediately.
+        is released when the next line arrives, not immediately. Called while
+        it waits to reconnect, no new connection is opened.
 
         Examples
         --------
@@ -134,6 +196,7 @@ class StreamingSession:
         ...         ...
         """
         self._closed = True
+        self._closing.set()
         if self._renewer is not None:
             self._renewer.cancel()
         try:

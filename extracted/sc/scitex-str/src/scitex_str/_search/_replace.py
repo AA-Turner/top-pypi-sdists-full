@@ -3,14 +3,12 @@
 # Time-stamp: "2024-11-16 16:34:46 (ywatanabe)"
 # File: ./scitex_repo/src/scitex/str/_replace.py
 
-THIS_FILE = "/home/ywatanabe/proj/scitex_repo/src/scitex/str/_replace.py"
 
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # Time-stamp: "2024-11-16 16:30:25 (ywatanabe)"
 # File: ./scitex_repo/src/scitex/str/_replace.py
 
-THIS_FILE = "/home/ywatanabe/proj/scitex_repo/src/scitex/str/_replace.py"
 
 from typing import Dict, Optional, Union
 
@@ -80,7 +78,6 @@ def replace(
 # # Time-stamp: "2024-11-16 16:30:25 (ywatanabe)"
 # # File: ./scitex_repo/src/scitex/str/_replace.py
 
-# THIS_FILE = "/home/ywatanabe/proj/scitex_repo/src/scitex/str/_replace.py"
 
 # def replace(string, replacements):
 #     """Replace placeholders in the string with corresponding values from replacements.

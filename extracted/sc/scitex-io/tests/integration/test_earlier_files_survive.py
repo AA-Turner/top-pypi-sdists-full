@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import h5py
@@ -72,6 +73,8 @@ import resource, signal, sys
 import scitex_io as sio
 
 signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+# Without room Python 3.11 would leave cut .pyc files, which stop later programs.
+sys.dont_write_bytecode = True
 resource.setrlimit(resource.RLIMIT_FSIZE, (20_000, 20_000))
 sio.embed_metadata(sys.argv[1], {"a": 1})
 """
@@ -299,6 +302,26 @@ def test_zip_store_survives_a_group_that_fails(tmp_path):
     assert (error, _tree(tmp_path)) == (TypeError, before)
 
 
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs Linux procfs")
+def test_failed_zip_save_closes_archive_while_exception_is_retained(tmp_path):
+    # Arrange
+    path = tmp_path / "store.zarr"
+    # Act
+    error = None
+    try:
+        sio.save({"x": Unsavable()}, str(path), store_type="zip", verbose=False)
+    except TypeError as caught:
+        error = caught
+    targets = map(os.path.realpath, Path("/proc/self/fd").iterdir())
+    open_archives = [target for target in targets if target.startswith(f"{tmp_path}/")]
+    # Assert
+    assert (str(error), open_archives, list(tmp_path.iterdir())) == (
+        "cannot be saved",
+        [],
+        [],
+    )
+
+
 def test_group_in_a_store_of_format_2_can_be_read(tmp_path):
     # Arrange
     path = tmp_path / "store.zarr"
@@ -355,7 +378,10 @@ def test_file_behind_a_link_is_the_one_replaced(tmp_path):
     # Act
     bundles.pack(source, link)
     # Assert
-    assert (link.is_symlink(), zipfile.is_zipfile(tmp_path / "real.zip")) == (True, True)
+    assert (link.is_symlink(), zipfile.is_zipfile(tmp_path / "real.zip")) == (
+        True,
+        True,
+    )
 
 
 @pytest.mark.parametrize("name", ["x.plot", "old", "new"])
@@ -405,14 +431,24 @@ def test_figure_archive_with_one_panel_keeps_the_panel_folder(tmp_path):
     assert sorted(_tree(result)) == ["A.plot/spec.json"]
 
 
-def test_file_comes_back_when_a_folder_was_begun_in_its_place(tmp_path):
+def test_failed_zarr_first_write_leaves_no_store(tmp_path):
     # Arrange
     path = tmp_path / "store.zarr"
-    path.write_text("a file")
     # Act
     error = _error(sio.save, {"x": Unsavable()}, str(path), verbose=False)
     # Assert
-    assert (error, _tree(tmp_path)) == (TypeError, {"store.zarr": b"a file"})
+    assert (error, list(tmp_path.iterdir())) == (TypeError, [])
+
+
+def test_failed_zarr_replacement_keeps_the_existing_file(tmp_path):
+    # Arrange
+    path = tmp_path / "store.zarr"
+    path.write_text("a file")
+    before = _tree(tmp_path), path.stat().st_ino
+    # Act
+    error = _error(sio.save, {"x": Unsavable()}, str(path), verbose=False)
+    # Assert
+    assert (error, _tree(tmp_path), path.stat().st_ino) == (TypeError, *before)
 
 
 def _error_when_first_moved(then, call, *args, **kwargs):
@@ -508,6 +544,8 @@ import scitex_io as sio
 from scitex_io.utils.h5_to_zarr import migrate_h5_to_zarr
 
 signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+# Without room Python 3.11 would leave cut .pyc files, which stop later programs.
+sys.dont_write_bytecode = True
 resource.setrlimit(resource.RLIMIT_FSIZE, (20_000, 20_000))
 {call}
 """
@@ -642,6 +680,72 @@ def test_rows_added_to_a_csv_keep_the_earlier_ones(tmp_path, suffix):
     sio.save(TABLE, str(path), mode="a", header=False, verbose=False)
     # Assert
     assert len(pd.read_csv(path)) == 4
+
+
+def test_failed_exclusive_csv_save_leaves_no_file(tmp_path):
+    # Arrange
+    path = tmp_path / "new.csv"
+    call = 'sio.save({"value": ["x" * 30_000]}, sys.argv[1], mode="x", verbose=False)'
+    # Act
+    failed = _run_with_little_room(call, path)
+    # Assert
+    assert (failed, list(tmp_path.iterdir())) == (True, [])
+
+
+def test_exclusive_csv_save_does_not_replace_an_existing_file(tmp_path):
+    # Arrange
+    path = tmp_path / "existing.csv"
+    path.write_text("earlier\n")
+    earlier_inode = path.stat().st_ino
+    # Act
+    error = _error(sio.save, TABLE, str(path), mode="x", verbose=False)
+    # Assert
+    assert (error, path.read_text(), path.stat().st_ino) == (
+        FileExistsError,
+        "earlier\n",
+        earlier_inode,
+    )
+
+
+def test_exclusive_csv_save_preserves_a_link_and_creates_its_target(tmp_path):
+    # Arrange
+    path = tmp_path / "new.csv"
+    missing = tmp_path / "missing.csv"
+    path.symlink_to(missing)
+    # Act
+    sio.save(TABLE, str(path), mode="x", verbose=False)
+    # Assert
+    assert (path.readlink(), pd.read_csv(missing).equals(TABLE)) == (missing, True)
+
+
+def test_failed_exclusive_copy_leaves_no_destination(tmp_path):
+    # Arrange
+    staged = tmp_path / "staged.csv"
+    staged.write_bytes(b"x" * 30_000)
+    before = _tree(tmp_path)
+    call = "from scitex_io._path_modules._old_file import _copy_exclusive\n"
+    call += "_copy_exclusive(sys.argv[1], sys.argv[2])"
+    # Act
+    failed = _run_with_little_room(call, staged, tmp_path / "new.csv")
+    # Assert
+    assert (failed, _tree(tmp_path)) == (True, before)
+
+
+def test_exclusive_copy_keeps_an_existing_destination(tmp_path):
+    # Arrange
+    from scitex_io._path_modules._old_file import _copy_exclusive
+
+    staged, destination = tmp_path / "staged.csv", tmp_path / "existing.csv"
+    staged.write_bytes(b"replacement\n")
+    destination.write_bytes(b"earlier\n")
+    before = _tree(tmp_path), destination.stat().st_ino
+    # Act
+    error = _error(_copy_exclusive, staged, destination)
+    # Assert
+    assert (error, _tree(tmp_path), destination.stat().st_ino) == (
+        FileExistsError,
+        *before,
+    )
 
 
 class Paper:
@@ -899,7 +1003,9 @@ def _numbers_in(path):
     loaded = sio.load(path, cache=False)
     if path.endswith((".txt", ".tex")):
         loaded = Path(path).read_text().split()
-    values = loaded["v"] if path.endswith((".json", ".yaml", ".pkl", ".csv")) else loaded
+    values = (
+        loaded["v"] if path.endswith((".json", ".yaml", ".pkl", ".csv")) else loaded
+    )
     return len(values), len(set(values))
 
 
@@ -928,3 +1034,464 @@ def test_file_saved_by_many_threads_is_never_seen_half_written(tmp_path, suffix)
     seen.add(_numbers_in(path))
     # Assert
     assert seen == {(20_000 if suffix == ".npy" else 3000, 1)}
+
+
+_RECIPE_FIGURE = """
+import figrecipe
+figure, axes = figrecipe.subplots()
+axes.plot(np.random.default_rng(0).random(int(sys.argv[2])), id="line")
+resource.setrlimit(resource.RLIMIT_FSIZE, (int(sys.argv[3]), -1))
+sio.save(figure, sys.argv[1], verbose=False)
+"""
+
+
+@pytest.mark.parametrize("suffix", [".png", ".svg"])
+def test_recipe_and_data_of_a_figure_survive_a_full_disk(tmp_path, suffix):
+    # Arrange: room for a copy of the earlier files, but not for the new numbers
+    pytest.importorskip("figrecipe")
+    path = tmp_path / f"x{suffix}"
+    script = _RECIPE_FIGURE.replace("sio.save", "sys.dont_write_bytecode = 1\nsio.save")
+    script = FULL_AT_20_KB.split("resource.setrlimit")[0] + script
+    first = [sys.executable, "-c", script, str(path), "900", "-1"]
+    subprocess.run(first, check=True, capture_output=True)
+    before = _tree(tmp_path)
+    room = str(max(map(len, before.values())) + 6000)
+    full = [*first[:4], "9000", room]
+    # Act
+    failed = subprocess.run(full, capture_output=True).returncode != 0
+    # Assert
+    assert (len(before) > 2, failed, _tree(tmp_path)) == (True, True, before)
+
+
+def _recorded(points):
+    figure, axes = pytest.importorskip("figrecipe").subplots()
+    axes.plot(np.arange(points), id="line")
+    return figure
+
+
+def test_new_recipe_stays_when_only_its_check_fails(tmp_path):
+    # Arrange: no reproduced picture can differ by less than nothing
+    path = str(tmp_path / "x.png")
+    sio.save(_recorded(3), path, verbose=False)
+    # Act
+    sio.save(_recorded(5), path, verbose=False, validate_mse_threshold=-1.0)
+    # Assert
+    rows = len(pd.read_csv(tmp_path / "x_data/line_x.csv", header=None))
+    written = "x_data" in (tmp_path / "x.yaml").read_text()
+    assert (rows in (5, 6), written, Path(path).exists()) == (True, True, True)
+
+
+def test_recorded_resave_keeps_unrelated_data_in_the_recipe_folder(tmp_path):
+    # Arrange
+    picture = tmp_path / "x.png"
+    sio.save(_recorded(3), str(picture), verbose=False)
+    notes = tmp_path / "x_data" / "notes.txt"
+    notes.write_text("Keep these notes.")
+
+    # Act
+    sio.save(_recorded(5), str(picture), verbose=False)
+
+    # Assert
+    assert notes.read_text() == "Keep these notes."
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may write everywhere")
+def test_caption_recipe_and_data_come_back_when_the_caption_fails(tmp_path):
+    # Arrange: figrecipe writes the caption last, into the file that is there
+    path = str(tmp_path / "x.png")
+    sio.save(_recorded(3).set_caption("Earlier."), path, verbose=False)
+    (tmp_path / "x.tex").chmod(0o444)
+    before = _tree(tmp_path)
+    # Act
+    error = _error(sio.save, _recorded(5).set_caption("New."), path, verbose=False)
+    # Assert
+    assert ("x.tex" in before, error, _tree(tmp_path)) == (
+        True,
+        PermissionError,
+        before,
+    )
+
+
+@pytest.mark.parametrize(
+    "earlier_files", [{}, {"result.png": b"earlier picture"}], ids=["new", "existing"]
+)
+def test_failed_recorded_save_leaves_no_new_outputs(tmp_path, earlier_files):
+    # Arrange
+    picture = tmp_path / "result.png"
+    for name, content in earlier_files.items():
+        (tmp_path / name).write_bytes(content)
+    before = _tree(tmp_path)
+
+    class BrokenRecording:
+        def save_recipe(self):
+            raise AssertionError("savefig owns the write")
+
+        def savefig(self, path, **kwargs):
+            output = Path(path)
+            output.write_bytes(b"unfinished picture")
+            output.with_suffix(".tex").write_text("new caption")
+            output.with_name("result_hitmap.json").write_text("{}")
+            raise OSError("write stopped")
+
+    # Act
+    error = _error(
+        sio.save, BrokenRecording(), str(picture), verbose=False, no_csv=True
+    )
+    # Assert
+    assert (error, _tree(tmp_path)) == (OSError, before)
+
+
+def test_failed_recorded_save_never_falls_back_to_a_plain_picture(tmp_path):
+    # Arrange
+    picture = tmp_path / "result.png"
+    picture.write_bytes(b"earlier picture")
+    picture.with_suffix(".yaml").write_text("earlier recipe")
+    before = _tree(tmp_path)
+
+    class BrokenRecording:
+        class figure:
+            @staticmethod
+            def savefig(path, **kwargs):
+                Path(path).write_bytes(b"plain picture")
+
+        def save_recipe(self):
+            raise AssertionError("savefig owns the write")
+
+        def savefig(self, path, **kwargs):
+            Path(path).write_bytes(b"unfinished picture")
+            raise ValueError("invalid recipe")
+
+    # Act
+    error = _error(
+        sio.save, BrokenRecording(), str(picture), verbose=False, no_csv=True
+    )
+    # Assert
+    assert (error, _tree(tmp_path)) == (ValueError, before)
+
+
+@pytest.mark.parametrize("earlier", [{}, {"result.png": b"earlier picture"}])
+def test_failed_recorded_save_keeps_another_writers_completed_figure(tmp_path, earlier):
+    # Arrange
+    picture = tmp_path / "result.png"
+    for name, content in earlier.items():
+        (tmp_path / name).write_bytes(content)
+    failing_save_started = threading.Event()
+    successful_save_finished = threading.Event()
+
+    class Recording:
+        def __init__(self, fails=False):
+            self.fails = fails
+
+        def save_recipe(self):
+            raise AssertionError("savefig owns the write")
+
+        def savefig(self, path, **kwargs):
+            if self.fails:
+                unfinished = Path(path)
+                unfinished.write_bytes(b"unfinished picture")
+                unfinished.with_suffix(".yaml").write_text("unfinished recipe")
+                failing_save_started.set()
+                successful_save_finished.wait(10)
+                raise OSError("write stopped")
+            output = Path(path)
+            output.write_bytes(b"finished picture")
+            output.with_suffix(".yaml").write_text("finished recipe")
+
+    def save(recording):
+        return _error(sio.save, recording, str(picture), verbose=False, no_csv=True)
+
+    # Act
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        failed = pool.submit(save, Recording(fails=True))
+        failing_save_started.wait(10)
+        try:
+            succeeded = pool.submit(save, Recording()).result(timeout=10)
+        finally:
+            successful_save_finished.set()
+        failure = failed.result(timeout=10)
+    # Assert
+    assert (failure, succeeded, _tree(tmp_path)) == (
+        OSError,
+        None,
+        {"result.png": b"finished picture", "result.yaml": b"finished recipe"},
+    )
+
+
+def test_concurrent_successful_recorded_saves_keep_image_and_recipe_together(tmp_path):
+    # Arrange
+    picture = tmp_path / "result.png"
+    first_is_publishing_image = threading.Event()
+    second_finished = threading.Event()
+
+    class Recording:
+        def __init__(self, label):
+            self.label = label
+
+        def save_recipe(self):
+            raise AssertionError("savefig owns the write")
+
+        def savefig(self, path, **kwargs):
+            output = Path(path)
+            output.write_bytes(self.label)
+            output.with_suffix(".yaml").write_bytes(self.label)
+
+    def pause_before_image(frame, event, function):
+        if (
+            event == "c_call"
+            and function is os.replace
+            and frame.f_locals.get("destination") == picture
+        ):
+            first_is_publishing_image.set()
+            second_finished.wait(2)
+
+    def first():
+        sys.setprofile(pause_before_image)
+        try:
+            sio.save(Recording(b"first"), str(picture), verbose=False, no_csv=True)
+        finally:
+            sys.setprofile(None)
+
+    # Act
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        future = pool.submit(first)
+        interleaved = first_is_publishing_image.wait(10)
+        try:
+            sio.save(Recording(b"second"), str(picture), verbose=False, no_csv=True)
+        finally:
+            second_finished.set()
+        future.result(timeout=10)
+    # Assert
+    assert (
+        interleaved,
+        picture.read_bytes(),
+        picture.with_suffix(".yaml").read_bytes(),
+    ) == (True, b"second", b"second")
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0,
+    reason="requires POSIX directory permissions",
+)
+@pytest.mark.parametrize("failure_name", ["x.yaml", "x.png"])
+def test_recorded_publication_failure_restores_prior_files(tmp_path, failure_name):
+    # Arrange
+    picture = tmp_path / "x.png"
+    picture.write_bytes(b"old picture")
+    recipe = tmp_path / "x.yaml"
+    (tmp_path / "previous.yaml").write_bytes(b"old recipe")
+    recipe.symlink_to("previous.yaml")
+    (tmp_path / "x_data").mkdir()
+    (tmp_path / "x_data" / "values.csv").write_bytes(b"old values")
+    before = _tree(tmp_path)
+    prior_mode = stat.S_IMODE(tmp_path.stat().st_mode)
+
+    class Recording:
+        def save_recipe(self):
+            raise AssertionError("savefig owns the write")
+
+        def savefig(self, path, **kwargs):
+            staged = Path(path)
+            staged.write_bytes(b"new picture")
+            staged.with_suffix(".yaml").write_bytes(b"new recipe")
+            staged.with_suffix(".tex").write_bytes(b"new caption")
+            staged.with_name("x_data").mkdir()
+            (staged.with_name("x_data") / "values.csv").write_bytes(b"new values")
+            staged.with_name("x_hitmap").mkdir()
+            (staged.with_name("x_hitmap") / "map.json").write_bytes(b"new map")
+
+    def change_directory_access(frame, event, function):
+        if (
+            function is os.replace
+            and frame.f_locals.get("destination") == tmp_path / failure_name
+        ):
+            if event == "c_call":
+                tmp_path.chmod(0o500)
+            elif event == "c_exception":
+                tmp_path.chmod(prior_mode)
+
+    # Act
+    sys.setprofile(change_directory_access)
+    try:
+        error = _error(sio.save, Recording(), str(picture), verbose=False, no_csv=True)
+    finally:
+        sys.setprofile(None)
+        tmp_path.chmod(prior_mode)
+
+    # Assert
+    assert (
+        error,
+        _tree(tmp_path),
+        recipe.is_symlink(),
+        (tmp_path / "x_hitmap").exists(),
+    ) == (PermissionError, before, True, False)
+
+
+@pytest.fixture
+def recording_with_legend():
+    figure = matplotlib.figure.Figure()
+    axis = figure.subplots()
+    (line,) = axis.plot([0, 1])
+    figure._separate_legend_params = [
+        dict(
+            figsize=(2, 1),
+            handles=[line],
+            labels=["line"],
+            frameon=False,
+            fancybox=False,
+            shadow=False,
+            kwargs={},
+            axis_id="ax",
+        )
+    ]
+
+    class Recording:
+        _fig_mpl = figure
+
+        def save_recipe(self):
+            raise AssertionError("savefig owns the write")
+
+        def savefig(self, path, **kwargs):
+            figure.savefig(path)
+            Path(path).with_suffix(".yaml").write_text("title: test\n")
+
+    return Recording()
+
+
+def _logged_legend_paths(caplog):
+    return [
+        record.message.split(" (", 1)[0]
+        for record in caplog.records
+        if record.message.startswith("Saved legend to:")
+    ]
+
+
+def test_recorded_legend_reports_its_final_path(
+    tmp_path, caplog, recording_with_legend
+):
+    # Arrange
+    picture = tmp_path / "result.png"
+    legend = tmp_path / "result_ax_legend.png"
+
+    # Act
+    with caplog.at_level("INFO"):
+        sio.save(recording_with_legend, str(picture), verbose=False, no_csv=True)
+
+    # Assert
+    assert (legend.is_file(), _logged_legend_paths(caplog)) == (
+        True,
+        [f"Saved legend to: {legend}"],
+    )
+
+
+def test_recorded_legend_reports_no_success_if_placement_fails(
+    tmp_path, caplog, recording_with_legend
+):
+    # Arrange
+    picture = tmp_path / "result.png"
+    picture.mkdir()
+    legend = tmp_path / "result_ax_legend.png"
+
+    # Act
+    with caplog.at_level("INFO"):
+        error = _error(
+            sio.save, recording_with_legend, str(picture), verbose=False, no_csv=True
+        )
+
+    # Assert
+    assert (error, legend.exists(), _logged_legend_paths(caplog)) == (
+        FileExistsError,
+        False,
+        [],
+    )
+
+
+def test_recorded_save_keeps_earlier_files_when_separate_legend_fails(tmp_path):
+    # Arrange
+    picture = tmp_path / "result.png"
+    picture.write_bytes(b"old picture")
+    picture.with_suffix(".yaml").write_bytes(b"old recipe")
+    before = _tree(tmp_path)
+
+    class Recording:
+        _fig_mpl = matplotlib.figure.Figure()
+        _fig_mpl._separate_legend_params = [{}]
+
+        def save_recipe(self):
+            raise AssertionError("savefig owns the write")
+
+        def savefig(self, path, **kwargs):
+            output = Path(path)
+            output.write_bytes(b"new picture")
+            output.with_suffix(".yaml").write_bytes(b"new recipe")
+
+    # Act
+    error = _error(sio.save, Recording(), str(picture), verbose=False, no_csv=True)
+
+    # Assert
+    assert (error, _tree(tmp_path)) == (KeyError, before)
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0,
+    reason="requires POSIX directory permissions",
+)
+@pytest.mark.parametrize("recipe_mode", [0o600, 0o400], ids=["writable", "read_only"])
+def test_recorded_publication_handles_a_read_only_destination(tmp_path, recipe_mode):
+    # Arrange
+    picture = tmp_path / "x.png"
+    picture.write_bytes(b"old picture")
+    recipe = picture.with_suffix(".yaml")
+    recipe.write_bytes(b"old recipe")
+    prior_mode = stat.S_IMODE(tmp_path.stat().st_mode)
+
+    class Recording:
+        def save_recipe(self):
+            raise AssertionError("savefig owns the write")
+
+        def savefig(self, path, **kwargs):
+            staged = Path(path)
+            staged.write_bytes(b"new picture")
+            staged.with_suffix(".yaml").write_bytes(b"new recipe")
+
+    def make_destination_read_only(frame, event, function):
+        if (
+            event == "c_call"
+            and function is os.replace
+            and frame.f_locals.get("destination") == picture
+        ):
+            recipe.chmod(recipe_mode)
+            tmp_path.chmod(0o500)
+
+    def save_and_capture_error():
+        try:
+            sio.save(Recording(), str(picture), verbose=False, no_csv=True)
+        except PermissionError as error:
+            return error
+        return None
+
+    # Act
+    sys.setprofile(make_destination_read_only)
+    try:
+        error = save_and_capture_error()
+    finally:
+        sys.setprofile(None)
+        tmp_path.chmod(prior_mode)
+    backups = [
+        (
+            (backup / "x.png").read_bytes(),
+            (backup / "x.yaml").read_bytes(),
+            str(backup) in "\n".join(error.__notes__),
+        )
+        for backup in tmp_path.glob(".figrecipe-previous-*")
+        if (backup / "x.yaml").is_file()
+    ]
+    expected = {
+        0o600: (b"old recipe", []),
+        0o400: (b"new recipe", [(b"old picture", b"old recipe", True)]),
+    }
+
+    # Assert
+    assert (type(error), recipe.read_bytes(), backups) == (
+        PermissionError,
+        *expected[recipe_mode],
+    )

@@ -175,11 +175,12 @@ def test_s009_29_the_answer_matches_the_live_reads_on_the_same_facts(tmp_path: P
     given, _ = no_live(tmp_path, now=lambda: NOW + HOUR)
     kept = shipmill(given, *asked)
     assert fresh.code == kept.code == 1
-    # all but the notices, the kept one's saying the open items weren't listed
-    for key in fresh.answer.keys() - {"machinery"}:
+    # all but the notices, each saying the open items weren't listed, and the runs a kept answer skips (#3992)
+    for key in fresh.answer.keys() - {"machinery", "skipped"}:
         assert kept.answer[key] == fresh.answer[key], key
     assert kept.answer["machinery"]["problems"] == fresh.answer["machinery"]["problems"]
-    assert [n for n in notices(kept) if "weren't listed" not in n] == notices(fresh)
+    listed, unlisted_ = ([n for n in notices(ran) if "weren't listed" not in n] for ran in (kept, fresh))
+    assert listed == unlisted_
 
 
 def test_s009_29_an_accepted_opportunity_asks_for_no_accept_by_either_read(tmp_path: Path) -> None:
@@ -197,7 +198,7 @@ def test_s009_29_an_accepted_opportunity_asks_for_no_accept_by_either_read(tmp_p
     fresh = shipmill(host(tmp_path, Reads(rows=(), issues=(accepted,)), **OFF_HOST), *asked, "--fresh")
     for ran in (kept, fresh):
         assert "accept" not in ran.answer["waits_on_you"]["by_action"]
-        assert ran.answer["waits_on_others"]["by_on"] == {"nothing": 1}
+        assert ran.answer["waits_on_others"]["by_on"] == {"person_takes_up": 1}
 
 
 def test_s009_30_fresh_reads_everything_live_and_keeps_it(tmp_path: Path) -> None:
@@ -251,7 +252,7 @@ def test_3843_without_a_full_read_the_release_is_not_called_ok(tmp_path: Path) -
     given, _ = no_live(tmp_path)
     answer = shipmill(given, "--repo", str(root), "status", "--json").answer
     assert (answer["releases"], answer["complete"]) == ("unread", False)
-    assert answer["unread"] == ["goals, plans, stalled chains and the rest"]
+    assert [gap["part"] for gap in answer["unread"]] == ["goals_report", "watch_rest", "open_items"]
 
 
 def test_3843_a_live_read_that_cant_be_kept_still_answers(tmp_path: Path) -> None:
@@ -389,16 +390,13 @@ def test_3843_newer_triage_readings_place_the_issues_and_keep_the_closed_ones() 
     assert UNSPLIT in shown.rows  # a spec nobody split is no issue's row, so the readings leave it (#3818's `spec`)
 
 
-def test_3843_an_outsiders_issue_stays_as_the_full_read_placed_it() -> None:
-    """D-16: a headless gate reads it UNTRUSTED, which says nothing of what it waits on"""
+def test_3843_an_outsiders_issue_reads_as_the_gate_reads_it() -> None:
+    """D-267: UNTRUSTED is the one answer where the gate runs unattended, whatever an older full read made of it"""
     readings = IssueReadings(NOW + HOUR, (issue(4, "UNTRUSTED"), issue(5, "UNTRUSTED"), issue(30, "UNTRUSTED")))
     kept = Kept(REPORT_READ, readings=readings, open=opened(NOW + HOUR, *EVERY, listed(30)))
     shown = together(REPO, kept)
-    assert [(i.number, i.state) for i in shown.issues][:2] == [(4, "NEW"), (5, "NEEDS_DECISION")]
-    assert row(shown, "NEEDS_DECISION").named == (5, 13) and "NEW #4" in " ".join(
-        r.detail for r in shown.rows if r.spec == ""
-    )
-    assert 30 in shown.unplaced  # no read says where it stands
+    assert [i.state for i in shown.issues if i.number in (4, 5, 30)] == ["UNTRUSTED"] * 3
+    assert 5 not in row(shown, "NEEDS_DECISION").named and 30 not in shown.unplaced
 
 
 def test_3843_a_forks_pull_request_stays_where_the_walk_leaves_it_out() -> None:

@@ -1,6 +1,6 @@
 [project]
 name = "soundcloudpy"
-version = "0.1.4"
+version = "0.1.5"
 description = "Client for async connection to the Soundcloud api."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -18,6 +18,9 @@ dependencies = [
 
 [project.license]
 text = "Apache-2.0"
+
+[project.urls]
+Repository = "https://github.com/music-assistant/SoundcloudPy"
 
 [project.optional-dependencies]
 test = [

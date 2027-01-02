@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from collections.abc import Hashable
 from functools import partial
 from itertools import chain
-from typing import TYPE_CHECKING, Final, Generic, Protocol, TypeVar, cast
+from typing import TYPE_CHECKING, Final, Generic, Protocol
 
 from nab_resolver.errors import (
     ResolutionError,
@@ -52,7 +51,7 @@ if TYPE_CHECKING:
 
     from nab_resolver.resolver import ResolverProvider
     from nab_resolver.root import RootPackage
-    from nab_resolver.types import RangeProtocol
+    from nab_resolver.types import PackageType, RangeProtocol
 
 __all__ = [
     "CandidateCatalogue",
@@ -65,7 +64,6 @@ __all__ = [
     "YankAdmissionKey",
 ]
 
-ClausePackageType = TypeVar("ClausePackageType", bound=Hashable)
 _FORCED_CHOICE_COUNT_LIMIT = 2
 
 
@@ -240,9 +238,9 @@ class FileSearchProvider(
     """Choose compatible candidates and check the pins that permit yanked files."""
 
     selection_policy: Callable[[Mapping[str, CandidateType]], bool] | None
-    _full_integer_range: Range[int] = Range.full()
-    _metadata_version: Range[int] = Range.singleton(0)
-    _metadata_cell: Range[int] = CandidateTokenRange.singleton(0)
+    _full_integer_range = Range[int].full()
+    _metadata_version = Range[int].singleton(0)
+    _metadata_cell = CandidateTokenRange.singleton(0)
 
     def __init__(
         self,
@@ -359,7 +357,7 @@ class FileSearchProvider(
         return data
 
     def empty_requirements(
-        self, clause: Incompatibility[FileSearchKey, int]
+        self, clause: Incompatibility[PackageType, int]
     ) -> Iterator[tuple[str, RangeType]]:
         """Recover declared requirements whose encoded candidate domains are empty."""
         if clause.cause not in {
@@ -368,11 +366,11 @@ class FileSearchProvider(
         }:
             return
 
-        parent = clause.terms[0].package
         for term in clause.terms[1:]:
             if not isinstance(term.package, str) or not term.constraint.is_empty:
                 continue
 
+            parent = clause.terms[0].package
             if isinstance(parent, FileMetadataKey):
                 data = self.prepared_data(parent.candidate)
                 allowed = data.dependencies[term.package]
@@ -392,7 +390,7 @@ class FileSearchProvider(
 
     def project_requirements(
         self,
-        derivation: Incompatibility[ClausePackageType, int] | None,
+        derivation: Incompatibility[PackageType, int] | None,
         *,
         left_first: bool = True,
     ) -> list[Incompatibility[str | RootPackage, int]]:
@@ -420,7 +418,7 @@ class FileSearchProvider(
                     named = package
                     allowed = term.constraint
                 elif package is ROOT:
-                    named = cast("RootPackage", ROOT)
+                    named = ROOT
                     allowed = term.constraint
                 else:
                     break
@@ -1418,7 +1416,8 @@ class FileSearchProvider(
             (name, allowed, None) for name, allowed in self.roots.items()
         )
         visited: set[CandidateType] = set()
-        listings: dict[str, frozenset[CandidateType] | None] = dict.fromkeys(domains)
+        listings: dict[str, frozenset[CandidateType]] = {}
+
         while pending:
             name, allowed, fixed_file = pending.popleft()
             allowed = self._bounded_range(name, allowed)
@@ -1431,7 +1430,8 @@ class FileSearchProvider(
 
             for file, base in self._reachable_files(files, allowed, visited):
                 if any(
-                    (not live_only or not source.yanked)
+                    source.package in domains
+                    and (not live_only or not source.yanked)
                     and self._unlisted_source(source, listings)
                     for source in (file, base)
                 ):
@@ -1518,13 +1518,10 @@ class FileSearchProvider(
         return allowed
 
     def _unlisted_source(
-        self, file: CandidateType, listings: dict[str, frozenset[CandidateType] | None]
+        self, file: CandidateType, listings: dict[str, frozenset[CandidateType]]
     ) -> bool:
         package = file.package
-        if package not in listings:
-            return False
-
-        listed = listings[package]
+        listed = listings.get(package)
         if listed is None:
             # A proof can probe many files against this same listing.
             listed = listings[package] = frozenset(

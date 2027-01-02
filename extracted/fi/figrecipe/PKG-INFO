@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: figrecipe
-Version: 0.58.1
+Version: 0.58.2
 Summary: Reproducible matplotlib wrapper with mm-precision layouts
 Project-URL: Homepage, https://github.com/ywatanabe1989/figrecipe
 Project-URL: Documentation, https://figrecipe.readthedocs.io
@@ -30,6 +30,7 @@ Requires-Dist: ruamel-yaml>=0.17.0
 Requires-Dist: scipy>=1.7.0
 Requires-Dist: scitex-config>=0.4.2
 Requires-Dist: scitex-dev>=0.60.1
+Requires-Dist: scitex-io>=0.16.4; python_version >= '3.11'
 Requires-Dist: scitex-os>=0.1.10
 Requires-Dist: scitex-sdk>=0.5.36
 Requires-Dist: termplotlib
@@ -59,6 +60,7 @@ Requires-Dist: pywebview>=4.0.0; extra == 'all'
 Requires-Dist: pyyaml>=6.0.0; extra == 'all'
 Requires-Dist: qtpy>=2.0.0; extra == 'all'
 Requires-Dist: scitex-dev>=0.62.16; extra == 'all'
+Requires-Dist: scitex-io>=0.16.4; (python_version >= '3.11') and extra == 'all'
 Requires-Dist: scitex-logging>=0.2.5; extra == 'all'
 Requires-Dist: scitex-pd; extra == 'all'
 Requires-Dist: scitex-sdk>=0.5.36; extra == 'all'
@@ -107,6 +109,7 @@ Requires-Dist: pytest-xdist>=3.0.0; extra == 'dev'
 Requires-Dist: pytest>=7.0.0; extra == 'dev'
 Requires-Dist: pyyaml>=6.0.0; extra == 'dev'
 Requires-Dist: scitex-dev>=0.62.16; extra == 'dev'
+Requires-Dist: scitex-io>=0.16.4; (python_version >= '3.11') and extra == 'dev'
 Requires-Dist: scitex-logging>=0.2.5; extra == 'dev'
 Requires-Dist: scitex-pd; extra == 'dev'
 Requires-Dist: scitex-sdk>=0.5.36; extra == 'dev'
@@ -136,6 +139,7 @@ Requires-Dist: pillow>=9.0.0; extra == 'imaging'
 Provides-Extra: mcp
 Requires-Dist: fastmcp>=2.0; extra == 'mcp'
 Provides-Extra: scitex
+Requires-Dist: scitex-io>=0.16.4; (python_version >= '3.11') and extra == 'scitex'
 Requires-Dist: scitex-logging>=0.2.3; extra == 'scitex'
 Requires-Dist: scitex-pd; extra == 'scitex'
 Requires-Dist: scitex-sdk>=0.5.36; extra == 'scitex'
@@ -242,6 +246,19 @@ figrecipe reproduce figure.yaml -o replayed.png
 ```
 
 In Python, `fr.reproduce("figure.yaml")` returns the figure and axes.
+
+Use `figrecipe diff figure.png replayed.png` to compare the original and
+replayed images. `figrecipe validate figure.yaml` checks that two replays
+of the recipe agree.
+
+### Export the plotted data as CSV
+
+```bash
+figrecipe extract figure.yaml -o exported/
+```
+
+Open `exported/sine.csv` for the `x` and `y` values. The filename comes from
+`id="sine"` in the plot call.
 
 ### Export a PDF for a manuscript
 
@@ -365,17 +382,31 @@ provenance (see [Lint Rules](#lint-rules)).
 <br>
 
 ```python
+import figrecipe as fr
+
 fig, ax = fr.subplots()
-fr.save(fig, "figure.png")              # image + recipe + data, replay-checked
-fr.save(fig, "figure.plt.zip")          # self-contained single-plot bundle
-fig, ax = fr.reproduce("figure.yaml")
-fig, axes = fr.compose(
-    sources={"A": "panel_a.yaml", "B": "panel_b.yaml"},
-    layout=[["A", "B"]],
-    panel_labels=True,
-)
-ax.add_stat_annotation(x1=0, x2=1, p_value=0.01, style="stars")
+ax.plot([0, 1, 2], [1, 3, 2], id="measurements")
+fr.save(fig, "figure.plt.zip")
 ```
+
+Send `figure.plt.zip`. The recipient can replay it in a new Python session.
+
+```python
+import figrecipe as fr
+
+fig, ax = fr.reproduce("figure.plt.zip")
+```
+
+From the directory containing the ZIP, replay it to an image and check that
+two replays agree:
+
+```bash
+figrecipe reproduce figure.plt.zip -o received.png
+figrecipe validate figure.plt.zip
+```
+
+Use `fr.compose()` to arrange saved panels and `ax.add_stat_annotation()` to
+annotate statistical comparisons.
 
 **[Full API reference](https://figrecipe.readthedocs.io/en/latest/api/figrecipe.html)**
 
@@ -389,7 +420,7 @@ ax.add_stat_annotation(x1=0, x2=1, p_value=0.01, style="stars")
 ```bash
 figrecipe reproduce figure.yaml               # recreate a figure from its recipe
 figrecipe validate figure.yaml                # replay twice and compare
-figrecipe extract figure.yaml                 # plotted data as CSV
+figrecipe extract figure.yaml -o exported/    # plotted data as CSV
 figrecipe compose a.yaml b.yaml -o combined.png
 figrecipe crop figure.png
 figrecipe info figure.yaml

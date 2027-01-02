@@ -12,10 +12,11 @@ older than it leaves them so.
 
 import dataclasses
 import datetime as dt
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 
 from shipmill.domain.gate.gate_records import ago
+from shipmill.domain.gate.hand_items import ItemsNow, items_now
 from shipmill.domain.gate.kept_report import GOALS_PART, IssueReadings, Kept, KeptGoals, KeptPull, KeptWalk, Open
 from shipmill.domain.gate.walk_records import Swept
 from shipmill.domain.gate.watch_feedback import ACCEPTED, NEW_FEEDBACK, SPEC_DUE
@@ -43,6 +44,7 @@ from shipmill.domain.items.label_registry import READY, UPGRADE
 from shipmill.domain.items.listing import Listed
 from shipmill.domain.items.triage_rows import row_fields
 from shipmill.domain.items.triage_shown import TriageRow
+from shipmill.policy.agents import Filler
 
 HOLD = "HOLD"
 LAND_QUEUED = "LAND_QUEUED"
@@ -103,6 +105,7 @@ class Shown:
     parts: tuple[Part, ...]
     unplaced: tuple[int, ...] = ()
     goals_at: dt.datetime | None = None  # #3993: when the goals' report its rows give was read
+    trusted_only: bool = False  # #4027: the issues' read gives each outsider's as UNTRUSTED
 
     @property
     def partial(self) -> bool:
@@ -213,7 +216,14 @@ def pull_of(
     maintainer = label_names.HUMAN in item.labels or f"{label_names.ROLE}maintainer" in item.labels
     asked = label_names.NEEDS_DECISION in item.labels
     ready = READY in item.labels
-    return KeptPull(item.number, draft, merge, base, ready, maintainer, asked, item.branch, item.fork, item.title)
+    # #3992: an edit of its body moves its updatedAt, so goals read before that say nothing of it now
+    serves = None
+    if cached is not None and cached[0] >= item.updated:
+        serves = cached[1].serves
+    elif before is not None and full is not None and full >= item.updated:
+        serves = before.serves
+    branch, fork, title = item.branch, item.fork, item.title
+    return KeptPull(item.number, draft, merge, base, ready, maintainer, asked, branch, fork, title, serves)
 
 
 def hold_rows(listed: Open, before: Sequence[WatchRow], repo: str) -> list[WatchRow]:
@@ -323,13 +333,6 @@ def placed_issues(
     return put(put(rows, {ISSUES}, [*acted, *unsplit]), {HELD_ISSUES}, held), found
 
 
-def trusted_over(read: Sequence[TriageRow], before: Sequence[TriageRow]) -> tuple[TriageRow, ...]:
-    """The gate's readings, an outsider's issue as the full read placed it: an unattended gate reads one
-    UNTRUSTED and nothing else (D-16), which says nothing of where it stands"""
-    known = {i.number: i for i in before}
-    return tuple(known.get(i.number, i) if i.state == UNTRUSTED else i for i in read)
-
-
 def asked_over(
     issues: Sequence[TriageRow], walked: Sequence[WatchRow], trusted: Collection[int], listed: Open | None
 ) -> tuple[TriageRow, ...]:
@@ -366,6 +369,16 @@ def shared_over(
     numbers = [*issues, *(n for n in named(rows, state) if n not in placed)]
     vetoed, waiting = (numbers, ()) if state == VETOED else ((), numbers)
     return put(rows, {state}, shared_rows(repo, vetoed, waiting, ()))
+
+
+def items_of(
+    rows: Iterable[WatchRow],
+    issues: Iterable[TriageRow],
+    pulls: Iterable[KeptPull],
+    maintainers: Callable[[], Iterable[Filler]],
+) -> ItemsNow:
+    """#4028: where the rows put the open items, for when the gate takes each it handed out again"""
+    return items_now(rows, issues, {p.number: p.maintainer for p in pulls}, lambda: [str(m) for m in maintainers()])
 
 
 def together(repo: str, kept: Kept, tag: str | None = None) -> Shown:
@@ -408,7 +421,7 @@ def together(repo: str, kept: Kept, tag: str | None = None) -> Shown:
     if readings is not None:  # with no full read, always so (`Kept.answers`)
         placed_now = {i.number for i in readings.issues}  # one reopened since is an open issue again
         closed = (i for i in before if of_closed(i) and i.number not in placed_now)
-        issues, issues_at = (*trusted_over(readings.issues, before), *closed), readings.at
+        issues, issues_at = (*readings.issues, *closed), readings.at
     if 4 in tiers and newer(walk, issues_at) is not None:
         read = () if kept.readings is None else kept.readings.issues
         trusted = {i.number for i in read if i.state != UNTRUSTED}
@@ -438,7 +451,7 @@ def together(repo: str, kept: Kept, tag: str | None = None) -> Shown:
         numbers = sorted(listed.requests, reverse=True)
         items = listed.listing.items
         pulls = tuple(pull_of(items[n], listed.pulls.get(n), before_pulls.get(n), full) for n in numbers)
-        seen = {i.number for i in issues if i.state != UNTRUSTED} | {*before_pulls} | requests_in(rows)
+        seen = {i.number for i in issues} | {*before_pulls} | requests_in(rows)
         seen |= {n for row in rows if row.state in (HOLD, "UPGRADE_PENDING") for n in items if row.subject == f"#{n}"}
         unplaced = tuple(sorted(n for n in items if n not in seen))
     parts = [
@@ -450,4 +463,5 @@ def together(repo: str, kept: Kept, tag: str | None = None) -> Shown:
     ]
     people = None if report is None else report.people
     goals_at = full if goals is None else goals.at
-    return Shown(tuple(rows), tuple(issues), pulls, people, tuple(parts), unplaced, goals_at)
+    told = readings is not None and readings.trusted_only
+    return Shown(tuple(rows), tuple(issues), pulls, people, tuple(parts), unplaced, goals_at, told)

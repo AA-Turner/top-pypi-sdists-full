@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from ..client_messages import MAX_TEXT_LENGTH
 from ..probe_contracts import Contracts
 from .field_types import default_of, describe, doc_of
+from .neutral.words import render_word_constants
 from .python import render_type as render_python_type
 from .typescript import render_enum, render_jsdoc
 from .typescript import render_type as render_typescript_type
@@ -79,7 +80,8 @@ def render_client_messages_typescript(contracts: Contracts) -> str:
         "/** The longest sentence a message carries; a staff override is held to it too. */\n"
         f"export const MAX_TEXT_LENGTH = {MAX_TEXT_LENGTH};\n"
     ]
-    blocks += [render_enum(e) for e in _enums(contracts)]
+    enums = _enums(contracts)
+    blocks += [render_enum(e) for e in enums] + render_word_constants(tuple(enums))
     blocks += [_typescript_interface(m) for m in _models(contracts)]
     return _TS_HEADER + "".join(f"\n{block}" for block in blocks)
 

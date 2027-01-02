@@ -13,6 +13,7 @@ from .environment import AthenaEnvironment
 if typing.TYPE_CHECKING:
     from .agents.client import AgentsClient, AsyncAgentsClient
     from .aop.client import AopClient, AsyncAopClient
+    from .api_usage.client import ApiUsageClient, AsyncApiUsageClient
     from .approvals.client import ApprovalsClient, AsyncApprovalsClient
     from .assets.client import AssetsClient, AsyncAssetsClient
     from .automations.client import AsyncAutomationsClient, AutomationsClient
@@ -22,6 +23,7 @@ if typing.TYPE_CHECKING:
     from .connectors.client import AsyncConnectorsClient, ConnectorsClient
     from .dashboards.client import AsyncDashboardsClient, DashboardsClient
     from .databases.client import AsyncDatabasesClient, DatabasesClient
+    from .deep_research.client import AsyncDeepResearchClient, DeepResearchClient
     from .favorites.client import AsyncFavoritesClient, FavoritesClient
     from .grids.client import AsyncGridsClient, GridsClient
     from .lakehouse_namespaces.client import AsyncLakehouseNamespacesClient, LakehouseNamespacesClient
@@ -126,10 +128,12 @@ class BaseAthena:
         self._connectors: typing.Optional[ConnectorsClient] = None
         self._dashboards: typing.Optional[DashboardsClient] = None
         self._databases: typing.Optional[DatabasesClient] = None
+        self._deep_research: typing.Optional[DeepResearchClient] = None
         self._grids: typing.Optional[GridsClient] = None
         self._lakehouse_namespaces: typing.Optional[LakehouseNamespacesClient] = None
         self._mcp_servers: typing.Optional[McpServersClient] = None
         self._users: typing.Optional[UsersClient] = None
+        self._api_usage: typing.Optional[ApiUsageClient] = None
         self._favorites: typing.Optional[FavoritesClient] = None
         self._recents: typing.Optional[RecentsClient] = None
         self._meetings: typing.Optional[MeetingsClient] = None
@@ -240,6 +244,14 @@ class BaseAthena:
         return self._databases
 
     @property
+    def deep_research(self):
+        if self._deep_research is None:
+            from .deep_research.client import DeepResearchClient  # noqa: E402
+
+            self._deep_research = DeepResearchClient(client_wrapper=self._client_wrapper)
+        return self._deep_research
+
+    @property
     def grids(self):
         if self._grids is None:
             from .grids.client import GridsClient  # noqa: E402
@@ -270,6 +282,14 @@ class BaseAthena:
 
             self._users = UsersClient(client_wrapper=self._client_wrapper)
         return self._users
+
+    @property
+    def api_usage(self):
+        if self._api_usage is None:
+            from .api_usage.client import ApiUsageClient  # noqa: E402
+
+            self._api_usage = ApiUsageClient(client_wrapper=self._client_wrapper)
+        return self._api_usage
 
     @property
     def favorites(self):
@@ -453,10 +473,12 @@ class AsyncBaseAthena:
         self._connectors: typing.Optional[AsyncConnectorsClient] = None
         self._dashboards: typing.Optional[AsyncDashboardsClient] = None
         self._databases: typing.Optional[AsyncDatabasesClient] = None
+        self._deep_research: typing.Optional[AsyncDeepResearchClient] = None
         self._grids: typing.Optional[AsyncGridsClient] = None
         self._lakehouse_namespaces: typing.Optional[AsyncLakehouseNamespacesClient] = None
         self._mcp_servers: typing.Optional[AsyncMcpServersClient] = None
         self._users: typing.Optional[AsyncUsersClient] = None
+        self._api_usage: typing.Optional[AsyncApiUsageClient] = None
         self._favorites: typing.Optional[AsyncFavoritesClient] = None
         self._recents: typing.Optional[AsyncRecentsClient] = None
         self._meetings: typing.Optional[AsyncMeetingsClient] = None
@@ -567,6 +589,14 @@ class AsyncBaseAthena:
         return self._databases
 
     @property
+    def deep_research(self):
+        if self._deep_research is None:
+            from .deep_research.client import AsyncDeepResearchClient  # noqa: E402
+
+            self._deep_research = AsyncDeepResearchClient(client_wrapper=self._client_wrapper)
+        return self._deep_research
+
+    @property
     def grids(self):
         if self._grids is None:
             from .grids.client import AsyncGridsClient  # noqa: E402
@@ -597,6 +627,14 @@ class AsyncBaseAthena:
 
             self._users = AsyncUsersClient(client_wrapper=self._client_wrapper)
         return self._users
+
+    @property
+    def api_usage(self):
+        if self._api_usage is None:
+            from .api_usage.client import AsyncApiUsageClient  # noqa: E402
+
+            self._api_usage = AsyncApiUsageClient(client_wrapper=self._client_wrapper)
+        return self._api_usage
 
     @property
     def favorites(self):

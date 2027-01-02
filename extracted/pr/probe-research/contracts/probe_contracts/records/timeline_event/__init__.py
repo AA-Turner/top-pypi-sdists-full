@@ -3,6 +3,7 @@
 from .kinds import (
     ImportedEventType,
     RunEventKind,
+    TimelineEventExitVia,
     TimelineEventRole,
     TimelineEventSource,
     TimelineEventType,
@@ -20,6 +21,7 @@ __all__ = [
     "ImportedEventType",
     "RunEventKind",
     "TimelineEvent",
+    "TimelineEventExitVia",
     "TimelineEventOutcome",
     "TimelineEventRole",
     "TimelineEventSource",

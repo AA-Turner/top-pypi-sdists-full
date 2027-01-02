@@ -362,6 +362,14 @@ TEST_CASES = [
     ("hòa 1-1", "hòa một một"),
     ("tỉ số 3-1", "tỉ số ba một"),
     ("chung cuộc 4-2", "chung cuộc bốn hai"),
+    # Có từ đệm giữa "tỷ số" và con số.
+    ("Tỷ số trận đấu là 2-1", "tỷ số trận đấu là hai một"),
+    ("tỉ số là 3-0", "tỉ số là ba không"),
+    ("Tỷ số chung cuộc của trận đấu là 4-2.", "tỷ số chung cuộc của trận đấu là bốn hai."),
+    ("tỷ số hiệp 1 đang là 1-0", "tỷ số hiệp một đang là một không"),
+    # ...nhưng tỷ số kiểu tỷ lệ thì vẫn là khoảng "đến".
+    ("tỷ số nợ trên vốn là 2-3 lần", "tỷ số nợ trên vốn là hai đến ba lần"),
+    ("tỷ số là 3-5 lần", "tỷ số là ba đến năm lần"),
     # KHÔNG nhầm thành tỉ số -> vẫn là khoảng "đến".
     ("Điều 5-10 Luật Hình sự", "điều năm đến mười luật hình sự"),
     ("trang 5-10 Sách", "trang năm đến mười sách"),
@@ -1057,8 +1065,19 @@ FOREIGN_LETTER_CASES = [
     # Chữ có nét gạch/ghép không phân rã được -> tra bảng.
     ("Đường Straße dài 5 km", "đường strasse dài năm ki lô mét"),
     ("Nhà vật lý Ørsted", "nhà vật lý orsted"),
-    # Dấu tiếng Việt trùng hình (ó, á) giữ nguyên; chỉ ő, ź bị fold.
+    # Fold theo TỪ: từ có chữ ngoại (ő) bỏ hết dấu; từ không có (Pál) giữ nguyên.
     ("Nhà toán học Erdős Pál", "nhà toán học erdos pál"),
+    # Fold từng chữ từng để lại "dvorák": á còn nguyên nên từ trông như tiếng
+    # Việt và kéo cả câu tiếng Anh đọc theo âm Việt.
+    ("Nhạc của Dvořák", "nhạc của dvorak"),
+    ("I met Dvořák yesterday.", "i met dvorak yesterday."),
+    ("Thành phố Łódź", "thành phố lodz"),
+    # Chữ Kirin từng bị xoá hẳn ("tôi đọc"); nay chuyển tự theo cách báo chí
+    # tiếng Anh viết.
+    ("Tôi đọc Достоевский", "tôi đọc dostoevsky"),
+    ("Nhạc Шостакович và Чайковский", "nhạc shostakovich và chaykovsky"),
+    ("Ông Горбачёв", "ông gorbachev"),
+    ("Thủ đô Київ", "thủ đô kyiv"),
 ]
 
 

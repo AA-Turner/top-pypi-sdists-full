@@ -18,6 +18,7 @@
 from vsc.model.expr_model import ExprModel
 from vsc.model.expr_cond_model import ExprCondModel
 from vsc.model.expr_literal_model import ExprLiteralModel
+from vsc.model.bin_hit_event import BinHitCallbacks, BinHitEvent
 from vsc.model.coveritem_base import CoverItemBase
 from vsc.model.rand_if import RandIF
 from typing import Set, List, Tuple
@@ -33,7 +34,7 @@ from vsc.model.coverpoint_bin_type import CoverpointBinType
 # @author: ballance
 
 
-class CoverpointModel(CoverItemBase):
+class CoverpointModel(CoverItemBase, BinHitCallbacks):
     
     def __init__(self, 
                  target : ExprModel, 
@@ -41,6 +42,7 @@ class CoverpointModel(CoverItemBase):
                  options,
                  iff : ExprModel = None):
         super().__init__()
+        BinHitCallbacks.__init__(self)
         self.parent = None
         self.target = target
         self.iff = iff
@@ -64,6 +66,12 @@ class CoverpointModel(CoverItemBase):
         self.bin_model_l = []
         self.ignore_bin_model_l = []
         self.illegal_bin_model_l = []
+        # Default bin. Kept out of bin_model_l, because it doesn't count toward
+        # coverage or take part in crosses. Also in the ignore or illegal bin
+        # list when specified there.
+        self.default_bin_m = None
+        self.default_bin_hits = 0
+        self._sampled_excl = False
         
         self.srcinfo_decl = None
         self.bin_expr = None
@@ -90,20 +98,34 @@ class CoverpointModel(CoverItemBase):
         self.target_val_cache_valid = False            
         self.iff_val_cache_valid = False
             
+    def _set_default_bin(self, bin_m):
+        if self.default_bin_m is not None:
+            raise Exception("coverpoint %s has more than one default bin: %s and %s" % (
+                self.name, self.default_bin_m.name, bin_m.name))
+        self.default_bin_m = bin_m
+
     def add_bin_model(self, bin_m):
         bin_m.parent = self
-        self.bin_model_l.append(bin_m)
+        if bin_m.is_default:
+            bin_m.set_bin_type(CoverpointBinType.Default)
+            self._set_default_bin(bin_m)
+        else:
+            self.bin_model_l.append(bin_m)
         return bin_m
     
     def add_ignore_bin_model(self, bin_m):
         bin_m.parent = self
         bin_m.set_bin_type(CoverpointBinType.Ignore)
+        if bin_m.is_default:
+            self._set_default_bin(bin_m)
         self.ignore_bin_model_l.append(bin_m)
         return bin_m
     
     def add_illegal_bin_model(self, bin_m):
         bin_m.parent = self
         bin_m.set_bin_type(CoverpointBinType.Illegal)
+        if bin_m.is_default:
+            self._set_default_bin(bin_m)
         self.illegal_bin_model_l.append(bin_m)
         return bin_m
         
@@ -118,6 +140,8 @@ class CoverpointModel(CoverItemBase):
             self.n_ignore_bins += b.finalize(self.n_ignore_bins)
         for b in self.illegal_bin_model_l:
             self.n_illegal_bins += b.finalize(self.n_illegal_bins)
+        if self.has_default_bin():
+            self.default_bin_m.finalize(0)
             
         # Track unhit bins within this coverpoint
         self.unhit_s.update(range(self.n_bins))
@@ -182,7 +206,9 @@ class CoverpointModel(CoverItemBase):
     
     def get_inst_coverage(self):
         if not self.coverage_calc_valid:
-            self.coverage = (len(self.hit_l)-len(self.unhit_s))/len(self.hit_l) * 100.0
+            # With no bins to cover, the coverpoint also has no weight in the
+            # coverage of the covergroup
+            self.coverage = 0.0 if len(self.hit_l) == 0 else (len(self.hit_l)-len(self.unhit_s))/len(self.hit_l) * 100.0
             self.coverage_calc_valid = True
         
         return self.coverage
@@ -194,12 +220,16 @@ class CoverpointModel(CoverItemBase):
             self.iff_val_cache = bool(self.iff.val())
 
         if self.iff_val_cache:            
+            self._sampled_excl = False
             for b in self.bin_model_l:
                 b.sample()
             for b in self.ignore_bin_model_l:
                 b.sample()
             for b in self.illegal_bin_model_l:
                 b.sample()
+            if (self.default_bin_m is not None
+                    and not self._sampled_bins and not self._sampled_excl):
+                self.default_bin_m.sample_default()
 
     def select_unhit_bin(self, r:RandIF)->int:
         if len(self.unhit_s) > 0:
@@ -223,8 +253,15 @@ class CoverpointModel(CoverItemBase):
             self.coverage_calc_valid = False
         elif bin_type == CoverpointBinType.Ignore:
             self.hit_ignore_l[bin_idx] += 1
+            self._sampled_excl = True
+            self.parent.excluded_ev(self, bin_idx, bin_type)
         elif bin_type == CoverpointBinType.Illegal:
             self.hit_illegal_l[bin_idx] += 1
+            self._sampled_excl = True
+            self.parent.excluded_ev(self, bin_idx, bin_type)
+        elif bin_type == CoverpointBinType.Default:
+            self.default_bin_hits += 1
+            self.parent.excluded_ev(self, bin_idx, bin_type)
             
     def get_val(self):
         if self.target is not None and not self.target_val_cache_valid:
@@ -249,6 +286,11 @@ class CoverpointModel(CoverItemBase):
     def get_n_illegal_bins(self):
         return self.n_illegal_bins
     
+    def has_default_bin(self)->bool:
+        """True if there is a default bin that is not an ignore or illegal bin"""
+        return (self.default_bin_m is not None
+                and self.default_bin_m.bin_type == CoverpointBinType.Default)
+
     def get_n_hit_bins(self):
         return len(self.hit_l)-len(self.unhit_s)
         
@@ -283,6 +325,27 @@ class CoverpointModel(CoverItemBase):
         """Append the regular bin indices hit by the most recent sample."""
         bin_l.extend(self._sampled_bins)
 
+    def get_bin_hit_events(self, new_l, excl_l)->List[BinHitEvent]:
+        """Describe the bins hit by the most recent sample. The parent
+        covergroup provides the (item, bin_idx) list of newly-covered bins, and
+        the (item, bin_idx, bin_type) list of ignore, illegal, and default
+        bins hit."""
+        val = int(self.target_val_cache)
+        ret = [BinHitEvent(self, False, CoverpointBinType.Bins, i, val,
+                           self.hit_l[i], (self, i) in new_l)
+               for i in self._sampled_bins]
+        for cp,i,bin_type in excl_l:
+            if cp is not self:
+                continue
+            if bin_type == CoverpointBinType.Ignore:
+                hits = self.hit_ignore_l[i]
+            elif bin_type == CoverpointBinType.Illegal:
+                hits = self.hit_illegal_l[i]
+            else:
+                hits = self.default_bin_hits
+            ret.append(BinHitEvent(self, False, bin_type, i, val, hits, False))
+        return ret
+
     def equals(self, oth:'CoverpointModel')->bool:
         eq = True
         
@@ -305,6 +368,11 @@ class CoverpointModel(CoverItemBase):
                 eq &= s.equals(o)
         else:
             eq= False
+
+        if self.has_default_bin() and oth.has_default_bin():
+            eq &= self.default_bin_m.equals(oth.default_bin_m)
+        else:
+            eq &= self.has_default_bin() == oth.has_default_bin()
             
         return eq
     
@@ -321,6 +389,9 @@ class CoverpointModel(CoverItemBase):
             
         for bn in self.illegal_bin_model_l:
             ret.add_illegal_bin_model(bn.clone())
+
+        if self.has_default_bin():
+            ret.add_bin_model(self.default_bin_m.clone())
 
         return ret
         

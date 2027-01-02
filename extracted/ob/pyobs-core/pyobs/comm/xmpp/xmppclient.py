@@ -1,8 +1,10 @@
 import asyncio
 import logging
+from collections.abc import Iterable
 from typing import Any
 
 import slixmpp
+import slixmpp.exceptions
 import slixmpp.xmlstream
 
 from pyobs.comm.xmpp.xep_0009.rpc import XEP_0009
@@ -43,6 +45,7 @@ class XmppClient(slixmpp.ClientXMPP):
         self._connect_event = asyncio.Event()
         self._auth_event = asyncio.Event()
         self._auth_success = False
+        self._connection_lost = False
         self._jid_conflict = False
         self._conflict_reason: str | None = None
 
@@ -65,6 +68,11 @@ class XmppClient(slixmpp.ClientXMPP):
         self.register_plugin("xep_0115")  # Entity Capabilities
         self.register_plugin("xep_0199")  # XMPP Ping
 
+        # tell the server the truth about channel binding, see _sasl_security()
+        mechanisms = self.plugin["feature_mechanisms"]
+        self._default_sasl_security = mechanisms.security_callback
+        mechanisms.security_callback = self._sasl_security
+
         # enable keep alive pings
         self.plugin["xep_0199"].enable_keepalive(interval=ping_interval, timeout=ping_timeout)
 
@@ -76,6 +84,31 @@ class XmppClient(slixmpp.ClientXMPP):
         self.add_event_handler("stream_error", self._stream_error)
         self.add_event_handler("connection_failed", self._connection_failed)
         self.add_event_handler("connected", self._connection_established)
+        self.add_event_handler("disconnected", self._on_disconnected)
+
+    def _sasl_security(self, values: Iterable[str]) -> dict[str, Any]:
+        """Security settings for slixmpp's SASL mechanisms.
+
+        If the server offers no SCRAM-*-PLUS, slixmpp always sends the SCRAM flag "y" ("I support
+        channel binding, but you don't seem to"). Behind a TLS-terminating proxy, or without TLS,
+        ejabberd can refuse that as a possible downgrade ("Authentication failed: not-authorized"),
+        and the login only works with a weaker mechanism. The flag is also wrong if we have no
+        binding data at all, e.g. with TLS 1.3, for which Python doesn't support channel binding.
+        In that case, binding_proposed=True makes slixmpp send "n" ("not supported") instead. With
+        binding data, "y" is kept, since it protects against downgrades.
+
+        Args:
+            values: Names of the requested settings.
+
+        Returns:
+            The settings.
+        """
+        result: dict[str, Any] = self._default_sasl_security(values)
+        if "binding_proposed" in result:
+            credentials = self.plugin["feature_mechanisms"].sasl_callback({"channel_binding"}, set())
+            if not credentials.get("channel_binding"):
+                result["binding_proposed"] = True
+        return result
 
     def send_presence(self, *args: Any, **kwargs: Any) -> Any:
         """Override slixmpp's send_presence to hold back every presence broadcast -- the initial
@@ -139,6 +172,16 @@ class XmppClient(slixmpp.ClientXMPP):
         return self._auth_event.is_set() and not self._auth_success
 
     @property
+    def alive(self) -> bool:
+        """Whether this client has not lost its connection. Every client is used for a single connection
+        only, so once this is False, it stays so, and XmppComm needs to create a new client."""
+        return not self._connection_lost
+
+    def _on_disconnected(self, event: Any) -> None:
+        """The TCP connection is gone, so wait_connect() must not wait for it any longer."""
+        self._connection_lost = True
+
+    @property
     def conflict_reason(self) -> str | None:
         """Human-readable reason text sent alongside the conflict stream error, if any."""
         return self._conflict_reason
@@ -147,11 +190,15 @@ class XmppClient(slixmpp.ClientXMPP):
         """Wait for client to connect.
 
         Returns:
-            Success or not.
+            Success or not. If not, and neither auth_failed nor kicked_by_conflict is set, the connection
+            was lost before the session was set up.
         """
 
         # wait for auth and check
-        await self._auth_event.wait()
+        while not self._auth_event.is_set():
+            if not self.alive:
+                return False
+            await asyncio.sleep(0.1)
         if not self._auth_success:
             log.error("Invalid credentials for connecting to XMPP server.")
             return False
@@ -160,6 +207,8 @@ class XmppClient(slixmpp.ClientXMPP):
         while not self._connect_event.is_set():
             if self._jid_conflict:
                 log.error("Another user is already connected with the same JID.")
+                return False
+            if not self.alive:
                 return False
             await asyncio.sleep(0.1)
 
@@ -176,7 +225,15 @@ class XmppClient(slixmpp.ClientXMPP):
 
         # send presence and get roster
         self.send_presence()
-        await self.get_roster()
+        try:
+            await self.get_roster()
+        except (slixmpp.exceptions.IqError, slixmpp.exceptions.IqTimeout) as e:
+            if not self.alive:
+                # no answer, because the connection is gone, and XmppComm already uses a new client
+                return
+            # we don't use the roster ourselves, so don't let the login hang without it
+            reason = "timeout" if isinstance(e, slixmpp.exceptions.IqTimeout) else e.condition
+            log.warning("Could not get roster (%s), continuing without it.", reason)
 
         # send connected event
         self._connect_event.set()

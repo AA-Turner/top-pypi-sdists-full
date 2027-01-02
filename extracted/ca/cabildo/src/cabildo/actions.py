@@ -1182,6 +1182,8 @@ def spawn(params: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
             [claude, "-p", task, "--append-system-prompt", prompt, "--add-dir", root],
             # a headless agent cannot answer a prompt, and it is there to edit files
             default_mode="acceptEdits",
+            role_mode=config.role_permission_mode(role, root, git_project(root)[1]),
+            cwd=root,
         )
         if model:
             cmd += ["--model", model]
@@ -1206,7 +1208,7 @@ def spawn(params: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
         )
         child = str(uuid.uuid4())
         cmd += ["--session-id", child]
-        creation_store.create(conn, parent, child, keep=True, max_depth=ctx.max_depth)
+        creation_store.create(conn, parent, child, max_depth=ctx.max_depth)
         logf = open(log_path, "wb")
         proc = subprocess.Popen(
             cmd,

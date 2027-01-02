@@ -113,7 +113,6 @@ def test_s009_2_a_broken_pipeline_row_is_stuck(state: str) -> None:
         (gate(job=job(last_run=NOW - dt.timedelta(hours=1))), "the gate last ran 1 h ago, every 15 min"),
         (gate(job=job(last_exit="2")), "the gate's last run exited 2"),
         (gate(job=job(last="shipmill: the gate needs a clean checkout", failed=True)), "last tick failed"),
-        (gate(job=job(last="UNCHANGED: same findings; retried after 2026-10-08T09:00")), "retried after"),
     ],
 )
 def test_s009_3_a_gate_that_isnt_ticking_is_stuck(changed: Gate, reason: str) -> None:
@@ -544,18 +543,20 @@ def test_s009_16_the_whole_summary_reads_as_the_spec_shows_it() -> None:
         f"{REPO} ({URL}): WAITS ON YOU",
         "  1 to answer",
         "  running: nothing",
-        "  waits on you: 1 (1 answer)",
+        "  waits on you: 1",
         f"    answer: {URL}/issues/206",
-        f"      answer the question on {URL}/issues/206",
+        f"      answer its question; read it: gh issue view 206 -R {REPO} --json title,body,comments",
         "  waits on others: 1 (1 change)",
         f"    {URL}/issues/26 waits on change src/a.py",
         "  next: 1 (1 triage)",
         f"    triage: {URL}/issues/27",
         "  goals: 1",
-        "    G-1 unread, by 2027-02-28, 1 open: a repository runs the loop",
+        "    G-1 unread, by 2027-02-28, 1 open and 2 not read: a repository runs the loop",
         "  last landed: not recorded here",
+        "  default branch: main, checks not read",
         "  releases: ok",
         "  machinery: ok",
+        "  not read: the goals of 2 open items; since when 1 question waits",
         "  oldest fact: 2026-10-07 12:00Z",
     ]
 
@@ -674,22 +675,23 @@ def test_s009_18_each_item_has_its_own_link_never_a_search() -> None:
         Pull(7, True, MergeState.DRAFT, "main"),
     ]
     text = lines(facts(*rows, issues=issues, pulls=pulls))
-    assert text[2:18] == [
+    assert text[2:19] == [
         "  running: nothing",
-        "  waits on you: 2 (2 answer)",
+        "  waits on you: 2",
         f"    answer: {URL}/issues/6",
-        f"      answer the question on {URL}/issues/6",
-        f"    answer: {URL}/issues/9",
-        f"      answer the question on {URL}/pull/9",
+        f"      answer its question; read it: gh issue view 6 -R {REPO} --json title,body,comments",
+        f"    answer: {URL}/pull/9",
+        f"      read it: gh pr view 9 -R {REPO} --json title,body,comments",  # #4036: its kind's step is said above
         "  waits on others: 1 (1 person)",
-        f"    {URL}/issues/7 waits on person",
+        f"    {URL}/pull/7 waits on person",  # #4036: a pull request's own link
         "  next: 4 (1 land, 2 triage, 1 build)",
-        f"    land: {URL}/issues/8",
+        f"    land: {URL}/pull/8",
         f"    triage: {URL}/issues/1",
         f"    build: {URL}/issues/4",
         f"    triage: {URL}/issues/5",
         "  goals: none",
         "  last landed: not recorded here",
+        "  default branch: main, checks not read",
         "  releases: ok",
     ]
     assert not any("?q=" in line for line in text)
@@ -697,7 +699,7 @@ def test_s009_18_each_item_has_its_own_link_never_a_search() -> None:
 
 def test_s009_18_an_untrusted_pull_request_links_to_the_pull() -> None:
     found = facts(Row("UNTRUSTED", REPO, "#9", False, named=(9,)), pulls=[Pull(9, False, MergeState.CLEAN, "main")])
-    assert steps(report(found)) == [("do", f"{REPO}#9", f"review what an outsider opened: {URL}/pull/9")]
+    assert steps(report(found)) == [("do", f"{REPO}#9", "review what an outsider opened")]
 
 
 @pytest.mark.parametrize(
@@ -713,7 +715,7 @@ def test_s009_18_an_untrusted_pull_request_links_to_the_pull() -> None:
         ),
         (
             gate(job=job(last="UNCHANGED: same findings as session s; retried after 2026-10-08T09:00+00:00")),
-            "cooldown: same findings, retry 2026-10-08T09:00+00:00, launchd every 15 min",
+            "waiting: all it found was handed out, launchd every 15 min",
         ),
         (
             gate(job=job(last="WAITING: session s1 waits on you: claude attach s1")),

@@ -18,6 +18,7 @@ from django.db.transaction import TransactionManagementError
 from .copy_from import CopyMapping
 from .copy_to import CopyToQuery
 from .quoting import column_list, quote_literal
+from .upsert import check_drop_options
 
 if typing.TYPE_CHECKING:
     from django.db.models.fields import Field
@@ -34,6 +35,10 @@ class ToggleableField(typing.Protocol):
 
 class ConstraintQuerySet(models.QuerySet[models.Model]):
     """Utilities for temporarily dropping and restoring constraints and indexes."""
+
+    # The `Meta.indexes` names that `drop_indexes` found, so that restoring does
+    # not create one the table never had. None if nothing was dropped here.
+    dropped_indexes: set[str] | None = None
 
     @property
     def constrained_fields(self) -> list["Field[object, object]"]:
@@ -120,7 +125,7 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
 
         Returns:
             True if it is there. Anything listed in `Meta.indexes` or
-            `Meta.constraints` does not count, because it is never dropped.
+            `Meta.constraints` does not count, because it is handled by name.
 
         Examples:
             >>> queryset.exists_in_database("unique", ["name"])  # doctest: +SKIP
@@ -163,6 +168,22 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
             )
         ]
 
+    def index_names(self) -> set[str]:
+        """List the names of the indexes and constraints on the table.
+
+        Returns:
+            The names.
+
+        Examples:
+            >>> queryset.index_names()  # doctest: +SKIP
+        """
+        with self.schema_connection.cursor() as cursor:
+            return set(
+                self.schema_connection.introspection.get_constraints(
+                    cursor, self.model._meta.db_table
+                )
+            )
+
     def drop_constraints(self) -> None:
         """Drop constraints on the model and its fields."""
         logger.debug("Dropping constraints from %s", self.model.__name__)
@@ -195,6 +216,18 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
                 field_copy.db_index = False
                 args = (self.model, field, field_copy)
                 self.edit_schema(schema_editor, "alter_field", args)
+
+            # Remove the indexes declared in Meta.indexes
+            present = self.index_names()
+            # Kept until restored, so dropping twice forgets nothing.
+            if self.dropped_indexes is None:
+                self.dropped_indexes = set()
+            for index in self.model._meta.indexes:
+                if index.name in present:
+                    logger.debug("Dropping index %s", index.name)
+                    self.dropped_indexes.add(index.name)
+                    args = (self.model, index)
+                    self.edit_schema(schema_editor, "remove_index", args)
 
     def restore_constraints(self) -> None:
         """Restore constraints on the model and its fields.
@@ -240,6 +273,17 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
                 args = (self.model, field_copy, field)
                 self.restore_schema(schema_editor, "alter_field", args)
 
+            # Add back the indexes declared in Meta.indexes
+            present = self.index_names()
+            for index in self.model._meta.indexes:
+                wanted = (
+                    self.dropped_indexes is None or index.name in self.dropped_indexes
+                )
+                if wanted and index.name not in present:
+                    logger.debug("Restoring index %s", index.name)
+                    self.restore_schema(schema_editor, "add_index", (self.model, index))
+            self.dropped_indexes = None
+
 
 class CopyQuerySet(ConstraintQuerySet):
     """Subclass of QuerySet that adds from_csv and to_csv methods."""
@@ -248,8 +292,8 @@ class CopyQuerySet(ConstraintQuerySet):
         self,
         csv_path: str | typing.BinaryIO | typing.TextIO,
         mapping: dict[str, str] | None = None,
-        drop_constraints: bool = True,
-        drop_indexes: bool = True,
+        drop_constraints: bool = False,
+        drop_indexes: bool = False,
         silent: bool = True,
         **kwargs: object,
     ) -> int:
@@ -258,8 +302,10 @@ class CopyQuerySet(ConstraintQuerySet):
         Args:
             csv_path: A path to a CSV file or an open file object.
             mapping: A dictionary of model field names to CSV header names.
-            drop_constraints: Whether to drop constraints during the load.
-            drop_indexes: Whether to drop indexes during the load.
+            drop_constraints: Whether to drop constraints during the load and
+                restore them afterward. This can speed up large loads.
+            drop_indexes: Whether to drop indexes during the load and restore
+                them afterward.
             silent: Whether to suppress status messages.
             **kwargs: Extra options passed to `CopyMapping`.
 
@@ -267,12 +313,14 @@ class CopyQuerySet(ConstraintQuerySet):
         and nothing changes.
 
         Returns:
-            The number of rows inserted.
+            The number of rows inserted or updated.
 
         Raises:
             TransactionManagementError: If constraints or indexes would be
                 dropped inside a transaction block.
         """
+        check_drop_options(drop_constraints, drop_indexes, kwargs)
+
         # Dropping constraints or indices will fail with an opaque error for all but
         # very trivial databases which wouldn't benefit from this optimization anyway.
         # So, we prevent the user from even trying to avoid confusion.
@@ -291,6 +339,12 @@ class CopyQuerySet(ConstraintQuerySet):
 
         # Create a mapping dictionary if none was provided
         mapping_dict = mapping if mapping is not None else {}
+
+        # Load into the database chosen with `using()` or `db_manager()`, unless
+        # the `using` argument names another.
+        chosen = getattr(self, "_db", None)
+        if chosen and kwargs.get("using") is None:
+            kwargs["using"] = chosen
 
         # Create the CopyMapping object
         copy_mapping = CopyMapping(
@@ -400,7 +454,7 @@ class CopyQuerySet(ConstraintQuerySet):
         query.copy_to_escape = f"ESCAPE {literal(escape_char)}" if escape_char else ""
 
         # Run the query
-        compiler = query.get_compiler(self.db, connection=connection)
+        compiler = query.get_compiler(self.db, connection=connections[self.db])
         data = compiler.execute_sql(csv_path)
 
         # If no csv_path is provided, then the query will come back as bytes.

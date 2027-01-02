@@ -13,6 +13,13 @@ from excel_mcp.errors import InvalidArgumentError, LimitExceededError
 MAX_ROW = 1_048_576
 MAX_COLUMN = 16_384
 
+# A column and a row that exist, as regular expressions: ZIP1 and A1048577 are names.
+COLUMN = r"(?:[A-Za-z]{1,2}|[A-Wa-w][A-Za-z]{2}|[Xx](?:[A-Ea-e][A-Za-z]|[Ff][A-Da-d]))"
+ROW = (
+    r"(?:0*(?:[1-9][0-9]{0,5}|10[0-3][0-9]{4}|104[0-7][0-9]{3}|1048[0-4][0-9]{2}"
+    r"|10485[0-6][0-9]|104857[0-6]))"
+)
+
 _COLUMN_SPAN = re.compile(r"([A-Za-z]{1,3}):([A-Za-z]{1,3})")
 _ROW_SPAN = re.compile(r"(\d+):(\d+)", re.ASCII)
 
@@ -56,6 +63,13 @@ class CellRange:
 
     def contains(self, row: int, col: int) -> bool:
         return self.min_row <= row <= self.max_row and self.min_col <= col <= self.max_col
+
+    def shared(self, other: "CellRange") -> tuple[range, range]:
+        """The rows and the columns both ranges have."""
+        return (
+            range(max(self.min_row, other.min_row), min(self.max_row, other.max_row) + 1),
+            range(max(self.min_col, other.min_col), min(self.max_col, other.max_col) + 1),
+        )
 
     def minus(self, hole: "CellRange") -> list["CellRange"]:
         """The parts of this range outside ``hole``, as the bands above, below, left and right."""
@@ -142,19 +156,18 @@ def parse_clamped_range(ref: str, used: Callable[[], CellRange]) -> CellRange:
         return CellRange(area.min_row, first, area.max_row, last)
     row_span = _ROW_SPAN.fullmatch(text)
     if row_span:
-        first, last = sorted(_row_number(number) for number in row_span.groups())
+        first, last = sorted(row_number(number) for number in row_span.groups())
         _check_rows(first, last)
         area = used()
         return CellRange(first, area.min_col, last, area.max_col)
     return parse_range(ref)
 
 
-def _row_number(number: str) -> int:
-    """A row span endpoint, refusing digit counts int() itself would reject."""
-    digits = number.lstrip("0") or "0"
-    if len(digits) > len(str(MAX_ROW)):
-        raise InvalidArgumentError(f"A row past {MAX_ROW}, the last row, is not valid.")
-    return int(digits)
+def row_number(digits: str) -> int:
+    """The row ``digits`` stand for; for more digits than a row has (int() refuses thousands of
+    them), one past the last row."""
+    digits = digits.lstrip("0") or "0"
+    return int(digits) if len(digits) <= len(str(MAX_ROW)) else MAX_ROW + 1
 
 
 def _check_rows(first: int, last: int) -> None:

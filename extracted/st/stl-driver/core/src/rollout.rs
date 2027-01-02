@@ -96,6 +96,11 @@ pub struct RolloutInputs {
     pub lead_station_m: Vec<f64>,
     /// `(T,)` that vehicle's speed along the route; 0 when there is none.
     pub lead_speed_mps: Vec<f64>,
+    /// `(T,)` station of that vehicle's box centre; `+inf` when none: what
+    /// `time_headway` measures the gap to. Empty (an older fixture) reads
+    /// the rear, `lead_station_m`, as the centre -- the shorter gap.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "jsonf::vec")]
+    pub lead_centre_station_m: Vec<f64>,
     /// The hardest that vehicle may brake, m/s² (its kind's
     /// `decel_max_mps2`, [`crate::road_users`]). `None`, not given: it may
     /// stop at once, and the RSS following distance credits it no braking
@@ -169,6 +174,30 @@ pub struct RolloutInputs {
     /// side.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lane_room_m: Vec<[f64; 2]>,
+    /// The ways of road users coming across the route ahead
+    /// ([`CrossingWay`], `oncoming::read_oncoming`): what `collision_free`
+    /// reads the plan's last row against, the ego taken to go on at the
+    /// speed it ends at (`stood_in_a_way`). Usually none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crossing_ways: Vec<CrossingWay>,
+}
+
+/// A road user's way across the route ahead, as the ego's rig stations
+/// read it: from `enter_m`, where the ego's front reaches the way (the road
+/// user's body swept along it, `hook::Band`), to `leave_m`, where its rear
+/// is past it; the road user's body reaching it `arrives_s` from now,
+/// driving on at the speed it has.
+///
+/// A plan that ends in it, its rear not past it by the time the road user
+/// comes, leaves the ego standing where the road user is to go. Within the
+/// horizon the forecast may not meet it there -- the road user still on its
+/// way, or met only after -- and stopping in the way read as clearer than
+/// going on through, so the ego stood in it and was hit.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CrossingWay {
+    pub enter_m: f64,
+    pub leave_m: f64,
+    pub arrives_s: f64,
 }
 
 impl RolloutInputs {
@@ -408,9 +437,16 @@ impl Envelope {
     }
 }
 
+/// The largest fraction of its bound a parameter is laid out at
+/// ([`atanh_clamped`]): a knot a plan is seeded with walks at most this
+/// much of a step from the last.
+pub const MAX_PARAM_FRACTION: f64 = 0.999;
+
 /// `atanh`, kept off the asymptote where it is infinite.
 pub(crate) fn atanh_clamped(fraction: f64) -> f64 {
-    fraction.clamp(-0.999, 0.999).atanh()
+    fraction
+        .clamp(-MAX_PARAM_FRACTION, MAX_PARAM_FRACTION)
+        .atanh()
 }
 
 /// Parameters whose acceleration knots walk towards `knots`, each as far
@@ -512,6 +548,15 @@ pub fn offset_settle_m(config: &StlDriverConfig) -> f64 {
     8.0f64.max(config.cruise_speed_mps * config.horizon.duration_s())
 }
 
+/// Distance over which a plan from `speed_mps` settles its lateral offset,
+/// m, as [`kinematics`] lays its path out: as far as the ego covers in the
+/// horizon at that speed, 8 m at least and [`offset_settle_m`] at most.
+pub fn offset_settle_at_m(config: &StlDriverConfig, speed_mps: f64) -> f64 {
+    8.0f64
+        .max(speed_mps.max(0.0) * config.horizon.duration_s())
+        .min(offset_settle_m(config))
+}
+
 /// Distance covered in `duration_s` speeding up from `speed0_mps` at
 /// `accel_mps2` to `top_mps` and holding it there, m: the motion
 /// `makes_progress`'s pace and a pass's look ahead are reckoned with.
@@ -533,6 +578,29 @@ pub fn ramp_time_s(speed0_mps: f64, top_mps: f64, accel_mps2: f64, distance_m: f
         return ramp_s + (distance - ramp_m) / top_mps;
     }
     ((speed0_mps * speed0_mps + 2.0 * accel_mps2 * distance).sqrt() - speed0_mps) / accel_mps2
+}
+
+/// The furthest `makes_progress` pays a plan to go over the horizon, m:
+/// as far as the target speed allows, the speed reference's distance where
+/// it is above the target ([`speed_reference`]: slowing down to a limit
+/// that dropped below the speed) and the target's elsewhere. A plan from
+/// below the target cannot reach it; one from above it covers it slowing
+/// down as the reference does, so nothing is paid for staying over the
+/// target. Zones are not read: the ceiling is the scalar target's, and
+/// `zoned_progress_target_m` keeps the distance asked for short of them.
+pub fn progress_ceiling_m(inputs: &RolloutInputs, config: &StlDriverConfig) -> f64 {
+    let target = inputs.speed_limit_mps.max(0.0);
+    let step = config.horizon.step_s;
+    // At the mean of each step's speeds, as the rollout integrates.
+    let mut before = inputs.speed0_mps.max(target);
+    let mut covered = 0.0;
+    for t in 0..config.horizon.n_steps {
+        let reference = inputs.speed_reference_mps.get(t).copied().unwrap_or(0.0);
+        let speed = reference.max(target);
+        covered += 0.5 * (before + speed) * step;
+        before = speed;
+    }
+    covered
 }
 
 /// The integrated plan of `params` in `bounds`.
@@ -619,9 +687,7 @@ pub fn kinematics<R: Real>(
         crate::steering::max_curvature_at(config.limits.max_curvature_per_m, plant.as_ref(), speed)
     };
     let sextic = inputs.offset_slope0.map(|slope0| {
-        let base = 8.0f64
-            .max(inputs.speed0_mps.max(0.0) * horizon.duration_s())
-            .min(reference);
+        let base = offset_settle_at_m(config, inputs.speed0_mps);
         // Where the path sets out bending: as the free path through the
         // plan's offsets would (the quartic with the ego's heading over
         // the span), but no further from the curvature the ego is steering
@@ -1603,6 +1669,13 @@ pub fn turnable_rollout<R: Real>(
     let stopping_m = limits.pace_fraction
         * inputs.speed_reference_mps.iter().sum::<f64>()
         * config.horizon.step_s;
+    // Nor does it pay for distance past what the target speed allows: no
+    // more than holding the target, or, above it, slowing down to it as the
+    // speed reference does. Paying for surplus beyond it bought speed over
+    // the target, which `speed_limit` costs less than `makes_progress`
+    // paid: under a low velocity limit the ego settled well over the
+    // tolerance (#3631).
+    let surplus_m = (progress_ceiling_m(inputs, config) - demanded).max(0.0);
     // A hard zone is kept by a plan under its limit, or slowing at least as
     // the plan braking at `pace_decel_mps2` does (`docs/RULES.md`,
     // `speed_zone`).
@@ -1612,6 +1685,12 @@ pub fn turnable_rollout<R: Real>(
         .any(|z| z.hard)
         .then(|| pace_braking_speeds(inputs, config));
     let mut followers = Followers::new(inputs, limits);
+    // What `time_headway` asks of each row short of the headway itself: the
+    // shortfall the plan braking at the envelope's floor still has there
+    // (`docs/RULES.md`, `time_headway`).
+    let headway_allowance = limits
+        .time_headway_s
+        .map(|headway| time_headway_allowance_m(inputs, config, headway));
 
     let mut data = Vec::with_capacity(n * col::N_COLUMNS);
     for t in 0..n {
@@ -1645,8 +1724,12 @@ pub fn turnable_rollout<R: Real>(
             velocity_mps: speed.v() * state.offset_s[t].v(),
             step_s: config.horizon.step_s,
         };
-        let (clearance, obstruction) =
+        let (mut clearance, obstruction) =
             clearance(position, heading, t, inputs, roles, &lateral, config);
+        if t + 1 == n {
+            let end_s = n as f64 * config.horizon.step_s;
+            clearance = stood_in_a_way(clearance, station, speed, end_s, inputs, limits);
+        }
         let headway = headway_slack(station, speed, t, inputs, limits);
         let lead_room = headway_slack(
             station,
@@ -1655,6 +1738,18 @@ pub fn turnable_rollout<R: Real>(
             inputs,
             limits,
         );
+        let time_headway = match &headway_allowance {
+            Some(allowance) => match lead_centre_at(inputs, t) {
+                Some(lead_centre) => {
+                    let headway = limits.time_headway_s.unwrap_or(0.0);
+                    let raw =
+                        -station - limits.ego_rear_axle_to_centre_m + lead_centre - speed * headway;
+                    saturate(raw - allowance[t], cap)
+                }
+                None => R::cst(cap),
+            },
+            None => R::cst(cap),
+        };
         // How far short of a stop station the vehicle can still stop.
         let slack_to = |stop_station_m: f64| {
             saturate(
@@ -1672,7 +1767,10 @@ pub fn turnable_rollout<R: Real>(
                 cap,
             )
         } else {
-            saturate(station - inputs.station0_m - demanded, cap)
+            saturate(
+                (station - inputs.station0_m - demanded).clamp_max(surplus_m),
+                cap,
+            )
         };
         // Capped above only: further under the limit than the tolerance is
         // not more legal; below zero it reads its true magnitude. Read
@@ -1733,10 +1831,47 @@ pub fn turnable_rollout<R: Real>(
             crosswalk_slack,
             R::cst(inputs.crosswalk_gate),
             lead_room,
+            time_headway,
         ];
         data.extend_from_slice(&row);
     }
     (Signal::new(col::N_COLUMNS, data), turnable)
+}
+
+/// `clearance` on a plan's last row, at `end_s`, the ego at `station` and
+/// `speed` there, read against the ways crossing the route ahead
+/// ([`CrossingWay`]). A plan that ends in a way -- its front past where the
+/// ego reaches it, and its rear not past it by the time its road user comes,
+/// the ego going on at the speed it ends at (from the horizon's end, if the
+/// road user comes before it) -- is one that leaves the ego where the road
+/// user is to go: its clearance reads no more than that breach, how far the
+/// ego's rear is short of being past, saturated at `limits.clearance_m()`
+/// -- as a touch within the clearance, never as an overlap, so no plan
+/// that runs into something within the horizon ranks above one that stands
+/// in a way a road user is yet to come along. A plan that ends short of
+/// every way, or past it in time, reads as before.
+fn stood_in_a_way<R: Real>(
+    clearance: R,
+    station: R,
+    speed: R,
+    end_s: f64,
+    inputs: &RolloutInputs,
+    limits: &Limits,
+) -> R {
+    let floor = limits.clearance_m().max(f64::EPSILON);
+    let mut least = clearance;
+    for way in &inputs.crossing_ways {
+        let short = -station + way.enter_m;
+        let past = speed * (way.arrives_s - end_s).max(0.0) + station - way.leave_m;
+        if short.v() >= 0.0 || past.v() >= 0.0 {
+            continue;
+        }
+        let breach = saturate(past, floor);
+        if breach.v() < least.v() {
+            least = breach;
+        }
+    }
+    least
 }
 
 /// A limit less a speed, capped above only: further under the limit than
@@ -1765,7 +1900,10 @@ fn headroom<R: Real>(raw: R, scale: f64) -> R {
 ///   a stop takes: `v^2 / (2 * (distance - v * ramp))`, the ramp the
 ///   braking builds up over (`Limits::stopping_terms`);
 /// * slowing to the lead's speed, as it is forecast, at the standstill gap
-///   behind it, the same way.
+///   behind it, the same way;
+/// * with a time headway to keep (`limits.time_headway_s`), the envelope's
+///   braking while the plan braking that hard is still short of it
+///   ([`time_headway_allowance_m`]): what `time_headway` asks for then.
 ///
 /// The envelope's braking or more, where nothing in the envelope is held
 /// back. A collision is not in it: `collision_free` is hard, and ranked
@@ -1826,6 +1964,14 @@ pub fn braking_need_mps2(inputs: &RolloutInputs, config: &StlDriverConfig) -> f6
     let behind = limits.ego_front_m() + limits.standstill_gap_m;
     for (lead, lead_speed) in inputs.lead_station_m.iter().zip(&inputs.lead_speed_mps) {
         need = need.max(to_slow(lead - behind, lead_speed.max(0.0)));
+    }
+    if let Some(headway) = limits.time_headway_s {
+        if time_headway_allowance_m(inputs, config, headway)
+            .iter()
+            .any(|a| *a < 0.0)
+        {
+            need = need.max(-limits.plan_accel_envelope().0);
+        }
     }
     need
 }
@@ -1902,6 +2048,70 @@ fn zone_braking_mps2(
         hardest,
     );
     needed.max(limits.pace_decel_mps2.min(hardest))
+}
+
+/// Station of the lead's centre on row `t` (`lead_centre_station_m`, or
+/// its rear where that is not given); `None` with no lead there.
+fn lead_centre_at(inputs: &RolloutInputs, t: usize) -> Option<f64> {
+    let rear = inputs.lead_station_m[t];
+    if !rear.is_finite() {
+        return None;
+    }
+    let centre = inputs.lead_centre_station_m.get(t).copied().unwrap_or(rear);
+    centre.is_finite().then_some(centre)
+}
+
+/// Per row, the time headway shortfall `time_headway` excuses, m (0 or
+/// less): that of the plan braking as hard as a comfortable plan may (the
+/// floor of [`Limits::plan_accel_envelope`]: `max_decel_mps2` less the
+/// acceleration tracking band) from the measured state, the braking ramped
+/// in at the plan's own jerk bound ([`Limits::plan_jerk_limit`]), as far of
+/// it as a plan's knots are laid out at ([`MAX_PARAM_FRACTION`]) --
+/// `min(0, gap - headway_s * v)` along it, the gap centre to centre to the
+/// lead as forecast. A plan falling no further short than that, row by
+/// row, keeps the rule: short of the headway after a cut-in, it asks for the
+/// quickest comfortable recovery, not for the headway at once. The
+/// requirement is broken for as long as the headway is short, and a
+/// scenario's grace (how long it may be short) is not the driver's to
+/// know: the quickest recovery a lawful ego can make is the one that meets
+/// any grace that can be met. Row `t` is the state at `(t + 1) * step_s`,
+/// its station at the mean of the step's speeds, as [`kinematics`]
+/// integrates: it is the plan the search is seeded with while the headway
+/// is out of reach (`Optimizer::headway_params`), so that one plan keeps
+/// the rule exactly. Ramped in at the whole jerk bound, which no seeded
+/// plan reaches, the plan braking hardest broke the rule by 5 mm.
+pub fn time_headway_allowance_m(
+    inputs: &RolloutInputs,
+    config: &StlDriverConfig,
+    headway_s: f64,
+) -> Vec<f64> {
+    let limits = &config.limits;
+    let dt = config.horizon.step_s;
+    let jerk = limits.plan_jerk_limit() * MAX_PARAM_FRACTION;
+    let (lowest, highest) = limits.plan_accel_envelope();
+    let brake = -lowest;
+    let mut speed = inputs.speed0_mps.max(0.0);
+    let mut accel = if inputs.accel0_mps2.is_finite() {
+        inputs.accel0_mps2.clamp(lowest, highest)
+    } else {
+        0.0
+    };
+    let mut station = inputs.station0_m;
+    (0..config.horizon.n_steps)
+        .map(|t| {
+            accel += (-brake - accel).clamp(-jerk * dt, jerk * dt);
+            let before = speed;
+            speed = (speed + accel * dt).max(0.0);
+            station += 0.5 * (before + speed) * dt;
+            match lead_centre_at(inputs, t) {
+                Some(lead) => {
+                    let gap = lead - station - limits.ego_rear_axle_to_centre_m;
+                    (gap - headway_s * speed).min(0.0)
+                }
+                None => 0.0,
+            }
+        })
+        .collect()
 }
 
 /// A follower's state along a plan ([`Followers`]).

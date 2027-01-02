@@ -25,18 +25,20 @@ Known problems:
 
 """
 
+import json
 import logging
 from urllib.parse import quote as quote_url
-import json
+
 import requests
 from xmltodict import parse
 
-from .. import discovery
-from ..exceptions import MusicServiceException, MusicServiceAuthException
-from .data_structures import parse_response, MusicServiceItem
-from .token_store import JsonFileTokenStore
+from .. import config, discovery
+from ..cache import Cache
+from ..exceptions import MusicServiceAuthException, MusicServiceException
 from ..soap import SoapFault, SoapMessage
 from ..xml import XML
+from .data_structures import MusicServiceItem, parse_response
+from .token_store import JsonFileTokenStore
 
 log = logging.getLogger(__name__)  # pylint: disable=C0103
 
@@ -121,10 +123,6 @@ class MusicServiceSoapClient:
         device_provider.text = "Sonos"
 
         if music_service.auth_type in ("DeviceLink", "AppLink"):
-            # Add context
-            context = XML.Element("context")
-            credentials_header.append(context)
-
             # If no existing authentication is known, we do not add 'token' and 'key'
             # elements and the only operation the service can perform is to authenticate
             if self.token_store.has_token(
@@ -310,8 +308,9 @@ class MusicServiceSoapClient:
                 link_device_id = auth_parts["linkDeviceId"]
             return auth_parts["regUrl"], auth_parts["linkCode"], link_device_id
         raise MusicServiceAuthException(
-            "begin_authentication() is not implemented "
-            "for auth type {}".format(self.music_service.auth_type)
+            "begin_authentication() is not implemented for auth type {}".format(
+                self.music_service.auth_type
+            )
         )
 
     def complete_authentication(self, link_code, link_device_id=None):
@@ -381,7 +380,7 @@ class MusicService:
 
         Get some metadata about a specific track:
 
-        >>> response =  spotify.get_media_metadata(
+        >>> response = spotify.get_media_metadata(
         ... item_id='spotify:track:6NmXV4o6bmp704aPGyTVVG')
         >>> print(dumps(response, indent=4))
         {
@@ -406,14 +405,14 @@ class MusicService:
         }
         or even a playlist:
 
-        >>> response =  spotify.get_metadata(
+        >>> response = spotify.get_metadata(
         ...    item_id='spotify:user:spotify:playlist:0FQk6BADgIIYd3yTLCThjg')
 
         Find the available search categories, and use them:
 
         >>> print(spotify.available_search_categories)
         ['albums', 'tracks', 'artists']
-        >>> result =  spotify.search(category='artists', term='miles')
+        >>> result = spotify.search(category='artists', term='miles')
 
 
     Note:
@@ -423,8 +422,11 @@ class MusicService:
     """
 
     _music_services_data = None
+    _logo_cache = Cache(default_timeout=300)
 
-    def __init__(self, service_name, token_store=None, device=None):
+    def __init__(
+        self, service_name, token_store=None, device=None, *, account_serial=0
+    ):
         """
         Args:
             service_name (str): The name of the music service, as returned by
@@ -436,11 +438,19 @@ class MusicService:
             device (SoCo): (Optional) If provided this device will be used for the
                 communication, if not the device returned by `discovery.any_soco` will
                 be used
+            account_serial (int or str): Sonos account number (the ``sn`` in a
+                playback URI for this service). Defaults to 0. This selects
+                the account number sent to the player independently of the
+                token store used for browsing.
 
         Raises:
             `MusicServiceException`
         """
 
+        account_serial = str(account_serial)
+        if not account_serial.isascii() or not account_serial.isdigit():
+            raise ValueError("account_serial must be a non-negative integer")
+        self.account_serial = int(account_serial)
         self.service_name = service_name
         if token_store:
             self.token_store = token_store
@@ -454,10 +464,10 @@ class MusicService:
         self.version = data["Version"]
         self.container_type = data["ContainerType"]
         self.service_id = data["Id"]
-        # Auth_type can be 'Anonymous', 'UserId, 'DeviceLink' and 'AppLink'
+        # Auth_type can be 'Anonymous', 'UserId', 'DeviceLink' and 'AppLink'
         self.auth_type = data["Auth"]
         self.presentation_map_uri = data.get("PresentationMapUri")
-        # Certain music services doesn't have a PresentationMapUri element, but
+        # Certain music services don't have a PresentationMapUri element, but
         # deliver it instead through a manifest. Get the URI for it to prepare
         # for parsing.
         self.manifest_uri = data.get("ManifestUri")
@@ -534,12 +544,10 @@ class MusicService:
         #         </Presentation>
         #     </Service>
         # ...
-        # </ Services>
+        # </Services>
 
-        # Ideally, the search path should be './/Service' to find Service
-        # elements at any level, but Python 2.6 breaks with this if Service
-        # is a child of the current element. Since 'Service' works here, we use
-        # that instead
+        # Service elements are direct children of the root, so a plain
+        # 'Service' search path is sufficient
         services = root.findall("Service")
         for service in services:
             result_value = service.attrib.copy()
@@ -553,7 +561,7 @@ class MusicService:
             presentation_element = service.find(".//PresentationMap")
             if presentation_element is not None:
                 result_value["PresentationMapUri"] = presentation_element.get("Uri")
-                # FIXME these strings seems to have definitions of
+                # FIXME these strings seem to have definitions of
                 # custom search categories, check whether it is
                 # implemented
                 # FIXME is this right, or are we getting the same element twice?
@@ -591,6 +599,66 @@ class MusicService:
         return [service["Name"] for service in cls._get_music_services_data().values()]
 
     @classmethod
+    def _get_logo_catalog(cls, cache=None):
+        """Group the Sonos logo catalog by service type and placement."""
+        if cache is None:
+            cache = cls._logo_cache
+        url = "https://update-services.sonos.com/services/mslogo.xml"
+        logos = cache.get(url)
+        if logos is not None:
+            return logos
+
+        response = requests.get(url, timeout=config.REQUEST_TIMEOUT)
+        response.raise_for_status()
+        logos = {}
+        for section in XML.fromstring(response.content):
+            for service in section:
+                placements = logos.setdefault(service.attrib["id"], {})
+                for image in service:
+                    placement = image.attrib["placement"]
+                    priority = int(image.get("priority", 0))
+                    placements.setdefault(placement, []).append((priority, image.text))
+        cache.put(logos, url)
+        return logos
+
+    @classmethod
+    def get_service_logos(cls, cache=None):
+        """Return all logo URLs without requiring a speaker or an account.
+
+        Args:
+            cache (Cache, optional): Cache to use instead of the shared
+                five-minute logo cache.
+
+        Returns:
+            dict: Service type strings mapped to placements, each with a list
+            of URLs in catalog order. Use `get_logo_url` to select one.
+        """
+        return {
+            service_type: {
+                placement: [url for _, url in images]
+                for placement, images in placements.items()
+            }
+            for service_type, placements in cls._get_logo_catalog(cache).items()
+        }
+
+    def get_logo_url(self, placement="square"):
+        """Return the preferred URL for a logo placement, or None if unavailable.
+
+        A placement such as "square:medium" falls back to "square".
+        """
+        placements = self._get_logo_catalog().get(self.service_type, {})
+        best_priority = -1
+        logo = None
+        # On ties, keep the first image from the most specific placement.
+        while placement:
+            for priority, url in placements.get(placement, ()):
+                if priority > best_priority:
+                    best_priority = priority
+                    logo = url
+            placement = placement.rpartition(":")[0]
+        return logo
+
+    @classmethod
     def get_data_for_name(cls, service_name):
         """Get the data relating to a named music service.
 
@@ -616,7 +684,7 @@ class MusicService:
         'tracks', 'playlists', 'genres', 'stations', 'tags'. Not all are
         available for each music service
         """
-        # TuneIn does not have a pmap. Its search keys are is search:station,
+        # TuneIn does not have a pmap. Its search keys are search:station,
         # search:show, search:host
 
         # Presentation maps can also define custom categories. See eg
@@ -638,7 +706,7 @@ class MusicService:
             }
             return self._search_prefix_map
 
-        # Certain music services delivers the presentation map not in an
+        # Certain music services deliver the presentation map not in an
         # information field of its own, but in a JSON 'manifest'. Get it
         # and extract the needed values.
         if (
@@ -662,7 +730,7 @@ class MusicService:
         categories = pmap_root.findall(".//SearchCategories/Category")
         search_prefix_map = {}
         for category in categories:
-            # The latter part `or cat.get("id")` is added as a workaround for a
+            # The latter part `or category.get("id")` is added as a workaround for a
             # Navidrome + bonob setup, where the category ids are delivered on this key
             # instead of `mappedId` like for most other services. Reference:
             # https://github.com/SoCo/SoCo/pull/869#issuecomment-991353397
@@ -692,7 +760,7 @@ class MusicService:
 
             >>> print(spotify.available_search_categories)
             ['albums', 'tracks', 'artists']
-            >>> result =  spotify.search(category='artists', term='miles')
+            >>> result = spotify.search(category='artists', term='miles')
 
 
         """
@@ -708,7 +776,7 @@ class MusicService:
 
         Returns:
             str: A URI of the form: ``soco://spotify%3Atrack
-            %3A2qs5ZcLByNTctJKbhAZ9JE?sid=2311&sn=1`` which encodes the
+            %3A2qs5ZcLByNTctJKbhAZ9JE?sid=9&sn=1`` which encodes the
             ``item_id``, and relevant data from the account for the music
             service. This URI can be sent to a Sonos device for playing,
             and the device itself will retrieve all the necessary metadata
@@ -724,22 +792,14 @@ class MusicService:
         # indicates how the player is to obtain the stream for playing. It
         # is not clear what the flags param is used for (perhaps bitrate,
         # or certain metadata such as canSkip?). Fortunately, none of these
-        # seems to be necessary. We can leave them out, (or in the case of
-        # the scheme, use 'soco' as dummy text, and the players still seem
+        # seems to be necessary. We can leave them out (or in the case of
+        # the scheme, use 'soco' as dummy text), and the players still seem
         # to do the right thing.
 
         # quote_url will break if given unicode on Py2.6, and early 2.7. So
         # we need to encode.
         item_id = quote_url(item_id.encode("utf-8"))
-        # Add the account info to the end as query params
-
-        # FIXME we no longer have accounts, so for now the serial
-        # numbers is assumed to be 0. Originally it was read from
-        # account.serial_numbers
-        # account = self.account
-
-        result = "soco://{}?sid={}&sn={}".format(item_id, self.service_id, 0)
-        return result
+        return f"soco://{item_id}?sid={self.service_id}&sn={self.account_serial}"
 
     @property
     def desc(self):
@@ -749,7 +809,7 @@ class MusicService:
         DIDL metadata, to indicate the relevant music service id.
         """
         if self.auth_type == "DeviceLink":
-            # It used to be that the second part (after the second _ was the username
+            # It used to be that the second part (after the second _) was the username
             desc = "SA_RINCON{service_type}_X_#Svc{service_type}-0-Token".format(
                 service_type=self.service_type
             )
@@ -761,14 +821,14 @@ class MusicService:
     def begin_authentication(self):
         """Perform the first part of a Device or App Link authentication session
 
-        This result of this is an authentication URL, which a user needs visit and
+        The result of this is an authentication URL, which a user needs to visit and
         complete the necessary authentication on and then proceed to
         `complete_authentication`
 
         .. note::
            The `begin_authentication` and `complete_authentication` methods must be
-           completed **on the same `MusicService` instance** unless the `link_code`
-           and `link_device_id` values are passed to `complete_authentication`. These
+           completed **on the same `MusicService` instance** unless the ``link_code``
+           and ``link_device_id`` values are passed to `complete_authentication`. These
            two values can be found as attributes on the `MusicService` instance after
            `begin_authentication` has been executed.
 
@@ -835,7 +895,7 @@ class MusicService:
     #                recursive)
     #    getScrollIndices(xs:string id)
     #    getSessionId(xs:string username, xs:string password)
-    #    mergeTrialccount(xs:string deviceId)
+    #    mergeTrialAccount(xs:string deviceId)
     #    rateItem(id id, xs:integer rating)
     #    search(xs:string id, xs:string term, xs:string index, xs:int count)
     #    setPlayedSeconds(id id, xs:int seconds)
@@ -987,9 +1047,10 @@ class MusicService:
         Args:
             item_id (str): The item for which metadata is required
             metadata_type (str): The type of text to return, eg
-            ``'ARTIST_BIO'``, or ``'ALBUM_NOTES'``. Calling
-            `get_extended_metadata` for the item will show which extended
-            metadata_types are available (under relatedBrowse and relatedText).
+                ``'ARTIST_BIO'``, or ``'ALBUM_NOTES'``. Calling
+                `get_extended_metadata` for the item will show which extended
+                metadata_types are available (under relatedBrowse and
+                relatedText).
 
         Returns:
             str: The item's extended metadata text or None

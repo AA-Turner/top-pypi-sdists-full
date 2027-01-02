@@ -191,6 +191,10 @@ class Run(
         # hook when a finalizing launcher holds the real exit code: such a
         # handle delivers its data but sends no terminal status.
         self._sends_terminal_status: bool = True
+        #: It only writes samples for the job (`Client.attach_run`).
+        self._is_producer = False
+        #: The code its `exit` event carries so far (`fluent._write_exit_event`).
+        self._told_exit_code: int | None = None
         # The terminal status this handle has sent (written, or journaled to
         # land), or None. The exit hook reads it so it never closes a run the
         # script already closed.

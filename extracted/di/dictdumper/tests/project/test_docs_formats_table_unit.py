@@ -146,13 +146,11 @@ TOML_FORMS = {str: 'string', bool: 'boolean', int: 'integer', float: 'float', da
               datetime.datetime: 'date-time', datetime.time: 'local time', list: 'array', dict: 'table'}
 YAML_FORMS = {str: 'string', bytes: 'binary', bool: 'boolean', int: 'integer', float: 'float', type(None): 'null',
               datetime.date: 'timestamp', datetime.datetime: 'timestamp', list: 'sequence', dict: 'mapping'}
-#: What TOML's reader gives back for a value TOML leaves out, :obj:`None`.
-LEFT_OUT = object()
 #: Each reader, the block's value it reads back and its names for what it reads, by the dumper's column.
 READERS = {
     'JSON': (lambda text: json.loads(text)['block']['value'], JSON_FORMS),
     'PLIST': (lambda text: plistlib.loads(text.encode('utf-8'))['block']['value'], PLIST_FORMS),
-    'TOML': (lambda text: tomllib.loads(text)['block'].get('value', LEFT_OUT), TOML_FORMS),
+    'TOML': (lambda text: tomllib.loads(text)['block']['value'], TOML_FORMS),
     'YAML': (lambda text: yaml.safe_load(text)['value']['value'], YAML_FORMS),
 }
 #: What each Tree writer writes, by its name.
@@ -201,8 +199,6 @@ def is_record(back: Any, value: Any) -> bool:
 
 def lossy(back: Any, value: Any, form: str) -> str:
     """What a reader that gave ``back`` for ``value`` read, ``form`` being its own name for ``back``."""
-    if back is LEFT_OUT:
-        return 'left out'
     if is_record(back, value):
         return 'record'
     if isinstance(value, enum.Enum) and back == value.value:

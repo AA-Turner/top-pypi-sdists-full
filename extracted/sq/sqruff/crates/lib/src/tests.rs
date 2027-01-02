@@ -573,7 +573,6 @@ fn test_clickhouse_tuple_element_access_parse_boundaries() {
         "SELECT .123abc;",
         "SELECT test.1abc;",
         "SELECT test.12a;",
-        "SELECT test.1_2;",
         "SELECT test.1.2e3;",
     ] {
         let parsed = lnt.parse_string(&tables, sql, None).unwrap();
@@ -584,22 +583,26 @@ fn test_clickhouse_tuple_element_access_parse_boundaries() {
     }
 
     // ClickHouse numeric literals fall back to strtod parsing and support
-    // exponential notation, so `.1e2` should stay numeric syntax rather than
-    // tuple access. See: https://clickhouse.com/docs/sql-reference/syntax#numeric
-    let parsed = lnt.parse_string(&tables, "SELECT test.1e2;", None).unwrap();
-    let tree = parsed.tree.unwrap();
-    let tuple_access = tree.recursive_crawl(
-        &SyntaxSet::new(&[SyntaxKind::ColumnReference, SyntaxKind::TupleElementAccess]),
-        true,
-        &SyntaxSet::EMPTY,
-        true,
-    );
-    assert!(
-        tuple_access
-            .iter()
-            .all(|segment| segment.raw().as_str() != "test.1e2"),
-        "expected exponent-style numeric literal not to parse as tuple access"
-    );
+    // exponential notation and digit separators. Keep these forms as numeric
+    // syntax rather than integer tuple access.
+    // See: https://clickhouse.com/docs/sql-reference/syntax#numeric
+    for sql in ["SELECT test.1e2;", "SELECT test.1_2;"] {
+        let parsed = lnt.parse_string(&tables, sql, None).unwrap();
+        assert!(parsed.violations.is_empty(), "{sql}");
+        let tree = parsed.tree.unwrap();
+        let tuple_access = tree.recursive_crawl(
+            &SyntaxSet::new(&[SyntaxKind::ColumnReference, SyntaxKind::TupleElementAccess]),
+            true,
+            &SyntaxSet::EMPTY,
+            true,
+        );
+        assert!(
+            tuple_access
+                .iter()
+                .all(|segment| !["test.1e2", "test.1_2"].contains(&segment.raw().as_str())),
+            "expected exponent or separator-style numeric literal not to parse as tuple access: {sql}"
+        );
+    }
 }
 
 #[test]
@@ -1302,4 +1305,29 @@ fn test_lt05_long_order_by_final_semicolon_autofix() {
         let relinted = linter.lint_string_wrapped(&expected, false).unwrap();
         assert!(relinted.violations().is_empty(), "{fixture}");
     }
+}
+
+/// Port SQLFluff #8733: LT09 must not move meta segments out of the select
+/// clause. With `implicit_indents = require`, the select clause's `Indent`
+/// sits after the leading whitespace; moving it would insert a zero-width
+/// segment and orphan its `Dedent`, corrupting the fix.
+#[test]
+fn test_lt09_does_not_move_meta_segments_out_of_select_clause() {
+    let config = FluffConfig::from_source(
+        "[sqruff]\ndialect = sparksql\nrules = LT02, LT09\n\
+         [sqruff:indentation]\nimplicit_indents = require\n",
+        None,
+    );
+    let mut linter = Linter::new(config, None, None, true).unwrap();
+
+    let directory =
+        "test/fixtures/linter/autofix/sparksql/002_LT02_LT09_single_target_subquery_join";
+    let before = std::fs::read_to_string(format!("{directory}/before.sql")).unwrap();
+    let expected = std::fs::read_to_string(format!("{directory}/after.sql")).unwrap();
+
+    let linted = linter.lint_string_wrapped(&before, true).unwrap();
+    assert_eq!(linted.fix_string(), expected);
+
+    let relinted = linter.lint_string_wrapped(&expected, false).unwrap();
+    assert!(relinted.violations().is_empty());
 }

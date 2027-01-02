@@ -22,13 +22,21 @@ from shipmill.domain import author as authors
 from shipmill.domain.author import Association, Author
 from shipmill.domain.errors import ShipmillError
 from shipmill.domain.grammar import GOAL_ID, NON_GOAL_ID, SEGMENT, glob_regex
-from shipmill.domain.items import answers, command_marks, item_marks, item_text, label_registry, plan_rule, readings
+from shipmill.domain.items import (
+    answers,
+    command_marks,
+    issue_origin,
+    item_marks,
+    item_text,
+    label_registry,
+    plan_rule,
+    readings,
+)
 from shipmill.domain.items import label as labels_of
 from shipmill.domain.items.clause import UNHELD, HoldState
 from shipmill.domain.items.holder import Holder
 from shipmill.domain.items.item import Closed, ItemFacts, PullLink, PullState, Remark, TextFacts, opening
 from shipmill.domain.items.item_text import (
-    ANY_APP,
     GHOST,
     MAINTAINER,
     ROLE_PREFIX,
@@ -40,13 +48,14 @@ from shipmill.domain.items.item_text import (
     by_agent,
     by_trusted,
     covers_part,
+    depends_facts,
     fold,
-    held_items,
     issue_labels,
     item_depends,
     label_roles,
     labels_assignee_note,
     login,
+    maintainers_item,
     opening_kind,
     opens_as,
     own_body,
@@ -66,8 +75,9 @@ from shipmill.domain.items.kind import Kind
 from shipmill.domain.items.label import LabelName, Labels
 from shipmill.domain.items.repo_reads import DECIDED_WINDOW, Answer, RepoReads, TagDiff, no_checkout
 from shipmill.domain.items.source import ItemSource, Known, Unread
-from shipmill.domain.items.state import PLAN_ROW, UNREAD, Derivation, PullRow, Triaged, relays_done
-from shipmill.domain.marks import codec, config_marks, plan_marks, question_family, thread_marks
+from shipmill.domain.items.stacked import OpenHeads, stacked_on
+from shipmill.domain.items.state import PLAN_ROW, UNREAD, Derivation, PullRow, StackedRow, Triaged, relays_done
+from shipmill.domain.marks import codec, plan_marks, question_family, thread_marks
 from shipmill.domain.marks import verdicts as verdict_marks
 from shipmill.domain.marks.codec import FILED_KIND, READINGS_KIND, CommentRef, Marker, Token
 from shipmill.domain.marks.question_family import is_decided, is_question, is_relay
@@ -129,10 +139,7 @@ DECISION_LABEL = labels_of.NEEDS_DECISION  # references/needs-decision.md
 # A report of a fault another repo owns, or a stand-in for another repo's work (spec 038): it
 # waits outside, for the product's coordinator or, without one, the maintainer
 UPSTREAM_LABEL = label_registry.UPSTREAM
-# A config upgrade's issue (spec 014), as the release workflow opens it: shipmill's
-# github.UPGRADE_LABEL, and the upgrade pair that opens its body (config_marks)
-UPGRADE_LABEL = label_registry.UPGRADE
-WORKFLOW_BOT = "github-actions[bot]"  # who the release workflow writes as
+UPGRADE_LABEL = label_registry.UPGRADE  # a config upgrade's issue (spec 014), a kind of issue_origin.KINDS
 
 
 LONGEST_WINDOW = dt.timedelta(hours=168)  # veto_hours' ceiling (spec 030)
@@ -154,6 +161,7 @@ POOL_REVIEW_NOTE = "pool review record: its proposals wait on the maintainer"
 APP_GOAL_PROPOSAL_NOTE = f"{GOAL_PROPOSAL_NOTE}; opened by the App"
 # #1766: the note of a NEW issue labelled postponed that no trusted triage comment gave a reason
 POSTPONED_UNTRIAGED = "postponed label without a triage comment"
+LABELLED_BLOCKED = "labelled blocked"  # a blocked label that names no item
 
 
 # The thread kinds a session writes (a hand-off, still-waits, verified, close-confirmed, a
@@ -993,6 +1001,8 @@ def postponed_rule(
     if recorded is not None:
         waits = f"waits on {', '.join(recorded)}"
         return "POSTPONED", f"{waits} {note}" if note else waits
+    if when is None:  # #4015: a person's item, which no tag sends back to triage
+        return "POSTPONED", f"{POSTPONED_UNTRIAGED} {note}" if note else POSTPONED_UNTRIAGED
     return "POSTPONED", note
 
 
@@ -1312,7 +1322,7 @@ def classify_open(
         still = [r for r in waits if states.get(r) not in CLOSED_STATES]
         if still or not waits:
             coordinator = home_hold_note(still, states, repo, home)
-            return "BLOCKED", " | ".join([shown, coordinator]) if coordinator else (shown or "labelled blocked")
+            return "BLOCKED", " | ".join([shown, coordinator]) if coordinator else (shown or LABELLED_BLOCKED)
         if not human and decisions.plan:
             # S-097-5: a plan's work closed is product intake's to close with its outcome, never
             # triage's with the parent's close comment, nor run as a ## Check
@@ -1675,25 +1685,6 @@ def recorded_facts(facts: ItemFacts, bot_login: str | None) -> list[ItemRef]:
     """What records an issue's wait beyond its relations, for HOLD_UNLINKED (S-041-23): all it
     depends on (depends_facts), since a waits-on comment is itself the record"""
     return depends_facts(facts, bot_login)
-
-
-def depends_facts(facts: ItemFacts, bot_login: str | None) -> list[ItemRef]:
-    """item_depends over an issue's facts (S-160-23, #3388): its body's record, and each item its
-    own waits-on comments by whom issue_waits trusts hold it on (held_items): the comment alone
-    is the wait. The issue itself none"""
-    waits = [
-        command_marks.wait_of(r.opening) if r.agent and remark_recorder(r, bot_login) else None for r in facts.comments
-    ]
-    found = [*item_marks.depends_of(facts, bot_login), *held_items([w for w in waits if w is not None])]
-    return list(dict.fromkeys(r for r in found if r != facts.ref))
-
-
-def remark_recorder(remark: Remark, bot_login: str | None) -> bool:
-    """issue_waits' trust over a remark: a trusted author (D-16), or, where no login is known,
-    a Bot, since no person writes as one"""
-    if trusted(remark.author.login, remark.author.association.value, bot_login):
-        return True
-    return bot_login in (None, ANY_APP) and remark.author.bot
 
 
 def done_report(
@@ -2270,47 +2261,77 @@ def gate_rule(
     trusted_only: bool,
     home: str | None = None,
     maintainers: answers.Maintainers = None,
+    incident: str = labels_of.INCIDENT,
+    app_unread: bool = False,
 ) -> tuple[str, str] | None:
     """#2915, S-158-6: the triage read's gate over an issue's facts, reading no GitHub and no
-    text. UNTRUSTED (with trusted_only), then UPSTREAM, then NEEDS_DECISION or DECIDED, then
+    text. UNTRUSTED (with trusted_only) or the state of a kind shipmill opened (#4027,
+    issue_origin.KINDS), save that an open question on it is the maintainer's
+    first, which the needs-decision label alone is not; then UPSTREAM, then NEEDS_DECISION or DECIDED, then
     VETOED, each read before any other state; None when none holds, and the issue reads as
     classify_open says. DECIDED comes first so the reply is acted on, whatever its text links
     (#309). An upstream report waits outside whatever its labels and holds (spec 038); ``home``
     words its note. VETOED is an item labelled decided with an unanswered veto (spec 030), a
     relayed one naming one of ``maintainers`` too (D-103), which with None, no roles given, is nobody's"""
     author = facts.author if facts.author is not None else Author(GHOST, Association.NONE)
-    association = author.association.value
-    if trusted_only and not trusted(author.login, association, bot_login) and not upgrade_issue(facts):
-        return "UNTRUSTED", f"opened by @{author.login} ({association.lower()})"
+    wrote = issue_origin.Wrote(author.login, author.association.value, author.bot)
+    opened = written_rule(facts, bot_login, incident, app_unread).verdict(wrote, trusted_only)
     labels = facts.labels
+    if opened is not None:
+        if opened[0] not in issue_origin.STATES or DECISION_LABEL not in labels:
+            return opened
+        asked = facts_decision(facts, bot_login, maintainers)
+        return asked if question_open(asked, app_unread) else opened
     if UPSTREAM_LABEL in labels or DECISION_LABEL in labels or DECIDED_LABEL in labels:
         remarks = facts.comments
         if UPSTREAM_LABEL in labels:
             asks = DECISION_LABEL in labels and facts_wait(facts, bot_login, maintainers)
             return "UPSTREAM", upstream_note(home, asks)
         if DECISION_LABEL in labels:
-            answered = facts_answered(facts, bot_login, maintainers)
-            if answered is not None:
-                return "DECIDED", f"answered by @{answered}"
-            asked = facts_asked_at(facts, bot_login)
-            return "NEEDS_DECISION", "waits on a reply" if asked is not None else "labelled, no question"
+            return facts_decision(facts, bot_login, maintainers)
         who = remarks_vetoed(remarks, bot_login, maintainers)
         if who is not None:
             return "VETOED", f"vetoed by @{who}"
     return None
 
 
-def upgrade_issue(facts: ItemFacts) -> bool:
-    """workflow_upgrade over facts (D-30): opened by the Bot github-actions[bot], labelled
-    shipmill-upgrade, its body opened by an upgrade pair (its marks, S-160-18)"""
-    author = facts.author
-    if author is None or not author.bot or not same_login(author.login, WORKFLOW_BOT):
-        return False
-    body = facts.body
-    opened = body is not None and any(
-        m.kind == config_marks.UPGRADE and m.spot is not None and m.spot.head for m in body.marks
-    )
-    return UPGRADE_LABEL in facts.labels and opened
+QUESTION_WAITS = ("NEEDS_DECISION", "waits on a reply")
+"""The reading of an item with an open question; one only labelled needs-decision has another note"""
+
+
+def question_open(asked: tuple[str, str], app_unread: bool) -> bool:
+    """Whether an item labelled needs-decision, read as asked, has an open question: one of the App's reads as none
+    where its login isn't known, so there the label stands for it (#311)"""
+    return asked == QUESTION_WAITS or (app_unread and asked[0] == QUESTION_WAITS[0])
+
+
+def facts_decision(facts: ItemFacts, bot_login: str | None, maintainers: answers.Maintainers) -> tuple[str, str]:
+    """triage_text.decision over an item's facts: DECIDED by who answered its question, else NEEDS_DECISION"""
+    answered = facts_answered(facts, bot_login, maintainers)
+    if answered is not None:
+        return "DECIDED", f"answered by @{answered}"
+    asked = facts_asked_at(facts, bot_login)
+    return QUESTION_WAITS if asked is not None else ("NEEDS_DECISION", "labelled, no question")
+
+
+def written_rule(
+    facts: ItemFacts, bot_login: str | None, incident: str = labels_of.INCIDENT, app_unread: bool = False
+) -> issue_origin.Written:
+    """issue_origin.origin over an issue's facts: who wrote it, and its kind's row where shipmill did"""
+    author = facts.author if facts.author is not None else Author(GHOST, Association.NONE)
+    wrote = issue_origin.Wrote(author.login, author.association.value, author.bot)
+    marks = () if facts.body is None else facts.body.marks
+    opened = issue_origin.Opened(facts.labels, issue_origin.fact_pairs(marks))
+    return issue_origin.origin(wrote, lambda: opened, bot_login, incident, app_unread)
+
+
+def kind_state(facts: ItemFacts, setup: Setup) -> tuple[str, str] | None:
+    """The state and step the row of an issue's kind gives it, None where its row gives none"""
+    author = facts.author if facts.author is not None else Author(GHOST, Association.NONE)
+    wrote = issue_origin.Wrote(author.login, author.association.value, author.bot)
+    written = written_rule(facts, setup.bot_login, setup.incident, setup.app_unread)
+    found = written.verdict(wrote, setup.trusted_only)
+    return found if found is not None and found[0] in issue_origin.STATES else None
 
 
 def remark_person(remark: Remark, bot_login: str | None) -> bool:
@@ -2854,6 +2875,36 @@ STATES = (
     _row("UPSTREAM", None, None, None, "elsewhere", None, "an upstream report linked to the owning repo", "session"),
     _row("NEEDS_DECISION", None, None, None, "maintainer", "decide", "the needs-decision label", "session"),
     _row(
+        issue_origin.PROPOSED,
+        None,
+        None,
+        None,
+        "maintainer",
+        "decide",
+        "a release or a deploy shipmill proposes, by its author, label and opening pair",
+        "event",
+    ),
+    _row(
+        issue_origin.INCIDENT,
+        None,
+        None,
+        None,
+        "agent",
+        "triage",
+        "with --trusted-only, an incident shipmill opened, by its author, label and opening pair",
+        "event",
+    ),
+    _row(
+        issue_origin.AUTHOR_UNKNOWN,
+        None,
+        None,
+        None,
+        "nobody",
+        None,
+        "a Bot's issue read where the App's login isn't known, whose reading turns on who wrote it",
+        "session",
+    ),
+    _row(
         "UNTRUSTED",
         None,
         None,
@@ -2865,6 +2916,8 @@ STATES = (
     ),
 )
 STATE_ROWS = {r.name: r for r in STATES}
+NO_LINKS = issue_origin.STATES | {issue_origin.AUTHOR_UNKNOWN, "UNTRUSTED"}
+"""The states of an issue no session acts on by its text, so no loop is read from its links"""
 
 
 def held_by(row: Mapping[str, Any], roles: Roles | None) -> str:
@@ -3010,6 +3063,8 @@ class Setup:
     parked_days: int = 0
     # Spec 165: --self-found-since, the config's [agents] self_found_held_since; None, no hold
     self_found_since: dt.date | None = None
+    incident: str = labels_of.INCIDENT  # --incident-label, the config's [operate] incident_label
+    app_unread: bool = False  # the config names an App, and bot_login is None for want of its login
 
     def __post_init__(self) -> None:
         if self.bot_login is not None and not self.bot_login.strip():
@@ -3210,7 +3265,12 @@ def read_state(
     prose_held then holds it UNREAD (#3045)"""
     gate = context.gates[number]
     if gate is not None:
-        return prose_held(gate, facts, setup.bot_login, None)
+        if gate[0] in issue_origin.STATES or gate[0] == issue_origin.AUTHOR_UNKNOWN:
+            return gate
+        held = prose_held(gate, facts, setup.bot_login, None)
+        # #4027: no text on an issue hands it to a session its kind's row keeps from it
+        own = None if facts is None else kind_state(facts, setup)
+        return held if own is None or held == gate else own
     bot = setup.bot_login
     if facts is None and issue is None:
         raise ValueError(f"#{number}: the state rule reads an issue's facts or its node")
@@ -3609,10 +3669,15 @@ def facts_context(
     }
     bot = setup.bot_login
     gates = {
-        n: owned_rule(gate_rule(f, bot, setup.trusted_only, setup.home, setup.answerers()), f, setup.home, bot)
+        n: owned_rule(
+            gate_rule(f, bot, setup.trusted_only, setup.home, setup.answerers(), setup.incident, setup.app_unread),
+            f,
+            setup.home,
+            bot,
+        )
         for n, f in opens.items()
     }
-    untrusted = {n for n, g in gates.items() if g is not None and g[0] == "UNTRUSTED"}
+    untrusted = {n for n, g in gates.items() if g is not None and g[0] in NO_LINKS}
     loops = loops_of({n: cycle_facts(f, bot) for n, f in opens.items()}, here, untrusted)
     builds = {n: item_marks.builds_of(f) for n, f in opens.items()}
     decided = reads.decided(repo, now) if any(builds.values()) else ()
@@ -3661,7 +3726,6 @@ def facts_context(
 
 
 READY_LABEL = label_registry.READY  # watch_state.py's: a pull request a person may merge (S-061-11)
-ROLE_MAINTAINER = f"{ROLE_PREFIX}{MAINTAINER}"  # D-153's label
 LANDS = ("observe", "propose", "act")  # the [autonomy] land levels
 HOLD_CLOSED = frozenset({*CLOSED_STATES, "CLOSED_UNMERGED"})  # a hold on one of these holds nothing
 
@@ -3671,6 +3735,10 @@ def still_open(refs: Iterable[ItemRef], known: Mapping[ItemRef, ItemFacts]) -> l
     reader doesn't hold holds, as a state watch_state.py couldn't read does"""
     return sorted(r for r in set(refs) if r not in known or hold_state(known[r])[0] not in HOLD_CLOSED)
 
+
+type HeadsOf = Callable[[str], OpenHeads]
+"""#4035: a repo's open pull requests by their head branch, with its default branch, as the reader's listing has
+them (`stacked.listing_heads`), which a pull request's facts don't hold"""
 
 type Unreviewed = Callable[[ItemRef], bool]
 """#2857, D-239: whether the merge gate reads an open pull request UNREVIEWED (an agent's code pull request no
@@ -3684,6 +3752,7 @@ def pull_row(
     setup: Setup,
     land: str | None = None,
     unreviewed: Unreviewed | None = None,
+    heads: HeadsOf | None = None,
 ) -> PullRow:
     """#2939, S-141-4: an open pull request's waiting row from its facts, as watch_state.py's
     intake rows place it and `status --item` reads the row that names it (walk's pull_row):
@@ -3695,7 +3764,8 @@ def pull_row(
     an item still open, PRS_PARKED WITH_PERSON when a person's item with an assignee, PRS_PARKED
     TO_MERGE under land propose when labelled shipmill-ready and the merge gate wouldn't read it
     UNREVIEWED (``unreviewed``, asked only then, None reading none UNREVIEWED; #2857, D-239: a
-    session reviews it first), else
+    session reviews it first), save PRS_PARKED WAITS_ON on the open pull request of its repo it is stacked
+    on (`stacked.stacked_on` over ``heads``, asked only then, None reading none stacked; #4035, D-96), else
     none. The land window's queue (LAND_QUEUED) is the gate's and waits on nobody, as no row does.
     ``known`` gives the states of the items it waits on; one read without its head reads as no
     draft and no fork"""
@@ -3738,8 +3808,12 @@ def pull_row(
     if label_roles(labels) and facts.assignees:
         mine = {name.casefold() for name in maintainer_fillers(setup.roles)}
         assigned = {a.casefold() for a in facts.assignees}
-        return PullRow("PRS_PARKED WITH_PERSON", maintainers=ROLE_MAINTAINER in labels and bool(assigned & mine))
+        return PullRow("PRS_PARKED WITH_PERSON", maintainers=maintainers_item(labels) and bool(assigned & mine))
     if land == "propose" and READY_LABEL in labels and not (unreviewed is not None and unreviewed(facts.ref)):
+        base = None if facts.pull is None else facts.pull.base
+        on = None if heads is None else stacked_on(facts.number, base, heads(facts.ref.repo))
+        if on is not None:  # its merge would land it in that pull request's branch, as the watch places it
+            return StackedRow("PRS_PARKED WAITS_ON", on=(ItemRef(facts.ref.repo, on),))
         return PullRow("PRS_PARKED TO_MERGE")
     return PullRow(None)
 
@@ -3775,6 +3849,7 @@ class TriageRules:
         retry: dt.timedelta,
         land: str | None = None,
         unreviewed: Unreviewed | None = None,
+        heads: HeadsOf | None = None,
     ) -> None:
         if land is not None and land not in LANDS:
             raise ValueError(f"land must be None or one of {list(LANDS)}, got {land!r}")
@@ -3783,11 +3858,17 @@ class TriageRules:
         self._retry = retry
         self.land = land
         self.unreviewed = unreviewed
+        self.heads = heads
 
     def reviewed_by(self, unreviewed: Unreviewed) -> TriageRules:
         """These rules, a pull request's waiting row reading the merge gate's review through
         ``unreviewed`` (#2857, D-239), as the watch's intake rows read it"""
-        return TriageRules(self.setup, self.reads, self._retry, self.land, unreviewed)
+        return TriageRules(self.setup, self.reads, self._retry, self.land, unreviewed, self.heads)
+
+    def stacked_by(self, heads: HeadsOf) -> TriageRules:
+        """These rules, a pull request's waiting row reading whether it is stacked on another open one through
+        ``heads`` (#4035), as the watch's placing reads the open pull requests' branches"""
+        return TriageRules(self.setup, self.reads, self._retry, self.land, self.unreviewed, heads)
 
     @property
     def retry(self) -> dt.timedelta:
@@ -3872,7 +3953,7 @@ class TriageRules:
         return Triaged(state, note, Holder(held_by(row, roles)), found.row, found.tier)
 
     def pull(self, facts: ItemFacts, known: Mapping[ItemRef, ItemFacts], now: dt.datetime) -> PullRow:
-        return pull_row(facts, known, self.setup, self.land, self.unreviewed)
+        return pull_row(facts, known, self.setup, self.land, self.unreviewed, self.heads)
 
     def start(self, facts: ItemFacts, derivation: Derivation, reader: Reader | None = None) -> dict[str, Any] | None:
         """Spec 161 section 1, S-130-11: an open issue's start record from the facts a reader

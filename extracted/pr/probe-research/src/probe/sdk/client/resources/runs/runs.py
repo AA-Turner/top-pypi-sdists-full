@@ -14,6 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel
 from ....values import values as _coerce
+from ....values.values import to_metadata
 from ....values.times import to_iso_time
 from ....values.run_type import to_run_type
 from ....values.total_steps import to_total_steps
@@ -234,8 +235,8 @@ class RunsMixin:
         offset, or an aware datetime) is a re-logged past run's real start; close it with
         ``run.set_status(status, ended_at=...)``. ``run_type`` says what the run is: ``"sft"`` for supervised
         fine-tuning, ``"rl"`` for RL training or an agent eval (its RL tabs), ``"general"`` for anything else;
-        omitted, the run reads ``general`` until RL data marks it. ``total_steps`` is the step the run is set to end
-        at (its progress reads ``current/total``); a trainer integration fills it when it knows its own count. ``hidden=True``
+        omitted, the run reads ``general`` until RL data marks it. ``total_steps`` is the step of the run's last
+        logged point (its progress reads ``current/total``); a trainer integration fills it when it knows its own count. ``hidden=True``
         keeps a new run out of the dashboard's run lists and ``email_alerts=False`` emails no one about it (its agent
         still hears); both are set only when this call creates the run, never on a resume. ``key_metrics``
         (``[kind:]key`` names, at most 12) pins those metrics for this run type in the project unless a person saved
@@ -289,6 +290,8 @@ class RunsMixin:
         from .... import redaction as _redaction
 
         _redaction.enable_scrub_cache()
+        if run_kw.get("metadata") is not None:
+            run_kw["metadata"] = to_metadata(run_kw["metadata"])
         if intent is not None:
             if not isinstance(intent, str) or not intent.strip():
                 raise errors.BadArgument(
@@ -599,8 +602,8 @@ class RunsResource(Resource):
         return self._to_typed_page(_get_row_model(filters), page)
 
     def iter(self, **filters: Any) -> Iterator[RunDetailOut | RunListRowOut | RunListLightOut | RunListLightRowOut]:
-        """Every run `list` would list with these filters, walking every page (`Client.iter_runs`). An `order`
-        other than `-created_at` loads every matching row and sorts them locally before the first is yielded."""
+        """Every run `list` would list with these filters, walking every page (`Client.iter_runs`). Creation orders
+        can stream. Other orders collect the matching rows and sort them before yielding the first."""
         model = _get_row_model(filters)
         for row in self._client.iter_runs(**filters):
             yield self._to_model(model, row)
@@ -743,7 +746,7 @@ def _check_run_arguments(
             argument="question", message="creating an experiment needs a project. Set PROBE_PROJECT, or pass "
             "project=\"<slug>\" (a new slug creates the project)."
         )
-    if question is not None and not question.strip():
+    if question is not None and not str(question).strip():
         # `question=args.question or ""` lands here; an empty string once committed a
         # PROJECT before failing on the experiment (DESIGN.md).
         raise errors.BadArgument(

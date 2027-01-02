@@ -7,6 +7,7 @@ from izulu import _utils
 from tests import errors
 from tests import helpers as h
 
+
 count = 42
 owner = "somebody"
 dt = dtm.datetime.now(dtm.UTC)
@@ -117,7 +118,8 @@ def test_format_template_ok(template, kwargs, expected):
 )
 def test_format_template_fail(template, kwargs):
     with pytest.raises(
-        ValueError, match="Failed to format template with provided kwargs:"
+        ValueError,
+        match="Failed to format template with provided kwargs:",
     ):
         _utils.format_template(template, kwargs)
 
@@ -210,7 +212,7 @@ def test_iterate_field_specs(tpl, expected):
                 timestamp=dtm.datetime,
                 updated_at=dtm.datetime,
                 box=dict,
-                location=t.Tuple[float, float],
+                location=tuple[float, float],
             ),
         ),
     ],

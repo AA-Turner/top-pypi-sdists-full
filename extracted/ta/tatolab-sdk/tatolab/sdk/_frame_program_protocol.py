@@ -15,7 +15,8 @@ from ._pass_list_protocol import PassListTexture
 from ._runtime_lend import runtime_backed_protocol
 
 if TYPE_CHECKING:
-    from ._gpu_protocols import AccelerationStructureHandle, ComputeKernel, GeometryBuffer, GraphicsKernel
+    from ._gpu_geometry_protocols import AccelerationStructureHandle, GeometryBuffer
+    from ._gpu_protocols import ComputeKernel, GraphicsKernel
     from .array_frame import TensorGpuAttribute
     from .node_output_texture_ring import NodeOutputTextureRing
 
@@ -339,12 +340,16 @@ class FrameProgramDeclaration(Protocol):
         index_ranges: GeometryBuffer | None = None,
         range_count: int | None = None,
         first_range: int = 0,
+        shading_rates: GpuSurfaceHandle | PassListTexture | str | None = None,
+        draws: Sequence[str] | None = None,
     ) -> None:
         """A draw, as `PassList.draw` records it: `extent` may be the rule `of_the_extent`
         answers, `push_constants` and a uniform-buffer binding a per-frame value of bytes, a
         binding, color target or depth target a selector, `draw_counts` a per-frame value of a
         draw's counts and `viewport_scissor` one of a viewport and scissor; run only in a frame
-        that enables `enabled_by` where it names an enable flag."""
+        that enables `enabled_by` where it names an enable flag. `draws` names what the pass
+        draws, such as each of its materials, which a recording keeps beside the pass's name, so
+        that two recordings compare it where that name changes."""
         ...
 
 
@@ -439,6 +444,15 @@ class FrameProgramFrame(Protocol):
         however far behind its frames are read. A slot the frame names no frame for imports nothing,
         and the frame runs where no pass it runs reads the slot: each pass naming it disabled, or
         reading another candidate its selector chooses."""
+        ...
+
+    def import_frame_waiting_for_it(
+        self, imported: PassListTexture, frame: GpuSurfaceHandle | TensorGpuAttribute | str
+    ) -> None:
+        """Have the imported slot `imported` read this very `frame` this frame, named as
+        `import_frame` takes one: the GPU waits for a node on another rate to finish writing it, and
+        draws nothing of this node's until then. For what is of use with no other frame, as a
+        picture's own depth or motion."""
         ...
 
     def surface_id_read_by(self, imported: PassListTexture) -> str | None:

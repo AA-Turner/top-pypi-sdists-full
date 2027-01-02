@@ -138,9 +138,18 @@ class MetadataMixin:
         body = {"run_type": to_run_type(run_type)}
         if is_automatic:
             body["authored_by"] = agent_session.AUTHORSHIP_COMPOSED
+        return self._send_declared("run_type", body, is_automatic)
+
+    def _send_declared(self, field: str, body: dict, is_automatic: bool) -> dict | None:
+        """PATCH one declared ``field`` as this attempt (one that took over refuses it); the handle reads the answer, or
+        (queued, no answer yet) what it sent."""
+        if self.write_epoch is not None:
+            body["write_epoch"] = self.write_epoch
         data = self._client.write("PATCH", path_for(WriteOp.RUN_PATCH, self.id), body)
         if data:
             self._data = data
+        elif not is_automatic or self._data.get(field) is None:
+            self._data = {**self._data, field: body[field]}
         return data
 
     # -- pinned metrics (T32) --------------------------------------------------
@@ -172,22 +181,18 @@ class MetadataMixin:
     # -- total steps (0515) ---------------------------------------------------
     @property
     def total_steps(self) -> int | None:
-        """The step the run is set to end at, or None when unknown."""
+        """The step of the run's last logged point, or None when unknown."""
         return self._data.get("total_steps")
 
     def set_total_steps(self, total_steps: int, *, is_automatic: bool = False):
-        """Say the step the run is set to end at (its progress reads ``current/total``).
+        """Say the step of the run's last logged point (its progress reads ``current/total``).
 
         A plain call is a choice and overwrites. ``is_automatic=True`` (sent as ``composed``) is a trainer's own
-        count: the server fills it only when no total is set, so it never overrides yours. Fail-open like
-        :meth:`set_run_type`."""
+        count: it replaces only a total a trainer counted, never yours. Fail-open like :meth:`set_run_type`."""
         body: dict = {"total_steps": to_total_steps(total_steps)}
         if is_automatic:
             body["authored_by"] = agent_session.AUTHORSHIP_COMPOSED
-        data = self._client.write("PATCH", path_for(WriteOp.RUN_PATCH, self.id), body)
-        if data:
-            self._data = data
-        return data
+        return self._send_declared("total_steps", body, is_automatic)
 
     # -- declared metric ranges (0263) ----------------------------------------
     def expect(self, ranges: dict[str, Any], *, strict: bool | None = None):

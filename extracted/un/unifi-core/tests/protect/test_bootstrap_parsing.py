@@ -76,7 +76,7 @@ async def _connect(nvr: TestServer, monkeypatch) -> pcm.ProtectConnectionManager
             super().__init__(**kwargs)
             self._url = URL(f"http://{nvr.host}:{nvr.port}")
 
-    monkeypatch.setattr(pcm, "ProtectApiClient", LocalClient)
+    monkeypatch.setattr(pcm, "ConsoleClient", LocalClient)
     return pcm.ProtectConnectionManager(nvr.host, "fixture-user", "fixture-password", bootstrap_refresh_seconds=0)
 
 
@@ -91,8 +91,10 @@ async def test_a_viewer_with_a_malformed_anonymous_device_id_still_connects(monk
         try:
             assert await connection.initialize()
             viewers = connection.client.bootstrap.viewers
-            assert viewers["fixture-viewer-0"].anonymous_device_id is None
-            assert str(viewers["fixture-viewer-1"].anonymous_device_id) == VALID_ID
+            assert set(viewers) == {"fixture-viewer-0", "fixture-viewer-1"}
+            # Newer uiprotect models leave the field out, so look at what they are given.
+            cleaned = (await connection.client.api_request_obj("bootstrap"))["viewers"]
+            assert [viewer.get("anonymousDeviceId") for viewer in cleaned] == [None, VALID_ID]
         finally:
             await connection.close()
 
@@ -108,6 +110,6 @@ async def test_a_refresh_survives_a_malformed_anonymous_device_id(monkeypatch):
             assert await connection.initialize()
             console.bootstrap = _bootstrap("not-a-uuid")
             assert await connection.refresh_bootstrap()
-            assert connection.client.bootstrap.viewers["fixture-viewer-0"].anonymous_device_id is None
+            assert set(connection.client.bootstrap.viewers) == {"fixture-viewer-0"}
         finally:
             await connection.close()

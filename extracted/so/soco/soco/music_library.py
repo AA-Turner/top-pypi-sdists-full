@@ -1,25 +1,90 @@
-# Disable while we have Python 2.x compatability
-# pylint: disable=useless-object-inheritance
-
 """Access to the Music Library.
 
 The Music Library is the collection of music stored on your local network.
 For access to third party music streaming services, see the
-`music_service` module."""
+:mod:`soco.music_services` package."""
 
 import logging
-
+from datetime import datetime
 from urllib.parse import quote as quote_url
-
-import xmltodict
+from urllib.parse import urlsplit
 
 from . import discovery
-from .data_structures import SearchResult, DidlResource, DidlObject, DidlMusicAlbum
+from .data_structures import (
+    DidlContainer,
+    DidlMusicAlbum,
+    DidlObject,
+    SearchResult,
+    to_didl_string,
+)
 from .data_structures_entry import from_didl_string
-from .exceptions import SoCoUPnPException
-from .utils import url_escape_path, really_unicode, camel_to_underscore
+from .exceptions import SoCoException, SoCoUPnPException
+from .utils import camel_to_underscore, really_unicode, url_escape_path
 
 _LOG = logging.getLogger(__name__)
+
+# URI schemes for which Sonos uses its music service artwork resolver.
+_SERVICE_ARTWORK_URI_PREFIXES = (
+    "x-sonos-http:",
+    "x-sonosprog-http:",
+    "x-sonos-mms:",
+    "x-sonosprog-mms:",
+    "x-sonosapi-stream:",
+    "x-sonosapi-hls:",
+    "x-sonosapi-hls-static:",
+    "x-sonosapi-radio:",
+    "x-sonosapi-rtrecent:",
+    "x-sonos-spotify:",
+    "x-sonosprog-spotify:",
+)
+
+
+_FAVORITE_CATEGORIES = (
+    "all",
+    "shortcuts",
+    "albums",
+    "tracks",
+    "playlists",
+    "stations",
+    "audiobooks",
+    "shows",
+    "misc",
+)
+
+
+def _browse(content_directory, item_id, browse_flag, start, max_items):
+    """Send a ContentDirectory Browse request and return the raw response."""
+    return content_directory.Browse(
+        [
+            ("ObjectID", item_id),
+            ("BrowseFlag", browse_flag),
+            ("Filter", "*"),
+            ("StartingIndex", start),
+            ("RequestedCount", max_items),
+            ("SortCriteria", ""),
+        ]
+    )
+
+
+def _album_search(item_id):
+    """Build a title search in the album's original library category.
+
+    BrowseMetadata can drop the compilation class or use a disambiguating
+    artist as the album title. Keep the original escaping and empty segments.
+    """
+    category, *parts = item_id.split("/")
+    if not parts or not parts[-1]:
+        return None
+    if category == "A:ALBUM":
+        return "A:ALBUM:" + parts[0]
+
+    # Genre adds an artist level, which is empty when browsing All.
+    if (category == "A:GENRE" and len(parts) == 3) or (
+        category in ("A:ARTIST", "A:ALBUMARTIST", "A:COMPOSER") and len(parts) == 2
+    ):
+        parent, title = item_id.rsplit("/", 1)
+        return parent + ":" + title
+    return None
 
 
 class MusicLibrary:
@@ -57,16 +122,48 @@ class MusicLibrary:
         """Ensure an Album Art URI is an absolute URI.
 
         Args:
-             url (str): the album art URI.
+            url (str): the album art URI.
 
         Returns:
             str: An absolute URI.
         """
         # Add on the full album art link, as the URI version
-        # does not include the ipaddress
-        if not url.startswith(("http:", "https:")):
-            url = self.soco.base_url + url
-        return url
+        # does not include the ipaddress. URI schemes are
+        # case-insensitive, and a protocol-relative URI inherits
+        # the speaker's scheme rather than its host.
+        # A plain prefix check (not urlsplit) so a malformed link such
+        # as "http://[bad/x" is returned unchanged instead of raising
+        # ValueError and failing the caller.
+        if url.lower().startswith(("http:", "https:")):
+            return url
+        if url.startswith("//"):
+            return urlsplit(self.soco.base_url).scheme + ":" + url
+        return self.soco.base_url + url
+
+    def build_track_album_art_uri(self, track_uri):
+        """Build the speaker's artwork URL for a track's playback URI.
+
+        Prefer an artwork URI supplied in the track metadata when available.
+
+        Args:
+            track_uri (str): The track's playback URI.
+
+        Returns:
+            str or None: An absolute artwork URI, or None for an unsupported
+            Windows Media Player URI. Artwork availability is not checked.
+        """
+        uri = urlsplit(track_uri)
+        mode = ""
+        if uri.netloc.endswith(".x-udn"):
+            if uri.scheme != "http" or not uri.path.startswith("/WMPNSSv"):
+                return None
+            mode = "m=1&"
+            track_uri += "?albumArt=true"
+        elif track_uri.startswith(_SERVICE_ARTWORK_URI_PREFIXES):
+            mode = "s=1&"
+        return self.build_album_art_full_uri(
+            f"/getaa?{mode}u={quote_url(track_uri, safe='')}"
+        )
 
     def _update_album_art_to_full_uri(self, item):
         """Update an item's Album Art URI to be an absolute URI.
@@ -74,7 +171,12 @@ class MusicLibrary:
         Args:
             item: The item to update the URI for
         """
-        if getattr(item, "album_art_uri", False):
+        if getattr(item, "album_art_uris", None):
+            item.album_art_uris = [
+                self.build_album_art_full_uri(uri) if uri else uri
+                for uri in item.album_art_uris
+            ]
+        elif getattr(item, "album_art_uri", False):
             item.album_art_uri = self.build_album_art_full_uri(item.album_art_uri)
 
     def get_artists(self, *args, **kwargs):
@@ -151,14 +253,45 @@ class MusicLibrary:
         args = tuple(["playlists"] + list(args))
         return self.get_music_library_information(*args, **kwargs)
 
-    def get_sonos_favorites(self, *args, **kwargs):
-        """Convenience method for `get_music_library_information`
-        with ``search_type='sonos_favorites'``. For details of other arguments,
-        see `that method
-        <#soco.music_library.MusicLibrary.get_music_library_information>`_.
+    def get_sonos_favorites(
+        self,
+        start=0,
+        max_items=100,
+        full_album_art_uri=False,
+        search_term=None,
+        subcategories=None,
+        complete_result=False,
+        *,
+        category=None,
+    ):
+        """Browse Sonos Favorites, optionally filtered by the speaker.
+
+        Set ``category`` to ``all``, ``shortcuts``, ``albums``, ``tracks``,
+        ``playlists``, ``stations``, ``audiobooks``, ``shows`` or ``misc``.
+        Omit it to browse the favorites root. A category cannot be combined
+        with ``search_term`` or ``subcategories``.
+
+        See :meth:`get_music_library_information` for the other arguments.
         """
-        args = tuple(["sonos_favorites"] + list(args))
-        return self.get_music_library_information(*args, **kwargs)
+        if category is not None:
+            if category not in _FAVORITE_CATEGORIES:
+                raise ValueError(f"Unknown Sonos Favorites category: {category!r}")
+            if search_term is not None or subcategories is not None:
+                raise ValueError(
+                    "Cannot combine category with search_term or subcategories"
+                )
+            # The speaker expects FV:2/:stations, with a slash before the colon.
+            subcategories = [""]
+            search_term = category
+        return self.get_music_library_information(
+            "sonos_favorites",
+            start=start,
+            max_items=max_items,
+            full_album_art_uri=full_album_art_uri,
+            search_term=search_term,
+            subcategories=subcategories,
+            complete_result=complete_result,
+        )
 
     def get_favorite_radio_stations(self, *args, **kwargs):
         """Convenience method for `get_music_library_information`
@@ -171,7 +304,7 @@ class MusicLibrary:
 
     def get_favorite_radio_shows(self, *args, **kwargs):
         """Convenience method for `get_music_library_information`
-        with ``search_type='radio_stations'``. For details of other arguments,
+        with ``search_type='radio_shows'``. For details of other arguments,
         see `that method
         <#soco.music_library.MusicLibrary.get_music_library_information>`_.
         """
@@ -210,8 +343,8 @@ class MusicLibrary:
         ``start``.
 
         Using the ``subcategories`` argument, will jump directly into that
-        subcategory of the search and return results from there. So. e.g
-        knowing that among the artist is one called 'Metallica', calling::
+        subcategory of the search and return results from there. So e.g.
+        knowing that among the artists is one called 'Metallica', calling::
 
             get_music_library_information('artists',
                                           subcategories=['Metallica'])
@@ -278,10 +411,10 @@ class MusicLibrary:
 
 
         Returns:
-             `SearchResult`: an instance of `SearchResult`.
+            `SearchResult`: an instance of `SearchResult`.
 
         Note:
-            * The maximum numer of results may be restricted by the unit,
+            * The maximum number of results may be restricted by the unit,
               presumably due to transfer size consideration, so check the
               returned number against that requested.
 
@@ -290,7 +423,8 @@ class MusicLibrary:
               are not the Sonos playlists.
 
         Raises:
-             `SoCoException` upon errors.
+            `SoCoException` if a complete search returns an empty page
+            while the speaker still reports more matches.
         """
         search = self.SEARCH_TRANSLATION[search_type]
 
@@ -308,8 +442,7 @@ class MusicLibrary:
                 search += ":" + url_escape_path(really_unicode(search_term))
 
         item_list = []
-        metadata = {"total_matches": 100000}
-        while len(item_list) < metadata["total_matches"]:
+        while True:
             # Change start and max for complete searches
             if complete_result:
                 start, max_items = len(item_list), 100000
@@ -333,10 +466,10 @@ class MusicLibrary:
                 # Append the item to the list
                 item_list.append(item)
 
-            # If we are not after the complete results, the stop after 1
-            # iteration
-            if not complete_result:
+            if not complete_result or len(item_list) >= metadata["total_matches"]:
                 break
+            if not items:
+                raise SoCoException("Unexpected empty page in music library search")
 
         metadata["search_type"] = search_type
         if complete_result:
@@ -344,6 +477,71 @@ class MusicLibrary:
 
         # pylint: disable=star-args
         return SearchResult(item_list, **metadata)
+
+    def get_item_by_id(self, item_id, full_album_art_uri=False):
+        """Return a ContentDirectory item or container by its exact ID.
+
+        Pass the exact ``item_id`` returned by a library browse, including any
+        escaping. For example, ``get_item_by_id("SQ:3")`` returns the saved
+        playlist itself, while :meth:`browse` returns its contents.
+
+        Looking up a file or folder on a music share may require browsing
+        several pages of its parent folder. If the speaker lists multiple
+        albums with the same ID, the first match is returned.
+
+        Args:
+            item_id (str): The Sonos object ID.
+            full_album_art_uri (bool): Whether to make artwork URLs absolute.
+
+        Returns:
+            DidlObject: The item or container, or ``None`` if no object was found.
+
+        Raises:
+            SoCoUPnPException: For UPnP errors other than "No such object".
+        """
+        search = _album_search(item_id)
+        try:
+            if item_id.startswith("S://"):
+                item = self._get_share_item(item_id)
+            elif search:
+                item = self._find_child(search, item_id)
+            else:
+                response = _browse(
+                    self.contentDirectory, item_id, "BrowseMetadata", 0, 1
+                )
+                items = from_didl_string(response["Result"])
+                item = items[0] if items else None
+        except SoCoUPnPException as exc:
+            if exc.error_code == "701":
+                return None
+            raise
+
+        if item is not None and full_album_art_uri:
+            self._update_album_art_to_full_uri(item)
+        return item
+
+    def _get_share_item(self, item_id):
+        """Browse the parent because BrowseMetadata can return empty DIDL on SMB."""
+        # A configured share can itself be a nested folder.
+        shares = self.get_music_library_information("share", complete_result=True)
+        for share in shares:
+            if share.item_id == item_id:
+                return share
+        if any(item_id.startswith(share.item_id + "/") for share in shares):
+            return self._find_child(item_id.rsplit("/", 1)[0], item_id)
+        return None
+
+    def _find_child(self, parent_id, item_id):
+        """Search each page for a child with the exact item ID."""
+        start = 0
+        while True:
+            response, metadata = self._music_lib_search(parent_id, start, 100)
+            for item in from_didl_string(response["Result"]):
+                if item.item_id == item_id:
+                    return item
+            start += metadata["number_returned"]
+            if not metadata["number_returned"] or start >= metadata["total_matches"]:
+                return None
 
     def browse(
         self,
@@ -439,27 +637,19 @@ class MusicLibrary:
             `SearchResult`: a `SearchResult` instance.
 
         Note:
-            The maximum numer of results may be restricted by the unit,
+            The maximum number of results may be restricted by the unit,
             presumably due to transfer size consideration, so check the
             returned number against that requested.
         """
         search = self.SEARCH_TRANSLATION[search_type]
 
         # Check if the string ID already has the type, if so we do not want to
-        # add one also Imported playlist have a full path to them, so they do
+        # add one also. Imported playlists have a full path to them, so they do
         # not require the A:PLAYLISTS part first
         if idstring.startswith(search) or (search_type == "playlists"):
             search = ""
 
-        search_item_id = search + idstring
-        search_uri = "#" + search_item_id
-        # Not sure about the res protocol. But this seems to work
-        res = [DidlResource(uri=search_uri, protocol_info="x-rincon-playlist:*:*:*")]
-        search_item = DidlObject(
-            resources=res, title="", parent_id="", item_id=search_item_id
-        )
-
-        # Call the base version
+        search_item = DidlObject(title="", parent_id="", item_id=search + idstring)
         return self.browse(search_item, start, max_items, full_album_art_uri)
 
     def _music_lib_search(self, search, start, max_items):
@@ -481,7 +671,7 @@ class MusicLibrary:
 
         Args:
             search (str): The ID to search.
-            start (int): The index of the forst item to return.
+            start (int): The index of the first item to return.
             max_items (int): The maximum number of items to return.
 
         Returns:
@@ -489,15 +679,8 @@ class MusicLibrary:
                 and metadata is a dict with the 'number_returned',
                 'total_matches' and 'update_id' integers
         """
-        response = self.contentDirectory.Browse(
-            [
-                ("ObjectID", search),
-                ("BrowseFlag", "BrowseDirectChildren"),
-                ("Filter", "*"),
-                ("StartingIndex", start),
-                ("RequestedCount", max_items),
-                ("SortCriteria", ""),
-            ]
+        response = _browse(
+            self.contentDirectory, search, "BrowseDirectChildren", start, max_items
         )
 
         # Get result information
@@ -512,13 +695,53 @@ class MusicLibrary:
         result = self.contentDirectory.GetShareIndexInProgress()
         return result["IsIndexing"] != "0"
 
-    def start_library_update(self, album_artist_display_option=""):
+    @property
+    def last_index_change(self):
+        """str: The speaker's change marker for the music library index."""
+        return self.contentDirectory.GetLastIndexChange()["LastIndexChange"]
+
+    @property
+    def daily_index_refresh_time(self):
+        """datetime.time or None: Daily library update in Sonos local time.
+
+        Set to None to turn off scheduled updates.
+        """
+        result = self.soco.alarmClock.GetDailyIndexRefreshTime()
+        value = result["CurrentDailyIndexRefreshTime"]
+        return datetime.strptime(value, "%H:%M:%S").time() if value else None
+
+    @daily_index_refresh_time.setter
+    def daily_index_refresh_time(self, value):
+        refresh_time = value.strftime("%H:%M:%S") if value is not None else ""
+        self.soco.alarmClock.SetDailyIndexRefreshTime(
+            [("DesiredDailyIndexRefreshTime", refresh_time)]
+        )
+
+    def request_resort(self, sort_order=""):
+        """Resort the library using Chinese (zh-CN) or Japanese (ja-JP) ordering.
+
+        An empty string restores the default ordering.
+        """
+        self.contentDirectory.RequestResort([("SortOrder", sort_order)])
+
+    def start_library_update(self, album_artist_display_option="", *, full=False):
         """Start an update of the music library.
 
         Args:
             album_artist_display_option (str): a value for the album artist
                 compilation setting (see `album_artist_display_option`).
+            full (bool): Force a full reindex with the current compilation
+                setting. Sonos accepts only one of these options per request.
+
+        Subscribe to ContentDirectory events to monitor
+        ``share_index_in_progress`` and ``share_index_last_error``.
         """
+        if full:
+            if album_artist_display_option:
+                raise ValueError(
+                    "Cannot change compilation settings during a full reindex"
+                )
+            album_artist_display_option = "FULL"
         return self.contentDirectory.RefreshShareIndex(
             [
                 ("AlbumArtistDisplayOption", album_artist_display_option),
@@ -570,12 +793,9 @@ class MusicLibrary:
         )
 
         reduced = [item for item in result if isinstance(item, DidlMusicAlbum)]
-        # It is necessary to update the list of items in two places, due to
-        # a bug in SearchResult
         result[:] = reduced
         result._metadata.update(
             {
-                "item_list": reduced,
                 "search_type": "albums_for_artist",
                 "number_returned": len(reduced),
                 "total_matches": len(reduced),
@@ -612,6 +832,7 @@ class MusicLibrary:
 
         * ``'WMP'`` - use Album Artists
         * ``'ITUNES'`` - use iTunes® Compilations
+        * ``'BOTH'`` - use both Album Artists and iTunes® Compilations
         * ``'NONE'`` - do not group compilations
 
         See Also:
@@ -632,31 +853,42 @@ class MusicLibrary:
             list: The music library shares, which are strings of the form
             ``'//hostname_or_IP/share_path'``.
         """
-        response = self.contentDirectory.Browse(
-            [
-                ("ObjectID", "S:"),
-                ("BrowseFlag", "BrowseDirectChildren"),
-                ("Filter", "*"),
-                ("StartingIndex", "0"),
-                ("RequestedCount", "100"),
-                ("SortCriteria", ""),
-            ]
+        return [share.title for share in self._browse_library_shares()]
+
+    def _browse_library_shares(self):
+        """Return the music library shares as a list of `DidlContainer`."""
+        response, _ = self._music_lib_search("S:", 0, 0)
+        return from_didl_string(response["Result"])
+
+    def add_library_share(self, share_name):
+        """Add a guest-accessible SMB share to the household music library.
+
+        Args:
+            share_name (str): A path such as ``//server/Music``.
+
+        Returns:
+            DidlContainer: The registered share. Registration alone does not
+            guarantee that Sonos can read or index its contents.
+
+        Raises:
+            ValueError: The path would replace an existing share.
+            SoCoUPnPException: The speaker rejected the share.
+        """
+        share_name = share_name.rstrip("/")
+        # Sonos replaces an exact match and removes shares below a new parent.
+        # Either operation could discard credentials for a protected share.
+        path = share_name.casefold() + "/"
+        for existing in self.list_library_shares():
+            if (existing.casefold() + "/").startswith(path):
+                raise ValueError(f"Adding this path would replace {existing!r}")
+
+        # Authenticated shares need encrypted r:usernameX and r:passwordX.
+        # Defer credential support to a separate change. Guest shares omit both.
+        share = DidlContainer(share_name, "S:", "", restricted=False)
+        response = self.contentDirectory.CreateObject(
+            [("ContainerID", "S:"), ("Elements", to_didl_string(share))]
         )
-        shares = []
-        matches = response["TotalMatches"]
-        # Zero matches
-        if matches == "0":
-            return shares
-        xml_dict = xmltodict.parse(response["Result"])
-        unpacked = xml_dict["DIDL-Lite"]["container"]
-        # One match
-        if matches == "1":
-            shares.append(unpacked["dc:title"])
-            return shares
-        # Otherwise it's multiple matches
-        for share in unpacked:
-            shares.append(share["dc:title"])
-        return shares
+        return from_didl_string(response["Result"])[0]
 
     def delete_library_share(self, share_name):
         """Delete a music library share.
@@ -667,5 +899,11 @@ class MusicLibrary:
 
         :raises: `SoCoUPnPException`
         """
-        # share_name must be prefixed with 'S:'
-        self.contentDirectory.DestroyObject([("ObjectID", "S:" + share_name)])
+        # DestroyObject expects the share's ID, in which Sonos escapes special
+        # characters, so look it up instead of rebuilding it from the name.
+        object_id = "S:" + share_name
+        for share in self._browse_library_shares():
+            if share.title == share_name:
+                object_id = share.item_id
+                break
+        self.contentDirectory.DestroyObject([("ObjectID", object_id)])

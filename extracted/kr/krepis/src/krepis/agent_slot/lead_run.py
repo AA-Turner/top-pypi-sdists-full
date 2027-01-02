@@ -12,8 +12,6 @@ An approved `unit-<proposal>.json` starts a listed host service directly."""
 from __future__ import annotations
 
 import contextlib
-import gzip
-import io
 import json
 import os
 import re
@@ -21,7 +19,7 @@ import subprocess
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, BinaryIO, cast
+from typing import TYPE_CHECKING, cast
 
 from krepis.strict_config import json_document
 
@@ -31,8 +29,7 @@ from .settings import SERVICE_NAME
 
 if TYPE_CHECKING:
     from .image import Runner
-    from .settings import LeadBot, S3Prefix
-    from .slot import ObjectStore
+    from .settings import LeadBot
 
 #: The run folder under the agent's state directory; the agent's `leads.run.out_path` must name it.
 RUNS = "lead-runs"
@@ -47,8 +44,6 @@ UNIT_WAIT_S = 20
 #: The most issue actions one lead run may plan.
 MAX_ACTIONS = 20
 MAX_RESULT = 128 << 10
-MAX_TRACE = 16 << 20
-MAX_TRACE_EXPANDED = 64 << 20
 TRACE_UPLOAD_ERROR = "trace_upload_error"
 #: Agens ends a run by `leads.run.timeout_s`, at most an hour; this is the backstop past it.
 RUN_LIMIT_S = 3600 + 5 * 60
@@ -356,7 +351,7 @@ def ledger(folder: Path, agent: str, now: float) -> list[dict[str, object]]:
                                   "track": track if isinstance(track, str) else None, "who": agent,
                                   "taken": _stamp(taken) if taken is not None else None, "ended": None, "pull": None,
                                   "reason": None, "run": None, "runs": None,
-                                  "planned": [], "refused": [], "said": None, "needs_person": [], "model": None}
+                                  "planned": [], "refused": [], "said": None, "needs_person": [], "model": None, "trace_id": None}
         if first is not None:
             for key in ("run", "runs"):
                 value = first[1].get(key)
@@ -373,6 +368,7 @@ def ledger(folder: Path, agent: str, now: float) -> list[dict[str, object]]:
             model = body.get("model")
             if model is not None and not isinstance(model, str):
                 raise Refused("lead_ledger_unreadable")
+            trace_id = body.get("trace_id")
             said = body.get("said")
             if said is not None and not isinstance(said, str):
                 raise Refused("lead_ledger_unreadable")
@@ -382,6 +378,7 @@ def ledger(folder: Path, agent: str, now: float) -> list[dict[str, object]]:
                        since=_stamp(ended), ended=_stamp(ended),
                        planned=body["planned"], refused=body["refused"], said=said, model=model,
                        pull=url if ended_well and isinstance(url, str) else None,
+                       trace_id=trace_id if isinstance(trace_id, str) else None,
                        reason=None if ended_well else (reason if isinstance(reason, str) else "outcome_unknown"))
             repo = body.get("repo")
             needs = body.get("needs_person", [])
@@ -562,52 +559,9 @@ def _request(raw: object, default: str, allowed: dict[str, str], track: str | No
     return request
 
 
-def upload_trace(folder: int, fire: str, s3: ObjectStore, traces: S3Prefix, date: str) -> str | None:
-    """Put the exact bytes read from the sandbox once. Return only a safe finding on failure."""
-    try:
-        data = agent_folder.read(folder, f"trace-{fire}.jsonl.gz", MAX_TRACE)
-        trace_id: str | None = None
-        size = 0
-        with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
-            # Read through the gzip trailer, bounding both a single span and the whole expansion.
-            while line := stream.readline(MAX_TRACE + 1):
-                size += len(line)
-                if len(line) > MAX_TRACE or size > MAX_TRACE_EXPANDED:
-                    return "trace_too_large"
-                span = json_document(line.decode())
-                if not isinstance(span, dict):
-                    return "invalid_span"
-                current = cast(dict[str, object], span).get("trace_id", trace_id)
-                if trace_id is None:
-                    # W3C Trace Context: a nonzero 16-byte id, never an arbitrary S3 key component.
-                    if not isinstance(current, str) or not re.fullmatch(r"[0-9a-f]{32}", current) or current == "0" * 32:
-                        return "invalid_trace_id"
-                    trace_id = current
-                elif current != trace_id:
-                    return "mixed_trace_ids"
-        if trace_id is None:
-            return "empty_trace"
-        key = f"{traces.key_prefix}/date={date}/{trace_id}.jsonl.gz"
-        try:
-            _ = s3.put_object(Bucket=traces.bucket, Key=key, Body=data, ContentType="application/gzip", IfNoneMatch="*")
-        except Exception as error:
-            from .backup_state import EXISTS_CODES, error_code
-
-            if error_code(error) not in EXISTS_CODES:
-                raise
-            # A retry after a lost response is safe only if the existing object is this exact trace.
-            body = cast(BinaryIO, s3.get_object(Bucket=traces.bucket, Key=key)["Body"])
-            with contextlib.closing(body):
-                if body.read(len(data) + 1) != data:
-                    return "trace_conflict"
-    except Exception as error:  # noqa: BLE001 - neither a bad trace nor an S3 failure changes the run
-        return type(error).__name__
-    return None
-
-
 def finish(*, agent: str, fire: str, command: Runner, podman: str, container: str, entrypoint: list[str],
            config_target: str, config_source: Path, folder: Path, runs_target: str, bot: LeadBot | None,
-           ask: Ask, apply: str = "record", trace: Callable[[int], None] | None = None) -> dict[str, object]:
+           ask: Ask, apply: str = "record", trace: Callable[[int], str | None] | None = None) -> dict[str, object]:
     """Finish a claimed lead run or approved write. Return the unit's result fields or raise Refused.
     `folder` is the run folder on the host and `runs_target` the same folder in the container."""
     write = PROPOSAL.fullmatch(fire) is not None
@@ -665,7 +619,7 @@ def _outcome(folder: int, fire: str, outcome: dict[str, object]) -> None:
 
 def _finish(*, agent: str, fire: str, command: Runner, podman: str, container: str, entrypoint: list[str],
             config_target: str, config_source: Path, folder: int, runs_target: str, bot: LeadBot | None,
-            ask: Ask, apply: str, trace: Callable[[int], None] | None,
+            ask: Ask, apply: str, trace: Callable[[int], str | None] | None,
             outcome: dict[str, object]) -> dict[str, object]:
     if PROPOSAL.fullmatch(fire) is not None:
         return _finish_write(folder, agent, fire, bot, ask, apply)
@@ -689,7 +643,7 @@ def _finish(*, agent: str, fire: str, command: Runner, podman: str, container: s
         raise Refused("lead_timeout", **proof) from None
     finally:
         if trace is not None:
-            trace(folder)
+            outcome["trace_id"] = trace(folder)
     if ran.returncode != 0:
         # Agens's last line carries its fixed code (a run that stopped without a change is still a failed run).
         raise Refused("lead_failed", exit_code=ran.returncode, agens=agens_line(ran.stdout),

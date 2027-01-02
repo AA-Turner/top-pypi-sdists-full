@@ -40,7 +40,9 @@ tools = [
     "lxml>=6.0.0,<7",
     "python-dotenv>=1.0.0,<2",
     "requests>=2.32.0,<3",
-    "requests-cache>=1.2.0,<2",
+    "rich>=13.0.0,<15",
+    # Gives b2sdk's make_progress_listener a real upload progress bar on a TTY.
+    "tqdm>=4.66.0,<5",
 ]
 
 [tool.hatch.build.targets.sdist]

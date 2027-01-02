@@ -20,17 +20,23 @@
 #*
 #****************************************************************************
 
-from ..model.covergroup_model import CovergroupModel
-from ..model.coverpoint_model import CoverpointModel
-from ..model.coverpoint_cross_model import CoverpointCrossModel
+from ..model.coverpoint_bin_type import CoverpointBinType
+
 
 class CovergroupCallbackBase(object):
+    """Older form of bin-hit callback, kept for existing code. New code should
+    use the ``add_bin_hit_callback`` method that every covergroup has.
+
+    The callback is called as ``cb(name, hits)``, and only by ``sample_cb()``.
+    Coverpoint ignore and illegal bins are not reported."""
 
     def __init__(self):
-        self._hit_m = {}
+        self._pending_m = {}
         self._cb = None
 
     def set_cb(self, cb):
+        if self._cb is None:
+            self.get_model().add_bin_hit_callback(self._bin_hit)
         self._cb = cb
 
     def sample_cb(self, *args, **kwargs):
@@ -40,31 +46,12 @@ class CovergroupCallbackBase(object):
         self.call_callbacks()
 
     def call_callbacks(self):
-        model : CovergroupModel = self.get_model()
-        for cp in model.coverpoint_l:
-            self.process_coverpoint(cp)
-        for cr in model.cross_l:
-            self.process_cross(cr)
+        """Report each bin hit since the last call, with its latest count"""
+        pending_m = self._pending_m
+        self._pending_m = {}
+        for name,hits in pending_m.items():
+            self._cb(name, hits)
 
-    def process_coverpoint(self, cp : CoverpointModel):
-        for bi in range(cp.get_n_bins()):
-            name = cp.name + "." + cp.get_bin_name(bi)
-            if name not in self._hit_m.keys():
-                self._hit_m[name] = 0
-            hits = cp.get_bin_hits(bi)
-            if self._hit_m[name] != hits:
-                self._hit_m[name] = hits
-                self._cb(name, hits)
-
-    def process_cross(self, cp : CoverpointCrossModel):
-        for bi in range(cp.get_n_bins()):
-            name = cp.name + "." + cp.get_bin_name(bi)
-            if name not in self._hit_m.keys():
-                self._hit_m[name] = 0
-            hits = cp.get_bin_hits(bi)
-            if self._hit_m[name] != hits:
-                self._hit_m[name] = hits
-                self._cb(name, hits)
-
-
-            
+    def _bin_hit(self, ev):
+        if ev.is_cross or ev.bin_type == CoverpointBinType.Bins:
+            self._pending_m[ev.coverpoint + "." + ev.bin_name] = ev.hits

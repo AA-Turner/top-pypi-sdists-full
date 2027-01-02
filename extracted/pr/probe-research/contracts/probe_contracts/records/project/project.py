@@ -38,6 +38,9 @@ class Project(Record):
     slug: Annotated[str, FieldFacts("Address", ValueType.TEXT, is_public=True)]
     # A plain `str` over a nullable column (0095): an unnamed project reads as its slug.
     name: Annotated[str, FieldFacts("Name", ValueType.NAME, is_public=True)]
+    choice_label: Annotated[str | None, FieldFacts(
+        "Project label", ValueType.TEXT, home=Worked("app.projects.list_rows.choices:get_choice_label"),
+    )] = None
     description: Annotated[str | None, FieldFacts("Description", ValueType.TEXT, is_public=True)] = None
     # Server-stamped creator (0081); NULL on pre-0081 rows, which read as "unknown".
     created_by: Annotated[str | None, FieldFacts("Created by", ValueType.PERSON)] = None
@@ -51,6 +54,12 @@ class Project(Record):
     # 0221. The two named settings that replace access_mode.
     read_setting: Annotated[str, FieldFacts("Who can read", ValueType.ACCESS)] = "inherit"
     write_setting: Annotated[str, FieldFacts("Who can write", ValueType.ACCESS)] = "inherit"
+    # The team's project pin, when the Projects table asks for pinned order.
+    is_pinned: Annotated[bool | None, FieldFacts("Pinned", ValueType.YES_NO, home=Worked("app.projects.list_rows.list_rows:_get_candidates"))] = None
+    # Index in the existing dashboard series palette, within this viewer's workspace lens.
+    palette_index: Annotated[int | None, FieldFacts(
+        "Project color", ValueType.NUMBER, home=Worked("app.runs.telemetry.series.gallery.opening.labels:get_palette_index"),
+    )] = None
     # 0219. Whether THIS CALLER may edit it. None = not computed, never false.
     writable: Annotated[bool | None, FieldFacts("Can edit", ValueType.ACCESS, home=Worked("app.projects.workspaces.writers:node_writable"))] = None
     # May the caller turn its public link on or off: `writable`, or a read-only seat where a member could write.
@@ -60,9 +69,12 @@ class Project(Record):
         default=None,
         validation_alias=AliasChoices("governed_by", "governing_node_id"),
     )
+    group_id: Annotated[UUID | None, FieldFacts("Group ID", ValueType.LINK)] = None
     # 0752. The NAME of the one group it is in, for the whole team. None = no group (always, on an experiment).
     group: Annotated[str | None, FieldFacts("Group", ValueType.LINK, home=Column("name", table="project_groups"))] = None
     tags: Annotated[list[str], FieldFacts("Tags", ValueType.TEXT, is_list=True)] = Field(default_factory=list)
+    # Page metadata is private. The pins service filters placements before returning them.
+    view_layout: Annotated[dict | None, FieldFacts("Page layout", ValueType.BLOCK)] = None
     metadata: Annotated[dict, PUBLIC_OPEN_FIELD] = Field(default_factory=dict)
     # 0118. DERIVED from the `[README](repo url)` embed in the project document.
     repo: Annotated[str | None, FieldFacts("Code", ValueType.LINK)] = None

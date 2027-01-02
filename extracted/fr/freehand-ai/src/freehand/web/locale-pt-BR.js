@@ -1,4 +1,15 @@
 export default {
+  "This connection does not support side questions.": "Esta conexão não oferece suporte a perguntas paralelas.",
+  "Stopped after 2 minutes. The answer may be incomplete.":
+    "Interrompido após 2 minutos. A resposta pode estar incompleta.",
+  "The answer was cut off before it finished.": "A resposta foi cortada antes de terminar.",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "O modelo tentou usar uma ferramenta em vez de responder. Tente reformular a pergunta.",
+  "No answer was returned.": "Nenhuma resposta foi retornada.",
+  "Side question": "Pergunta à parte",
+  "Side questions take text only.": "Perguntas à parte aceitam apenas texto.",
+  "ask about the current context (separate request, tools disabled)":
+    "perguntar sobre o contexto atual (solicitação separada, ferramentas desativadas)",
   "$1 d": "$1 d",
   "$1 turns · $2–$3 of $4": "$1 turnos · $2–$3 de $4",
   "Turn $1: $2": "Turno $1: $2",
@@ -161,7 +172,9 @@ export default {
   "Add “$1”": "Adicionar “$1”",
   "Added": "Adicionado",
   "Additional folder added": "Pasta adicional adicionada",
+  "Additional folder added; file access is off": "Pasta adicional adicionada sem acesso aos arquivos",
   "Additional folder removed": "Pasta adicional removida",
+  "Additional folder removed and file access revoked": "Pasta adicional removida e acesso aos arquivos revogado",
   "Additional folders": "Pastas adicionais",
   "Additional folders…": "Pastas adicionais…",
   "Address": "Endereço",
@@ -236,6 +249,26 @@ export default {
       + "authentication for a local server."]:
     "O modo automático dá preferência ao ChatGPT no endpoint da própria OpenAI. Use uma chave de "
       + "API para serviços compatíveis ou dispense a autenticação para um servidor local.",
+  "Notify only": "Apenas avisar",
+  "Install on quit": "Instalar ao sair",
+  "Check for updates without downloading them.": "Verificar se há atualizações sem baixá-las.",
+  "Freehand $1 downloaded": "Freehand $1 baixado",
+  "Freehand $1 is available": "Freehand $1 disponível",
+  "Install and restart": "Instalar e reiniciar",
+  "Automatic updates are on. Freehand may save your work and restart, even in the background.":
+    "Atualizações automáticas ativas. O Freehand pode salvar seu trabalho e reiniciar mesmo em segundo plano.",
+  "Restarts after saving your work. In the foreground you have 30 seconds to postpone.":
+    "Reinicia após salvar seu trabalho. Em primeiro plano, você tem 30 segundos para adiar.",
+  "Only check when I ask.": "Verificar apenas quando eu solicitar.",
+  "Freehand $1 will restart in $2 s": "Reinício para instalar o Freehand $1 em $2 s",
+  "Later": "Mais tarde",
+  "Waiting for work to finish. Freehand will retry automatically.":
+    "O Freehand tentará novamente quando o trabalho terminar.",
+  "Close integrated terminals to update without interrupting them.":
+    "Feche os terminais integrados para não interrompê-los durante a atualização.",
+  "Finish editing or save your drafts before restarting.": "Conclua a edição ou salve os rascunhos antes de reiniciar.",
+  "Postponed for 6 hours. You can update now.": "Adiado por 6 horas. Você pode atualizar agora.",
+  "Could not install the update. Try again later.": "Não foi possível instalar a atualização. Tente mais tarde.",
   "Automatic updates": "Atualizações automáticas",
   "Available": "Disponível",
   "Available models": "Modelos disponíveis",
@@ -564,12 +597,14 @@ export default {
   "Feedback added to draft": "Feedback adicionado ao rascunho",
   "Fetch": "Fazer fetch",
   "Fewer providers": "Menos provedores",
+  "File access allowed across this project": "Acesso aos arquivos permitido em todo o projeto",
+  "File access allowed for this conversation": "Acesso aos arquivos permitido nesta conversa",
+  "File access revoked": "Acesso aos arquivos revogado",
   "File path copied": "Caminho do arquivo copiado",
   "File preview": "Prévia do arquivo",
-  "File preview unavailable. Your selection has not changed.":
-    "Prévia do arquivo indisponível. Sua seleção não foi alterada.",
+  "File preview unavailable. Retry or uncheck the box to undo only the conversation.":
+    "Prévia indisponível. Tente novamente ou desmarque a caixa para desfazer apenas a conversa.",
   "Files": "Arquivos",
-  "Files are checked again when you confirm.": "Os arquivos são verificados novamente quando você confirma.",
   "Filter sessions": "Filtrar sessões",
   "Filter this folder": "Filtrar esta pasta",
   "Find in this conversation": "Localizar nesta conversa",
@@ -896,6 +931,10 @@ export default {
   "Nothing to go back to yet": "Ainda não há para onde voltar",
   "Nothing to revert": "Nada para reverter",
   "Nothing used on this plan in this period.": "Nenhum uso deste plano no período.",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]:
+    "Nenhum commit foi feito: há conflitos não resolvidos em $1. Resolva-os, prepare os arquivos no "
+      + "painel Git e faça o commit novamente.",
   "Notifications": "Notificações",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:
@@ -987,6 +1026,8 @@ export default {
   "Pinned": "Fixadas",
   "Pinned to the top": "Fixado no topo",
   "Pinned to the top of the list": "Fixado no topo da lista",
+  "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+    "HTTP não é criptografado: outras pessoas na rede podem ler sua chave de API e suas mensagens.",
   "Plan limits": "Limites do plano",
   "Pop stash": "Aplicar e remover stash",
   "Press keys…": "Pressione as teclas…",
@@ -1083,6 +1124,8 @@ export default {
     + "then reopen its address."]:
     "Reinicie o serviço local para alterar as configurações de perguntas proativas. Pare e reinicie o "
       + "freehand web e abra o endereço novamente.",
+  "Restart the local service to revert files, or uncheck the box to undo only the conversation.":
+    "Reinicie o serviço local para reverter os arquivos ou desmarque a caixa para desfazer apenas a conversa.",
   ["Restart the local service to use next-question suggestions. Reloading the window only "
       + "refreshes the interface."]:
     "Reinicie o serviço local para usar as sugestões para a próxima pergunta. Recarregar a janela "
@@ -1130,6 +1173,9 @@ export default {
   "Review feedback": "Revisar feedback",
   "Reviewed ones leave this list; All still has them.": "Os itens revisados saem desta lista, mas continuam em Todos.",
   "Rewind": "Voltar no tempo",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "A conversa voltou, mas nenhum contexto salvo foi encontrado; o modelo ainda pode se "
+      + "lembrar de parte do que veio depois desta mensagem.",
   "Rewound": "Voltou no tempo",
   "Room between lines of lists and messages": "Espaço entre linhas de listas e mensagens",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1256,9 +1302,6 @@ export default {
   "Some attachments could not be added. Remove or reattach the failed files before sending.":
     "Não foi possível adicionar alguns anexos. Remova ou anexe novamente os arquivos com falha "
       + "antes de enviar.",
-  "Some file changes may not be listed. Files are checked again when you confirm.":
-    "Algumas alterações nos arquivos podem não aparecer na lista. Os arquivos serão verificados "
-      + "novamente quando você confirmar.",
   "Some models have no known price, so the totals leave them out.":
     "Os preços de alguns modelos são desconhecidos, por isso eles ficam de fora dos totais.",
   "Some models have unknown pricing; totals are incomplete.":
@@ -1332,10 +1375,14 @@ export default {
   "The conversation starts in a new folder on branch $1, from $2":
     "A conversa começa em uma nova pasta na branch $1, criada a partir de $2",
   "The conversation will go back to before this message.": "A conversa voltará ao estado anterior a esta mensagem.",
+  "The current branch changed. Review the branch and try again.":
+    "A branch atual mudou. Verifique a branch e tente novamente.",
   "The diff is long; only its beginning is shown.": "O diff é longo. Apenas o início é exibido.",
   "The editor that Open in editor uses": "O editor usado pela opção Abrir no editor",
   "The file checkpoint is still being saved. Only the conversation will be undone.":
     "O ponto de verificação dos arquivos ainda está sendo salvo. Somente a conversa será desfeita.",
+  "The file preview changed. Review the updated list before confirming.":
+    "A prévia dos arquivos mudou. Confira a lista atualizada antes de confirmar.",
   "The files could not be restored: Cannot restore $1: a folder is in the way. No files were changed.":
     "Não foi possível restaurar os arquivos: uma pasta impede a restauração de $1. Nenhum arquivo "
       + "foi alterado.",
@@ -1398,13 +1445,13 @@ export default {
     "Este arquivo é binário ou não contém texto em UTF-8. Baixe o arquivo ou abra-o em um aplicativo.",
   "This is the folder Freehand was opened in: it stays":
     "Esta é a pasta em que o Freehand foi aberto. Ela será mantida",
-  ["This may increase your costs. Each suggestion sends recent messages to that conversation's model in "
-    + "a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. "
-    + "Suggestions never send themselves."]:
-    "Isso pode aumentar seus custos. Cada sugestão envia o texto recente da conversa ao modelo da "
-      + "respectiva conversa em uma solicitação separada, que não entra no contador de custos da conversa. O "
-      + "cancelamento não reverte a cobrança de tokens já faturados. As sugestões nunca são enviadas "
-      + "automaticamente.",
+  ["Each suggestion sends the conversation to its model once more, in a separate request not included "
+    + "in its cost counter. Freehand sends it only when the prompt cache should cover most of it, and "
+    + "stops in a conversation where that fails. It can still add some cost. Suggestions never send themselves."]:
+    "Cada sugestão envia a conversa mais uma vez ao modelo dela, em uma solicitação separada que não "
+      + "entra no contador de custos. O Freehand só a envia quando o cache de prompts deve cobrir a maior "
+      + "parte, e para de sugerir em uma conversa em que isso falha. Ainda assim, pode haver algum custo. As "
+      + "sugestões nunca são enviadas sozinhas.",
   "This model inherits connection defaults. Empty output uses the runtime default.":
     "Este modelo herda os padrões da conexão. Se o campo de saída ficar em branco, será usado o "
       + "padrão do ambiente de execução.",
@@ -1415,10 +1462,6 @@ export default {
       + "edições manuais posteriores serão perdidas.",
   "This restores the file as it was before your last message.":
     "O arquivo será restaurado ao estado anterior à sua última mensagem.",
-  ["This running service cannot preview this message. You can still choose whether to revert "
-      + "files; they will be checked when you confirm."]:
-    "O serviço em execução não pode mostrar uma prévia desta mensagem. Você ainda pode escolher se "
-      + "quer reverter os arquivos. Eles serão verificados quando você confirmar.",
   ["This running service cannot queue a separate turn. Your message has not been sent. Wait for "
       + "running tasks to finish, then restart the local service; reloading the window is not enough."]:
     "O serviço em execução não pode colocar um turno separado na fila. Sua mensagem não foi "
@@ -1449,6 +1492,8 @@ export default {
     "Ferramentas de servidores MCP. O modelo as acessa pelo bash com freehand mcp.",
   "Trash": "Lixeira",
   "Trash is empty.": "A lixeira está vazia.",
+  "Retry compaction and continue": "Tentar compactar de novo e continuar",
+  "Your messages are saved. Retrying may incur charges.": "Mensagens salvas. Uma nova tentativa pode gerar cobranças.",
   "Try again": "Tentar novamente",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "Ative os modelos que devem aparecer na lista. Até lá, o seletor mostrará tudo o que o serviço oferece.",
@@ -1489,6 +1534,8 @@ export default {
     "Use uma variável de chave em letras maiúsculas, como CUSTOM_API_KEY.",
   "Use folder name": "Usar nome da pasta",
   "Use for new conversations": "Usar em novas conversas",
+  "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+    "Use HTTPS para um host fora da sua própria rede: HTTP enviaria a chave de API sem criptografia.",
   "Use worktree": "Usar worktree",
   "Use your ChatGPT plan": "Use seu plano do ChatGPT",
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "
@@ -1577,6 +1624,11 @@ export default {
   "Your model. Your files. Room to get things done.": "Seu modelo. Seus arquivos. Espaço para fazer acontecer.",
   "Your resource's name, as it appears in its endpoint address.":
     "Nome do seu recurso, como aparece no endereço do endpoint.",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "Seu shell demorou demais para iniciar, por isso o Freehand não conseguiu ler as chaves de API "
+      + "definidas nele. Salve a chave nas configurações ou remova comandos lentos dos arquivos de "
+      + "inicialização do shell.",
   "Your skills": "Suas habilidades",
   "Zoom in": "Aumentar zoom",
   "Zoom level": "Nível de zoom",
@@ -1700,7 +1752,11 @@ export default {
   "Not a text file": "Não é um arquivo de texto",
   "Could not read this file": "Não foi possível ler este arquivo",
   "This image could not be read back": "Não foi possível ler esta imagem novamente",
-  "take back": "retirar",
+  "Up next": "A seguir",
+  "Show less": "Mostrar menos",
+  "Collapse": "Recolher",
+  "Take back": "Retirar",
+  "$1 more": "Mais $1",
   "Back to the question, before the model reads it": "Voltar à pergunta antes que o modelo a leia",
   "Back into the input, before the model reads it": "Devolver ao campo de entrada antes que o modelo leia",
   "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -1865,4 +1921,29 @@ export default {
   "Remove worktree?": "Remover a árvore de trabalho?",
   "Remove skill?": "Remover a habilidade?",
   "restored": "Restaurado",
+  "Ask a side question": "Fazer uma pergunta paralela",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "Pergunte sobre esta conversa sem interrompê-la. O modelo responde com base no que já viu.",
+  "Temporary: not saved, and cleared when the page reloads":
+    "Temporário: não é salvo e é apagado ao recarregar a página",
+  "ask a side question without interrupting the model": "fazer uma pergunta paralela sem interromper o modelo",
+  "Add files and more": "Adicionar arquivos e mais",
+  "Send now": "Enviar agora",
+  "Stop the current step and send the waiting messages now":
+    "Parar a etapa atual e enviar agora as mensagens em espera",
+  "The model has read it already.": "O modelo já leu a mensagem.",
+  "Previous slide": "Slide anterior",
+  "Next slide": "Próximo slide",
+  "Hidden slide": "Slide oculto",
+  "Formula without a saved result": "Fórmula sem resultado salvo",
+  "No slides to display": "Nenhum slide para exibir",
+  "Partial preview. Open the file in its app to see everything.":
+    "Prévia parcial. Abra o arquivo no aplicativo dele para ver tudo.",
+  "Chart": "Gráfico",
+  "Diagram": "Diagrama",
+  "Picture": "Imagem",
+  "Embedded object": "Objeto incorporado",
+  "Shape": "Forma",
+  "This document could not be previewed. Download it or open it with an app instead.":
+    "Não foi possível exibir a prévia deste documento. Baixe o documento ou abra-o em um aplicativo.",
 };

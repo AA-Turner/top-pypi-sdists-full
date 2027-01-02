@@ -11,6 +11,7 @@ from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 
 from django.core.cache import caches
+from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -106,13 +107,26 @@ QUERIES = {
 }
 
 
-def message(data, peer):
+def message(data, peer, *, editable=False):
     query, matches = peer.selection()
     scope = next((k for k, v in QUERIES.items() if v == query), "specific")
     # The table can cache counts. Authorization always uses the live queryset.
     key = f"peer-count:{peer.folder_id}:" + sha256(query.encode()).hexdigest()
-    count = caches["progress"].get_or_set(key, matches.count, 20)
+    count = (
+        matches.count()
+        if editable
+        else caches["progress"].get_or_set(key, matches.count, 20)
+    )
+    if editable:
+        caches["progress"].set(key, count, 20)
     choice = offer(scope, query, "", count)
+    if editable and query:
+        from .publish import public_only
+
+        # Pending records and even their count belong only to the local admin.
+        public = peer.adapter != "archivebox" and public_only(peer.adapter)
+        selected = selection(query, public=public).count()
+        choice["awaitingReview"] = max(0, selected - count)
     result: dict[str, Any] = dict(**profile(data), state=peer.status, offer=choice)
     if peer.status == "connected":
         result["addresses"] = [url for _, url in data["addresses"]]
@@ -208,20 +222,53 @@ def notify(peer, data, body=None):
     return None
 
 
-def count(scope, query):
-    from .models import Folder, Snapshot
-
+def count(scope, query, *, public=False):
     if scope not in ("all", "public", "specific") or (
         scope == "specific" and not query
     ):
         return 0
+    return selection(QUERIES.get(scope, query), public=public).count()
+
+
+def selection(query, *, public):
+    from .models import Folder, Snapshot
+
     # Compile the same smart-folder predicate used by the grant, without
     # saving a preview folder or materializing snapshots or domain groups.
-    folder = Folder(name="Shares", rules={"query": QUERIES.get(scope, query)})
-    return Snapshot.objects.in_folder(
+    folder = Folder(name="Shares", rules={"query": query})
+    matches = Snapshot.objects.in_folder(
         folder.pk,
         folders=[folder, *Folder.objects.all()],
-    ).count()
+    )
+    return matches.filter(permissions="public") if public else matches
+
+
+def review(request, peer, query, *, files, public=False):
+    action = request.POST.get("share_action")
+    if action == "anonymize" and (not files or not query):
+        raise ValueError("Choose captures to re-archive.")
+    if not query:
+        return "", None
+    if public and not files:
+        return peer.share_signer(request.user.pk, query, files).sign_object([]), None
+    matches = selection(query, public=public)
+    if peer.adapter == "kiwix":
+        destination = "Export to Kiwix?"
+    else:
+        name = (
+            peer.name
+            if peer.adapter == "archivebox"
+            else urlsplit(peer.addresses[0]).netloc
+        )
+        destination = f"Share with {name}?"
+    return settings.ARCHIVEBOX_HOST.confirm_share(
+        request,
+        matches,
+        destination,
+        files=files,
+        signer=peer.share_signer(request.user.pk, query, files),
+        previous=(peer.folder.rules or {}).get("approval") if peer.folder_id else None,
+    )
 
 
 def change(request, data, peer):
@@ -251,11 +298,16 @@ def change(request, data, peer):
         return
     choice = offer(args["share"], args.get("query", ""), "", 0)
     query = QUERIES.get(choice["share"], choice["query"])
+    approval = ""
+    if action in ("save", "accept"):
+        approval, prompt = review(request, peer, query, files=True)
+        if prompt:
+            return prompt
     if action == "save":
         # Existing grants are local decisions. Revocation must take effect
         # even when the other server is offline.
         with transaction.atomic():
-            peer.grant(query, request.user)
+            peer.grant(query, request.user, approval=approval)
         if response := notify(peer, data, message(data, peer)):
             update(peer, response[0], used=response[1])
         else:
@@ -275,7 +327,7 @@ def change(request, data, peer):
             raise ValueError("Could not reach the other server.")
         with transaction.atomic():
             update(peer, response[0], used=response[1])
-            peer.grant(query, request.user)
+            peer.grant(query, request.user, approval=approval)
         return
 
     target = data["discovered"].get(key, {})
@@ -298,13 +350,21 @@ def change(request, data, peer):
         )
     if not reply_url:
         raise ValueError("Set a reachable server URL before connecting.")
+    target = Peer(pk=UUID(remote["key"]), name=remote["id"])
+    approval, prompt = review(request, target, query, files=True)
+    if prompt:
+        return prompt
     token = secrets.token_hex(16)
     body = dict(**profile(data), token=token, offer=choice, reply=reply_url)
     reply = fetch(url + PATH, body, loopback=local)
     if reply["state"] != "incoming" or reply["key"] != key:
         raise ValueError("Request was not accepted.")
     with transaction.atomic():
-        connect(reply, "sent", token, [url]).grant(query, request.user)
+        connect(reply, "sent", token, [url]).grant(
+            query,
+            request.user,
+            approval=approval,
+        )
 
 
 def search(peer, query, *, data, search_mode, user, stop_event):

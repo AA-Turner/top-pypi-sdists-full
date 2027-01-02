@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-qr-code
-Version: 5.0.0
+Version: 5.1.0
 Summary: An application that provides tools for displaying QR codes on your Django site.
 Author-email: Philippe Docourt <philippe@docourt.ch>
 Maintainer: Philippe Docourt
@@ -20,6 +20,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Framework :: Django
 Classifier: Framework :: Django :: 5.2
 Classifier: Framework :: Django :: 6.0
@@ -48,7 +49,7 @@ This application depends on the [Segno QR Code generator](https://pypi.org/proje
 
 This app makes no usage of the Django models and therefore do not use any database.
 
-Only Python >= 3.10 is supported. The supported Django versions are 5.2 (LTS), 6.0 and 6.1 (Django 6.x requires Python >= 3.12).
+Only Python >= 3.10 is supported, and the tests run up to Python 3.15. The supported Django versions are 5.2 (LTS), 6.0 and 6.1 (Django 6.x requires Python >= 3.12, and Django itself supports Python 3.15 from version 6.1.3).
 
 ## Features
 
@@ -73,6 +74,7 @@ In order to modify or test this app you may want to install it from the source c
 Clone the [GitHub repository](https://github.com/dprog-philippe-docourt/django-qr-code) and install dependencies:
 ```bash
 git clone https://github.com/dprog-philippe-docourt/django-qr-code
+cd django-qr-code
 pip install -r requirements.txt -r requirements-dev.txt
 python manage.py collectstatic --no-input
 ```

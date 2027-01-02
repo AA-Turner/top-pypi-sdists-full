@@ -24,13 +24,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from krepis.safe_arguments import ArgumentParser
+from krepis.trace_store import upload_trace
 
-from . import lead_run, network, secret_files, swap
+from . import lead_rows, lead_run, network, secret_files, swap
 from .job import agens_line, agens_warnings
 
 if TYPE_CHECKING:
     from . import slot
     from .image import Runner
+    from .metrics import Connection
     from .publish_agens_health import BuildEnvelope
     from .settings import LiveSettings, Settings
 
@@ -138,8 +140,8 @@ def live_container(settings: Settings, deployment: LiveSettings,
 
 def run(*, settings: Settings, agent: str, op: str, deployment: LiveSettings, command: Runner,
         resolve: Callable[[str], str], mount: Callable[[Path], None], release: Callable[[Path], None],
-        s3: slot.ObjectStore, build: BuildEnvelope, now: datetime, mounts: str = "/proc/self/mounts",
-        identity: Callable[[str], tuple[int, int]] | None = None,
+        s3: slot.ObjectStore, build: BuildEnvelope, connect: Callable[[], Connection], now: datetime,
+        mounts: str = "/proc/self/mounts", identity: Callable[[str], tuple[int, int]] | None = None,
         ask: lead_run.Ask | None = None) -> tuple[int, dict[str, object]]:
     """One lead command: its exit status and the structured line `main` prints."""
     leads = deployment.leads
@@ -170,13 +172,13 @@ def run(*, settings: Settings, agent: str, op: str, deployment: LiveSettings, co
     runs = state_root / lead_run.RUNS
     findings: list[dict[str, str]] = []
     if args[0] == "run":
-        def trace(folder: int) -> None:
-            if leads.traces is not None:
-                error = lead_run.upload_trace(folder, args[2], s3, leads.traces,
-                                              now.astimezone(timezone.utc).date().isoformat())
-                if error:
-                    event[lead_run.TRACE_UPLOAD_ERROR] = error
-                    findings.append({"key": lead_run.TRACE_UPLOAD_ERROR, "detail": error})
+        def trace(folder: int) -> str | None:
+            trace_id, error = upload_trace(folder, f"trace-{args[2]}.jsonl.gz", s3, leads.traces,
+                                           now.astimezone(timezone.utc).date().isoformat())
+            if error and leads.traces is not None:
+                event[lead_run.TRACE_UPLOAD_ERROR] = error
+                findings.append({"key": lead_run.TRACE_UPLOAD_ERROR, "detail": error})
+            return trace_id
 
         # Only an API lead runs in the live container itself, whose sandbox holds no write credential.
         try:
@@ -241,11 +243,16 @@ def run(*, settings: Settings, agent: str, op: str, deployment: LiveSettings, co
         fields = {"runs_started": started}
         # The leads record is written whatever the check's exit, so a failed check still shows where each run stands.
         try:
-            published_runs(s3, settings, agent, leads.check_minutes, runs, now)
+            ledger = published_runs(s3, settings, agent, leads.check_minutes, runs, now)
         except lead_run.Refused as refused:
             return failed(refused.code, **refused.detail, runs_started=started)
         except Exception as error:  # noqa: BLE001 - reported by reason code, never with its text
             return failed("lead_ledger_publish_failed", error_type=type(error).__name__, runs_started=started)
+        unstored = lead_rows.store(ledger, connect=connect)
+        if unstored:
+            # Never fails the check: the next one writes these rows again, from the run folder.
+            event[lead_rows.STORE_ERROR] = unstored
+            findings.append({"key": lead_rows.STORE_ERROR, "detail": unstored})
         if unstarted:
             # The check's own exit and Agens's lines stay on the line: a failed dispatch never hides why the check failed.
             return failed("run_dispatch_failed", detail="; ".join(unstarted)[:200], runs_started=started,
@@ -274,7 +281,7 @@ def run(*, settings: Settings, agent: str, op: str, deployment: LiveSettings, co
         fields["tracks_seen"] = len(rows)
         fields["tracks_woken"] = len(idle)
         fields["tracks_skipped"] = skipped
-        findings = [{"key": "track_idle", "detail": track} for track in idle]
+        findings += [{"key": "track_idle", "detail": track} for track in idle]
     else:
         line = agens_line(result.stdout)
         if line is None:
@@ -487,29 +494,6 @@ def _select_idle(rows: list[TrackRow], fires: dict[str, FireEntry]) -> tuple[lis
     return idle, skipped
 
 
-def idle_tracks(stdout: str, fires: object = None, **aliases: object) -> list[str] | None:
-    """The tracks with open items and no live lead whose items changed since the track's last fire, or that have
-    never been fired; None when the lead_tracks line, a count or a newest item time is unreadable.
-
-    Agens ends `lead check` with `lead_tracks`: each listed track, whether a fire holds it, its open sub-issues, and
-    the newest open item's `updated_at` (null when there is none)."""
-    if fires is None:
-        for name in ("ledger", "last_fired", "fired", "last_fires", "fire_ledger"):
-            if name in aliases:
-                fires = aliases.pop(name)
-                break
-    if aliases:
-        raise TypeError(f"unexpected keyword arguments: {', '.join(sorted(aliases))}")
-    tracks = track_rows(stdout)
-    if tracks is None:
-        return None
-    rows, _ = tracks
-    recorded = _fires(fires)
-    if recorded is None:
-        return None
-    return _select_idle(rows, recorded)[0]
-
-
 def ledger_id(agent: str) -> str:
     return f"{agent}-leads"
 
@@ -522,12 +506,15 @@ def _publish_rows(s3: slot.ObjectStore, settings: Settings, agent: str, name: st
 
 
 def published_runs(s3: slot.ObjectStore, settings: Settings, agent: str, minutes: int, runs: Path,
-                   now: datetime) -> None:
+                   now: datetime) -> list[dict[str, object]]:
     """Write `<agent>-leads/latest.json`: one row per lead run (lead_run.ledger), for the console's work-in-flight
-    page beside the issue ledger's rows. Current state only; the run folder is its one home."""
+    page beside the issue ledger's rows. Current state only; the run folder is its one home.
+    Returns the runs, each with its trace id, which the file does not carry."""
     rows = lead_run.ledger(runs, agent, now.timestamp())
-    _publish_rows(s3, settings, agent, "latest.json", now, rows,
+    shown = [{key: run[key] for key in run if key != "trace_id"} for run in rows]
+    _publish_rows(s3, settings, agent, "latest.json", now, shown,
                   schema_version=1, agent=agent, cadence_minutes=minutes)
+    return rows
 
 
 def _no_bot(_: dict[str, object]) -> dict[str, object]:
@@ -559,7 +546,7 @@ def account(name: str) -> tuple[int, int]:
 
 def main(argv: list[str] | None = None, *, s3: slot.ObjectStore | None = None) -> int:
     from . import context as ctx
-    from . import failure_page, slot
+    from . import failure_page, metrics, slot
     from .publish_agens_health import load_builder
     from .settings import Settings
 
@@ -595,7 +582,9 @@ def main(argv: list[str] | None = None, *, s3: slot.ObjectStore | None = None) -
                        command=slot.run_command, resolve=partial(secret_files.ssm_secret, region=settings.region),
                        mount=partial(secret_files.mount_ramfs, binary=settings.mount),
                        release=partial(secret_files.unmount, binary=settings.umount),
-                       s3=store, build=build, now=datetime.now(timezone.utc))
+                       s3=store, build=build, now=datetime.now(timezone.utc),
+                       connect=partial(metrics.connect_store, settings.metrics_dsn_parameter, region=settings.region,
+                                       application_name="agent_lead"))
     failure_page.publish_run_failure(status, line, settings=settings, agents=agents, agent=args.agent,
                                      unit="lead", op=args.op, s3=store, build=build)
     print(json.dumps(line, sort_keys=True))

@@ -9,7 +9,7 @@ from pathlib        import Path
 from collections    import Counter
 from Kekik.standart import projects, open_project, denetle, repeated_keys, aliased, traces, NAMED, method_keys, visible_text
 from Kekik.standart import clock_threshold, internal_fake, loop_envs, dead, vocabulary, unused_classes, unused_exports, unread_functions
-from Kekik.standart import repeated_sets, copied_blocks, blocking_calls, all_files, unescaped, client_names, HTTP_NAMES
+from Kekik.standart import repeated_sets, copied_blocks, blocking_calls, raw_errors, all_files, unescaped, client_names, HTTP_NAMES
 from Kekik          import http
 import ast, subprocess, sys
 
@@ -105,7 +105,7 @@ class Standart(TestCase):
             [client_names(ast.parse(kod).body) for kod in ihlal + serbest],
             [["Response"], ["Headers", "Timeout", "HTTPError"], ["CurlMime", "CurlOpt"], [], [], [], [], [], []]
         )
-        self.assertEqual({*http.__all__}, HTTP_NAMES | {"HttpClient", "SyncHttpClient", "USER_AGENT"})
+        self.assertEqual({*http.__all__}, HTTP_NAMES | {"HttpClient", "SyncHttpClient", "USER_AGENT", "outage_text"})
 
     def test_uretilmis_protobuf_denetlenmez(self):
         adlar = ["Veri/akis_pb2.py", "Veri/akis_pb2_grpc.py", "Veri/pb2.py"]
@@ -151,7 +151,11 @@ class Standart(TestCase):
 
     def test_sablon_sozluk_yontemi_ve_gorunur_metin(self):
         self.assertTrue(all(method_keys(kod) for kod in ("{{ text.copy }}", "{{ text.clear|e }}", "{% if labels.items %}")))
-        self.assertFalse(any(method_keys(kod) for kod in ("{% for k, v in d.items() %}", '{{ d.get("a") }}', "{{ text.copy_label }}")))
+        self.assertFalse(any(
+            method_keys(kod)
+            for kod in ("{% for k, v in d.items() %}", '{{ d.get("a") }}', "{{ text.copy_label }}", "{{ tr('common.copy') }}")
+        ))
+        self.assertTrue(method_keys("{{ tr('common.copy') ~ text.copy }}"))
         var = ("{% set x = 'Hesap bilgileri' %}", "{{ 'Hata' if a else b }}", "{{ 'kp-uc satır kaldı' }}", '{%- macro m(label="Bu sayfada") %}')
         yok = ("{{ ' is-closed' if a }}", "{{ url_for('hesap') }}", "{{ 'CSS/' ~ name }}", "<p>{{ text.title }}</p>", "{{ liste(sinif='kp-sutunlu kp-cift') }}")
         self.assertTrue(all(visible_text(kod) for kod in var))
@@ -310,6 +314,34 @@ class KendiDeposu(TestCase):
     def test_kekik_standarda_uyar(self):
         kok = Path(__file__).parents[1]
         self.assertEqual(denetle(kok), {kok : {}})
+
+
+    def test_ham_hata_metni(self):
+        def sayi(govde, tur="Exception", izinli=frozenset()):
+            return len(raw_errors(satirlar(f"try:\n    pass\nexcept {tur} as hata:\n    {govde}\n").handlers[0], izinli))
+
+        for govde in (
+            "raise HTTPException(500, str(hata))",
+            "raise fastapi.HTTPException(status_code=500, detail=f'Olmadı: {hata}')",
+            "return JSONResponse({'hata' : str(hata)[:200]}, status_code=502)",
+            "metin = f'Olmadı: {hata}'\n    return JSONResponse({'hata' : metin})",
+            "await client.send_message(uye, f'Hata: {hata}')",
+            "await mesaj.edit(hata.args[0])",
+        ):
+            self.assertEqual(sayi(govde), 1, govde)
+
+        for govde in (
+            "konsol.print(hata)\n    raise HTTPException(500, 'Şu an açılamıyor')",
+            "raise HTTPException(hata.status, 'Bulunamadı')",
+            "return JSONResponse({'hata' : okur_metni(hata)})",
+            "raise ValueError(str(hata))",
+        ):
+            self.assertEqual(sayi(govde), 0, govde)
+
+        izinli = {"KaynakHatasi", "SureHatasi"}
+        self.assertEqual(sayi("raise HTTPException(502, str(hata))", "KaynakHatasi", izinli), 0)
+        self.assertEqual(sayi("raise HTTPException(502, str(hata))", "(KaynakHatasi, moduller.SureHatasi)", izinli), 0)
+        self.assertEqual(sayi("raise HTTPException(502, str(hata))", "(KaynakHatasi, ValueError)", izinli), 1)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: elixcee
-Version: 1.10.0
+Version: 1.11.0
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Rust
 Classifier: License :: OSI Approved :: MIT License
@@ -16,8 +16,8 @@ Keywords: excel,vba,excel-vba,macro,xlsx,spreadsheet,static-analysis,testing,hea
 License: MIT
 Requires-Python: >=3.9
 Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
-Project-URL: Changelog, https://github.com/kent-tokyo/elixcee/blob/v1.10.0/CHANGELOG.md
-Project-URL: Documentation, https://github.com/kent-tokyo/elixcee/tree/v1.10.0/docs
+Project-URL: Changelog, https://github.com/kent-tokyo/elixcee/blob/v1.11.0/CHANGELOG.md
+Project-URL: Documentation, https://github.com/kent-tokyo/elixcee/tree/v1.11.0/docs
 Project-URL: Homepage, https://kent-tokyo.github.io/elixcee/
 Project-URL: Issues, https://github.com/kent-tokyo/elixcee/issues
 Project-URL: Repository, https://github.com/kent-tokyo/elixcee
@@ -25,8 +25,8 @@ Project-URL: Repository, https://github.com/kent-tokyo/elixcee
 # elixcee
 
 [![CI](https://github.com/kent-tokyo/elixcee/actions/workflows/ci.yml/badge.svg)](https://github.com/kent-tokyo/elixcee/actions/workflows/ci.yml)
-[![Docs](https://docs.rs/elixcee/badge.svg)](https://docs.rs/elixcee/1.10.0/elixcee/)
-[![Version](https://img.shields.io/badge/version-1.10.0-blue.svg)](https://github.com/kent-tokyo/elixcee/releases/tag/v1.10.0)
+[![Docs](https://docs.rs/elixcee/badge.svg)](https://docs.rs/elixcee/1.11.0/elixcee/)
+[![Version](https://img.shields.io/badge/version-1.11.0-blue.svg)](https://github.com/kent-tokyo/elixcee/releases/tag/v1.11.0)
 [![codecov](https://codecov.io/gh/kent-tokyo/elixcee/graph/badge.svg)](https://codecov.io/gh/kent-tokyo/elixcee)
 [![Ask DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-blue)](https://deepwiki.com/kent-tokyo/elixcee)
 
@@ -35,7 +35,7 @@ files, recalculate supported formulas, and run or diagnose data-processing VBA
 without Microsoft Excel. A CLI, reusable Rust/WASM runtime crates, and an
 experimental JavaScript/WASM package are also included.
 
-The current release is `1.10.0`. The browser playground demonstrates range
+The current release is `1.11.0`. The browser playground demonstrates range
 selection, cell editing, formatting, filters, tables, chart previews,
 worksheet-backed Pivot summaries, sheet operations, formula recalculation, and
 bounded VBA execution.
@@ -137,7 +137,10 @@ elixcee check <file.bas>... [--entry MacroName] [--json]
 elixcee snapshot <workbook.xlsx|ods> [--json]
 elixcee validate <workbook.xlsx> [--json]
 elixcee repair <workbook.xlsx> [-o fixed.xlsx] [--json]
-elixcee report <workbook.xlsm> [--verify] [--macro Name]... [--html out.html] [--json]
+elixcee audit <workbook.xlsx> [--json]
+elixcee diff <before.xlsx> <after.xlsx> [--json]
+elixcee report <workbook.xlsm> [--verify] [--macro Name]... [--sequence] [--expect after.xlsm]
+               [--excel-compat] [--html out.html] [--json]
 elixcee report --directory <folder> [--verify] [--html out.html] [--json]
 elixcee diagnose <file.bas>... <MacroName> --file input.xlsx [--json]
 elixcee test-workbook fixture.toml [--json]
@@ -150,10 +153,19 @@ on. By default it only reads the file.
 
 `--verify` also recalculates every formula and compares it with the value Excel
 saved in the file, and `--macro Name` runs that macro in memory, with no file
-access. Nothing is written back. The verdict is `verified` only when nothing was
-found, every formula matched and, if there are macros, the named ones ran;
-it does not show that a macro's results match Excel's. A file saved by another
-library may hold placeholder values, which then show as differences. `--directory` reports on
+access. Nothing is written back. Formulas that follow `NOW`, `TODAY` or `RAND`
+are not compared, and each differing cell is labelled `propagated`, `external`,
+`unsupported`, `rounding` or `unexplained`. A file saved by another library may
+hold placeholder values, which then show as differences.
+
+The verdict is `verified` only when nothing was found and every formula matched.
+A workbook with macros also needs `--expect after.xlsm`, a copy saved by Excel
+after it ran the same macros, to end with the same cells: that a macro ran does
+not show that its results are right. `--sequence` runs several `--macro`s one
+after another on one copy, and `--excel-compat` follows Excel where the VBA
+defaults differ. The JSON lists under `unchecked` what was not looked at.
+
+`--directory` reports on
 a whole folder, and `--html` writes a page for people who do not use a terminal.
 
 `validate` finds the structural problems that make Excel offer to repair a
@@ -162,6 +174,10 @@ them, and recovers files that do not open at all (a truncated download, a
 broken ZIP, malformed XML), into a new file with a list of every change
 ([docs](docs/repair.md)). Use `--json` for automation. The stable output contract is documented in
 [docs/agent-contract.md](docs/agent-contract.md).
+
+`audit` reports formulas that look wrong next to their neighbours, and
+`Vm.analyze_structural_edit()` shows what a row or column change would break
+before you make it ([docs](docs/audit.md)).
 
 ## MCP server
 

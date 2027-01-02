@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import os
+import time
+from collections.abc import Callable
+from contextlib import ExitStack
+from pathlib import Path
 
 from ....foundation.os_backend import os_backend as oscompat
 from ....foundation.durable import durable
@@ -314,3 +318,82 @@ def ask_worker_to_step_aside(feature: str, directory: str | None = None) -> bool
     except OSError:
         return False
     return True
+
+
+#: A stop ask no worker reads as its own: every release exits on it.
+_DELETED = "queue-deleted"
+#: The most `delete_queue` waits for a worker: past the longest one request of it takes.
+_DELETE_WAIT_SECONDS = 60.0
+
+
+def delete_queue(directory: Path, *, wait_seconds: float = _DELETE_WAIT_SECONDS) -> bool:
+    """Delete the queue at ``directory`` and all it holds, the queues of other keys under it too. Each one's worker is
+    asked to stop and waited for first: one still sending would write in the folder while it goes, or make it again.
+    False when one did not stop in time: the queue is kept, and the worker ends at its next look."""
+    from ..journal.paths import _remove_queue, credential_queue_dirs
+    from ..journal.journal import Journal
+
+    def have_others_stopped(_queue: Path) -> bool:
+        return all(_lease_is_free(journal) and _lease_is_free(journal, str(journal.dir / ".drain.lock"))
+                   for journal in map(Journal, credential_queue_dirs(directory)))
+
+    if not directory.is_dir():
+        return True
+    trash = directory.with_name(f".deleted-{directory.name}-{time.time_ns()}")
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        for queue in (directory, *credential_queue_dirs(directory)):
+            _ask_to_stop(queue)
+        if _remove_queue(directory, trash, is_spent=have_others_stopped):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(1.0)  # a worker looks for a stop ask every half second
+
+
+def move_unsent_writes(directory: Path, take: Callable[[dict], None], *, wait_seconds: float = _DELETE_WAIT_SECONDS) -> bool:
+    """Give ``take`` every write still to send in the queue at ``directory`` alone, in order; each one's file goes once
+    it returns. The queue's worker is stopped first, as `delete_queue` does. False when it did not stop in time."""
+    import json
+
+    from ..journal.journal import Journal
+
+    journal = Journal(directory)
+    if not any(_list_unsent(journal)):
+        return True
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        _ask_to_stop(directory)
+        with ExitStack() as held:
+            try:
+                for name in (".drain.lock", ".worker.lock", ".append.lock"):
+                    held.enter_context(durable.file_lock(directory / name, timeout=0))
+            except durable.AppendLockBusy:
+                pass
+            else:
+                for path in _list_unsent(journal):
+                    take(json.loads(path.read_text()))
+                    path.unlink()
+                _stop_path(journal).unlink(missing_ok=True)
+                return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(1.0)  # a worker looks for a stop ask every half second
+
+
+def _list_unsent(journal) -> list[Path]:
+    """The queue's writes still to send, set-aside ones too, in the order they were queued (their names sort so)."""
+    return sorted((*journal.ops_dir.glob("*.json"), *(journal.dir / "held").glob("*.json")), key=lambda path: path.name)
+
+
+def _ask_to_stop(directory: Path) -> None:
+    """Asked each time: a worker that just started may have taken the last ask for its predecessor's."""
+    import json
+
+    from ..journal.journal import Journal
+
+    try:
+        durable.write_text_atomic(
+            _stop_path(Journal(directory)), json.dumps({"kinds": [_DELETED]}) + "\n", mode=0o600)
+    except OSError:
+        pass  # a disk that takes no write: the worker, if any, is waited for all the same

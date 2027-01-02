@@ -29,6 +29,7 @@ from probe.sdk.capture.lineage.lineage import (
     OWNER_PID_ENV,
     READS_ENV,
     _PROBE_FRAME_DEPTH,
+    _active,
     _client_url,
     _env_on,
     _token_id,
@@ -624,20 +625,22 @@ def prepare_child(
     if not enabled(None) or not _env_on(env.get(READS_ENV)):
         return False
     try:
-        directory = run_dir(run_id)
-        site_dir = _write_site(run_id)
+        state = _active.get(run_id)
+        directory = state.directory if state else run_dir(run_id)
+        site_dir = _write_site(directory)
         if capture_outputs is False:
             env[WRITES_ENV] = "0"  # the child's hook reads its environment
         # What the child's hook will do: it reads only its environment.
         writes = _env_on(env.get(WRITES_ENV)) and _env_on(env.get(OUTPUTS_ENV))
         _write_owner(
             run_id,
+            directory=directory,
             base_url=base_url or _client_url(client),
             token_id=_token_id(client),
             ignore=ignore,
             writes=writes,
         )
-        _mark_live(run_id)
+        _mark_live(directory)
     except OSError as exc:
         _diagnostics.warn(f"probe: read capture for the child could not start: {exc}")
         return False
@@ -652,9 +655,9 @@ def prepare_child(
     return True
 
 
-def _write_site(run_id: str) -> Path:
+def _write_site(directory: Path) -> Path:
     """The run's ``site`` folder holding the child hook's ``sitecustomize.py``."""
-    site_dir = run_dir(run_id) / "site"
+    site_dir = directory / "site"
     with internal():
         site_dir.mkdir(parents=True, exist_ok=True)
         (site_dir / "sitecustomize.py").write_text(CHILD_SITE_CODE, encoding="utf-8")

@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import shutil
 import sys
@@ -16,10 +17,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from oc_box import guarded_discard
 from oc_box import native_preflight, native_runtime_guard, native_tabs
 from oc_box import oc_box as box
 from oc_box import runtime_safeguard as guard
 from oc_box import uninstall_tty, workspace_control, workspace_service
+from slow_engine import slow_engine
 
 
 OLD = "2.3.2"
@@ -82,6 +85,7 @@ class RuntimeSafeguardTests(unittest.TestCase):
                 guard.HostBinary, "command", return_value="/pinned/native/opencode"
             ),
             patch.object(guard, "_probe_digest", return_value="4" * 64),
+            patch.object(guard, "purge_blocker", return_value=""),
         ):
             yield
 
@@ -356,6 +360,60 @@ class RuntimeSafeguardTests(unittest.TestCase):
                     ):
                         self.fail("unsupported setup entered admission")
                 inspect.assert_not_called()
+
+    def test_guard_is_not_switched_on_where_the_workspace_could_not_be_purged(self):
+        reason = "Guarded disposal requires a verified Podman 6.2.0 executable."
+        with (
+            self.synthetic_admission(version=OLD),
+            patch.object(guard, "purge_blocker", return_value=reason),
+        ):
+            with self.assertRaisesRegex(box.BoxError, "not switched on.*" + reason):
+                with guard.admit(box, self.path, self.data, self.args(), None):
+                    self.fail("a workspace was enrolled with no way to remove it")
+            self.assertIsNone(guard.load(box, self.path))
+
+    def test_an_enrolled_workspace_keeps_starting_where_it_could_not_be_purged(self):
+        record = self.seed()
+        with (
+            self.synthetic_admission(version=OLD),
+            patch.object(guard, "purge_blocker", side_effect=AssertionError),
+        ):
+            with guard.admit(box, self.path, self.data, self.args(), record):
+                pass
+
+    def test_only_an_optional_enrollment_is_refused_for_want_of_a_way_out(self):
+        migration = guard.entrypoint_migration
+        with patch.object(guard, "purge_blocker", return_value="Synthetic reason."):
+            for data, converting in (
+                ({}, True),
+                ({migration.RETIRE: {}}, False),
+                ({migration.RECEIPT: {}}, False),
+            ):
+                output = io.StringIO()
+                with (
+                    self.subTest(data=data, converting=converting),
+                    contextlib.redirect_stderr(output),
+                ):
+                    guard._require_removable(box, data, converting)
+                    self.assertRegex(output.getvalue(), "cannot purge.*Synthetic")
+            with self.assertRaisesRegex(box.BoxError, "not switched on.*Synthetic"):
+                guard._require_removable(box, {}, False)
+
+    def test_purge_blocker_names_why_the_store_cannot_be_opened(self):
+        refused = guarded_discard.Refused("Guarded disposal requires another Podman.")
+        for failure, expected in (
+            (refused, str(refused)),
+            (OSError("private path"), guard._REMOVAL_ENGINE_ERROR),
+        ):
+            with (
+                self.subTest(failure=type(failure).__name__),
+                patch.object(guarded_discard, "Engine", side_effect=failure),
+            ):
+                self.assertEqual(guard.purge_blocker(box), expected)
+        with patch.object(
+            guarded_discard, "Engine", return_value=contextlib.nullcontext()
+        ):
+            self.assertEqual(guard.purge_blocker(box), "")
 
     def test_saved_device_nodes_use_pinned_admission_without_option_changes(self):
         data = {**self.data, "devices": ["/dev/accel/accel0", "/dev/dri/renderD128"]}
@@ -813,6 +871,10 @@ class RuntimeSafeguardTests(unittest.TestCase):
             with self.assertRaisesRegex(box.BoxError, "no substitute"):
                 box._stop_selected(self.path, self.data, admitted=True)
             self.assertEqual(stop.call_count, 2)
+            cut_off = {**idle, "State": {**idle["State"], "Status": "initialized"}}
+            inspect.side_effect = [cut_off, idle]
+            box._stop_selected(self.path, self.data, admitted=True)
+            self.assertEqual(stop.call_count, 3)
 
     def test_selected_engine_must_be_local_even_without_remote_environment_flags(self):
         migration = guard.entrypoint_migration
@@ -911,6 +973,177 @@ class RuntimeSafeguardTests(unittest.TestCase):
             workspace_control.ControlError, "uncertain-control"
         ):
             workspace_control.require_certain(self.path)
+
+    def start_on_slow_engine(self, costs, during=lambda _name: None):
+        """Guarded start against calls taking ``costs`` seconds."""
+        token = workspace_control.capture(self.path)
+        signature = ("project", "work", "/synthetic/mountpoint", "home")
+        dispatched = []
+        volume = {
+            "Name": VOLUME,
+            "Driver": "local",
+            "Labels": {box.LABEL: self.data["id"]},
+            "Mountpoint": signature[2],
+        }
+
+        def respond(args):
+            if args[:2] == ["volume", "inspect"]:
+                return json.dumps([volume])
+            if args[:2] != ["container", "inspect"]:
+                return ""
+            running = "start" in dispatched
+            state = {
+                "Status": "running" if running else "exited",
+                "Running": running,
+                "Pid": 123 if running else 0,
+                "ConmonPid": 123 if running else 0,
+                "Paused": False,
+                "Restarting": False,
+            }
+            info = {
+                "Id": CONTAINER,
+                "Config": {"Labels": {box.LABEL: self.data["id"]}},
+                "Mounts": [{}, {}],
+                "State": state,
+            }
+            return json.dumps([info])
+
+        def seconds(args):
+            name = args[0] if args[0] in ("start", "volume", "exec") else "inspect"
+            if name in ("inspect", "volume") and "start" in dispatched:
+                name = "verify"
+            dispatched.append(name)
+            during(name)
+            return costs.get(name, costs.get("default", 0))
+
+        scope = guard.Admission(
+            self.path,
+            self.binary,
+            None,
+            self.record,
+            (CONTAINER, signature),
+            token,
+            transition=True,
+            engine_env={"PATH": "/usr/bin"},
+        )
+        with (
+            slow_engine(respond, seconds),
+            patch.object(box, "validate_project", return_value=self.project),
+            patch.object(box, "find_workspace", return_value=(self.path, self.data)),
+            patch.object(guard.workspace_identity, "same_project", return_value=True),
+            patch.object(
+                guard.history_recovery,
+                "passive_workspace_mounts",
+                return_value=signature,
+            ),
+            patch.object(box, "check_resource_controllers"),
+        ):
+            try:
+                scope.start(box, self.data)
+            except box.BoxError as error:
+                return error, dispatched
+        return None, dispatched
+
+    def test_slow_checks_do_not_leave_guarded_start_uncertain(self):
+        # Two reads before the start use 18 of their 20 seconds; three after it.
+        error, dispatched = self.start_on_slow_engine({"default": 9})
+        self.assertIsNone(error)
+        self.assertEqual(dispatched.count("start"), 1)
+        workspace_control.require_certain(self.path)
+
+    def test_guarded_start_or_its_check_over_its_own_limit_stays_uncertain(self):
+        for slow in ("start", "verify"):
+            with self.subTest(slow):
+                self.setUp()
+                error, dispatched = self.start_on_slow_engine({slow: 16})
+                self.assertIsNotNone(error)
+                self.assertEqual(dispatched.count("start"), 1)
+                with self.assertRaisesRegex(
+                    workspace_control.ControlError, "uncertain-control"
+                ):
+                    workspace_control.require_certain(self.path)
+
+    def test_ctrl_c_and_hangup_wait_until_the_guarded_start_is_verified(self):
+        for number in (signal.SIGINT, signal.SIGHUP):
+            for moment in ("start", "verify"):
+                with self.subTest(number=number, moment=moment):
+                    self.setUp()
+                    shielded, uncertain = [], []
+
+                    def interrupt(name):
+                        if name == moment and not shielded:
+                            shielded.append(box._UNINTERRUPTIBLE.get())
+                            signal.raise_signal(number)
+
+                    def delivered(*_):
+                        uncertain.append(
+                            workspace_control.disposal_observation(self.path)[1]
+                        )
+
+                    previous = signal.signal(number, delivered)
+                    try:
+                        error, _ = self.start_on_slow_engine({}, interrupt)
+                    finally:
+                        signal.signal(number, previous)
+                    self.assertIsNone(error)
+                    self.assertEqual(shielded, [True])
+                    # Delivered once, and only after the fence was cleared.
+                    self.assertEqual(uncertain, [False])
+
+    def test_ctrl_c_during_guarded_start_does_not_leave_the_workspace_fenced(self):
+        def interrupt(name):
+            if name == "start":
+                signal.raise_signal(signal.SIGINT)
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.start_on_slow_engine({}, interrupt)
+        workspace_control.require_certain(self.path)
+
+    def test_ctrl_c_does_not_clear_the_fence_of_an_unverified_guarded_start(self):
+        def interrupt(name):
+            if name == "start":
+                signal.raise_signal(signal.SIGINT)
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.start_on_slow_engine({"verify": 16}, interrupt)
+        with self.assertRaisesRegex(
+            workspace_control.ControlError, "uncertain-control"
+        ):
+            workspace_control.require_certain(self.path)
+
+    def test_guarded_stop_also_stops_a_container_whose_start_was_cut_off(self):
+        state = {
+            "Status": "initialized",
+            "Running": False,
+            "Paused": False,
+            "Restarting": False,
+            "Pid": 123,
+            "ConmonPid": 124,
+        }
+        engine = {"PATH": "/usr/bin"}
+
+        def stop(*args, **_):
+            self.assertEqual(
+                args, ("--remote=false", "stop", "--time", "10", CONTAINER)
+            )
+            state.update(Status="exited", Pid=0, ConmonPid=0)
+
+        with (
+            patch.object(box, "find_workspace", return_value=(self.path, self.data)),
+            patch.object(guard, "load", return_value=self.record),
+            patch.object(
+                guard.entrypoint_migration, "engine_environment", return_value=engine
+            ),
+            patch.object(guard.entrypoint_migration, "require_local_engine"),
+            patch.object(
+                box,
+                "inspect_owned",
+                side_effect=lambda *_, **__: {"Id": CONTAINER, "State": dict(state)},
+            ),
+            patch.object(box, "podman", side_effect=stop) as podman,
+        ):
+            box._stop_selected(self.path, self.data, admitted=True)
+        podman.assert_called_once()
 
     def test_v2_staged_stop_does_not_dispatch_without_admission(self):
         data = {**self.data, guard.entrypoint_migration.RETIRE: {}}
@@ -1342,6 +1575,7 @@ class RuntimeSafeguardTests(unittest.TestCase):
         error.legacy_entrypoint = CONTAINER
         with (
             patch.object(guard, "_inspect", side_effect=error),
+            patch.object(guard, "purge_blocker", return_value="Synthetic reason."),
             patch.object(sys.stdin, "isatty", return_value=False),
             patch.object(guard, "pinned_host") as preflight,
             patch.object(guard.entrypoint_migration, "convert") as convert,
@@ -2557,6 +2791,7 @@ class RuntimeSafeguardTests(unittest.TestCase):
         # 1. Fresh digest-slot workspace (ready=False, previous=None, command="start") IS admitted cleanly!
         with (
             self.synthetic_admission(OLD),
+            patch.object(guard, "purge_blocker", side_effect=AssertionError),
             patch.object(
                 box, "find_workspace", return_value=(self.path, fresh_slot_data)
             ),

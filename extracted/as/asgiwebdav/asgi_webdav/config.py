@@ -55,6 +55,7 @@ class User:
     permissions: list[str]
 
     admin: bool = False
+    allow_home_dir: bool = True
 
 
 @dataclass
@@ -100,10 +101,11 @@ class Provider:
     uri: str
     type: str = ""
 
+    allow_symlinks: bool = False
     home_dir: bool = False
-    read_only: bool = False
     ignore_property_extra: bool = True
     max_depth: int = DEFAULT_PROVIDER_MAX_DEPTH
+    read_only: bool = False
 
     def __post_init__(self) -> None:
         if (
@@ -197,7 +199,8 @@ class Logging:
     level: LoggingLevel = LoggingLevel.INFO
     display_datetime: bool = True
     use_colors: bool = True
-    access_log: bool = True  # TODO Impl
+    access_log: bool = True
+    admin_log: bool = False
 
 
 @dataclass

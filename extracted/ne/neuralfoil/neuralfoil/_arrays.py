@@ -78,12 +78,90 @@ def library(value: Any) -> ModuleType:
     return array.__array_namespace__()  # The Python array API standard, which JAX follows
 
 
-def as_like(x: Array, like: Array) -> Array:
-    """Convert an array to the library, type, and device of another one. CasADi takes NumPy's."""
+def as_like(x: Array, like: Array, dtype: Any = None) -> Array:
+    """
+    Convert an array to the library, type, and device of another one. CasADi takes NumPy's.
+
+    PyTorch can also get another `dtype`.
+    """
     if is_torch(like):
-        return sys.modules["torch"].as_tensor(x, dtype=like.dtype, device=like.device)
+        torch, dtype = sys.modules["torch"], dtype or like.dtype
+        if like.is_cuda and not is_torch(x) and not torch_is_compiling():
+            # Numbers are made on the GPU, which takes less time than a copy. But beyond the range of
+            # single precision, `full()` raises an error, and a copy gives infinity
+            if np.ndim(x) == 0 and not 3.4e38 < abs(x) < np.inf:
+                return torch.full((), float(x), dtype=dtype, device=like.device)
+            if torch.cuda.is_initialized() and torch.cuda.is_current_stream_capturing():
+                return _copied_by_graph(x, dtype, like.device)
+        return torch.as_tensor(x, dtype=dtype, device=like.device)
     xp = library(like)
     return x if xp is np or is_casadi(like) else xp.asarray(x, dtype=like.dtype)
+
+
+def _copied_by_graph(x: np.ndarray, dtype: Any, device: Any) -> Array:
+    """
+    Copy an array to the GPU while a CUDA graph is captured (`torch.cuda.graph()`). Nothing may wait
+    for the GPU then, so each replay copies the array again, from pinned memory, which PyTorch keeps
+    as long as the graph.
+    """
+    torch = sys.modules["torch"]
+    if torch.__version__ < "2.11":  # There, pinned memory makes the capture fail
+        raise RuntimeError(
+            "Before PyTorch 2.11, NeuralFoil can only run in a CUDA graph after an ordinary call with "
+            "the same options, and if its inputs are numbers or tensors on the GPU, not arrays of NumPy."
+        )
+    return torch.as_tensor(x, dtype=dtype).pin_memory().to(device, non_blocking=True)
+
+
+# NeuralFoil's own arrays on each GPU, by identity, with the arrays themselves
+_on_gpu: dict[tuple, tuple[np.ndarray, Array]] = {}
+
+
+def constant(x: np.ndarray, like: Array, dtype: Any = None) -> Array:
+    """
+    Convert one of NeuralFoil's own arrays, such as a weight, like `as_like()`.
+
+    A GPU gets it once, for all later calls. So nobody may write to the result, and `x` must be an
+    array that lives as long as the program.
+    """
+    torch = sys.modules.get("torch")
+    if (
+        not is_torch(like)
+        or not like.is_cuda
+        or torch_is_compiling()
+        or type(torch.empty(0)) is not torch.Tensor  # PyTorch traces this, without any numbers
+    ):
+        return as_like(x, like, dtype)
+    key = id(x), dtype or like.dtype, like.device
+    if key not in _on_gpu:
+        if torch.cuda.is_current_stream_capturing():
+            return as_like(x, like, dtype)
+        # In a new thread, because PyTorch's modes and transforms, such as `torch.inference_mode()`
+        # and `torch.func.grad()`, act on one thread, and the tensor must not depend on them
+        try:
+            from concurrent.futures import ThreadPoolExecutor  # Here, since it takes 3 ms
+
+            with ThreadPoolExecutor(1) as thread:
+                copy = thread.submit(torch.tensor, x, dtype=key[1], device=key[2])
+        except RuntimeError:  # Python starts no more threads once the main thread has ended
+            return as_like(x, like, dtype)
+        _on_gpu[key] = x, copy.result()
+    return _on_gpu[key][1]
+
+
+def cholesky(x: Array) -> Array:
+    """
+    Factorize matrices, which must be positive definite. Others raise an error, but PyTorch's check
+    would wait for a GPU, so there they give NaN.
+    """
+    linalg = library(x).linalg
+    return linalg.cholesky_ex(x).L if is_torch(x) and x.is_cuda else linalg.cholesky(x)
+
+
+def inverse(x: Array) -> Array:
+    """Invert matrices, which must be regular. PyTorch's check would wait for a GPU."""
+    linalg = library(x).linalg
+    return linalg.inv_ex(x).inverse if is_torch(x) and x.is_cuda else linalg.inv(x)
 
 
 def full_precision(x: Array) -> AbstractContextManager:
@@ -208,8 +286,8 @@ def flip_features(x: Array, flip: _spec.LatentFlip) -> Array:
         return x @ flip.matrix
     indices = flip.indices
     if is_torch(x):  # On a GPU, compiled training is 20% slower with indices from NumPy
-        indices = sys.modules["torch"].as_tensor(indices, device=x.device)
-    return x[..., indices] * as_like(flip.signs, x)
+        indices = constant(indices, x, dtype=sys.modules["torch"].int64)
+    return x[..., indices] * constant(flip.signs, x)
 
 
 def stack_symmetry_branches(x: Array, x_flipped: Array) -> Array:

@@ -13,7 +13,7 @@ another one it starts again, silently unless that log holds a reply written sinc
 time, by the replies themselves."""
 
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -130,6 +130,21 @@ def _renumbered(told: Told, log: str) -> bool:
     return told.log is not None and told.log != log and told.log.rpartition("#")[0] == log.rpartition("#")[0]
 
 
+def _failure(session: Session) -> tuple[str | None, str | None]:
+    """The failure it is in, as `Told.failed` keeps it, and how it was told if as a limit that is over. One its agent
+    waits out is told by its own time, and once more when it is over and the agent has not gone on."""
+    failed, goes_on = episode(session), session.continues
+    error = session.pending.error if session.pending else None
+    if failed is None or error is None or error.since is None:
+        return failed, failed
+    own = f"{failed}@{error.since.isoformat()}"
+    over = f"{own}:over"
+    if goes_on is not None and goes_on.state in ("over", "blocked", "not_known"):
+        return over, over
+    # That it is offered, set, cancelled or on its way is no news: the same failure as with nothing said.
+    return own if goes_on is not None and goes_on.by == "agent" else failed, over
+
+
 class Turns:
     def __init__(self, directory: SessionDirectory, clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
         self.directory = directory
@@ -170,6 +185,25 @@ class Turns:
             after = more.items[-1].seq
         return _Log(log, read.latest_seq, [_reply(items[s]) for s in sorted(items) if _is_reply(items[s])])
 
+    def not_of(self, session: Session, told: Told, last: str, heads: Sequence[str]) -> tuple[bool, str | None]:
+        """Of a session that finished since `told`, saying `last`: what it said last in a turn that none of the
+        messages opening with `heads` began. None: every new reply answers one of those. First whether that is sure:
+        its log can be read, and has `last` (a hook tells of it sooner, and cut)."""
+        read = self._read(session, 0, ALL)
+        if read is None:
+            return False, None
+        log = _Log(_log_id(session, read), read.latest_seq, [_reply(i) for i in read.items if _is_reply(i)])
+        new, theirs, found = {r.seq: " ".join((r.text or "").split()) for r in _new(told, log)}, False, None
+        known = " ".join(last.split())
+        whole = not known.endswith("…")
+        known = known.removesuffix("…")
+        for item in read.items:
+            if item.kind == ConversationItemKind.PROMPT:
+                theirs = (item.text or "").lstrip().startswith(tuple(heads))
+            elif item.seq in new and not theirs:
+                found = item.text or found
+        return any(text == known if whole else text.startswith(known) for text in new.values()), found
+
     # --- what is new --------------------------------------------------------------------------
 
     def baseline(self, session: Session) -> Mark:
@@ -183,7 +217,7 @@ class Turns:
             mark.told.awaited = False  # it is there already: the next with that text is another turn's
             # Its machine's clock can be ahead of this one's: not newer than itself.
             mark.told.at = max(mark.told.at, log.replies[-1].at or 0)
-        mark.told.failed = episode(session)
+        mark.told.failed, _ = _failure(session)
         self._moved(mark, "", (log.id, log.latest) if log else None)
         return mark
 
@@ -192,10 +226,19 @@ class Turns:
         mark.held = False
         if session.state == AgentState.UNKNOWN:  # not read yet, or interrupted: it says nothing
             return None
+        if session.offline and session.state in APPROVABLE_STATES:
+            return None  # its last report, which needs nobody now: told once its computer is back, if it still does
+        if not self.directory.limit_read(session):  # whether its agent goes on by itself is known in a moment
+            mark.held = True
+            return None
         before, mark.state = mark.state, session.state.value
-        if (failed := episode(session)) is not None:
+        failed, as_over = _failure(session)
+        if failed is not None:
             turn = self.directory.replied(session.id)
-            known, said_last = failed == mark.told.failed, (digest(session.last_message), turn[1] if turn else None)
+            known, said_last = (
+                mark.told.failed in (failed, as_over),
+                (digest(session.last_message), turn[1] if turn else None),
+            )
             if known and said_last == (mark.told.reply, mark.told.ended):
                 return None
             # What it said in that turn, now or later, is told with the failure: no finished turn once it is over.

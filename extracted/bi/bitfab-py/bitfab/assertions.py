@@ -1,19 +1,25 @@
 from __future__ import annotations
 
-from typing import TypedDict
-from urllib.parse import quote
+from collections.abc import Sequence
+from typing import Literal, TypedDict
+from urllib.parse import quote, urlencode
 
+from bitfab.assertion_status import AssertionStatus
 from bitfab.http import HttpClient
 from bitfab.traces import (
     ReadTraceAssertion,
     SaveAssertion,
     SavedTraceAssertion,
+    TraceAssertion,
     TraceAssertionSource,
     _fill_status_fields,
     _save_assertions_payload,
 )
 
 SCENARIO_ASSERTIONS_PATH = "/api/sdk/scenarios/assertions"
+ASSERTIONS_PATH = "/api/sdk/assertions"
+
+AssertionSort = Literal["newest", "least_jitter", "most_jitter"]
 
 
 class ScenarioAssertionsUpdate(TypedDict):
@@ -29,6 +35,33 @@ class ScenarioAssertionsResult(TypedDict):
     scenarioId: str
     traceId: str | None
     assertions: list[ReadTraceAssertion]
+
+
+class AssertionJitter(TypedDict):
+    """How often an assertion got both a pass and a fail across the attempts of one experiment, over its latest 10 experiments with several attempts.
+
+    ``experiments`` counts those that gave it a verdict on two or more
+    attempts, and ``differingExperiments`` how many of those gave both.
+    Counted in the background, a few minutes after an experiment's verdicts
+    arrive.
+    """
+
+    experiments: int
+    differingExperiments: int
+
+
+class ListedAssertion(TraceAssertion):
+    """An assertion returned by ``assertions.list``, with its jitter."""
+
+    jitter: AssertionJitter
+
+
+class AssertionPage(TypedDict):
+    """One page of assertions. Pass ``nextCursor`` back as ``cursor`` while ``hasMore`` is true."""
+
+    assertions: list[ListedAssertion]
+    nextCursor: str | None
+    hasMore: bool
 
 
 def _scenario_assertions_path(scenario_id: str, suffix: str = "") -> str:
@@ -145,3 +178,51 @@ class AssertionsClient:
             {"assertionIds": assertion_ids},
         )
         return result["archived"]
+
+    def list(
+        self,
+        *,
+        statuses: Sequence[AssertionStatus] | None = None,
+        trace_function_key: str | None = None,
+        category_id: str | None = None,
+        invariant_id: str | None = None,
+        scenario_id: str | None = None,
+        dirty: bool | None = None,
+        sort: AssertionSort | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> AssertionPage:
+        """List one page of assertions across scenarios, narrowed by every filter given.
+
+        Omit ``statuses`` for every status. ``category_id="unfiled"`` matches
+        assertions in no category. ``dirty=True`` keeps only the assertions
+        whose scenario or invariant changed after they were written, and
+        ``dirty=False`` only the others.
+
+        ``sort`` defaults to ``"newest"``. ``"least_jitter"`` puts the
+        assertions whose attempts agree most often first, and
+        ``"most_jitter"`` those that agree least often. Assertions with nothing
+        to compare come last in both.
+
+        ``limit`` is 1 to 100 and defaults to 25. Pass ``nextCursor`` from the
+        result as ``cursor``, with the same filters and sort, to fetch another
+        page.
+        """
+        given = {
+            "statuses": None if statuses is None else ",".join(statuses),
+            "traceFunctionKey": trace_function_key,
+            "categoryId": category_id,
+            "invariantId": invariant_id,
+            "scenarioId": scenario_id,
+            "dirty": None if dirty is None else str(dirty).lower(),
+            "sort": sort,
+            "limit": limit,
+            "cursor": cursor,
+        }
+        query = urlencode(
+            {key: value for key, value in given.items() if value is not None}
+        )
+        page = self._http_client.get(
+            f"{ASSERTIONS_PATH}?{query}" if query else ASSERTIONS_PATH
+        )
+        return {**page, "assertions": _fill_status_fields(page["assertions"])}  # type: ignore[return-value]

@@ -13,6 +13,7 @@ from asgi_webdav.constants import (
     DAVDepth,
     DAVLockObj,
     DAVLockScope,
+    DAVMethod,
     DAVPath,
     DAVRangeType,
     DAVRequestBodyLock,
@@ -22,11 +23,16 @@ from asgi_webdav.constants import (
     DAVRequestRange,
     DAVResponseContentRange,
     DAVTime,
+    DAVUser,
 )
 from asgi_webdav.exceptions import DAVCodingError, DAVException
 from asgi_webdav.lock import DAVLockKeeper
 from asgi_webdav.property import DAVProperty, DAVPropertyBasicData, PropfindMode
-from asgi_webdav.provider.common import DAVProvider, get_response_content_range
+from asgi_webdav.provider.common import (
+    DAVIfContext,
+    DAVProvider,
+    get_response_content_range,
+)
 from asgi_webdav.request import DAVRequest
 from asgi_webdav.response import DAVResponse
 
@@ -48,6 +54,7 @@ CONFIGURED_LOCK_TIMEOUT_MAX = 100
 OVER_LIMIT_LOCK_TIMEOUT = 999
 REQUESTED_LOCK_TIMEOUT = 50
 EXISTING_LOCK_TIMEOUT = 80
+IF_CONTEXT_USERNAME = "alice"
 
 
 @pytest.fixture
@@ -67,6 +74,28 @@ def dav_provider() -> Generator[DAVProvider, None, None]:
 
 
 # ---- unit: infrastructure and small helpers (RFC 7233 range helper) ----
+
+
+@pytest.mark.asyncio
+async def test_do_head_preserves_non_200_status(
+    dav_provider: DAVProvider, mocker: MockerFixture
+) -> None:
+    request = create_dav_request_object(method=DAVMethod.HEAD, path=RES_PATH_1.raw)
+    mocker.patch.object(
+        dav_provider,
+        "_do_head",
+        AsyncMock(return_value=(403, None)),
+    )
+    response = await dav_provider.do_head(request)
+    assert response.status == 403
+
+    mocker.patch.object(
+        dav_provider,
+        "_do_head",
+        AsyncMock(return_value=(404, None)),
+    )
+    response = await dav_provider.do_head(request)
+    assert response.status == 404
 
 
 def test_get_response_content_range() -> None:
@@ -171,9 +200,12 @@ async def test_get_res_etag_from_res_path_delegates(
         return_value='"etag"',
     )
     # the delegate receives the provider-relative path (prefix stripped)
+    # and the username for home_dir scoping
     full_path = DEFAULT_PREFIX.add_child(RES_PATH_1)
-    assert await dav_provider._get_res_etag_from_res_path(full_path) == '"etag"'
-    mock.assert_awaited_once_with(RES_PATH_1, None)
+    assert (
+        await dav_provider._get_res_etag_from_res_path(full_path, "alice") == '"etag"'
+    )
+    mock.assert_awaited_once_with(RES_PATH_1, "alice")
 
 
 # ---- RFC 4918 10.4 If header: precondition evaluation ----
@@ -194,6 +226,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         # check token & etag
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
+                context=DAVIfContext(),
                 request_ifs=[
                     DAVRequestIf(
                         RES_PATH_1,
@@ -222,6 +255,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         # check token only
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
+                context=DAVIfContext(),
                 request_ifs=[
                     DAVRequestIf(
                         RES_PATH_1,
@@ -247,6 +281,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         # invalid lock token: not UUID
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
+                context=DAVIfContext(),
                 request_ifs=[
                     DAVRequestIf(
                         RES_PATH_1,
@@ -275,6 +310,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
 
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
+                context=DAVIfContext(),
                 request_ifs=[
                     DAVRequestIf(
                         RES_PATH_1,
@@ -304,6 +340,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         # invalid lock token: cannot match
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
+                context=DAVIfContext(),
                 request_ifs=[
                     DAVRequestIf(
                         RES_PATH_1,
@@ -330,6 +367,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         # miss token
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
+                context=DAVIfContext(),
                 request_ifs=[
                     DAVRequestIf(
                         RES_PATH_1,
@@ -353,6 +391,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         # wrong etag
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
+                context=DAVIfContext(),
                 request_ifs=[
                     DAVRequestIf(
                         RES_PATH_1,
@@ -389,7 +428,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         ic(dav_provider.lock_keeper)
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
-                request_ifs=list(), res_paths=[RES_PATH_1]
+                context=DAVIfContext(), request_ifs=list(), res_paths=[RES_PATH_1]
             )
         )
         ic(locked, precondition_failed, dav_provider.lock_keeper)
@@ -407,6 +446,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         """
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
+                context=DAVIfContext(),
                 request_ifs=[
                     DAVRequestIf(
                         res_path=RES_PATH_1,
@@ -440,6 +480,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         assert lock_obj1 is not None
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
+                context=DAVIfContext(),
                 request_ifs=[
                     DAVRequestIf(
                         res_path=RES_PATH_1,
@@ -479,6 +520,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
 
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
+                context=DAVIfContext(),
                 request_ifs=[
                     DAVRequestIf(
                         res_path=RES_PATH_1,
@@ -511,6 +553,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         # pass
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
+                context=DAVIfContext(),
                 request_ifs=[
                     DAVRequestIf(
                         RES_PATH_1,
@@ -539,6 +582,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         # 412
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
+                context=DAVIfContext(),
                 request_ifs=[
                     DAVRequestIf(
                         RES_PATH_1,
@@ -577,6 +621,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         # 412
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
+                context=DAVIfContext(),
                 request_ifs=[
                     DAVRequestIf(
                         RES_PATH_1,
@@ -605,6 +650,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         # pass
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
+                context=DAVIfContext(),
                 request_ifs=[
                     DAVRequestIf(
                         RES_PATH_1,
@@ -669,7 +715,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         )
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
-                request_ifs=request_ifs, res_paths=[RES_PATH_1]
+                context=DAVIfContext(), request_ifs=request_ifs, res_paths=[RES_PATH_1]
             )
         )
         assert locked is False
@@ -685,7 +731,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         )
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
-                request_ifs=request_ifs, res_paths=[RES_PATH_1]
+                context=DAVIfContext(), request_ifs=request_ifs, res_paths=[RES_PATH_1]
             )
         )
         assert locked is False
@@ -701,7 +747,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         )
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
-                request_ifs=request_ifs, res_paths=[RES_PATH_1]
+                context=DAVIfContext(), request_ifs=request_ifs, res_paths=[RES_PATH_1]
             )
         )
         assert locked is False
@@ -740,7 +786,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
 
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
-                request_ifs=request_ifs, res_paths=[RES_PATH_1]
+                context=DAVIfContext(), request_ifs=request_ifs, res_paths=[RES_PATH_1]
             )
         )
         assert locked is True
@@ -769,7 +815,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
 
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
-                request_ifs=request_ifs, res_paths=[RES_PATH_1]
+                context=DAVIfContext(), request_ifs=request_ifs, res_paths=[RES_PATH_1]
             )
         )
         assert locked is False
@@ -796,7 +842,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         ]
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
-                request_ifs=request_ifs, res_paths=[RES_PATH_1]
+                context=DAVIfContext(), request_ifs=request_ifs, res_paths=[RES_PATH_1]
             )
         )
         assert locked is True
@@ -826,7 +872,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         ]
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
-                request_ifs=request_ifs, res_paths=[RES_PATH_1]
+                context=DAVIfContext(), request_ifs=request_ifs, res_paths=[RES_PATH_1]
             )
         )
         assert locked is False
@@ -870,7 +916,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         )
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
-                request_ifs=request_ifs, res_paths=[RES_PATH_1]
+                context=DAVIfContext(), request_ifs=request_ifs, res_paths=[RES_PATH_1]
             )
         )
         assert locked is False
@@ -886,7 +932,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         )
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
-                request_ifs=request_ifs, res_paths=[RES_PATH_1]
+                context=DAVIfContext(), request_ifs=request_ifs, res_paths=[RES_PATH_1]
             )
         )
         assert locked is False
@@ -902,7 +948,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         )
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
-                request_ifs=request_ifs, res_paths=[RES_PATH_1]
+                context=DAVIfContext(), request_ifs=request_ifs, res_paths=[RES_PATH_1]
             )
         )
         assert locked is False
@@ -1191,9 +1237,16 @@ async def test_do_put_gates(dav_provider: DAVProvider, mocker: MockerFixture) ->
 # ---- RFC 4918 9.6 DELETE ----
 
 
+def _set_unrestricted_user(request: DAVRequest) -> DAVRequest:
+    request.user = DAVUser("testuser", "", ["+"], False)
+    return request
+
+
 def _create_delete_request(path: DAVPath, if_header: str | None = None) -> DAVRequest:
     headers = {"if": if_header} if if_header is not None else None
-    return create_dav_request_object(method="DELETE", path=path.raw, headers=headers)
+    return _set_unrestricted_user(
+        create_dav_request_object(method="DELETE", path=path.raw, headers=headers)
+    )
 
 
 async def _new_provider_lock(
@@ -1467,6 +1520,50 @@ async def test_do_delete_ignores_ancestor_zero_lock(
     assert dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
 
 
+@pytest.mark.asyncio
+async def test_do_delete_default_tree_permission_fails_closed(
+    dav_provider: DAVProvider,
+) -> None:
+    mock_do_delete = _mock_provider_do_delete(dav_provider)
+
+    request = _create_delete_request(RES_PATH_1)
+    request.user = DAVUser("restricted", "", ["+^/allowed"], False)
+    response = await dav_provider.do_delete(request)
+    assert response.status == 403
+    mock_do_delete.assert_not_awaited()
+
+    anonymous = _create_delete_request(RES_PATH_1)
+    anonymous.user = DAVUser("anonymous", "", ["+^/allowed"], False, anonymous=True)
+    response = await dav_provider.do_delete(anonymous)
+    assert response.status == 401
+    mock_do_delete.assert_not_awaited()
+
+    allowed = _create_delete_request(RES_PATH_1)
+    response = await dav_provider.do_delete(allowed)
+    assert response.status == 204
+    mock_do_delete.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_default_tree_permission_skips_home_dir_and_read_only(
+    dav_provider: DAVProvider,
+) -> None:
+    request = _create_delete_request(RES_PATH_1)
+    request.user = DAVUser("restricted", "", ["+^/allowed"], False)
+    assert await dav_provider.check_tree_permission(request) is False
+
+    dav_provider.read_only = True
+    assert await dav_provider.check_tree_permission(request) is True
+    dav_provider.read_only = False
+
+    dav_provider.home_dir = True
+    assert await dav_provider.check_tree_permission(request) is True
+    mock_do_delete = _mock_provider_do_delete(dav_provider)
+    response = await dav_provider.do_delete(request)
+    assert response.status == 204
+    mock_do_delete.assert_awaited_once()
+
+
 # ---- RFC 4918 9.8 COPY ----
 
 
@@ -1475,7 +1572,9 @@ async def test_do_copy_gates(dav_provider: DAVProvider) -> None:
     dst = DEFAULT_PREFIX.add_child("copy-dst")
 
     # miss destination
-    request = create_dav_request_object(method="COPY", path=RES_PATH_1.raw)
+    request = _set_unrestricted_user(
+        create_dav_request_object(method="COPY", path=RES_PATH_1.raw)
+    )
     response = await dav_provider.do_copy(request)
     assert response.status == 400
 
@@ -1502,7 +1601,9 @@ async def test_do_copy_precondition_423(
     )
     dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
 
-    request = create_dav_request_object(method="COPY", path=RES_PATH_1.raw)
+    request = _set_unrestricted_user(
+        create_dav_request_object(method="COPY", path=RES_PATH_1.raw)
+    )
     request.dst_path = DEFAULT_PREFIX.add_child("copy-dst")
     request.lock_ifs = [
         DAVRequestIf(
@@ -1528,7 +1629,9 @@ async def test_do_copy_precondition_423(
 @pytest.mark.asyncio
 async def test_do_move_gates(dav_provider: DAVProvider, mocker: MockerFixture) -> None:
     # miss destination
-    request = create_dav_request_object(method="MOVE", path=RES_PATH_1.raw)
+    request = _set_unrestricted_user(
+        create_dav_request_object(method="MOVE", path=RES_PATH_1.raw)
+    )
     response = await dav_provider.do_move(request)
     assert response.status == 400
 
@@ -2177,7 +2280,9 @@ async def test_check_request_ifs_strict_rules(
     dav_provider.config.dav_lock.request_ifs_strict = True
     mocker.patch(
         "asgi_webdav.provider.common.DAVProvider._get_res_etag_from_res_path",
-        side_effect=lambda path: ('"etag"' if path == RES_PATH_2 else '"other"'),
+        side_effect=lambda path, username=None: (
+            '"etag"' if path == RES_PATH_2 else '"other"'
+        ),
     )
 
     async def check(
@@ -2186,6 +2291,7 @@ async def test_check_request_ifs_strict_rules(
         res_paths: list[DAVPath] | None = None,
     ) -> tuple[bool, bool]:
         return await dav_provider._check_request_ifs_with_res_paths(
+            context=DAVIfContext(),
             request_ifs=[
                 DAVRequestIf(res_path, groups),
             ],
@@ -2241,11 +2347,12 @@ async def test_check_request_ifs_strict_rules(
         ),
     ]
     assert await dav_provider._check_request_ifs_with_res_paths(
-        request_ifs=request_ifs, res_paths=[]
+        context=DAVIfContext(), request_ifs=request_ifs, res_paths=[]
     ) == (False, False)
 
     # Locked resource without submitted token but true ETag condition -> 423.
     assert await dav_provider._check_request_ifs_with_res_paths(
+        context=DAVIfContext(),
         request_ifs=[
             DAVRequestIf(
                 RES_PATH_1,
@@ -2269,7 +2376,10 @@ async def test_check_request_ifs_strict_rules(
     )
     assert (
         await dav_provider._evaluate_if_conditions(
-            [not_no_lock_if], strict_snapshot, strict=False
+            [not_no_lock_if],
+            strict_snapshot,
+            strict=False,
+            context=DAVIfContext(),
         )
         is False
     )
@@ -2289,6 +2399,7 @@ async def test_check_request_ifs_strict_rules(
             ],
             strict_snapshot,
             strict=False,
+            context=DAVIfContext(),
         )
         is True
     )
@@ -2308,12 +2419,16 @@ async def test_copy_and_move_strict_precondition_412(
         [DAVRequestIfCondition(False, DAVRequestIfConditionType.ETAG, '"wrong"')]
     ]
 
-    copy_request = create_dav_request_object(method="COPY", path=RES_PATH_1.raw)
+    copy_request = _set_unrestricted_user(
+        create_dav_request_object(method="COPY", path=RES_PATH_1.raw)
+    )
     copy_request.dst_path = DEFAULT_PREFIX.add_child("copy-dst")
     copy_request.lock_ifs = [DAVRequestIf(RES_PATH_1, if_conditions)]
     assert (await dav_provider.do_copy(copy_request)).status == 412
 
-    move_request = create_dav_request_object(method="MOVE", path=RES_PATH_1.raw)
+    move_request = _set_unrestricted_user(
+        create_dav_request_object(method="MOVE", path=RES_PATH_1.raw)
+    )
     move_request.dst_path = DEFAULT_PREFIX.add_child("move-dst")
     move_request.lock_ifs = [DAVRequestIf(RES_PATH_1, if_conditions)]
     assert (await dav_provider.do_move(move_request)).status == 412
@@ -2387,13 +2502,16 @@ async def test_check_request_ifs_empty_fast_path(
 ) -> None:
     spy = mocker.spy(dav_provider.lock_keeper, "snapshot")
     result = await dav_provider._check_request_ifs_with_res_paths(
-        request_ifs=[], res_paths=[RES_PATH_1]
+        context=DAVIfContext(), request_ifs=[], res_paths=[RES_PATH_1]
     )
     assert result == (False, False)
     assert spy.call_count == 1
     assert (
         await dav_provider._evaluate_if_conditions(
-            [], dav_provider.lock_keeper.snapshot(), strict=True
+            [],
+            dav_provider.lock_keeper.snapshot(),
+            strict=True,
+            context=DAVIfContext(),
         )
         is True
     )
@@ -2401,7 +2519,8 @@ async def test_check_request_ifs_empty_fast_path(
         DAVRequestIf(
             RES_PATH_1,
             [[DAVRequestIfCondition(False, DAVRequestIfConditionType.NO_LOCK, "")]],
-        )
+        ),
+        context=DAVIfContext(),
     ) == (False, True, set())
 
 
@@ -2464,3 +2583,23 @@ async def test_create_propfind_response_render_offload_and_fallback(
     monkeypatch.setattr("asgi_webdav.provider.common.run_bounded_executor", failing)
     fallback = await dav_provider.create_propfind_response(request, properties)
     assert fallback == result
+
+
+def test_get_if_context(dav_provider: DAVProvider) -> None:
+    shared_request = create_dav_request_object(DAVMethod.GET, "/")
+    shared_request.user = DAVUser(IF_CONTEXT_USERNAME, "", ["+"], False)
+    assert dav_provider.get_if_context(shared_request) == DAVIfContext(
+        username=IF_CONTEXT_USERNAME, namespace=""
+    )
+
+    dav_provider.home_dir = True
+    home_request = create_dav_request_object(DAVMethod.GET, "/")
+    home_request.user = DAVUser(IF_CONTEXT_USERNAME, "", [], False)
+    assert dav_provider.get_if_context(home_request) == DAVIfContext(
+        username=IF_CONTEXT_USERNAME, namespace=IF_CONTEXT_USERNAME
+    )
+
+    missing_username_request = create_dav_request_object(DAVMethod.GET, "/")
+    missing_username_request.user = DAVUser("", "", [], False)
+    with pytest.raises(DAVException):
+        dav_provider.get_if_context(missing_username_request)

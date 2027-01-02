@@ -1,15 +1,12 @@
 # pylint: disable=R0201,E0711
 
-# Disable while we have Python 2.x compatability
-# pylint: disable=useless-object-inheritance
-
 """This is the __init__ module for the plugins.
 
 It contains the base class for all plugins
 """
 
-import logging
 import importlib
+import logging
 
 _LOG = logging.getLogger(__name__)
 

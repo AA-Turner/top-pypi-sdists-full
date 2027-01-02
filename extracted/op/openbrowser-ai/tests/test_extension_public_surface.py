@@ -98,7 +98,7 @@ def test_docs_navigation_root_readme_and_skill_reference_extension() -> None:
     )
     assert "customize/integrations/chrome-extension" in integration["pages"]
     page = (ROOT / "docs/customize/integrations/chrome-extension.mdx").read_text(encoding="utf-8")
-    assert "0.2.0" in page and "PKCE" in page and "permission-justifications.md" in page
+    assert "0.2.0" in page and "permission-justifications.md" in page
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert re.search(r"^## \d+\. Chrome extension agent workspace$", readme, re.MULTILINE)
     assert "extension/README.md" in readme
@@ -145,7 +145,7 @@ def test_experimental_adapters_are_disclosed_in_store_listing_and_workspace() ->
         assert adapter in listing
     views = (EXT / "src/shell/Views.tsx").read_text(encoding="utf-8")
     assert "selectedHarness?.experimental" in views
-    assert "authenticated end-to-end run is not yet verified" in views
+    assert "We have not tested a signed-in run with it yet" in views
 
 
 def test_new_public_docs_have_no_em_dash() -> None:
@@ -197,6 +197,81 @@ def test_store_images_have_required_dimensions() -> None:
         assert data[:8] == b"\x89PNG\r\n\x1a\n"
         width, height = struct.unpack(">II", data[16:24])
         assert (width, height) == dimensions
+
+
+def _png_rgba_rows(path: Path) -> tuple[int, int, list[bytes]]:
+    """Decode an 8-bit RGBA PNG without a third party library."""
+    import zlib
+
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    width, height, depth, color_type = struct.unpack(">IIBB", data[16:26])
+    assert (depth, color_type) == (8, 6), f"{path.name} must be 8-bit RGBA"
+    position, compressed = 8, b""
+    while position < len(data):
+        (length,) = struct.unpack(">I", data[position : position + 4])
+        kind = data[position + 4 : position + 8]
+        if kind == b"IDAT":
+            compressed += data[position + 8 : position + 8 + length]
+        position += 12 + length
+    raw, stride, rows, previous = zlib.decompress(compressed), width * 4, [], bytearray(width * 4)
+    offset = 0
+    for _ in range(height):
+        method, line = raw[offset], bytearray(raw[offset + 1 : offset + 1 + stride])
+        offset += 1 + stride
+        for index in range(stride):
+            left = line[index - 4] if index >= 4 else 0
+            up = previous[index]
+            corner = previous[index - 4] if index >= 4 else 0
+            if method == 1:
+                line[index] = (line[index] + left) & 255
+            elif method == 2:
+                line[index] = (line[index] + up) & 255
+            elif method == 3:
+                line[index] = (line[index] + ((left + up) >> 1)) & 255
+            elif method == 4:
+                estimate = left + up - corner
+                distances = (abs(estimate - left), abs(estimate - up), abs(estimate - corner))
+                line[index] = (line[index] + (left, up, corner)[distances.index(min(distances))]) & 255
+        rows.append(bytes(line))
+        previous = line
+    return width, height, rows
+
+
+def test_extension_icons_are_the_brand_tile_at_every_size() -> None:
+    manifest = load_json(EXT / "manifest.json")
+    for section in (manifest["icons"], manifest["action"]["default_icon"]):
+        assert set(section) == {"16", "32", "48", "128"}
+        for size, relative in section.items():
+            width, height, rows = _png_rgba_rows(EXT / relative)
+            assert (width, height) == (int(size), int(size)), relative
+            pixels = [row[x : x + 4] for row in rows for x in range(0, len(row), 4)]
+            greens = [p for p in pixels if p[3] == 255 and p[1] > p[0] + 40 and p[1] > p[2] + 20]
+            whites = [p for p in pixels if p[3] == 255 and min(p[:3]) > 235]
+            assert len(greens) > len(pixels) * 0.45, f"{relative} must be mostly the brand green tile"
+            assert len(whites) >= max(6, len(pixels) // 40), f"{relative} must show the white pulse"
+            assert pixels[0][3] < 255, f"{relative} must have transparent rounded corners"
+
+
+def test_page_logo_is_the_same_ring_and_dot_as_the_extension_icon() -> None:
+    icon = (EXT / "icons" / "icon.svg").read_text(encoding="utf-8")
+    glyph = (EXT / "src" / "components" / "BrandGlyph.tsx").read_text(encoding="utf-8")
+    ring = re.search(r'<path d="([^"]+)"[^>]*stroke-width="([^"]+)"', icon)
+    dot = re.search(r'<circle cx="([^"]+)" cy="([^"]+)" r="([^"]+)"', icon)
+    assert ring and dot, "icon.svg must be one ring and one dot on the tile"
+    assert f'd="{ring.group(1)}"' in glyph, "BrandGlyph ring path must match icon.svg"
+    assert f'strokeWidth="{ring.group(2)}"' in glyph
+    assert f'r="{dot.group(3)}"' in glyph
+    assert icon.count("<path") == 1 and icon.count("<circle") == 1, "no leftover pulse path in icon.svg"
+
+
+def test_workspace_page_declares_the_extension_icon() -> None:
+    html = (EXT / "workspace.html").read_text(encoding="utf-8")
+    links = re.findall(r'<link rel="icon"[^>]*href="\./([^"]+)"', html)
+    assert links, "the workspace page needs a tab icon"
+    for link in links:
+        assert (EXT / link).is_file(), link
+    assert "icons/icon.svg" in links
 
 
 def test_package_is_deterministic_and_excludes_legacy() -> None:

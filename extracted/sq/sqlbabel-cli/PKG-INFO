@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sqlbabel-cli
-Version: 0.177.0
+Version: 0.180.0
 License-File: LICENSE
 License-File: THIRD_PARTY_NOTICES
 Summary: The native sqlbabel executable: evidence-backed translation of Snowflake and Databricks SQL into DuckDB SQL.

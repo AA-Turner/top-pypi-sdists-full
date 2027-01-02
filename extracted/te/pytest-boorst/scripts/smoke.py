@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import sysconfig
 import tempfile
 from pathlib import Path
 
@@ -80,7 +81,8 @@ def main():
             version = receipt["pytest_version"]
             expect_assertions = (
                 sys.implementation.name == "cpython"
-                and sys.version_info[:2] == (3, 14)
+                and sys.version_info[:2] in {(3, 14), (3, 15)}
+                and not sysconfig.get_config_var("Py_GIL_DISABLED")
                 and getattr(sys, "_is_gil_enabled", lambda: True)()
                 and version in {"9.1.1", "9.2.0"}
             )

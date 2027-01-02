@@ -9,6 +9,25 @@ _DESCRIPTION = re.compile(r'"description"\s*:\s*("(?:[^"\\\x00-\x1f]|\\(?:["\\/b
 _EXCEPTION = re.compile(r"\b[A-Za-z_]\w*(?:Error|Exception): [^\r\n\"\\]+")
 
 
+def run_progress(data, elapsed):
+    """Show terminal task counts and average completions since submission."""
+    from rich.console import Group
+    from rich.progress_bar import ProgressBar
+    from rich.text import Text
+
+    completed, total = data["completed"], data["total"]
+    errors, cancelled = data.get("error", 0), data.get("cancelled", 0)
+    downloading = min(data.get("downloading", 0), data["running"])
+    rate = f"{60 * completed / elapsed:.1f}/min" if elapsed >= 1 and completed else "—"
+    return Group(
+        Text(f"{data['state']} · {completed}/{total} complete · {errors} errors · "
+             f"{cancelled} cancelled · {rate}"),
+        ProgressBar(total=total, completed=completed + errors + cancelled),
+        Text(f"{data['running'] - downloading} running · {downloading} downloading · "
+             f"{data['queued']} queued · {int(elapsed)}s elapsed", style="dim"),
+    )
+
+
 def log_excerpt(progress):
     """Pick one readable line from the server's bounded, possibly clipped tail."""
     lines = progress.get("log_lines") or []

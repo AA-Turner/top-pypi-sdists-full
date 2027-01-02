@@ -4,13 +4,14 @@ import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
 import scitex_io as sio
-from scitex_io._path_modules._old_file import old_file_kept
+from scitex_io._path_modules._old_file import new_beside, old_file_kept
 
 UNSAVABLE = {
     ".json": {"a": object()},
@@ -71,7 +72,10 @@ def test_successful_save_leaves_only_the_new_file(tmp_path, extension):
     value = {".npy": np.arange(3), ".txt": "new"}.get(extension, {"a": [1]})
     # Act
     sio.save(value, str(path), verbose=False)
-    left = {entry.name: entry.read_bytes() == b"earlier result" for entry in tmp_path.iterdir()}
+    left = {
+        entry.name: entry.read_bytes() == b"earlier result"
+        for entry in tmp_path.iterdir()
+    }
     # Assert
     assert left == {path.name: False}
 
@@ -161,6 +165,8 @@ import pandas as pd
 import scitex_io as sio
 
 signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+# Without room Python 3.11 would leave cut .pyc files, which stop later programs.
+sys.dont_write_bytecode = True
 resource.setrlimit(resource.RLIMIT_FSIZE, (100_000, 100_000))
 sio.save(pd.DataFrame({"a": [2] * 150_000}), sys.argv[1], mode=sys.argv[2], verbose=False)
 """
@@ -257,3 +263,26 @@ def test_folder_at_the_path_is_left_alone(tmp_path):
         during = list(tmp_path.iterdir())
     # Assert
     assert (during, list(tmp_path.iterdir())) == ([folder], [folder])
+
+
+def test_staged_directory_checks_the_original_before_discarding_it(tmp_path):
+    # Arrange
+    destination = tmp_path / "store"
+    destination.mkdir()
+
+    def reject_new_notes(prior):
+        if (Path(prior) / "notes.txt").is_file():
+            raise ValueError("Unexpected notes")
+
+    def write_staged():
+        with new_beside(destination, check_replaced=reject_new_notes) as staging:
+            Path(staging).mkdir()
+            (Path(staging) / "new").touch()
+            (destination / "notes.txt").write_text("keep this")
+
+    # Act
+    error = _error(write_staged)
+    remaining = {entry.name: entry.read_text() for entry in destination.iterdir()}
+
+    # Assert
+    assert (error, remaining) == (ValueError, {"notes.txt": "keep this"})

@@ -111,7 +111,8 @@ _INSTALL_HINT_RE = re.compile(
 )
 # Words a git-hook bypass needs; anything else skips the bypass parser.
 _BYPASS_HINT_RE = re.compile(
-    r"(?i)--no-v|hookspath|husky|lefthook|\bskip\w*=|pre_commit_allow|overcommit"
+    r"(?i)--no-v|hookspath|hook\.|husky|lefthook|\bskip\w*=|prek_skip="
+    r"|pre_commit_allow|prek_allow_no_config|overcommit"
     r"|git_config|alias\.|hooks|\bpre-commit\b|commit-msg|pre-push"
 )
 # "git commit -n" / "-anm": two linear searches, never one backtracking one.
@@ -191,12 +192,12 @@ def run_hook_command(
             record["outcome"] = "disabled"
             output = _allow_output(event, client)
         else:
-            with _quiet():
+            from skylos.done.session import capture_session, hook_config_scope
+
+            with _quiet(), hook_config_scope():
                 # The prompt/pre-tool event captures work already present before
                 # the agent edits. A late post-edit/stop event falls back to HEAD.
                 record["done_capture_started"] = True
-                from skylos.done.session import capture_session
-
                 baseline = capture_session(
                     root,
                     _session_id(payload),
@@ -701,12 +702,15 @@ def _session_rules_text(root: Path, configured: bool) -> str:
     """What blocks in this repository, told to the agent once per session."""
     if configured:
         from skylos.done.base import open_comparison
-        from skylos.done.config import CHECK_IDS, base_config_text, parse_done_config
+        from skylos.done.config import CHECK_IDS
         from skylos.done.receipt import LABELS
+        from skylos.done.session import session_config
 
-        config = parse_done_config(base_config_text(open_comparison(root)))
+        config = session_config(open_comparison(root))
         names = [LABELS[check] for check in CHECK_IDS if config.mode(check) == "block"]
-        if names:
+        if not config.configured and not config.protected_paths_state.complete:
+            first = "Skylos Done cannot verify the committed settings. Stop will report an incomplete check."
+        elif names:
             first = "Skylos Done runs at Stop and blocks on: " + "; ".join(names) + "."
         else:
             first = "Skylos Done runs at Stop; no check is set to block in [tool.skylos.done]."
@@ -1500,7 +1504,11 @@ def _hook_bypass_reason(command, cwd, deps, record) -> str | None:
     from skylos.commands.hook_git_bypass import hook_bypasses
     from skylos.commands.hook_shell_commands import simple_commands
 
-    bypasses = hook_bypasses(simple_commands(command, cwd), hooks_dir=deps.hooks_dir)
+    bypasses = hook_bypasses(
+        simple_commands(command, cwd),
+        hooks_dir=deps.hooks_dir,
+        env=deps.env,
+    )
     if not bypasses:
         return None
     record["bypasses"] = len(bypasses)
@@ -2114,7 +2122,7 @@ def _done_with_blocking_edits(comparison, config, edit_check):
 
 def _handle_done_stop(payload, root, client, deps, record):
     from skylos.done.base import DoneError
-    from skylos.done.config import base_config_text, parse_done_config
+    from skylos.done.config import load_done_config
     from skylos.done.engine import run
     from skylos.done.receipt import (
         LATEST_NAME,
@@ -2128,7 +2136,7 @@ def _handle_done_stop(payload, root, client, deps, record):
 
     session_id = _session_id(payload)
     comparison = open_session_comparison(root, session_id)
-    config = parse_done_config(base_config_text(comparison, sha=comparison.config_sha))
+    config = load_done_config(comparison, sha=comparison.config_sha)
     _, open_findings, checked = _recheck_recorded_edits(
         payload, root, deps, record, comparison=comparison
     )
@@ -2373,7 +2381,7 @@ def _publish_done_error_receipt(root: Path, session_id: str, client: str) -> Non
 def _write_done_error_receipt(root: Path, session_id: str, client: str) -> None:
     """Replace an earlier success with an explicit unfinished check when possible."""
     from skylos.done.base import open_comparison
-    from skylos.done.config import base_config_text, parse_done_config
+    from skylos.done.config import load_done_config
     from skylos.done.session import open_session_comparison
 
     try:
@@ -2388,7 +2396,7 @@ def _write_done_error_receipt(root: Path, session_id: str, client: str) -> None:
 
             invalidate_latest_receipt(root)
             raise
-    config = parse_done_config(base_config_text(comparison, sha=comparison.config_sha))
+    config = load_done_config(comparison, sha=comparison.config_sha)
     _write_done_incomplete_receipt(
         root,
         session_id,

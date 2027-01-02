@@ -57,7 +57,7 @@ def _model_io_parts(step: dict) -> Tuple[str, List[Tuple[str, dict]], str]:
 
     user_prompt = ""
     if newest_role == "user":
-        candidate = newest_text.strip()
+        candidate = typed_words(newest_text)
         if candidate and not _is_injected_prompt(candidate):
             user_prompt = candidate
     if not user_prompt and request.get("messagesKind") in ("full", "delta"):
@@ -66,7 +66,7 @@ def _model_io_parts(step: dict) -> Tuple[str, List[Tuple[str, dict]], str]:
         for item in reversed(messages):
             if not isinstance(item, dict) or item.get("role") != "user":
                 continue
-            candidate = _block_text(item.get("content")).strip()
+            candidate = typed_words(_block_text(item.get("content")))
             if candidate and not _is_injected_prompt(candidate):
                 user_prompt = candidate
                 break
@@ -338,8 +338,6 @@ _INJECTED_PROMPT_PREFIXES = (
     "<local-command",
     "<command-name>",
     "<command-message>",
-    "<task-notification",
-    "<agent-message",
     "<side-sessions-event",
     "<ci-monitor-event",
     "[request interrupted",
@@ -348,12 +346,56 @@ _INJECTED_PROMPT_PREFIXES = (
 )
 
 
+# Whole-message harness notices. Claude Code sends "Tool loaded." as a user turn
+# after every ToolSearch; taking it for the goal wiped the real request from the
+# digest and the post-compaction card.
+_INJECTED_PROMPT_EXACT = frozenset({"tool loaded.", "tools loaded."})
+
+
+# Messages from another agent or from the harness itself. They can matter to the
+# work, but they are never the user's request.
+OTHER_SENDER_PREFIXES = (
+    "another claude session sent a message",
+    "the coordinator sent a message while you were working",
+    "[subagent hand-back]",
+    "[system notification - not user input]",
+    "<task-notification",
+    "<agent-message",
+)
+
+# Claude Code wraps what the user types mid-turn in a reminder of its own.
+_MID_TURN_RE = re.compile(
+    r"\A\s*(?:<system-reminder\b[^>]*>\s*)?The user sent a new message while you were working:[ \t]*\n?"
+    r"(.*?)"
+    r"(?:\n\s*(?:This is how Claude Code surfaces messages|IMPORTANT: After completing your current task"
+    r"|Address this before completing your current task).*)?"
+    r"(?:</system-reminder>\s*)?\Z",
+    re.S,
+)
+
+
+def typed_words(text: str) -> str:
+    """What the user wrote: harness frames removed, mid-turn messages unwrapped."""
+    from tokensafe.injection_frame import split_synthetic_frames
+
+    parts: List[str] = []
+    for synthetic, chunk in split_synthetic_frames(str(text or "")):
+        mid_turn = _MID_TURN_RE.match(chunk)
+        if mid_turn:
+            parts.append(mid_turn.group(1).strip())
+        elif not synthetic:
+            parts.append(chunk.strip())
+    return "\n".join(part for part in parts if part)
+
+
 def _is_injected_prompt(text: str) -> bool:
     """True for harness-injected reminders that arrive as user-role messages."""
     lowered = text.lower()
+    if lowered.strip() in _INJECTED_PROMPT_EXACT:
+        return True
     if any(marker in lowered for marker in _INJECTED_PROMPT_MARKERS):
         return True
-    return lowered.lstrip().startswith(_INJECTED_PROMPT_PREFIXES)
+    return lowered.lstrip().startswith(_INJECTED_PROMPT_PREFIXES + OTHER_SENDER_PREFIXES)
 
 
 def _typed_text(blocks: Any) -> str:
@@ -482,11 +524,26 @@ def _tool_summary(tool: Optional[Tuple[str, dict]]) -> Optional[Dict[str, str]]:
     }
 
 
-_FOLD_STATE_VERSION = 3
+_FOLD_STATE_VERSION = 4
 _FOLD_CACHE_MAX = 16
 _FOLD_HEAD_BYTES = 256
 _FOLD_TAIL_BYTES = 64
 _FOLD_STATE_MAX_AGE = 14 * 86400
+
+
+def _command_name(cmd: str) -> str:
+    """Program a shell line runs, past leading `cd dir &&` and `VAR=value` parts."""
+    first = ""
+    for part in re.split(r"&&|;|\n", cmd):
+        words = part.split()
+        while words and re.match(r"^[A-Za-z_]\w*=", words[0]):
+            words.pop(0)
+        if not words:
+            continue
+        first = first or words[0]
+        if words[0] not in ("cd", "export", "set"):
+            return words[0]
+    return first or (cmd.split() or [cmd])[0]
 
 
 def _new_fold_state() -> Dict[str, Any]:
@@ -536,7 +593,7 @@ def _apply_transcript_line(state: Dict[str, Any], line: str) -> None:
                 state["key_turns"].append(first_ln[:100])
 
     if _is_user_step(step):
-        prompt = _goal_text(step)
+        prompt = typed_words(_goal_text(step))
         if prompt and not _is_injected_prompt(prompt):
             cleaned = _clean_goal_text(prompt)
             if cleaned and not _is_bare_slash_command(cleaned):
@@ -566,7 +623,7 @@ def _apply_transcript_line(state: Dict[str, Any], line: str) -> None:
         elif name in _COMMAND_TOOLS:
             cmd = _arg_value(args, _COMMAND_KEYS)
             if cmd:
-                clean_cmd = cmd.split()[0] if cmd.split() else cmd
+                clean_cmd = _command_name(cmd)
                 if clean_cmd not in state["executed_commands"]:
                     state["executed_commands"].append(clean_cmd)
 
@@ -688,7 +745,7 @@ class HistoryCompactor:
         for step in reversed(steps):
             step = _normalize_step(step)
             if _is_user_step(step):
-                raw_txt = _goal_text(step)
+                raw_txt = typed_words(_goal_text(step))
                 if not raw_txt or _is_injected_prompt(raw_txt):
                     continue
                 cleaned = _clean_goal_text(raw_txt)

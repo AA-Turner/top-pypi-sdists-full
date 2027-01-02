@@ -14,7 +14,7 @@ One list, one policy, three walls:
 macOS builds it as a Seatbelt profile (sandbox_mac), Linux of mounts with bubblewrap (sandbox_linux), Windows as a low-privilege user with
 ACLs (sandbox_win).
 """
-import functools, os, sys, time
+import functools, os, subprocess, sys, time
 from pathlib import Path
 
 class WallError(OSError):
@@ -179,8 +179,12 @@ def _under(p, root) -> bool:
     except (OSError, ValueError): return False
 
 # ...Gemini's too: his own ~/.gemini is a denied place, so on a new Mac it never started and read as "needs you to sign in" for good (clean machines, 2026-12-30)
-_HOMES = (('CLAUDE_CONFIG_DIR', 'claude'), ('CODEX_HOME', 'codex'), ('GEMINI_CLI_HOME', 'gemini'), ('AGENT_BROWSER_HOME', 'agent-browser'), ('GH_CONFIG_DIR', 'gh'),   # ...gh's own, empty: the gate's gh runs with his card's (shellgate.host_run)
+_HOMES = (('CLAUDE_CONFIG_DIR', 'claude'), ('CODEX_HOME', 'codex'), ('GEMINI_CLI_HOME', 'gemini'), ('GROK_HOME', 'grok'), ('AGENT_BROWSER_HOME', 'agent-browser'), ('GH_CONFIG_DIR', 'gh'),   # ...gh's own, empty: the gate's gh runs with his card's (shellgate.host_run)
           *((('COPILOT_HOME', 'copilot'),) if sys.platform == 'linux' else ()))      # ...its own holds a denied place, so nothing new is made in it there (sandbox_linux)
+def own_home(cli: str) -> bool:
+    "Do the agents run this CLI in a home of their own, its sign-in there apart from his terminal's?"
+    return on() and any(d == cli for _, d in _HOMES)
+
 def walled_env(env=None) -> dict:
     """A walled agent's environment: what Taskuary put there for it (its session's variables, a card's key, the CLI's switches) and, of his
     own, only terminal.STRICT_ENV's names - a GITHUB_TOKEN he has set would otherwise ride along. TASKUARY_TOKEN only where it is one
@@ -232,12 +236,23 @@ def must():
     if not platform(): raise NoWall(NO_WALL)
     if (why := why_not(fresh=True)): raise WallError(why)
 
+def _below(p):
+    "macOS and Linux: agent process `p`, just started, below the app with its group - alone where its group is ours (a Mac's), and what it starts inherits it. Never by a preexec_fn, which can deadlock a threaded app."
+    try:
+        g = os.getpgid(p.pid)
+        os.setpriority(*((os.PRIO_PGRP, g) if g != os.getpgrp() else (os.PRIO_PROCESS, p.pid)), 10)
+    except (OSError, AttributeError, TypeError): pass           # ...over already
+
 def popen(argv, task=None, **kw):
     "Start `argv` inside the wall (kw as spawn.popen takes). WallError where it cannot be built now, NoWall where none exists."
     t0 = time.monotonic(); must()
     kw['env'] = walled_env(kw.get('env'))
     t1 = time.monotonic(); copied = home_ready(); t2 = time.monotonic()
+    # BELOW HIS CLICKS (2027-01-01: a page build an agent started took 17% of the processor at the app's own priority while Next took 6.2 s): what an
+    # agent runs takes what the computer has spare, and all it starts inherits it
+    if os.name == 'nt': kw['creationflags'] = kw.get('creationflags', 0) | subprocess.BELOW_NORMAL_PRIORITY_CLASS
     p = (m := _wall()).popen(argv, policy(), task=task, **kw)
+    if os.name != 'nt': _below(p)
     # ...WHERE A SLOW START'S TIME WENT, SAID (the real loop, 2026-12-09: a first start sat 20 s to two minutes here on every AI's road, and
     # the log's slow lines named no cause): the wall looked at, his settings copied, the wall mended and the process started as the agents' user
     if (took := time.monotonic() - t0) >= SLOW:

@@ -8,7 +8,25 @@ from vsc.model.value_bool import ValueBool
 
 class ValueInt(int):
     """Wrapper for 'int' values. Permits operators"""
-     
+
+    @classmethod
+    def from_bits(cls, value, width, signed=False):
+        """
+        Interprets the low `width` bits of `value` as an integer. Similar to
+        SystemVerilog `$signed` when `signed` is True.
+
+        :param value: bit pattern, such as a value read from a design signal
+        :param width: number of bits in the value. Higher bits are ignored
+        :param signed: True if the bits are a two's complement signed value
+        """
+        if width < 1:
+            raise ValueError("width must be at least 1, not %d" % width)
+
+        val = int(value) & ((1 << width) - 1)
+        if signed and (val >> (width - 1)):
+            val -= (1 << width)
+        return cls(val)
+
     def __getitem__(self, rng):
         val =  self.__int__()
         

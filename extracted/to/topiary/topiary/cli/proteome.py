@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 from collections.abc import Mapping
 import json
 from pathlib import Path
@@ -374,6 +375,12 @@ def create_proteome_arg_parser() -> HelpArgumentParser:
         help="Max percentile rank for optional adaptive prefilter union (default: 0.5 with --prefilter-predictor, 5.0 with --prefilter-predictors).",
     )
     models.add_argument(
+        "--prefilter-retention-fraction",
+        type=float,
+        default=None,
+        help="Expected fraction of screened pairs retained for cost estimates only (0 to 1, default 0.08).",
+    )
+    models.add_argument(
         "--prefilter-scope",
         default=None,
         choices=["per-allele", "per-peptide"],
@@ -717,9 +724,13 @@ def create_proteome_arg_parser() -> HelpArgumentParser:
     )
     exec_grp.add_argument(
         "--colocate-pepsickle-on-gpu",
-        action="store_true",
-        default=False,
-        help="Route Pepsickle onto an active PyTorch GPU wave instead of spawning a separate CPU wave.",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Route Pepsickle onto an active PyTorch GPU wave instead of spawning "
+            "a separate CPU wave (default: auto — enabled on cloud backends when "
+            "a PyTorch GPU wave is active, disabled locally)."
+        ),
     )
     exec_grp.add_argument(
         "--detach",
@@ -1078,6 +1089,9 @@ def main(args_list: list[str] | None = None) -> int:
             "prefilter_predictors": prefilter_predictors,
             "prefilter_max_rank": prefilter_max_rank,
             "prefilter_scope": args.prefilter_scope,
+            "prefilter_retention_fraction": (
+                0.08 if args.prefilter_retention_fraction is None else args.prefilter_retention_fraction
+            ),
             "always_include_peptides": always_inc,
             "candidate_alleles_max_rank": args.candidate_alleles_max_rank,
             "calibrate_ranks": not args.no_calibrate_ranks,
@@ -1162,6 +1176,7 @@ def main(args_list: list[str] | None = None) -> int:
                 "prefilter_predictors": "prefilter_predictors",
                 "prefilter_max_rank": "prefilter_max_rank",
                 "prefilter_scope": "prefilter_scope",
+                "prefilter_retention_fraction": "prefilter_retention_fraction",
                 "always_include_peptides": "always_include_peptides",
                 "candidate_alleles_max_rank": "candidate_alleles_max_rank",
                 "calibrate_ranks": "no_calibrate_ranks",

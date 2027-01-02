@@ -150,6 +150,32 @@ bool Reduction::remove_redundant_rotations(
     return found;
 }
 
+void Reduction::remove_items_fitting_no_bin(
+        std::vector<ReductionItemType>& reduction_item_types)
+{
+    for (ItemTypeId item_type_id = 0;
+            item_type_id < (ItemTypeId)reduction_item_types.size();
+            ++item_type_id) {
+        ReductionItemType& item = reduction_item_types[item_type_id];
+        if (item.removed || item.copies == 0)
+            continue;
+        if (original_instance_->fits_some_bin(item_type_id))
+            continue;
+        if (effective_copies_min(reduction_item_types, item_type_id) > 0) {
+            // Copies of the item type must be packed.
+            proven_infeasible_ = true;
+            continue;
+        }
+        const ItemType& original_item_type = original_instance_->item_type(item_type_id);
+        if (original_item_type.copies_fixed > 0
+                || original_instance_->stack_size(original_item_type.stack_id) != original_item_type.copies) {
+            continue;
+        }
+        item.copies = 0;
+        item.removed = true;
+    }
+}
+
 void Reduction::remove_negative_profit_items(
         std::vector<ReductionItemType>& reduction_item_types) const
 {
@@ -1823,7 +1849,90 @@ Instance Reduction::reduction_to_instance(
         reduced_item_origin_runs_.push_back(std::move(origin_runs));
     }
 
+    // Resources replaced by bounds on the numbers of copies (see
+    // 'reduce_single_item_type_resources'). There is a single bin, so the
+    // bin type 0 is the only bin type. They are removed once all the
+    // consumptions have been copied, from the last one, since removing a
+    // resource shifts the ids of the following ones.
+    for (auto it = removed_resource_ids_.rbegin();
+            it != removed_resource_ids_.rend();
+            ++it) {
+        instance_builder.remove_bin_type_resource(0, *it);
+    }
+
     return instance_builder.build();
+}
+
+namespace
+{
+
+/**
+ * If 'resource' is a hard resource involving a single item type and
+ * equivalent to a bound on its number of copies, return this bound;
+ * otherwise, return -1.
+ */
+ItemPos single_item_type_resource_maximum_number_of_copies(
+        const Instance& instance,
+        const Resource& resource)
+{
+    if (resource.item_consumptions.size() != 1)
+        return -1;
+    const ItemType& item_type = instance.item_type(resource.item_consumptions[0].first);
+    return resource_maximum_number_of_copies(
+            resource,
+            resource.item_consumptions[0].second,
+            item_type.copies);
+}
+
+}
+
+bool Reduction::single_item_type_resources_reduction_applies(const Instance& instance)
+{
+    if (instance.number_of_bins() != 1)
+        return false;
+    const BinType& bin_type = instance.bin_type(0);
+    for (ResourceId resource_id = 0;
+            resource_id < bin_type.number_of_resources();
+            ++resource_id) {
+        const Resource& resource = bin_type.resource(resource_id);
+        if (single_item_type_resource_maximum_number_of_copies(instance, resource) != -1)
+            return true;
+    }
+    return false;
+}
+
+void Reduction::reduce_single_item_type_resources(
+        std::vector<ReductionItemType>& reduction_item_types)
+{
+    const BinType& bin_type = original_instance_->bin_type(0);
+    for (ResourceId resource_id = 0;
+            resource_id < bin_type.number_of_resources();
+            ++resource_id) {
+        const Resource& resource = bin_type.resource(resource_id);
+        ItemPos maximum_number_of_copies = single_item_type_resource_maximum_number_of_copies(
+                *original_instance_,
+                resource);
+        if (maximum_number_of_copies == -1)
+            continue;
+        ItemTypeId item_type_id = resource.item_consumptions[0].first;
+        ReductionItemType& item = reduction_item_types[item_type_id];
+        if (effective_copies_min(reduction_item_types, item_type_id) > maximum_number_of_copies) {
+            // The mandatory copies of the item type don't fit.
+            proven_infeasible_ = true;
+            continue;
+        }
+        if (item.copies > maximum_number_of_copies) {
+            // Only the copies of a 'Knapsack' instance can be trimmed: for
+            // the other objectives, the trimmed copies would be counted as
+            // packed (see 'effective_copies_min'), so the resource is kept.
+            if (original_instance_->objective() != Objective::Knapsack)
+                continue;
+            item.copies = maximum_number_of_copies;
+            if (item.copies == 0)
+                item.removed = true;
+        }
+        removed_resource_ids_.push_back(resource_id);
+    }
 }
 
 Reduction::Reduction(
@@ -1849,6 +1958,12 @@ Reduction::Reduction(
     }
 
     if (parameters.reduce) {
+        if (parameters.remove_items_fitting_no_bin)
+            remove_items_fitting_no_bin(reduction_item_types);
+        if (parameters.reduce_single_item_type_resources
+                && single_item_type_resources_reduction_applies(instance)) {
+            reduce_single_item_type_resources(reduction_item_types);
+        }
         if (parameters.remove_redundant_rotations)
             remove_redundant_rotations(reduction_item_types);
         if (remove_negative_profit_items_applies(instance)

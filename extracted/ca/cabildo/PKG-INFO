@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cabildo
-Version: 0.1.421
+Version: 0.1.434
 Summary: Messaging and advisory locks for Claude Code sessions working on the same repository
 Project-URL: Homepage, https://gitlab.com/cardona-oss/cabildo
 Project-URL: Repository, https://gitlab.com/cardona-oss/cabildo

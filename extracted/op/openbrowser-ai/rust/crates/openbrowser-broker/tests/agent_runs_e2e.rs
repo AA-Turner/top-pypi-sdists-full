@@ -330,11 +330,10 @@ async fn a_long_reply_is_cut_and_still_read_as_a_reply() {
     assert!(!text.contains("item.completed"));
     let detail = ok(&mut ws, "thread.get", json!({"thread_id": thread})).await;
     assert_eq!(detail["messages"][1]["content"], run["assistant_text"]);
-    let sessions = ok(&mut ws, "agent_sessions.list", json!({})).await;
-    let listed = &sessions["runs"][0];
+    let listed = ok(&mut ws, "run.list", json!({})).await["runs"][0].clone();
     assert_eq!(listed["run_id"], run["run_id"]);
     assert_eq!(
-        (&listed["assistant_text"], &listed["tools"]),
+        (&listed["assistant_text"], &listed["raw_output"]),
         (&Value::Null, &Value::Null)
     );
 }
@@ -633,6 +632,59 @@ async fn a_run_works_in_the_chosen_folder_then_the_worktree_then_the_project() {
         let run_id = ok(&mut ws, "run.start", request).await["run_id"].clone();
         let run = end(&mut ws, &run_id).await;
         assert_eq!(run["cwd"], json!(expected));
+    }
+}
+
+/// A command typed in a thread (the `!` in the message box) runs in the folder where an agent of
+/// that thread would run, asks for approval there, and never starts by itself.
+#[tokio::test]
+async fn a_command_typed_in_a_thread_runs_in_the_folder_of_that_thread() {
+    let home = TempDir::new().unwrap();
+    let broker = start_broker(home.path()).await;
+    let mut ws = pair(&broker).await;
+    let project = home.path().join("project");
+    let worktree = home.path().join("worktree");
+    let explicit = home.path().join("explicit");
+    for folder in [&project, &worktree, &explicit] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    let missing = home.path().join("missing");
+    let shell = if cfg!(windows) { "cmd.exe" } else { "/bin/sh" };
+    for (tree, root, cwd, expected) in [
+        (Some(&worktree), &project, None, Some(&worktree)),
+        (None, &project, None, Some(&project)),
+        (Some(&worktree), &project, Some(&explicit), Some(&explicit)),
+        (Some(&missing), &project, None, None),
+    ] {
+        let thread = json!({"title": "Typed", "worktree": tree, "project": root});
+        let thread = ok(&mut ws, "thread.create", thread).await["thread_id"].clone();
+        let mut payload = json!({
+            "argv": [shell], "env_keys": [], "thread_id": thread,
+            "permission_mode": "supervised",
+            "provenance": {"kind": "user", "surface": "thread-composer"},
+        });
+        if let Some(cwd) = cwd {
+            payload["cwd"] = json!(cwd);
+        }
+        let Some(expected) = expected else {
+            let refused = rpc(&mut ws, "terminal.request", payload).await;
+            assert_eq!(refused["code"], "folder_missing", "{refused}");
+            continue;
+        };
+        let asked = ok(&mut ws, "terminal.request", payload).await["request"].clone();
+        assert_eq!(asked["cwd"], json!(expected), "{asked}");
+        assert_eq!(asked["requires_approval"], true, "{asked}");
+        assert_eq!(asked["status"], "pending", "{asked}");
+        let started = rpc(
+            &mut ws,
+            "terminal.start",
+            json!({"request_id": asked["request_id"], "command_hash": asked["command_hash"]}),
+        )
+        .await;
+        assert_ne!(
+            started["type"], "terminal.start.ok",
+            "no start without approval: {started}"
+        );
     }
 }
 
@@ -1428,4 +1480,576 @@ async fn changing_the_several_agents_switch_starts_a_fresh_session_with_the_earl
     assert!(prompt.contains("Remember the word alpha."), "{prompt}");
     assert!(prompt.contains("What was the word?"), "{prompt}");
     assert!(!prompt.contains(SEVERAL_AGENTS_INSTRUCTION), "{prompt}");
+}
+
+/// A conversation that Codex saved earlier, before OpenBrowser was used.
+fn earlier_codex_session(home: &Home, folder: &Path) {
+    let file = home
+        .path()
+        .join(".codex/sessions/2026/01/01/rollout-old.jsonl");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let said = |role: &str, kind: &str, text: &str| {
+        json!({"type": "response_item", "payload": {"type": "message", "role": role,
+            "content": [{"type": kind, "text": text}]}})
+    };
+    let lines = [
+        json!({"type": "session_meta", "payload": {"id": "old-session", "cwd": folder}}),
+        said("user", "input_text", "Plan the trip."),
+        said("assistant", "output_text", "Three days in Kyoto."),
+    ];
+    let text: Vec<String> = lines.iter().map(Value::to_string).collect();
+    fs::write(file, text.join("\n") + "\n").unwrap();
+}
+
+#[tokio::test]
+async fn an_earlier_conversation_goes_on_in_a_thread() {
+    let home = Home::new(&[
+        json!({"type": "thread.started", "thread_id": "old-session"}),
+        says("Day one: temples."),
+        json!({"type": "turn.completed"}),
+    ]);
+    let folder = home.path().join("trip");
+    fs::create_dir_all(&folder).unwrap();
+    earlier_codex_session(&home, &folder);
+    let broker = start_broker(home.path()).await;
+    let mut ws = pair(&broker).await;
+    ok(&mut ws, "imports.run", json!({"reimport": true})).await;
+    let found = ok(&mut ws, "imports.sessions", json!({"query": "TRIP"})).await;
+    let session = &found["sessions"][0];
+    assert_eq!(session["can_continue"], true, "{found}");
+    let none = ok(
+        &mut ws,
+        "imports.sessions",
+        json!({"query": "TRIP", "source": "cursor"}),
+    )
+    .await;
+    assert_eq!(none["total"], 0, "{none}");
+
+    let which = json!({"source": session["source"], "session_id": session["session_id"]});
+    let made = ok(&mut ws, "history.continue", which.clone()).await;
+    let thread = made["thread_id"].clone();
+    assert_eq!(made["thread"]["title"], "Plan the trip.");
+    assert_eq!(made["thread"]["harness_id"], "codex");
+    let page = ok(&mut ws, "thread.get", json!({"thread_id": thread})).await;
+    let texts: Vec<_> = page["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| (message["role"].clone(), message["content"].clone()))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            (json!("user"), json!("Plan the trip.")),
+            (json!("assistant"), json!("Three days in Kyoto.")),
+        ]
+    );
+    let again = ok(&mut ws, "history.continue", which).await;
+    assert_eq!(
+        again["thread_id"], thread,
+        "one conversation has one thread"
+    );
+
+    let run = start(&mut ws, &thread, "And day one?").await;
+    let run = end(&mut ws, &run).await;
+    assert_eq!(run["status"], "completed", "{run}");
+    let real = |path: &str| dunce::canonicalize(path).unwrap();
+    assert_eq!(
+        real(run["cwd"].as_str().unwrap()),
+        dunce::canonicalize(&folder).unwrap()
+    );
+    let args = home.args_for("codex");
+    let resumed = args
+        .windows(2)
+        .any(|pair| pair[0] == "resume" && pair[1] == "old-session");
+    assert!(resumed, "{args:?}");
+    let prompt = home.prompt_for("codex");
+    assert!(prompt.starts_with("And day one?"), "{prompt}");
+}
+
+#[tokio::test]
+async fn a_conversation_whose_folder_is_gone_says_so() {
+    let home = Home::new(&[]);
+    earlier_codex_session(&home, &home.path().join("deleted"));
+    let broker = start_broker(home.path()).await;
+    let mut ws = pair(&broker).await;
+    ok(&mut ws, "imports.run", json!({"reimport": true})).await;
+    let reply = rpc(
+        &mut ws,
+        "history.continue",
+        json!({"source": "codex", "session_id": "old-session"}),
+    )
+    .await;
+    assert_eq!(reply["type"], "history.continue.error", "{reply}");
+    assert_eq!(
+        reply["error"], "The folder of this conversation is no longer on this computer.",
+        "{reply}"
+    );
+    let threads = ok(&mut ws, "thread.list", json!({})).await;
+    assert_eq!(threads["threads"], json!([]), "nothing is left behind");
+}
+
+// Automations: a prompt starts a real agent, with no page connected.
+
+const EVERY_MINUTE: i64 = 60;
+
+async fn make_automation(ws: &mut Ws, extra: Value) -> Value {
+    let mut payload = json!({
+        "name": "Morning notes",
+        "prompt": "Summarize what changed yesterday",
+        "interval_seconds": EVERY_MINUTE,
+    });
+    for (key, value) in extra.as_object().unwrap() {
+        payload[key] = value.clone();
+    }
+    let reply = rpc(ws, "automation.create", payload).await;
+    assert_eq!(reply["type"], "automation.create.ok", "{reply}");
+    reply["payload"]["automation"].clone()
+}
+
+async fn listed(ws: &mut Ws, id: &Value) -> Value {
+    let all = ok(ws, "automation.list", json!({})).await;
+    let found = all["automations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["automation_id"] == *id);
+    found.cloned().expect("the automation is listed")
+}
+
+#[tokio::test]
+async fn run_now_starts_a_real_agent_with_the_prompt_and_shows_the_result() {
+    let home = Home::new(&[
+        json!({"type": "thread.started", "thread_id": "auto-session"}),
+        says("Three files changed."),
+        json!({"type": "turn.completed", "usage": {"input_tokens": 3, "output_tokens": 4}}),
+    ]);
+    let broker = start_broker(home.path()).await;
+    let mut ws = pair(&broker).await;
+    let made = make_automation(&mut ws, json!({"harness_id": "codex"})).await;
+    let id = made["automation_id"].clone();
+
+    let reply = rpc(&mut ws, "automation.run_now", json!({"automation_id": id})).await;
+    assert_eq!(reply["type"], "automation.run_now.ok", "{reply}");
+
+    let done = wait_until(20, "the result is shown", async || {
+        let item = listed(&mut ws, &id).await;
+        (item["last_result"] == "done").then_some(item)
+    })
+    .await;
+    let recent = done["recent"].as_array().unwrap();
+    assert_eq!(recent.len(), 1, "{done}");
+    let thread = &recent[0]["thread_id"];
+    let run = ok(&mut ws, "run.get", json!({"run_id": recent[0]["run_id"]})).await["run"].clone();
+    assert_eq!(run["status"], "completed", "{run}");
+    assert_eq!(run["harness_id"], "codex");
+    assert_eq!(run["permission_mode"], "supervised", "read-only by default");
+    assert_eq!(run["provenance"]["kind"], "automation");
+    assert_eq!(run["provenance"]["automation_id"], id);
+    assert!(
+        home.prompt_for("codex")
+            .contains("Summarize what changed yesterday"),
+        "the agent got the automation prompt"
+    );
+
+    let detail = ok(&mut ws, "thread.get", json!({"thread_id": thread})).await;
+    assert_eq!(detail["title"], "Morning notes", "{detail}");
+    let chat: Vec<&Value> = detail["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["kind"] == "chat")
+        .collect();
+    assert_eq!(chat.len(), 2, "{detail}");
+    assert_eq!(chat[0]["content"], "Summarize what changed yesterday");
+    assert_eq!(chat[1]["content"], "Three files changed.");
+    assert!(events(&mut ws).await.iter().any(|event| {
+        event["event"] == "automation.fired" && event["payload"]["run_id"] == run["run_id"]
+    }));
+}
+
+#[tokio::test]
+async fn an_automation_that_may_change_files_runs_with_the_edit_mode() {
+    let home = Home::new(&[
+        says("Done."),
+        json!({"type": "turn.completed", "usage": {}}),
+    ]);
+    let broker = start_broker(home.path()).await;
+    let mut ws = pair(&broker).await;
+    let made = make_automation(&mut ws, json!({"can_change_files": true})).await;
+    let id = made["automation_id"].clone();
+    ok(&mut ws, "automation.run_now", json!({"automation_id": id})).await;
+    let done = wait_until(20, "the result is shown", async || {
+        let item = listed(&mut ws, &id).await;
+        (item["last_result"] == "done").then_some(item)
+    })
+    .await;
+    let run_id = done["recent"][0]["run_id"].clone();
+    let run = ok(&mut ws, "run.get", json!({"run_id": run_id})).await["run"].clone();
+    assert_eq!(run["permission_mode"], "auto-accept-edits", "{run}");
+}
+
+#[tokio::test]
+async fn run_now_refuses_a_second_run_while_the_agent_still_works() {
+    let home = Home::new(&[
+        json!({"type": "thread.started", "thread_id": "slow"}),
+        json!("@wait release"),
+    ]);
+    let broker = start_broker(home.path()).await;
+    let mut ws = pair(&broker).await;
+    let made = make_automation(&mut ws, json!({})).await;
+    let id = made["automation_id"].clone();
+    ok(&mut ws, "automation.run_now", json!({"automation_id": id})).await;
+    let working = wait_until(20, "the agent works", async || {
+        let item = listed(&mut ws, &id).await;
+        (item["last_result"] == "working").then_some(item)
+    })
+    .await;
+    assert_eq!(working["recent"].as_array().unwrap().len(), 1);
+
+    let second = rpc(&mut ws, "automation.run_now", json!({"automation_id": id})).await;
+    assert_eq!(second["type"], "automation.run_now.error", "{second}");
+    assert_eq!(
+        second["error"], "The agent is still working on the last run.",
+        "{second}"
+    );
+    assert_eq!(
+        listed(&mut ws, &id).await["recent"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    fs::write(home.bin().join("release"), "").unwrap();
+    wait_until(20, "the run ends", async || {
+        (listed(&mut ws, &id).await["last_result"] != "working").then_some(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_run_that_was_missed_while_the_computer_slept_runs_once_inside_twelve_hours() {
+    let home = Home::new(&[
+        says("Morning."),
+        json!({"type": "turn.completed", "usage": {}}),
+    ]);
+    let mut broker = start_broker(home.path()).await;
+    let mut ws = pair(&broker).await;
+    let made = make_automation(
+        &mut ws,
+        json!({"interval_seconds": null, "schedule": {"kind": "daily", "time": "09:00"}}),
+    )
+    .await;
+    let id = made["automation_id"].clone();
+    assert_eq!(made["schedule"], json!({"kind": "daily", "time": "09:00"}));
+    assert!(made["next_run_at_ms"].as_i64().unwrap() > 0, "{made}");
+    broker.stop();
+    let eleven_hours_ago = now_ms() - 11 * 3_600_000;
+    edit_automations(&broker, |automation| {
+        automation["next_run_at_ms"] = json!(eleven_hours_ago)
+    });
+    broker.start().await;
+    let mut ws = pair(&broker).await;
+    let done = wait_until(20, "the missed run happens", async || {
+        let item = listed(&mut ws, &id).await;
+        (item["last_result"] == "done").then_some(item)
+    })
+    .await;
+    assert_eq!(done["recent"].as_array().unwrap().len(), 1, "{done}");
+    assert!(
+        done["next_run_at_ms"].as_i64().unwrap() > now_ms(),
+        "the next run is in the future: {done}"
+    );
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(
+        listed(&mut ws, &id).await["recent"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "it ran once"
+    );
+}
+
+#[tokio::test]
+async fn a_run_that_is_older_than_twelve_hours_is_skipped_and_waits_for_the_next_time() {
+    let home = Home::new(&[says("No."), json!({"type": "turn.completed", "usage": {}})]);
+    let mut broker = start_broker(home.path()).await;
+    let mut ws = pair(&broker).await;
+    let made = make_automation(
+        &mut ws,
+        json!({"interval_seconds": null, "schedule": {"kind": "weekdays", "time": "09:00"}}),
+    )
+    .await;
+    let id = made["automation_id"].clone();
+    broker.stop();
+    let thirteen_hours_ago = now_ms() - 13 * 3_600_000;
+    edit_automations(&broker, |automation| {
+        automation["next_run_at_ms"] = json!(thirteen_hours_ago)
+    });
+    broker.start().await;
+    let mut ws = pair(&broker).await;
+    let moved = wait_until(20, "the next time is set", async || {
+        let item = listed(&mut ws, &id).await;
+        (item["next_run_at_ms"].as_i64().unwrap() > now_ms()).then_some(item)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(moved["recent"], json!([]), "it did not run: {moved}");
+    assert_eq!(listed(&mut ws, &id).await["recent"], json!([]));
+}
+
+#[tokio::test]
+async fn an_automation_with_an_agent_that_is_not_installed_fails_in_plain_words() {
+    let home = Home::new(&[]);
+    let broker = start_broker(home.path()).await;
+    let mut ws = pair(&broker).await;
+    let made = make_automation(&mut ws, json!({"harness_id": "no-such-agent"})).await;
+    let id = made["automation_id"].clone();
+    let reply = rpc(&mut ws, "automation.run_now", json!({"automation_id": id})).await;
+    assert_eq!(reply["type"], "automation.run_now.error", "{reply}");
+    let item = listed(&mut ws, &id).await;
+    assert_eq!(item["run_state"], "failed", "{item}");
+    assert!(
+        item["last_error"]
+            .as_str()
+            .unwrap()
+            .contains("no-such-agent"),
+        "{item}"
+    );
+    assert_eq!(item["last_result"], "failed", "{item}");
+    let thread = &item["recent"][0]["thread_id"];
+    let detail = ok(&mut ws, "thread.get", json!({"thread_id": thread})).await;
+    let note = detail["messages"][0]["content"].as_str().unwrap();
+    assert!(
+        note.starts_with("This automation could not start."),
+        "{note}"
+    );
+}
+
+#[tokio::test]
+async fn an_automation_without_words_or_a_command_is_refused_and_a_bad_time_says_how_to_write_it() {
+    let home = Home::new(&[]);
+    let broker = start_broker(home.path()).await;
+    let mut ws = pair(&broker).await;
+    for (payload, words) in [
+        (json!({"name": "Empty"}), "Write what the agent should do."),
+        (
+            json!({"name": "", "prompt": "x"}),
+            "Write a name for this automation.",
+        ),
+        (
+            json!({"name": "A", "prompt": "x", "schedule": {"kind": "daily", "time": "9am"}}),
+            "Write the time like 09:00.",
+        ),
+        (
+            json!({"name": "A", "prompt": "x", "schedule": {"kind": "days", "days": [], "time": "09:00"}}),
+            "Choose at least one day.",
+        ),
+        (
+            json!({"name": "A", "prompt": "x", "schedule": {"kind": "every_hours", "hours": 0}}),
+            "Hours must be from 1 to 168.",
+        ),
+        (
+            json!({"name": "A", "prompt": "x", "cwd": "/no/such/folder/anywhere"}),
+            "That folder does not exist",
+        ),
+        (
+            json!({"name": "A", "prompt": "x", "schedule": {"kind": "once", "at_ms": now_ms() - 60_000}}),
+            "That time has already passed. Choose a time that is still to come.",
+        ),
+    ] {
+        let reply = rpc(&mut ws, "automation.create", payload).await;
+        assert_eq!(reply["type"], "automation.create.error", "{reply}");
+        assert!(reply["error"].as_str().unwrap().contains(words), "{reply}");
+    }
+    let all = ok(&mut ws, "automation.list", json!({})).await;
+    assert_eq!(all["automations"], json!([]), "nothing was saved");
+}
+
+#[tokio::test]
+async fn changing_the_time_moves_the_next_run_and_turning_it_on_again_sets_a_new_one() {
+    let home = Home::new(&[]);
+    let broker = start_broker(home.path()).await;
+    let mut ws = pair(&broker).await;
+    let made = make_automation(
+        &mut ws,
+        json!({"interval_seconds": null, "schedule": {"kind": "daily", "time": "09:00"}}),
+    )
+    .await;
+    let id = made["automation_id"].clone();
+    let before = made["next_run_at_ms"].as_i64().unwrap();
+    let changed = ok(
+        &mut ws,
+        "automation.update",
+        json!({"automation_id": id, "patch": {"schedule": {"kind": "every_hours", "hours": 2}}}),
+    )
+    .await;
+    let after = changed["automation"]["next_run_at_ms"].as_i64().unwrap();
+    assert_ne!(after, before);
+    assert!(
+        after - now_ms() > 119 * 60_000 && after - now_ms() <= 120 * 60_000,
+        "{changed}"
+    );
+    assert_eq!(
+        changed["automation"]["schedule"],
+        json!({"kind": "every_hours", "hours": 2})
+    );
+    assert_eq!(changed["automation"]["interval_seconds"], Value::Null);
+    let bad = rpc(
+        &mut ws,
+        "automation.update",
+        json!({"automation_id": id, "patch": {"prompt": "  "}}),
+    )
+    .await;
+    assert_eq!(bad["type"], "automation.update.error", "{bad}");
+    assert_eq!(bad["error"], "Write what the agent should do.");
+}
+
+#[tokio::test]
+async fn a_one_time_run_turns_itself_off_after_it_ran() {
+    let home = Home::new(&[
+        says("Once."),
+        json!({"type": "turn.completed", "usage": {}}),
+    ]);
+    let broker = start_broker(home.path()).await;
+    let mut ws = pair(&broker).await;
+    let soon = now_ms() + 2000;
+    let made = make_automation(
+        &mut ws,
+        json!({"interval_seconds": null, "schedule": {"kind": "once", "at_ms": soon}}),
+    )
+    .await;
+    let id = made["automation_id"].clone();
+    assert_eq!(made["next_run_at_ms"], json!(soon));
+    let done = wait_until(20, "the one time run ends", async || {
+        let item = listed(&mut ws, &id).await;
+        (item["last_result"] == "done").then_some(item)
+    })
+    .await;
+    assert_eq!(done["enabled"], false, "{done}");
+    assert_eq!(done["next_run_at_ms"], Value::Null, "{done}");
+}
+
+/// Sends a command typed after "!" and waits for its result message.
+async fn typed(ws: &mut Ws, thread: &Value, operation: &str, command: &str) {
+    let payload = json!({"thread_id": thread, "operation_id": operation, "command": command});
+    ok(ws, "thread.command", payload).await;
+    wait_until(20, "the command result", async || {
+        let got = ok(ws, "thread.get", json!({"thread_id": thread})).await;
+        let messages = got["messages"].as_array().unwrap();
+        let done = messages
+            .iter()
+            .any(|m| m["kind"] == "command_output" && m["metadata"]["command_id"] != Value::Null);
+        let all_done = messages.iter().filter(|m| m["kind"] == "command").count()
+            == messages
+                .iter()
+                .filter(|m| m["kind"] == "command_output")
+                .count();
+        (done && all_done).then_some(())
+    })
+    .await;
+}
+
+fn word_command(word: &str, code: u32) -> String {
+    format!("echo {word}; exit {code}")
+}
+
+#[tokio::test]
+async fn a_session_that_continues_reads_the_commands_typed_since_its_last_reply() {
+    let home = Home::new(&[
+        json!({"type": "thread.started", "thread_id": "session-two"}),
+        says("Answer."),
+        json!({"type": "turn.completed"}),
+    ]);
+    let broker = start_broker(home.path()).await;
+    let mut ws = pair(&broker).await;
+    let thread = new_thread(&mut ws).await;
+
+    // A command typed before the first message belongs to the first message.
+    typed(&mut ws, &thread, "c0", &word_command("before-first", 0)).await;
+    let first = start(&mut ws, &thread, "first message").await;
+    end(&mut ws, &first).await;
+    let prompt = home.prompt_for("codex");
+    assert!(
+        prompt.starts_with("Earlier messages in this conversation:"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("The person ran a command on their computer: echo before-first"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("Result of that command (exit code 0):\nbefore-first"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("New message from the user:\nfirst message"),
+        "{prompt}"
+    );
+
+    typed(&mut ws, &thread, "c1", &word_command("after-first", 7)).await;
+    typed(&mut ws, &thread, "c2", &word_command("second-command", 0)).await;
+    let second = start(&mut ws, &thread, "second message").await;
+    let second_run = end(&mut ws, &second).await;
+    assert_eq!(second_run["harness_session_id"], "session-two");
+    let args = home.args_for("codex");
+    assert!(
+        args.windows(2)
+            .any(|pair| pair[0] == "resume" && pair[1] == "session-two"),
+        "{args:?}"
+    );
+    let prompt = home.prompt_for("codex");
+    assert!(
+        prompt.starts_with("The person ran these commands since your last reply:"),
+        "{prompt}"
+    );
+    assert!(prompt.contains(&word_command("after-first", 7)), "{prompt}");
+    assert!(prompt.contains("exit code 7"), "{prompt}");
+    assert!(prompt.contains("second-command"), "{prompt}");
+    assert!(
+        prompt.contains("New message from the person:\nsecond message"),
+        "{prompt}"
+    );
+    // The agent saw the first command already, so it is not sent again.
+    assert!(!prompt.contains("before-first"), "{prompt}");
+
+    // With no new command the message goes as typed.
+    let third = start(&mut ws, &thread, "third message").await;
+    end(&mut ws, &third).await;
+    assert!(
+        home.prompt_for("codex").starts_with("third message"),
+        "{}",
+        home.prompt_for("codex")
+    );
+    assert!(!home.prompt_for("codex").contains("second-command"));
+}
+
+#[tokio::test]
+async fn an_agent_without_a_session_reads_the_earlier_commands_with_the_chat() {
+    let home = Home::new(&[says("Answer."), json!({"type": "turn.completed"})]);
+    let broker = start_broker(home.path()).await;
+    let mut ws = pair(&broker).await;
+    let thread = new_thread(&mut ws).await;
+
+    typed(&mut ws, &thread, "c1", &word_command("earlier-output", 0)).await;
+    let run = start(&mut ws, &thread, "what did that print?").await;
+    end(&mut ws, &run).await;
+    let prompt = home.prompt_for("codex");
+    assert!(
+        prompt.starts_with("Earlier messages in this conversation:"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("The person ran a command on their computer: echo earlier-output"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("Result of that command (exit code 0):\nearlier-output"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("New message from the user:\nwhat did that print?"),
+        "{prompt}"
+    );
 }

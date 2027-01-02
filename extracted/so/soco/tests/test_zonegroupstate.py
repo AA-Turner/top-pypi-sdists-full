@@ -59,9 +59,9 @@ def test_get_groups_blocks_while_payload_is_being_processed():
     try:
         assert reader_started.wait(timeout=5), "reader never started"
         # The reader is executing; it must not be able to finish.
-        assert not reader_finished.wait(
-            timeout=0.1
-        ), "get_groups() returned while the ZGS was being mutated"
+        assert not reader_finished.wait(timeout=0.1), (
+            "get_groups() returned while the ZGS was being mutated"
+        )
     finally:
         release_writer.set()  # Don't leave the writer thread blocked on failure.
     writer.join(timeout=5)
@@ -208,6 +208,42 @@ def test_update_zgs_by_event_default_unsubscribes_on_timeout():
     sub.unsubscribe.assert_called_once_with()
 
 
+def test_twisted_poll_falls_back_to_threaded_subscription(monkeypatch):
+    """A failed poll can get topology without waiting on the Twisted reactor."""
+    twisted = types.SimpleNamespace(__name__="soco.events_twisted")
+    monkeypatch.setattr(zgs_module.config, "EVENTS_MODULE", twisted)
+    speaker = SoCo("192.168.1.101")
+    speaker._household_id = "Sonos_test"
+    service = speaker.zoneGroupTopology
+    failure = zgs_module.SoCoUPnPException("Action Failed", "501", "")
+    event = mock.Mock(variables={"zone_group_state": ZGS_PAYLOAD})
+
+    with mock.patch.object(
+        service, "GetZoneGroupState", side_effect=failure
+    ), mock.patch("soco.events.Subscription") as subscription:
+        sub = subscription.return_value.subscribe.return_value
+        sub.events.get.side_effect = lambda timeout: service._update_cache_on_event(
+            event
+        )
+        assert speaker.all_zones == {speaker}
+
+    subscription.assert_called_once_with(service)
+    sub.unsubscribe.assert_called_once_with()
+    assert zgs_module.config.EVENTS_MODULE is twisted
+
+
+def test_twisted_fallback_unsubscribes_on_timeout(monkeypatch):
+    """A missing initial event must not leave a threaded listener running."""
+    twisted = types.SimpleNamespace(__name__="soco.events_twisted")
+    monkeypatch.setattr(zgs_module.config, "EVENTS_MODULE", twisted)
+    with mock.patch("soco.events.Subscription") as subscription:
+        sub = subscription.return_value.subscribe.return_value
+        sub.events.get.side_effect = queue.Empty
+        with pytest.raises(queue.Empty):
+            ZoneGroupState().update_zgs_by_event(mock.Mock())
+    sub.unsubscribe.assert_called_once_with()
+
+
 def test_update_zgs_by_event_closes_loop_on_error():
     """update_zgs_by_event() closes the temporary loop and clears it on error."""
     zgs = ZoneGroupState()
@@ -291,3 +327,18 @@ def test_update_zgs_by_event_asyncio_stops_listener_when_subscribe_fails():
         asyncio.run(run())
 
     fake_listener.async_stop.assert_awaited_once_with()
+
+
+def test_channel_cleared_when_unbonded():
+    """A player's channel follows the channel maps, and is cleared without one."""
+    zgs = ZoneGroupState()
+    zone = SoCo("192.168.1.101")
+    for attribute, expected in [
+        ('ChannelMapSet="P:LF,RF;RINCON_000XXX1400:SW,SW"', "SW,SW"),
+        ('ChannelMapSet="RINCON_000XXX14001:RF,RF"', None),
+        ('HTSatChanMapSet="P:LF,RF;RINCON_000XXX1400:SW"', "SW"),
+        ("", None),
+    ]:
+        payload = ZGS_PAYLOAD.replace('ZoneName="Living Room"', attribute)
+        zgs.process_payload(payload=payload, source="event", source_ip="192.168.1.101")
+        assert zone._channel == expected

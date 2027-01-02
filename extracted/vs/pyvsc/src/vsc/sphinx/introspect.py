@@ -22,6 +22,7 @@ from enum import Enum, EnumMeta
 from typing import Any, Optional, Tuple
 
 from vsc.dc import constraint_ir as _ir
+from vsc.dc.annotations import own_annotations
 from vsc.dc.coverage.covergroup import Covergroup
 from vsc.dc.coverage.descriptors import (Coverpoint, _BinsofAnd, _BinsofNot,
                                          _BinsofOr, _BinsofTerm)
@@ -78,7 +79,7 @@ class ConstraintDesc:
 @dataclass(frozen=True)
 class BinDesc:
     name: str
-    kind: str                       # bin | bin_array | wildcard_bin | wildcard_bin_array
+    kind: str                       # bin | bin_array | wildcard_bin | wildcard_bin_array | default_bin
     values: str                     # "0, 1", "0..255", "'0b1x0'"
     count: Optional[int] = None     # number of bins this spec makes; None: unknown
     doc: Optional[str] = None
@@ -409,7 +410,7 @@ def _type_hints(cls):
 def _field_owner(cls, name):
     owner = cls
     for klass in reversed(cls.__mro__):
-        if name in klass.__dict__.get("__annotations__", {}):
+        if name in own_annotations(klass):
             owner = klass
     return owner
 
@@ -664,13 +665,16 @@ def _ranges_str(ranges):
 
 
 def _bin_desc(name, spec, comment):
-    from vsc.coverage import bin as _bin, bin_array, wildcard_bin, \
-        wildcard_bin_array
+    from vsc.coverage import bin as _bin, bin_array, default_bin, \
+        wildcard_bin, wildcard_bin_array
     doc = getattr(spec, "doc", None) or comment
     args = getattr(spec, "spec_args", None)
     if isinstance(spec, _bin):
         r = _ranges_of(args if args is not None else spec.range_l)
         return BinDesc(name, "bin", _ranges_str(r), 1, doc)
+    if isinstance(spec, default_bin):
+        # Not one of the coverpoint's bins to cover
+        return BinDesc(name, "default_bin", "every other value", 0, doc)
     if isinstance(spec, bin_array):
         r = _ranges_of(args or ())
         nvals = sum(hi - lo + 1 for lo, hi in r)

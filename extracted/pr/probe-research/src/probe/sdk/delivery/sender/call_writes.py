@@ -30,6 +30,8 @@ class CallWrites:
         self.n_sent = 0
         self.n_dropped = 0
         self.n_refused = 0
+        #: Why the last dropped one was (`notices.DropCause`): what a caller that must not lose a write says.
+        self.drop_cause: str | None = None
         self.handed_back: list[str] = []
         self.should_hand_back = should_hand_back
         #: Inside `queue_only()`: journal appends only, never a send (inherited by an inner block).

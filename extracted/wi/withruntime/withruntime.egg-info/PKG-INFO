@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: withruntime
-Version: 1.85.0
+Version: 1.86.0
 Summary: Runtime Cloud (withruntime.com): a cheaper, faster, and better cloud: app and Postgres hosting, AI agent sandboxes, code interpreters, browsers, desktops and GitHub Actions runners. Runs E2B, Daytona, Modal, Browserbase and Kernel code. Sync and async.
 License: Apache-2.0
 Project-URL: Homepage, https://withruntime.com

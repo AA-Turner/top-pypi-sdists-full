@@ -17,6 +17,8 @@ if TYPE_CHECKING:
 type PathScope = Literal["test", "prod"] | None
 type TokenClause = tuple[bool, tuple[str, ...]]
 
+_STATEMENT_TOKENS = ("execute", 't"', "t'", 'tr"', "tr'", "template")
+
 
 @dataclass(frozen=True, slots=True)
 class RulePrefilter:
@@ -76,6 +78,7 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "async-subprocess-cancellation-cleanup": RulePrefilter(
             None, ((False, ("create_subprocess_exec", "create_subprocess_shell")),)
         ),
+        "async-undo-skips-cancellation": RulePrefilter("prod", ((False, ("await",)), (False, ("Exception",)))),
         "cancel-owned-task-without-join": RulePrefilter(None, ((False, ("cancel",)),)),
         "complex-postgres-query-requires-architecture-review": RulePrefilter(
             "prod",
@@ -94,6 +97,13 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "escape-like-pattern-input": RulePrefilter("prod", ((False, ("%", "\\")),)),
         "excessive-commentary": RulePrefilter(None, ((False, ("#",)),)),
         "exit-stack-requires-lifecycle-owner": RulePrefilter(None, ((False, ("ExitStack", "AsyncExitStack")),)),
+        "failed-close-skips-next": RulePrefilter(
+            "prod",
+            (
+                (False, ("await",)),
+                (False, ("close", "cleanup", "disconnect", "shutdown", "stop", "teardown", "terminate")),
+            ),
+        ),
         "failed-probe-zero-threshold": RulePrefilter("prod", ((False, ("returncode",)), (False, ("count",)))),
         "fakes-in-shared-location": RulePrefilter("test"),
         "fastapi-class-router-contract": RulePrefilter("prod", ((False, ("FastAPI", "APIRouter", "fastapi")),)),
@@ -140,15 +150,23 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "no-contradictory-type-guard": RulePrefilter(None, ((False, ("TypeGuard", "TypeIs")),)),
         "no-copied-enum-members": RulePrefilter("prod"),
         "no-correlated-conditional-arguments": RulePrefilter("prod"),
-        "no-cors-wildcard-with-credentials": RulePrefilter(None, ((False, ("allow_credentials",)),)),
+        "no-cors-wildcard-with-credentials": RulePrefilter(None, ((False, ("CORSMiddleware",)),)),
         "no-create-verb-in-post-path": RulePrefilter(
             None, ((False, ("FastAPI", "APIRouter")), (False, ("post", "api_route")), (False, ("@",)))
         ),
         "no-credential-delete-on-any-error-status": RulePrefilter("prod"),
         "no-database-programmability": RulePrefilter(None, ((True, ("function", "trigger")),)),
         "no-default-only-field": RulePrefilter(None, ((False, ("Field",)), (False, ("class",)))),
+        "no-default-server-poll-in-test": RulePrefilter(None, ((False, ("serve_forever",)),)),
         "no-delete-statement": RulePrefilter(None, ((False, ("del",)),)),
         "no-dict-literal-from-dict": RulePrefilter("prod", ((False, ("from_dict", "model_validate")),)),
+        "no-double-encoded-json-log-field": RulePrefilter(
+            "prod",
+            (
+                (False, ("dumps", "model_dump_json")),
+                (False, ("loguru", "logging", "severity")),
+            ),
+        ),
         "no-dual-shape-model-field-reader": RulePrefilter(None, ((False, ("getattr",)),)),
         "no-dunder-all": RulePrefilter(None, ((False, ("__all__",)),)),
         "no-duplicate-dunder-all-entry": RulePrefilter(None, ((False, ("__all__",)),)),
@@ -194,11 +212,27 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "no-erased-nominal-argument": RulePrefilter("prod"),
         "no-erased-nominal-return": RulePrefilter("prod"),
         "no-erased-numeric-bound": RulePrefilter("prod"),
+        "no-escaped-json-for-model": RulePrefilter("prod"),
         "no-exception-text-in-500-detail": RulePrefilter("prod", ((False, ("HTTPException",)),)),
         "no-excessive-cognitive-complexity": RulePrefilter(None, ((False, ("def", "async", "lambda")),)),
-        "no-fail-open-settings": RulePrefilter("prod", ((False, ("Settings",)),)),
+        "no-fail-open-settings": RulePrefilter("prod", ((False, ("except", "*")),)),
         "no-failure-conflated-with-absence": RulePrefilter("prod", ((False, ("except",)),)),
         "no-false-default-in-patch-model": RulePrefilter("prod", ((False, ("False",)),)),
+        "no-fastapi-default-parameter-marker": RulePrefilter(
+            "prod",
+            (
+                (False, ("fastapi",)),
+                (False, ("Body", "Cookie", "Depends", "File", "Form", "Header", "Path", "Query", "Security")),
+            ),
+        ),
+        "no-fastapi-http-exception-handler": RulePrefilter(
+            None,
+            (
+                (False, ("HTTPException",)),
+                (False, ("fastapi",)),
+                (False, ("exception_handler", "except", "isinstance", "issubclass", "suppress", "match")),
+            ),
+        ),
         "no-fastapi-on-event": RulePrefilter(None, ((False, ("on_event",)),)),
         "no-field-by-field-model-copy": RulePrefilter("prod"),
         "no-field-write-after-construction": RulePrefilter("prod"),
@@ -212,6 +246,7 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "no-frozen-after-validator-field-write": RulePrefilter("prod", ((False, ("model_validator",)),)),
         "no-future-annotations-py314": RulePrefilter(None, ((False, ("__future__",)), (False, ("annotations",)))),
         "no-gather-first-exception-reraise": RulePrefilter("prod", ((False, ("return_exceptions",)),)),
+        "no-gathered-cancellation-as-success": RulePrefilter("prod", ((False, ("return_exceptions",)),)),
         "no-guarded-flag-pair": RulePrefilter("prod", ((False, ("raise",)),)),
         "no-guessed-event-loop-turns": RulePrefilter(None, ((False, ("sleep", "checkpoint")),)),
         "no-hand-run-coroutine-test": RulePrefilter(
@@ -224,6 +259,9 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "no-imperative-enum-subset-rejection": RulePrefilter("prod", ((False, ("def", "async")),)),
         "no-import-retention-constant": RulePrefilter(None, ((False, ("import",)),)),
         "no-impossible-pydantic-field-bounds": RulePrefilter(None, ((False, ("Field", "pydantic")),)),
+        "no-impossible-retry-end": RulePrefilter(
+            "prod", ((False, ("for",)), (False, ("AssertionError", "assert False", "Retrying", "range", "None")))
+        ),
         "no-impure-value-model-or-property": RulePrefilter("prod"),
         "no-injected-dependency-close": RulePrefilter(
             "prod", ((False, ("__init__",)), (False, ("close", "exit", "shutdown")))
@@ -237,12 +275,27 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "no-invalid-pydantic-validator-return": RulePrefilter(None, ((False, ("field_validator",)),)),
         "no-json-schema-example-values": RulePrefilter("prod", ((False, ("json_schema_extra",)),)),
         "no-keyed-accessor-helper": RulePrefilter("prod", ((False, ("str",)), (False, ("def", "async")))),
+        "no-legacy-http-status-name": RulePrefilter(
+            None,
+            (
+                (
+                    False,
+                    (
+                        "REQUEST_ENTITY_TOO_LARGE",
+                        "REQUEST_URI_TOO_LONG",
+                        "REQUESTED_RANGE_NOT_SATISFIABLE",
+                        "UNPROCESSABLE_ENTITY",
+                    ),
+                ),
+            ),
+        ),
         "no-length-assert-before-unpacking": RulePrefilter("test", ((False, ("assert",)), (False, ("len",)))),
         "no-literal-flag-argument": RulePrefilter("prod", ((False, ("bool",)),)),
         "no-logical-or-fallback": RulePrefilter("prod"),
         "no-loguru-diagnose-default": RulePrefilter("prod", ((False, ("loguru",)),)),
         "no-loguru-exc-info": RulePrefilter(None, ((False, ("exc_info",)),)),
         "no-loguru-printf-format": RulePrefilter(None, ((False, ("loguru",)),)),
+        "no-loguru-rendered-template": RulePrefilter("prod", ((False, ("loguru",)),)),
         "no-magic-arithmetic": RulePrefilter("prod"),
         "no-match-for-early-return": RulePrefilter(None, ((False, ("match",)), (False, ("return",)))),
         "no-method-contradicting-route": RulePrefilter(
@@ -251,6 +304,10 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "no-mirror-model": RulePrefilter("prod"),
         "no-missing-money-as-zero": RulePrefilter("prod"),
         "no-mocked-pydantic-value-object": RulePrefilter("test"),
+        "no-json-log-envelope-overwrite": RulePrefilter("prod", ((False, ("json",)), (False, ("severity",)))),
+        "no-non-finite-json-log-line": RulePrefilter(
+            "prod", ((False, ("json", "serialize")), (False, ("loguru", "logging", "severity")))
+        ),
         "no-model-dump-json-default": RulePrefilter(None, ((False, ("model_dump",)),)),
         "no-model-dump-revalidate": RulePrefilter("prod", ((False, ("model_dump",)),)),
         "no-model-fields-set-merge": RulePrefilter(None, ((False, ("model_fields_set",)), (False, ("def", "async")))),
@@ -270,12 +327,20 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "no-nullable-tenant-scope": RulePrefilter("prod"),
         "no-offset-pagination": RulePrefilter(None, ((True, ("offset", "page")),)),
         "no-optional-status-enum-field": RulePrefilter("prod"),
+        "no-partial-json-guard": RulePrefilter(
+            "prod",
+            (
+                (False, ("try",)),
+                (False, ("JSONDecodeError", "ValidationError")),
+                (False, ("json",)),
+            ),
+        ),
         "no-partial-type-is": RulePrefilter(None, ((False, ("TypeIs",)),)),
         "no-partial-zoneinfo-guard": RulePrefilter(None, ((False, ("ZoneInfo",)), (False, ("try",)))),
         "no-per-call-client": RulePrefilter("prod"),
         "no-per-call-http-client": RulePrefilter("prod", ((False, ("httpx", "aiohttp")),)),
         "no-per-call-type-adapter": RulePrefilter("prod"),
-        "no-permissive-pydantic-input-config": RulePrefilter("prod", ((False, ("pydantic",)),)),
+        "no-permissive-pydantic-input-config": RulePrefilter("prod", ((False, ("pydantic", "fastapi")),)),
         "no-placeholder-field-default": RulePrefilter("prod"),
         "no-positional-psycopg-row-escape": RulePrefilter(
             "prod", ((False, ("cursor",)), (False, ("fetchone", "fetchall", "fetchmany")))
@@ -283,11 +348,12 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "no-presence-mirror-flag": RulePrefilter("prod", ((False, ("bool",)),)),
         "no-provably-dead-mock-configuration": RulePrefilter("test"),
         "no-psycopg-execution-in-loop": RulePrefilter(
-            None, ((False, ("psycopg",)), (False, ("execute", "executemany")), (False, ("for", "while")))
+            None, ((False, ("psycopg",)), (True, _STATEMENT_TOKENS), (False, ("for", "while")))
         ),
         "no-psycopg-execution-outside-injected-owner": RulePrefilter(
-            None, ((False, ("psycopg",)), (False, ("execute", "executemany", "stream", "copy")))
+            None, ((True, (*_STATEMENT_TOKENS, "stream", "copy")),)
         ),
+        "no-pydantic-populate-by-name": RulePrefilter(None, ((False, ("populate_by_name",)),)),
         "no-pydantic-validation-opt-out": RulePrefilter("prod"),
         "no-pydantic-validator-decorator": RulePrefilter(None, ((False, ("pydantic",)),)),
         "no-raise-in-result-function": RulePrefilter("prod", ((False, ("raise",)),)),
@@ -306,8 +372,12 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "no-redundant-module-alias-exports": RulePrefilter(None, ((False, ("=",)),)),
         "no-redundant-sql-alias": RulePrefilter(None, ((False, ("import",)),)),
         "no-repeated-isinstance-unwrap": RulePrefilter(None, ((False, ("Unset",)), (False, ("isinstance",)))),
+        "no-repeated-route-dependency-annotation": RulePrefilter(
+            "prod", ((False, ("fastapi",)), (False, ("Annotated", "dependencies")), (False, ("Depends", "Security")))
+        ),
         "no-repeated-test-body": RulePrefilter("test"),
         "no-repeated-unseeded-stdlib-random-in-test": RulePrefilter("test"),
+        "no-repeated-voice-model-retry": RulePrefilter("prod", ((False, ("livekit.plugins",)), (False, ("client",)))),
         "no-restated-closed-domain-description": RulePrefilter("prod"),
         "no-retained-feature-flag": RulePrefilter("prod"),
         "no-select-star": RulePrefilter("prod", ((True, ("select",)), (False, ("*",)))),
@@ -325,18 +395,28 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
             None, ((False, ("FastAPI", "APIRouter")), (False, ("@",)), (False, ("/",)))
         ),
         "no-sql-absence-sentinel": RulePrefilter("prod", ((True, ("coalesce",)),)),
+        "no-splitlines-for-json-lines": RulePrefilter(
+            "prod", ((False, ("splitlines", "iter_lines")), (True, ("json",)))
+        ),
+        "no-sql-day-without-time-zone": RulePrefilter("prod", ((False, ("SELECT",)),)),
         "no-state-dependent-nullable": RulePrefilter("prod"),
         "no-string-concat-in-loop": RulePrefilter(None, ((False, ("+", "{", "*", "|")), (False, ("for", "while")))),
         "no-stringified-nominal-id": RulePrefilter("prod"),
         "no-stringified-optional": RulePrefilter("prod"),
+        "no-super-linear-regex": RulePrefilter("prod", ((False, ("re",)),)),
         "no-swallowed-asyncio-cancellation": RulePrefilter("prod", ((False, ("CancelledError",)),)),
         "no-swallowed-exception": RulePrefilter("prod", ((False, ("except",)), (False, ("try",)))),
         "no-sys-path-mutation": RulePrefilter(None, ((False, ("sys",)),)),
         "no-task-spawn-in-constructor": RulePrefilter("prod"),
         "no-test-method-grafting": RulePrefilter("test"),
+        "no-timedelta-seconds": RulePrefilter(None, ((False, (".seconds",)),)),
         "no-trailing-bare-return": RulePrefilter(None, ((False, ("return",)),)),
         "no-transport-error-text-in-log": RulePrefilter("prod"),
         "no-type-checking-only-model-annotation": RulePrefilter("prod", ((False, ("TYPE_CHECKING",)),)),
+        "no-reused-iterable-parameter": RulePrefilter("prod", ((False, ("Iterable",)),)),
+        "no-unbounded-asyncio-gather-fanout": RulePrefilter("prod", ((False, ("gather",)),)),
+        "no-unclosed-forwarded-async-generator": RulePrefilter("prod", ((False, ("async for",)),)),
+        "no-ungrouped-currency": RulePrefilter("prod"),
         "no-unguarded-min-max": RulePrefilter("prod"),
         "no-unguarded-next": RulePrefilter("prod"),
         "no-unguarded-split-index": RulePrefilter("prod"),
@@ -350,10 +430,12 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         ),
         "no-unread-failure-reason": RulePrefilter("test", ((False, ("isinstance",)),)),
         "no-unscoped-async-client-factory": RulePrefilter("prod", ((False, ("httpx",)), (False, ("Client", "client")))),
-        "no-unused-private-default": RulePrefilter(None, ((False, ("def _", "class _")), (False, ("=",)))),
+        "no-unused-private-default": RulePrefilter(None, ((False, ("def", "class _")), (False, ("=",)))),
         "no-unused-underscored-keyword-parameter": RulePrefilter(None, ((False, ("_",)),)),
         "no-unused-value-marker": RulePrefilter(None, ((False, ("_",)), (False, ("=",)))),
         "no-upsert-conflict-key-assignment": RulePrefilter("prod", ((True, ("conflict",)),)),
+        "no-utc-date-as-today": RulePrefilter("prod", ((False, ("now",)),)),
+        "no-uvicorn-default-log-config": RulePrefilter("prod", ((False, ("uvicorn",)),)),
         "no-vague-suppression-description": RulePrefilter(
             None, ((False, ("#",)), (True, ("noqa", "pyright", "ruff", "type:")))
         ),
@@ -402,6 +484,8 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "prefer-immutable-module-constant": RulePrefilter("prod"),
         "prefer-injected-dependency-over-monkeypatch": RulePrefilter("test"),
         "prefer-injected-service": RulePrefilter("prod"),
+        "prefer-hashlib-file-digest": RulePrefilter(None, ((False, ("hashlib",)), (False, ("update",)))),
+        "prefer-isdecimal-before-int": RulePrefilter(None, ((False, ("isdigit", "isnumeric")),)),
         "prefer-itertools-batched": RulePrefilter(None, ((False, ("range",)),)),
         "prefer-literal-argument-domain": RulePrefilter("prod"),
         "prefer-literal-mapping-value": RulePrefilter("prod"),
@@ -410,13 +494,15 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "prefer-match-exception-dispatch": RulePrefilter(None, ((False, ("isinstance",)), (False, ("if",)))),
         "prefer-match-none-check": RulePrefilter(None, ((False, ("None",)),)),
         "prefer-match-type-dispatch": RulePrefilter(None, ((False, ("isinstance", "match")),)),
-        "prefer-model-validate-json": RulePrefilter(None, ((False, ("loads", "dumps")),)),
+        "prefer-model-validate-json": RulePrefilter(None, ((False, ("loads", "dumps", "Request")),)),
         "prefer-monkeypatch-for-process-state-in-test": RulePrefilter("test"),
         "prefer-monotonic-for-elapsed-time": RulePrefilter(None, ((False, ("time",)),)),
         "prefer-named-literal-alias": RulePrefilter(None, ((False, ("Literal",)),)),
+        "prefer-named-field-constraint-alias": RulePrefilter("prod", ((False, ("Field", "StringConstraints")),)),
         "prefer-named-sql-parameters": RulePrefilter(
             None, ((False, ("psycopg",)), (False, ("execute", "executemany")))
         ),
+        "prefer-named-union-alias": RulePrefilter("prod", ((False, ("|", "Union")),)),
         "prefer-named-state-transition": RulePrefilter("prod"),
         "prefer-native-string-check": RulePrefilter(None, ((False, ("validate_python",)),)),
         "prefer-next-over-search-loop": RulePrefilter(None, ((False, ("for",)),)),
@@ -437,6 +523,7 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "prefer-pydantic-model-assertion": RulePrefilter("test"),
         "prefer-pytest-dependency-fixtures": RulePrefilter("test"),
         "prefer-pytest-fixture-contract": RulePrefilter("test"),
+        "prefer-query-parameter-model": RulePrefilter("prod", ((False, ("fastapi",)), (False, ("Query", "Form")))),
         "prefer-read-only-container-attribute": RulePrefilter("prod"),
         "prefer-read-only-container-parameter": RulePrefilter("prod"),
         "prefer-read-only-mapping-constant": RulePrefilter("prod"),
@@ -474,6 +561,7 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "prefer-walrus-stream-loop": RulePrefilter(
             "prod", ((False, ("while",)), (False, ("True",)), (False, ("break",)))
         ),
+        "prefer-whole-model-comparison": RulePrefilter("test", ((False, ("assert",)),)),
         "prefer-whole-outcome-assertion": RulePrefilter("test", ((False, ("isinstance",)),)),
         "prefer-zoneinfo-type": RulePrefilter(None, ((False, ("ZoneInfoNotFoundError",)), (False, ("try",)))),
         "preserve-json-merge-patch-nulls": RulePrefilter("prod", ((False, ("def", "async")),)),
@@ -496,9 +584,11 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "require-explicit-psycopg-transaction": RulePrefilter("prod", ((False, ("execute",)),)),
         "require-explicit-pydantic-model-config": RulePrefilter("prod", ((False, ("pydantic",)),)),
         "require-explicit-service-contract": RulePrefilter("prod"),
+        "require-explicit-session-recording": RulePrefilter("prod", ((False, ("livekit",)), (False, ("start",)))),
         "require-finite-timedelta-input": RulePrefilter(None, ((False, ("timedelta",)),)),
         "require-injectable-retry-sleep": RulePrefilter("prod", ((False, ("tenacity",)),)),
         "require-keyword-only-swap-prone-params": RulePrefilter("prod"),
+        "require-masked-mcp-errors": RulePrefilter("prod", ((False, ("FastMCP",)),)),
         "require-nodecode-for-splitting-settings-field": RulePrefilter("prod", ((False, ("class",)),)),
         "require-none-default-in-override-settings": RulePrefilter("prod"),
         "require-oauth-callback-error-params": RulePrefilter(
@@ -511,7 +601,10 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "require-pydantic-for-structured-payload": RulePrefilter("prod", ((False, ("def", "async")),)),
         "require-pydantic-ordinal-lower-bound": RulePrefilter("prod"),
         "require-request-model-length-bounds": RulePrefilter("prod", ((False, ("BaseModel",)),)),
+        "require-server-shutdown-timeout": RulePrefilter("prod", ((False, ("uvicorn",)),)),
+        "require-tenacity-reraise": RulePrefilter("prod", ((False, ("tenacity",)), (False, ("stop",)))),
         "require-total-enum-mapping": RulePrefilter("prod"),
+        "require-websocket-heartbeat": RulePrefilter("prod", ((False, ("ws_connect",)),)),
         "restated-test-docstring": RulePrefilter("test"),
         "server-proxied-file-upload": RulePrefilter("prod"),
         "service-singleton-delegates-to-bulk": RulePrefilter("prod"),

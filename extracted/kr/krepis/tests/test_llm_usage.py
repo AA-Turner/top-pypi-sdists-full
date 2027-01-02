@@ -62,8 +62,8 @@ def connection():
         if os.environ.get("CI"):
             pytest.fail("KREPIS_TEST_DSN is unset in CI")
         pytest.skip("set KREPIS_TEST_DSN to a scratch PostgreSQL database")
-    psycopg2 = pytest.importorskip("psycopg2")
-    with closing(psycopg2.connect(dsn)) as conn:
+    psycopg = pytest.importorskip("psycopg")
+    with closing(psycopg.connect(dsn, cursor_factory=psycopg.ClientCursor)) as conn:
         # One database for every pytest worker: a test waits here until the one before it has closed.
         conn.cursor().execute("SELECT pg_advisory_lock(1)")
         conn.cursor().execute("""
@@ -406,7 +406,7 @@ def test_a_run_that_dies_at_any_step_is_repaired_by_the_next(connection, setting
 def test_the_check_says_what_the_table_says_whichever_run_died(
         connection, monkeypatch, tmp_path, dies_at, stops, next_run):
     """No run is needed to pass an outage on: each one reads it from the table, or computes the day it missed."""
-    import psycopg2
+    import psycopg
     steady(connection)
     connection.cursor().execute('DELETE FROM usage.router_calls WHERE started_at BETWEEN %s AND %s',
                                 (START, START + timedelta(hours=16)))
@@ -422,7 +422,7 @@ def test_the_check_says_what_the_table_says_whichever_run_died(
 
     class Store:
         def __init__(self):
-            self.real = psycopg2.connect(os.environ["KREPIS_TEST_DSN"])
+            self.real = psycopg.connect(os.environ["KREPIS_TEST_DSN"], cursor_factory=psycopg.ClientCursor)
             self.cursor, self.close = self.real.cursor, self.real.close
             commits.clear()
 
@@ -583,6 +583,132 @@ def test_a_console_login_that_reads_only_its_schema_sees_each_apps_calls(connect
                     ("unknown", "other", 1, 0, 8)]
 
 
+@pytest.fixture
+def served(connection, settings):
+    """The view over an empty table, and the last midnight UTC by the clock that it reads in this transaction."""
+    run(connection, settings)
+    cursor = connection.cursor()
+    cursor.execute("SELECT now()")
+    now = cursor.fetchone()[0].astimezone(timezone.utc)
+    return cursor, now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def test_served_calls_are_summed_by_utc_day_and_provider(connection, served):
+    cursor, midnight = served
+    before, second = midnight - timedelta(seconds=1), timedelta(seconds=1)
+    router(connection, "before", at=before, app="app-a", cached_tokens=60)
+    router(connection, "first", at=midnight, app="app-a", cached_tokens=40)
+    router(connection, "no-cached", at=midnight + second, app="app-a", spend=0.25)
+    router(connection, "no-tokens", at=midnight + 2 * second, app="app-a", tokens=0, out=0, spend=0, cached_tokens=0)
+    router(connection, "other-provider", at=midnight, provider="azure", app="app-a")
+    router(connection, "no-provider", at=midnight, provider=None, tokens=0, out=0, spend=0, cached_tokens=0)
+    router(connection, "empty-provider", at=midnight + second, provider="", tokens=0, out=0, spend=0)
+    router(connection, "failed", at=midnight, status="failure", app="app-a")
+    router(connection, "no-outcome", at=midnight, status=None, app="app-a")
+    cursor.execute("SELECT * FROM console.router_usage_day ORDER BY day, provider")
+    assert [column[0] for column in cursor.description] == [
+        "day", "provider", "model", "app", "calls", "calls_unreported", "input_tokens", "cached_tokens", "output_tokens",
+        "spend_usd", "first_call", "last_call"]
+    today = midnight.date()
+    assert cursor.fetchall() == [
+        (before.date(), "openai", "model-a", "app-a", 1, 0, 100, 60, 10, 0.5, before, before),
+        (today, "azure", "model-a", "app-a", 1, 0, 100, None, 10, 0.5, midnight, midnight),
+        (today, "openai", "model-a", "app-a", 3, 1, 200, 40, 20, None, midnight, midnight + 2 * second),
+        (today, None, "model-a", None, 2, 2, None, None, None, None, midnight, midnight + second)]
+
+
+def test_an_hour_loses_a_call_at_its_edge_or_the_hours_do_not_add_up_to_their_day(connection, served):
+    cursor, midnight = served
+    hour, second = timedelta(hours=1), timedelta(seconds=1)
+    # In the zone of this session, half an hour off UTC, a row still starts at a full hour UTC.
+    cursor.execute("SET LOCAL timezone = 'Asia/Kolkata'")
+    router(connection, "last-second", at=midnight - 2 * hour - second, app="app-a", cached_tokens=60, spend=0.25)
+    router(connection, "next-second", at=midnight - 2 * hour, app="app-a")
+    router(connection, "same-hour", at=midnight - hour - second, app="app-a", tokens=0, out=0)
+    router(connection, "other-app", at=midnight - hour, app="app-b", spend=0)
+    router(connection, "other-app-priced", at=midnight - 3 * hour, app="app-b")
+    router(connection, "other-day", at=midnight, app="app-a")
+    router(connection, "failed", at=midnight - hour, status="failure", app="app-a")
+    cursor.execute("SELECT * FROM console.router_usage_hour WHERE app = 'app-a' ORDER BY hour")
+    assert [column[0] for column in cursor.description] == [
+        "hour", "provider", "model", "app", "calls", "calls_unreported", "input_tokens", "cached_tokens", "output_tokens",
+        "spend_usd", "first_call", "last_call"]
+    group = ("openai", "model-a", "app-a")
+    assert cursor.fetchall() == [
+        (midnight - 3 * hour, *group, 1, 0, 100, 60, 10, 0.25, *[midnight - 2 * hour - second] * 2),
+        (midnight - 2 * hour, *group, 2, 1, 100, None, 10, 1, midnight - 2 * hour, midnight - hour - second),
+        (midnight, *group, 1, 0, 100, None, 10, 0.5, midnight, midnight)]
+    cursor.execute("SELECT * FROM console.router_usage_day ORDER BY day, app")
+    yesterday = (midnight - hour).date()
+    assert cursor.fetchall() == [
+        (yesterday, *group, 3, 1, 200, 60, 20, 1.25, midnight - 2 * hour - second, midnight - hour - second),
+        (yesterday, "openai", "model-a", "app-b", 2, 0, 200, None, 20, None, midnight - 3 * hour, midnight - hour),
+        (midnight.date(), *group, 1, 0, 100, None, 10, 0.5, midnight, midnight)]
+
+
+@pytest.mark.parametrize(("zero", "alone", "with_a_priced_call"), [
+    ({}, None, None),
+    ({"cache_hit": "True", "tokens": 0, "out": 0}, None, None),
+    ({"cache_hit": "True"}, 0, 0.5),
+    ({"provider": "chatgpt"}, 0, 0.5),
+    ({"provider": "claude-plan"}, 0, 0.5),
+])
+def test_a_missing_price_is_not_shown_as_free_or_as_a_whole_sum(connection, served, zero, alone, with_a_priced_call):
+    cursor, midnight = served
+    router(connection, "alone", at=midnight, model="alone", spend=0, **zero)
+    router(connection, "zero", at=midnight, model="both", spend=0, **zero)
+    router(connection, "priced", at=midnight, model="both", provider=zero.get("provider", "openai"))
+    cursor.execute("SELECT model, spend_usd FROM console.router_usage_day")
+    assert dict(cursor.fetchall()) == {"alone": alone, "both": with_a_priced_call}
+
+
+def test_a_failed_call_without_a_reason_is_left_out_or_a_served_one_is_counted(connection, served):
+    cursor, midnight = served
+    second = timedelta(seconds=1)
+    for name, at, failure in (("limit", midnight, "429 rate_limited"), ("limit-again", midnight + second, "429 rate_limited"),
+                              ("no-money", midnight, "402 payment_required"), ("no-reason", midnight, None),
+                              ("day-before", midnight - second, None)):
+        router(connection, name, at=at, status="failure", app="app-a", failure=failure)
+    router(connection, "served", at=midnight, app="app-a")
+    router(connection, "no-outcome", at=midnight, status=None, app="app-a")
+    cursor.execute("SELECT * FROM console.router_failure_day ORDER BY day, failure")
+    assert [column[0] for column in cursor.description] == ["day", "app", "failure", "calls", "first_call", "last_call"]
+    today = midnight.date()
+    assert cursor.fetchall() == [
+        ((midnight - second).date(), "app-a", None, 1, *[midnight - second] * 2),
+        (today, "app-a", "402 payment_required", 1, midnight, midnight),
+        (today, "app-a", "429 rate_limited", 2, midnight, midnight + second),
+        (today, "app-a", None, 1, midnight, midnight)]
+
+
+def test_served_and_failed_calls_cover_35_whole_utc_days(connection, served):
+    cursor, midnight = served
+    oldest = midnight - timedelta(days=34)
+    for name, at in {"too-old": oldest - timedelta(seconds=1), "oldest": oldest,
+                     "tomorrow": midnight + timedelta(days=1)}.items():
+        router(connection, name, at=at)
+        router(connection, f"{name}-failed", at=at, status="failure")
+    for view in ("router_usage_day", "router_failure_day"):
+        cursor.execute(f"SELECT day, calls FROM console.{view}")
+        assert cursor.fetchall() == [(oldest.date(), 1)]
+
+
+def test_a_console_login_reads_calls_and_no_text_that_a_caller_declared(connection, served):
+    cursor, midnight = served
+    key = "sk-invented-key"
+    declared = dict.fromkeys(("callsite", "trace_id", "span_id", "run_id", "group_asked"), key)
+    router(connection, "served", at=midnight, **declared)
+    router(connection, "failed", at=midnight, status="failure", **{**declared, "model": key, "provider": key})
+    cursor.execute("CREATE ROLE usage_served_read; GRANT USAGE ON SCHEMA console TO usage_served_read;"
+                   "GRANT SELECT ON ALL TABLES IN SCHEMA console TO usage_served_read; SET LOCAL ROLE usage_served_read")
+    for view in ("router_usage_day", "router_usage_hour", "router_failure_day"):
+        cursor.execute(f"SELECT calls, to_jsonb(v)::text FROM console.{view} v")
+        [(count, text)] = cursor.fetchall()
+        assert (count, key in text) == (1, False)
+    with pytest.raises(Exception, match="permission denied"):  # Closing the connection takes the role back.
+        cursor.execute("SELECT 1 FROM usage.router_calls")
+
+
 def test_a_table_stored_before_apps_keeps_its_days_and_gains_them(connection, settings):
     steady(connection)
     router(connection, "a", app="batch")
@@ -671,10 +797,10 @@ def test_a_pattern_postgresql_refuses_fails_the_run(connection, settings, catego
 
 def test_overlapping_runs_cannot_publish_out_of_order(connection, settings, monkeypatch, tmp_path, capsys):
     """The first run holds the lock through its check record; a second run stops before it reads or writes."""
-    import psycopg2
+    import psycopg
 
     def connect(*_args, **_kwargs):
-        return psycopg2.connect(os.environ["KREPIS_TEST_DSN"], options="-c lock_timeout=100ms")
+        return psycopg.connect(os.environ["KREPIS_TEST_DSN"], cursor_factory=psycopg.ClientCursor, options="-c lock_timeout=100ms")
 
     steady(connection)
     router(connection, "a")

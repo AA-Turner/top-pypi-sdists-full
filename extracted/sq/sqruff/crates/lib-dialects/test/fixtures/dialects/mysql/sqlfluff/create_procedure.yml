@@ -13,16 +13,15 @@ file:
         - start_bracket: (
         - end_bracket: )
     - function_definition:
-      - transaction_statement:
+      - compound_statement:
         - keyword: BEGIN
-        - statement:
-          - select_statement:
-            - select_clause:
-              - keyword: SELECT
-              - select_clause_element:
-                - numeric_literal: '1'
-- statement_terminator: ;
-- statement:
-  - transaction_statement:
-    - keyword: END
+        - statement_list:
+          - statement:
+            - select_statement:
+              - select_clause:
+                - keyword: SELECT
+                - select_clause_element:
+                  - numeric_literal: '1'
+          - statement_terminator: ;
+        - keyword: END
 - statement_terminator: ;

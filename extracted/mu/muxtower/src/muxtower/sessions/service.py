@@ -37,12 +37,13 @@ from muxtower.infra.requirements import tmux_missing
 from muxtower.infra.secret_env import folder_refused
 from muxtower.infra.tmux import NoTerminalServer
 from muxtower.runtimes.concierge_config import MUXTOWER_TOOLS
+from muxtower.runtimes.errors import ErrorKind
 from muxtower.runtimes.mcp_env import mcp_env
 from muxtower.runtimes.models import ATTENTION_STATES, AgentState, Queue
 from muxtower.runtimes.spec import PlanPick, Runtime, RuntimeConfig, StopConfig
 from muxtower.runtimes.version import Run, run_version, version_of
 from muxtower.security.models import FailureKind, NotAGuess
-from muxtower.sessions import pane_threads
+from muxtower.sessions import limit_waits, pane_threads
 from muxtower.sessions.failures import FailedTurn, TurnMark, after_event, after_linked, after_mark, after_screen
 from muxtower.sessions.interrupted import stored_options
 from muxtower.sessions.launch import check_mode, launch_args, normalize_effort, normalize_model
@@ -56,6 +57,7 @@ from muxtower.sessions.left_running import (
     LeftRunning,
     dump_all,
 )
+from muxtower.sessions.limit_log import LimitLog
 from muxtower.sessions.link_files import LinkFiles
 from muxtower.sessions.linking import Linker
 from muxtower.sessions.live import Effective, HookState, LiveSession, ScreenState, merge, news
@@ -63,6 +65,7 @@ from muxtower.sessions.models import CreateSession, Session, UpdateSession
 from muxtower.sessions.names import MUXTOWER, SessionNames
 from muxtower.sessions.owner_words import OwnerWords
 from muxtower.sessions.ports import EndingAgent, SessionRecord, SessionRepository, SessionSource
+from muxtower.sessions.request_ids import remember, with_id
 from muxtower.sessions.start_folder import StartFolder
 from muxtower.sessions.stopping import StopEscalation
 from muxtower.sessions.transcript_formats import TRANSCRIPT_FORMATS, agent_id_of
@@ -156,6 +159,7 @@ class SessionService:
         # Its record went (closed, lost, or not recovered): what else is kept of it goes unless archived (`tokens/`).
         self.forgotten: Callable[[str], None] = lambda _: None
         self.owner_words = OwnerWords(repo)
+        self.limits = LimitLog()
         self.fresh_starts: FreshStarts | None = None  # set by the app (`sessions/fresh_start.py`)
         # Its pane gone: whether it was started again moments ago and is put back instead (`recovery/`).
         self.ended_early: Callable[[SessionRecord], bool] = lambda _: False
@@ -225,6 +229,11 @@ class SessionService:
         return live.effective
 
     def _merge(self, record: SessionRecord, live: LiveSession) -> Effective:
+        said = with_id(live, self._merged(record, live), None if live.shared else live.screen)
+        remember(live, said)
+        return said
+
+    def _merged(self, record: SessionRecord, live: LiveSession) -> Effective:
         if live.conflict:
             return merge(None, None, time.monotonic())
         if live.multiple_threads:
@@ -988,7 +997,8 @@ class SessionService:
                     question.free_text = bool(runtime.free_text)
             errors = runtime.errors if runtime else None
             live.heard(event)
-            self.owner_words.heard(session_id, event)
+            self.owner_words.heard(session_id, event, waits=limit_waits.waits(live.failure))
+            self.limits.heard(session_id, record.runtime, event)
             live.mode_word = event.mode_word or live.mode_word
             live.failure = after_event(live.failure, event, errors, time.monotonic())
             if live.hook is not None and live.hook.last_message:
@@ -1090,6 +1100,18 @@ class SessionService:
         finally:
             live.writing.release()
 
+    def says_wait(self) -> bool:
+        """Whether a failure here says what `LimitRounds` looks at, without making a list."""
+        return any(
+            live.failure is not None and live.failure.wait in limit_waits.LOOKED_AT for live in list(self.live.values())
+        )
+
+    def says_limit(self) -> bool:
+        """Whether one here stands at a usage limit, likewise."""
+        return any(
+            live.failure is not None and live.failure.kind == ErrorKind.USAGE_LIMIT for live in list(self.live.values())
+        )
+
     def look_at_sign_in(self, record: SessionRecord, live: LiveSession, login_closed: bool) -> bool:
         """Of one signed out: whether its sign-in changed since, so its owner may have mended it (a refresh of its token
         counts too): its login file, read again only once it changed, or its own login dialog closed. Told once a
@@ -1133,8 +1155,14 @@ class SessionService:
         if live.failure is not None and live.failure.prompt is None and live.prompt is not None:
             live.failure = replace(live.failure, prompt=live.prompt)  # a prompt since would have ended it
             live.effective = effective = self._merge(record, live)
+        runtime = self.runtime_of(record)
+        if runtime is not None and runtime.reads_goes_on and not live.linked and not live.shared:
+            if (begun := limit_waits.begins(live.failure)) is not live.failure:
+                live.failure = begun
+                live.effective = effective = self._merge(record, live)
         if live.failure != live.kept_failure:
             self.repo.save_failed_turn(record.id, live.failure.dump() if live.failure else None)
             live.kept_failure = live.failure
+        self.limits.failure(record.id, record.runtime, live.failure, runtime.errors if runtime else None)
         after = effective.state
         return news(live, effective, after != before and after in ATTENTION_STATES)

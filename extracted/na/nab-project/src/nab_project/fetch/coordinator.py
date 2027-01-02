@@ -110,10 +110,11 @@ if TYPE_CHECKING:
         Sequence,
     )
 
-    from typing_extensions import Self
+    from typing_extensions import Self, TypeVarTuple, Unpack
 
     from nab_index.cache import CacheBackend
     from nab_index.http.transport import AsyncHttpTransport
+    from nab_index.simple.routing import IndexClient
     from nab_provider.fetch_port import PrefetchSettings, Waitable
     from nab_provider.index.config import IndexConfig
     from nab_provider.index.files import SdistFile, WheelFile
@@ -125,6 +126,8 @@ if TYPE_CHECKING:
     )
 
     from ..inputs import ResolveInputs
+
+    _CallbackArguments = TypeVarTuple("_CallbackArguments")
 
 __all__ = ["DEFAULT_MAX_CONCURRENCY", "FetchCoordinator", "WarmSyncStats"]
 
@@ -199,10 +202,6 @@ class WarmSyncStats(Record):
         self.declined_small_blob = declined_small_blob
 
 
-# Queue items: single request, batch of requests, or None (shutdown).
-_QueueItem = fetch_requests.FetchRequest | list[fetch_requests.FetchRequest] | None
-
-
 class _FetchSlots:
     """Share a fixed number of fetch slots, serving required archives first."""
 
@@ -219,7 +218,8 @@ class _FetchSlots:
         if self._free:
             self._free -= 1
         else:
-            waiter: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+            waiter = asyncio.get_running_loop().create_future()
+
             # Archive requests block the caller. Listings, sidecars and wheel
             # ranges can be speculative and may already fill the queue.
             if isinstance(
@@ -386,7 +386,7 @@ class FetchCoordinator:
         self._crashed = False
         self._crash_error: BaseException | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._async_q: asyncio.Queue[_QueueItem] | None = None
+        self._async_q: asyncio.Queue[fetch_requests.QueueItem] | None = None
         self._queue_ready = threading.Event()
 
     def _cache_reads(
@@ -548,7 +548,7 @@ class FetchCoordinator:
                 self._async_q = None
                 self._queue_ready.clear()
 
-    def _submit(self, item: _QueueItem) -> None:
+    def _submit(self, item: fetch_requests.QueueItem) -> None:
         """Schedule ``item`` on the fetcher loop's queue from any thread.
 
         Requests the loop cannot take are recorded as failures so their
@@ -583,7 +583,7 @@ class FetchCoordinator:
         else:
             self._fail_unfinished(requests, failure)
 
-    def _enqueue(self, item: _QueueItem) -> bool:
+    def _enqueue(self, item: fetch_requests.QueueItem) -> bool:
         """Post to the current queue while holding the submission lock."""
         queue = self._async_q
         if queue is None:
@@ -594,27 +594,35 @@ class FetchCoordinator:
             return True
         return self._schedule(queue.put_nowait, item)
 
-    def _post_to_loop(self, callback: Callable[..., object], *args: object) -> bool:
+    def _post_to_loop(
+        self,
+        callback: Callable[[Unpack[_CallbackArguments]], None],
+        *args: Unpack[_CallbackArguments],
+    ) -> bool:
         """Post a listing tail, or let the caller run it inline after shutdown."""
         with self._submission_lock:
             return self._schedule(callback, *args)
 
-    def _schedule(self, callback: Callable[..., object], *args: object) -> bool:
+    def _schedule(
+        self,
+        callback: Callable[[Unpack[_CallbackArguments]], None],
+        *args: Unpack[_CallbackArguments],
+    ) -> bool:
         """Queue a callback before the stop marker under the submission lock."""
         loop = self._loop
         if loop is None or self._stopping:
             return False
+
         try:
             loop.call_soon_threadsafe(callback, *args)
         except RuntimeError:
             return False  # A crashed worker may already have closed its loop.
+
         return True
 
-    def _refuse(
-        self, item: fetch_requests.FetchRequest | list[fetch_requests.FetchRequest]
-    ) -> None:
+    def _refuse(self, item: fetch_requests.Submission) -> None:
         """Record a failure for each request in ``item``, unblocking waiters."""
-        batch = item if isinstance(item, list) else [item]
+        batch = item if isinstance(item, list) else (item,)
         for req in batch:
             if isinstance(req, fetch_requests.RangeMetadata):
                 # A refused range read leaves the sdist fallback available.
@@ -1089,7 +1097,7 @@ class FetchCoordinator:
         """
         self._check_alive()
         results: list[tuple[str, str, threading.Event]] = []
-        batch: list[fetch_requests.FetchRequest] = []
+        batch: list[fetch_requests.SidecarMetadata] = []
 
         for package, version, url, metadata_hash in items:
             if self.index.has_metadata(package, version, url):
@@ -1131,38 +1139,27 @@ class FetchCoordinator:
         finally:
             ready.set()
 
-    def _build_client(
-        self,
-    ) -> CachedAsyncSimpleClient | LocalIndexClient | MultiIndexClient:
-        """Return the index client for this run.
+    def _build_client(self) -> IndexClient:
+        """Route across indexes when there is a choice or an explicit pin.
 
-        Single-index configurations return a plain
-        :class:`CachedAsyncSimpleClient` (or a :class:`LocalIndexClient`
-        for a ``file:`` URL).  Multi-index configurations wire up a
-        :class:`MultiIndexClient` whose underlying clients share the
-        coordinator's transport but get their own per-URL cache.
+        Remote indexes share the transport and range reader. Disk caches
+        separate listings by index URL and serialization.
         """
         wheel_range_reader = WheelRangeReader()
         if len(self.indexes) == 1 and not self._index_routes:
             return self._build_index_client(self.indexes[0], wheel_range_reader)
 
-        clients_by_name: dict[str, CachedAsyncSimpleClient | LocalIndexClient] = {}
-        for cfg in self.indexes:
-            clients_by_name[cfg.name] = self._build_index_client(
-                cfg, wheel_range_reader
-            )
-        order = [cfg.name for cfg in self.indexes]
-        return MultiIndexClient(
-            clients_by_name,
-            order,
-            self._index_routes,
-        )
+        clients = {
+            cfg.name: self._build_index_client(cfg, wheel_range_reader)
+            for cfg in self.indexes
+        }
+        return MultiIndexClient(clients, list(clients), self._index_routes)
 
     def _build_index_client(
         self,
         cfg: IndexConfig,
         wheel_range_reader: WheelRangeReader,
-    ) -> CachedAsyncSimpleClient | LocalIndexClient:
+    ) -> IndexClient:
         """Build a single index client for ``cfg``.
 
         Both RFC 8089 forms of a ``file:`` URL use :class:`LocalIndexClient`.
@@ -1214,7 +1211,7 @@ class FetchCoordinator:
             else None
         )
 
-        queue: asyncio.Queue[_QueueItem] = asyncio.Queue()
+        queue: asyncio.Queue[fetch_requests.QueueItem] = asyncio.Queue()
         slots = _FetchSlots(self._max_concurrency)
         tasks: set[asyncio.Task[None]] = set()
 
@@ -1252,8 +1249,8 @@ class FetchCoordinator:
 
     def _dispatch(
         self,
-        item: fetch_requests.FetchRequest | list[fetch_requests.FetchRequest],
-        client: CachedAsyncSimpleClient | LocalIndexClient | MultiIndexClient,
+        item: fetch_requests.Submission,
+        client: IndexClient,
         slots: _FetchSlots,
         tasks: set[asyncio.Task[None]],
     ) -> None:
@@ -1301,7 +1298,7 @@ class FetchCoordinator:
 
     async def _handle(
         self,
-        client: CachedAsyncSimpleClient | LocalIndexClient | MultiIndexClient,
+        client: IndexClient,
         req: fetch_requests.FetchRequest,
         slots: _FetchSlots,
     ) -> None:
@@ -1332,7 +1329,7 @@ class FetchCoordinator:
 
     def _record_fetch_failure(
         self,
-        client: CachedAsyncSimpleClient | LocalIndexClient | MultiIndexClient,
+        client: IndexClient,
         req: fetch_requests.FetchRequest,
         exc: Exception,
     ) -> None:
@@ -1427,7 +1424,7 @@ class FetchCoordinator:
 
     async def _fetch_listing(
         self,
-        client: CachedAsyncSimpleClient | LocalIndexClient | MultiIndexClient,
+        client: IndexClient,
         req: fetch_requests.Listing,
     ) -> None:
         if self._file_filters and isinstance(client, MultiIndexClient):
@@ -1577,7 +1574,7 @@ class FetchCoordinator:
 
     def _record_serving_index(
         self,
-        client: CachedAsyncSimpleClient | LocalIndexClient | MultiIndexClient,
+        client: IndexClient,
         package: str,
     ) -> None:
         """Record the listing's index and whether a package rule selected it.
@@ -1596,7 +1593,7 @@ class FetchCoordinator:
 
     async def _fetch_metadata(
         self,
-        client: CachedAsyncSimpleClient | LocalIndexClient | MultiIndexClient,
+        client: IndexClient,
         req: fetch_requests.SidecarMetadata,
     ) -> None:
         text = await client.get_metadata_text(
@@ -1607,7 +1604,7 @@ class FetchCoordinator:
 
     async def _fetch_range_metadata(
         self,
-        client: CachedAsyncSimpleClient | LocalIndexClient | MultiIndexClient,
+        client: IndexClient,
         req: fetch_requests.RangeMetadata,
     ) -> None:
         """Recover a sidecar-less wheel's METADATA over an HTTP range read.
@@ -1643,13 +1640,21 @@ class FetchCoordinator:
 
     async def _fetch_sdist(
         self,
-        client: CachedAsyncSimpleClient | LocalIndexClient | MultiIndexClient,
+        client: IndexClient,
         req: fetch_requests.SdistMetadata,
     ) -> None:
         pkg_info, pyproject = await client.get_sdist_files(
             req.package, req.version, req.url, req.hashes
         )
         source_key = sdist_artifact_key(req.version, req.url)
+
+        # The client holds the download for a possible build. Release it before
+        # waking the provider if only other releases can be built.
+        if self._sdist_archive_hold is not None and not builds_remote_sdists(
+            self._build_config, release=(req.package, req.version)
+        ):
+            self._sdist_archive_hold.take(req.package, source_key)
+
         self._publish_sdist_files(req.package, source_key, pkg_info, pyproject)
 
     def _publish_sdist_files(
@@ -1683,7 +1688,7 @@ class FetchCoordinator:
 
     async def _fetch_sdist_archive(
         self,
-        client: CachedAsyncSimpleClient | LocalIndexClient | MultiIndexClient,
+        client: IndexClient,
         req: fetch_requests.SdistArchive,
     ) -> None:
         data = await client.get_sdist_archive(

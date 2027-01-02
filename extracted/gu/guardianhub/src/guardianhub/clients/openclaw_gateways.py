@@ -14,13 +14,15 @@ Every other tenant has its own OpenClaw as a connection in tool-registry, given 
                                    _PRIVATE_KEY at its Vault path
     where it is                    settings.consul_service: an OpenClaw we run. Consul has its address while it is ready.
                                    Its Service carries the tag `openclaw` and the meta `tenant`
-                                   endpoint_url: an OpenClaw we do not run, over https
+                                   endpoint_url: an OpenClaw reached from outside, over https. When its certificate comes
+                                   from a private authority, settings.ca_certificate is that authority's (PEM, public)
 
 A tenant whose own OpenClaw cannot be found gets an error (GatewayUnknown). It never gets the shared one or another
 tenant's, and another gateway's keys are never tried on it.
 """
 import hashlib
 import os
+import ssl
 import sys
 import time
 from dataclasses import dataclass, field
@@ -65,9 +67,19 @@ class Gateway:
     public_key: str = field(repr=False)
     private_key: str = field(repr=False)
     tenant: Optional[str] = None            # None: the shared one
+    ca: Optional[str] = field(default=None, repr=False)     # the private authority its certificate comes from
 
     def same_as(self, other: Optional["Gateway"]) -> bool:
         return other is not None and (self.tenant, self.ws_urls) == (other.tenant, other.ws_urls)
+
+    def ssl_context(self) -> Optional[ssl.SSLContext]:
+        """Who may sign its certificate: the public authorities, and the connection's own. None: not over https."""
+        if not self.http_url.startswith("https://"):
+            return None
+        context = ssl.create_default_context()
+        if self.ca:
+            context.load_verify_locations(cadata=self.ca)
+        return context
 
     def headers(self) -> Dict[str, str]:
         headers = {"Authorization": f"Bearer {self.token}"}
@@ -214,6 +226,16 @@ async def _ask(tenant: str) -> Tuple[Gateway, float]:
         if reason == "vault_unavailable":
             raise _NoAnswer("Vault did not answer")
         raise GatewayUnknown(f"tenant '{tenant}' has no OpenClaw this agent may use ({reason})")
+    gateway = await gateway_from(tenant, body)
+    try:
+        ttl = float(body.get("cache_ttl_seconds") or 60)
+    except (TypeError, ValueError):
+        ttl = 60.0
+    return gateway, max(5.0, min(ttl, 600.0))
+
+
+async def gateway_from(tenant: str, body: Mapping[str, Any]) -> Gateway:
+    """A tenant's OpenClaw as its connection describes it: endpoint_url, settings, credentials, connection_name."""
     if str(body.get("tenant_id") or tenant) != tenant:
         raise GatewayUnknown(f"tool-registry answered for another tenant than '{tenant}'")
     keys = body.get("credentials") if isinstance(body.get("credentials"), Mapping) else {}
@@ -224,12 +246,13 @@ async def _ask(tenant: str) -> Tuple[Gateway, float]:
     service = str(options.get("consul_service") or "").strip()
     url = await _from_consul(tenant, service) if service else _checked(tenant, str(body.get("endpoint_url") or ""))
     name = service or str(body.get("connection_name") or "its own")
-    gateway = Gateway(name, url, (ws_from_http(url),), str(keys[TOKEN]), *(str(keys[n]) for n in DEVICE), tenant=tenant)
+    gateway = Gateway(name, url, (ws_from_http(url),), str(keys[TOKEN]), *(str(keys[n]) for n in DEVICE), tenant=tenant,
+                      ca=str(options.get("ca_certificate") or "").strip() or None)
     try:
-        ttl = float(body.get("cache_ttl_seconds") or 60)
-    except (TypeError, ValueError):
-        ttl = 60.0
-    return gateway, max(5.0, min(ttl, 600.0))
+        gateway.ssl_context()
+    except (ssl.SSLError, ValueError):
+        raise GatewayUnknown(f"the certificate authority on the connection of tenant '{tenant}' cannot be read") from None
+    return gateway
 
 
 async def _from_consul(tenant: str, service: str) -> str:

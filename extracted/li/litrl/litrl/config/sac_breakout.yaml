@@ -7,6 +7,8 @@ env:
   id: BreakoutNoFrameskip-v4
   opponent: null
   val_opponent: null
+  max_steps_without_reward: 1000 # a game is truncated there: the ball is in a loop that hits no brick
+  life_loss_reward: null # added to the reward of a training step that loses a life; a training episode is one life
 
 model:
   id: sac

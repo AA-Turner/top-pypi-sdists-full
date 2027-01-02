@@ -38,7 +38,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 
-VERSION = '1.0.0.post202701011312'
+VERSION = '1.0.0.post202701020326'
 __version__ = VERSION
 
 

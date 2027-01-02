@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cosmosforge
-Version: 0.9.37
+Version: 0.9.40
 Summary: CLI and evaluation service for Harbor-format terminal tasks.
 Requires-Python: >=3.10
 Requires-Dist: anyio>=4

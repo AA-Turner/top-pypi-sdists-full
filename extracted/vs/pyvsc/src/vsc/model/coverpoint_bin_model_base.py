@@ -27,6 +27,9 @@ from vsc.model.coverpoint_bin_type import CoverpointBinType
 
 
 class CoverpointBinModelBase(object):
+
+    # True for a bin that is hit when no other bin is
+    is_default = False
     
     def __init__(self, name):
         self.parent = None

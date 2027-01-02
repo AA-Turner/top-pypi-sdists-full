@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: traceAI-vertexai
-Version: 0.1.12
+Version: 0.1.13
 Summary: OpenTelemetry instrumentation for Vertex AI
 License: Apache-2.0
 Keywords: traceai,futureagi,opentelemetry,tracing,observability,llm,vertexai
@@ -20,7 +20,7 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Topic :: System :: Monitoring
-Requires-Dist: fi-instrumentation-otel (>=1.0.0)
+Requires-Dist: fi-instrumentation-otel (>=1.1.0)
 Requires-Dist: google-cloud-aiplatform (>=1.61.0,<=1.101.0)
 Project-URL: Changelog, https://github.com/future-agi/traceAI/blob/dev/python/frameworks/vertexai/CHANGELOG.md
 Project-URL: Documentation, https://docs.futureagi.com/docs/integrations/traceai/vertexai

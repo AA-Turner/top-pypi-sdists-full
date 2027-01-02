@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Literal, NamedTuple, overload
 
 from xdsl import traits
-from xdsl.dialects.builtin import StringAttr, SymbolRefAttr
+from xdsl.dialects.builtin import StringAttr, SymbolRefAttr, UnregisteredOp
 from xdsl.ir import Operation, Region
 from xdsl.rewriter import InsertPoint
 from xdsl.utils.str_enum import StrEnum
@@ -47,6 +47,11 @@ class SymbolUse(NamedTuple):
     """The symbol reference that this use represents."""
 
 
+def _is_potentially_unknown_symbol_table(op: Operation) -> bool:
+    """Return whether an unregistered operation may be a symbol table."""
+    return isinstance(op, UnregisteredOp) and len(op.regions) == 1
+
+
 def get_name_if_symbol(op: Operation) -> StringAttr | None:
     """Returns the symbol name if this operation has one"""
     if (sym_interface := op.get_trait(traits.SymbolOpInterface)) is not None and (
@@ -77,6 +82,12 @@ class SymbolTable:
         assert symbol_table_op.get_trait(traits.SymbolTable) is not None, (
             "Expected operation to have SymbolTable trait"
         )
+        assert len(symbol_table_op.regions) == 1, (
+            "Expected operation to have a single region"
+        )
+        assert len(symbol_table_op.regions[0].blocks) == 1, (
+            "Expected operation to have a single block"
+        )
         self._symbol_table_op = symbol_table_op
         self._symbol_table = {}
         self._uniquing_counter = 0
@@ -84,7 +95,7 @@ class SymbolTable:
         block = self._symbol_table_op.regions[0].blocks[0]
         for op in block.ops:
             if (name := get_name_if_symbol(op)) is not None:
-                self._symbol_table[name] = op
+                self._symbol_table.setdefault(name, op)
 
     def lookup(self, name: str | StringAttr) -> Operation | None:
         """
@@ -99,10 +110,14 @@ class SymbolTable:
         if (name := get_name_if_symbol(op)) is None:
             raise ValueError("Expected valid 'name' attribute")
 
-        if self._symbol_table.pop(name, None) is None:
+        current = self._symbol_table.get(name)
+        if op.parent_op() is not self._symbol_table_op or current is None:
             raise ValueError(
                 "Expected this operation to be inside of the operation with this SymbolTable"
             )
+
+        if current is op:
+            del self._symbol_table[name]
 
     def erase(self, op: Operation) -> None:
         """Erase the given symbol from the table and delete the operation."""
@@ -150,7 +165,7 @@ class SymbolTable:
         Returns the name of the given symbol operation, or `None` if no symbol is
         present.
         """
-        raise NotImplementedError
+        return get_name_if_symbol(symbol)
 
     @staticmethod
     def set_symbol_name(symbol: Operation, name: StringAttr | str) -> None:
@@ -159,13 +174,15 @@ class SymbolTable:
 
     @staticmethod
     def get_symbol_visibility(symbol: Operation) -> Visibility:
-        """Returns the visibility of the given symbol operation."""
-        visibility = symbol.get_attr_or_prop("sym_visibility")
-        if visibility is None:
-            return Visibility.PUBLIC
-        if not isinstance(visibility, StringAttr):
-            raise ValueError("Expected 'sym_visibility' to be a StringAttr")
-        return Visibility(visibility.data)
+        """
+        Returns the visibility of the given symbol operation.
+
+        Raises `ValueError` if the operation does not implement `SymbolOpInterface`.
+        """
+        interface = symbol.get_trait(traits.SymbolOpInterface)
+        if interface is None:
+            raise ValueError("Expected a symbol operation")
+        return interface.get_visibility(symbol)
 
     @staticmethod
     def set_symbol_visibility(symbol: Operation, vis: Visibility) -> None:
@@ -180,6 +197,8 @@ class SymbolTable:
         """
         op: Operation | None = from_op
         while op is not None:
+            if _is_potentially_unknown_symbol_table(op):
+                return None
             if op.has_trait(traits.SymbolTable, value_if_unregistered=False):
                 return op
             op = op.parent_op()
@@ -188,16 +207,30 @@ class SymbolTable:
     @staticmethod
     def walk_symbol_tables(
         op: Operation, all_sym_uses_visible: bool
-    ) -> Iterator[Operation]:
+    ) -> Iterator[tuple[Operation, bool]]:
         """
-        Walks all symbol table operations nested within, and including, `op`.
-        For each symbol table operation, the provided callback is invoked with the op
-        and a boolean signifying if the symbols within that symbol table can be
-        treated as if all uses within the IR are visible to the caller.
-        `all_sym_uses_visible` identifies whether all of the symbol uses of symbols
-        within `op` are visible.
+        Yield symbol tables in post-order, including `op` if it is a symbol table.
+
+        The boolean indicates whether the caller can see all IR uses of the
+        symbols in that table. `all_sym_uses_visible` supplies the initial value.
         """
-        raise NotImplementedError
+
+        is_symbol_table = op.has_trait(traits.SymbolTable, value_if_unregistered=False)
+        if is_symbol_table:
+            symbol = op.get_trait(traits.SymbolOpInterface)
+            all_sym_uses_visible |= symbol is None or symbol.is_private(op)
+        else:
+            all_sym_uses_visible = True
+
+        for region in op.regions:
+            for block in region.blocks:
+                for nested_op in block.ops:
+                    yield from SymbolTable.walk_symbol_tables(
+                        nested_op, all_sym_uses_visible
+                    )
+
+        if is_symbol_table:
+            yield op, all_sym_uses_visible
 
     @overload
     @staticmethod
@@ -429,17 +462,29 @@ class SymbolTableCollection:
             self._symbol_tables[op] = symbol_table
         return symbol_table
 
+    def invalidate_symbol_table(self, op: Operation) -> None:
+        """
+        Discard the cached symbol table for op, if present.
 
-def walk_symbol_table(op: Operation) -> Iterator[Operation]:
-    """
-    Walk all of the operations nested under, and including, the given operation, without
-    traversing into any nested symbol tables.
-    """
-    yield op
-    if op.has_trait(traits.SymbolTable):
-        return
+        The next lookup will rebuild it from the current IR.
+        """
+        self._symbol_tables.pop(op, None)
 
-    regions = list(op.regions)
+
+def walk_symbol_table(op: Operation | Region) -> Iterator[Operation]:
+    """
+    Walk operations without descending into nested symbol tables.
+    Include the starting operation if given, or start inside the given region.
+
+    Unregistered operations are traversed even if they have a single region.
+    """
+    if isinstance(op, Region):
+        regions = [op]
+    else:
+        yield op
+        if op.has_trait(traits.SymbolTable, value_if_unregistered=False):
+            return
+        regions = list(op.regions)
 
     while regions:
         region = regions.pop()
@@ -447,5 +492,5 @@ def walk_symbol_table(op: Operation) -> Iterator[Operation]:
             for op in block.ops:
                 yield op
 
-                if not op.has_trait(traits.SymbolTable):
+                if not op.has_trait(traits.SymbolTable, value_if_unregistered=False):
                     regions.extend(op.regions)

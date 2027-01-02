@@ -38,6 +38,7 @@ import time
 from datetime import timezone
 from typing import TYPE_CHECKING, ParamSpec, overload
 
+from .._compat import override
 from .._json_decode import decode_json
 from ..archive.sdist import read_sdist_metadata, verify_sdist_hash
 from ..artifacts import sdist_artifact_key
@@ -62,6 +63,7 @@ from ..fetch import RangeMetadataResult, RangeOutcome
 from ..http.transport import IDENTITY_HEADERS, raise_unless_ok
 from ..urls import url_for_diagnostic
 from ..wheel.range import WheelRangeReader
+from ._interface import IndexClient
 from ._records import parse_listing, parse_listing_bytes
 from ._response import (
     HTTP_NOT_FOUND,
@@ -375,13 +377,40 @@ def _reusable_metadata_hash(
 
 
 class _VersionSidecars:
-    """Verified sidecars for one package version, owned by the client lifetime."""
+    """Keep one release's verified bodies and the previous release's URLs."""
 
-    __slots__ = ("texts", "version")
+    __slots__ = ("previous", "verified", "version")
 
-    def __init__(self, version: str) -> None:
+    def __init__(self, version: str, prior: _VersionSidecars | None) -> None:
         self.version = version
-        self.texts: dict[tuple[str, str], str] = {}
+        self.verified: dict[tuple[str, str], tuple[str, str]] = {}
+
+        # A speculative request can alternate with the selected release across
+        # targets. Keep just the other release's URLs, never a chain of bodies.
+        self.previous: dict[tuple[str, tuple[str, str]], str] = {}
+        if prior is not None:
+            self.previous = {
+                (prior.version, digest): url
+                for digest, (url, _) in prior.verified.items()
+            }
+
+    def lookup(
+        self,
+        cache: CacheBackend,
+        package: str,
+        version: str,
+        digest: tuple[str, str],
+    ) -> str | None:
+        """Authenticate a previous release's cached bytes before sharing them."""
+        if version == self.version:
+            entry = self.verified.get(digest)
+            return None if entry is None else entry[1]
+
+        url = self.previous.get((version, digest))
+        if url is None or not isinstance(cache, OnDiskCache):
+            return None
+
+        return _read_verified_metadata(cache, package, url, digest)
 
 
 def _verify_metadata_hash(content: bytes, metadata_hash: tuple[str, str]) -> None:
@@ -393,10 +422,10 @@ def _verify_metadata_hash(content: bytes, metadata_hash: tuple[str, str]) -> Non
         raise MetadataHashMismatchError(msg)
 
 
-def _read_prepared_metadata(
+def _read_verified_metadata(
     cache: OnDiskCache, package: str, url: str, digest: tuple[str, str]
 ) -> str | None:
-    """Reuse prepared bytes only when the current listing authenticates them."""
+    """Reuse cached bytes only when the current listing authenticates them."""
     text = cache.get_metadata(package, url)
     if text is None:
         return None
@@ -408,7 +437,7 @@ def _read_prepared_metadata(
     return text
 
 
-class CachedAsyncSimpleClient:
+class CachedAsyncSimpleClient(IndexClient):
     """Async PyPI Simple API client with on-disk caching.
 
     Distinct from :class:`AsyncSimpleClient`: the interface mirrors what
@@ -492,6 +521,7 @@ class CachedAsyncSimpleClient:
         ] = {}
         self._closed = False
 
+    @override
     async def aclose(self) -> None:
         """Wait for cache writes, then close the transport if this client owns it."""
         self._closed = True
@@ -523,6 +553,7 @@ class CachedAsyncSimpleClient:
         self, package: str, *, file_filters: PreparedListingCache
     ) -> ListingResult | PreparedListing: ...
 
+    @override
     async def get_listing(
         self, package: str, *, file_filters: PreparedListingCache | None = None
     ) -> ListingResult | PreparedListing:
@@ -951,6 +982,7 @@ class CachedAsyncSimpleClient:
         if self._disk_cache is None:
             self._cache.drop_negative(package)
 
+    @override
     async def get_metadata_text(
         self,
         package: str,
@@ -987,7 +1019,7 @@ class CachedAsyncSimpleClient:
 
         reusable_hash = _reusable_metadata_hash(metadata_hash)
         if self._prepared_metadata is not None and reusable_hash is not None:
-            staged = _read_prepared_metadata(
+            staged = _read_verified_metadata(
                 self._prepared_metadata, package, metadata_url, reusable_hash
             )
             if staged is not None:
@@ -999,8 +1031,8 @@ class CachedAsyncSimpleClient:
         # Share only metadata verified for the same package version.
         if reusable_hash is not None and not self._closed:
             shared = self._verified_sidecars.get(package)
-            if shared is not None and shared.version == version:
-                text = shared.texts.get(reusable_hash)
+            if shared is not None:
+                text = shared.lookup(self._cache, package, version, reusable_hash)
                 if text is not None:
                     await self._write_cache(
                         self._cache.put_metadata, package, metadata_url, text
@@ -1037,10 +1069,7 @@ class CachedAsyncSimpleClient:
                 package, version, metadata_url, metadata_hash
             )
 
-        completion: asyncio.Future[str | None] = (
-            asyncio.get_running_loop().create_future()
-        )
-        self._metadata_pending[key] = completion
+        self._metadata_pending[key] = asyncio.get_running_loop().create_future()
         result: str | None = None
         try:
             result = await self._fetch_metadata_text(
@@ -1048,9 +1077,10 @@ class CachedAsyncSimpleClient:
             )
             return result
         finally:
-            if self._metadata_pending.get(key) is completion:
-                del self._metadata_pending[key]
-            if not completion.done():
+            # Only the owner completes this entry. Closing the client cancels
+            # and removes it before any late result can reach a waiter.
+            completion = self._metadata_pending.pop(key, None)
+            if completion is not None:
                 completion.set_result(result)
 
     async def _fetch_metadata_text(
@@ -1082,12 +1112,13 @@ class CachedAsyncSimpleClient:
         if reusable_hash is not None and not self._closed:
             current = self._verified_sidecars.get(package)
             if current is None or current.version != version:
-                current = _VersionSidecars(version)
+                current = _VersionSidecars(version, current)
                 self._verified_sidecars[package] = current
-            current.texts[reusable_hash] = text
+            current.verified[reusable_hash] = metadata_url, text
 
         return text
 
+    @override
     async def get_range_metadata(
         self,
         package: str,
@@ -1139,6 +1170,7 @@ class CachedAsyncSimpleClient:
             )
         return result
 
+    @override
     async def get_sdist_files(
         self,
         package: str,
@@ -1193,6 +1225,7 @@ class CachedAsyncSimpleClient:
         self._cache.put_sdist_files(package, source_key, *files)
         return files
 
+    @override
     async def get_sdist_archive(
         self,
         package: str,

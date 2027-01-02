@@ -13,7 +13,8 @@
 
 
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+from functools import partial
 from contextlib import ExitStack, contextmanager, nullcontext
 from importlib import import_module
 import json
@@ -25,7 +26,7 @@ import threading
 
 from ..config.defaults import PRIMARY_OUTPUT_FLAGS as _PRIMARY_OUTPUT_FLAGS
 from ..modalities import known_modalities, resolve_vaccine_types
-from ..run_state import RunState
+from ..run_state import RankedRun, RunState, sync_selected_candidate_counts
 from .discoverability import (
     format_outputs_block,
     print_bare_summary,
@@ -42,7 +43,6 @@ from .vaccine_config_args import (
 _UNSET = object()
 _LAZY_ORIGINALS: dict[str, object] = {}
 _LAZY_IMPORTS = {
-    "serializable": ("serializable", None),
     "VariantCollection": ("varcode", "VariantCollection"),
     "variant_collection_from_args": ("varcode.cli", "variant_collection_from_args"),
     "isovar_results_to_dataframe": ("isovar", "isovar_results_to_dataframe"),
@@ -65,7 +65,6 @@ _LAZY_IMPORTS = {
     "validate_allele_arguments": ("..allele_validation", "validate_allele_arguments"),
     "run_vaxrank": ("..core_logic", "run_vaxrank"),
     "ensure_parent_dir": ("..epitope_io", "ensure_parent_dir"),
-    "save_predictions": ("..epitope_io", "save_predictions"),
     "write_neoepitope_report": ("..epitope_io", "write_neoepitope_report"),
     "make_ascii_report": ("..report", "make_ascii_report"),
     "make_html_report": ("..report", "make_html_report"),
@@ -264,35 +263,31 @@ def vaccine_target_dir(output_dir, vaccine_type, all_active_types):
     return output_dir
 
 
-def emit_external_neoepitope_report(
-        args, report_df, epitopes, epitope_config, *, state=None):
-    """LENS / pVACseq specific report path: writes the per-(peptide,
-    allele) neoepitope CSV / XLSX. Independent from the modality
-    dispatch — these are *report* outputs, not vaccine-design outputs.
-    """
-    dataset = report_df.attrs.get('epitope_dataset') if report_df is not None else None
-    if dataset is not None:
-        epitope_config = dataset.config
-    design_dataset = (
-        state.dataset
-        if state is not None and state.dataset is not None
-        else getattr(args, '_design_dataset', None)
-    )
-    if design_dataset is not None and design_dataset is dataset:
-        design_dataset.epitopes = tuple(epitopes)
-    elif getattr(args, 'output_epitopes', ''):
-        _lazy("save_predictions")(epitopes, args.output_epitopes, dataset=dataset)
-    if report_df is None:
-        return
-    return _lazy("write_neoepitope_report")(
-        report_df=report_df,
-        max_rank=getattr(args, 'output_epitopes_max_rank', None),
-        epitopes=epitopes,
-        excel_report_path=(
-            getattr(args, 'output_neoepitope_report', '') or None),
-        csv_report_path=None,
-        epitope_config=epitope_config,
-    )
+def emit_neoepitope_report(args, run: RankedRun, *, report_pool=None):
+    """Schedule per-allele output using only evidence available in the ranked run."""
+    path = getattr(args, 'output_neoepitope_report', None)
+    max_rank = getattr(args, 'output_epitopes_max_rank', None)
+    if not path and max_rank is None:
+        return None
+    if run.predictions is None:
+        write_table = partial(
+            _lazy("make_minimal_neoepitope_report"), run.ranked,
+            num_epitopes_per_peptide=getattr(args, 'num_epitopes_per_vaccine_peptide', None),
+            excel_report_path=path,
+        )
+    else:
+        write_table = partial(
+            _lazy("write_neoepitope_report"),
+            report_df=run.report_df,
+            max_rank=max_rank,
+            epitopes=tuple(run.predictions) if report_pool is not None else run.predictions,
+            excel_report_path=path or None,
+            csv_report_path=None,
+            epitope_config=run.dataset.config if run.dataset is not None else run.epitope_config,
+        )
+    if report_pool is not None and path:
+        return report_pool.submit(write_table)
+    return write_table()
 
 
 def _resolve_axis(args, per_type_attr, shared_attr, fallback):
@@ -1001,13 +996,8 @@ if tuple(_VACCINE_TYPE_DISPATCH) != known_modalities():
     )
 
 
-def emit_outputs(args, ranked, source, *, state=None):
+def emit_outputs(args, ranked, *, state=None, report_pool=None):
     """Single fan-out point for everything downstream of ranking.
-
-    ``ranked`` is the shared ``[(Variant, [VaccinePeptide])]``
-    intermediate; ``source='pipeline'`` retains the minimal report writer
-    for historical JSON without full prediction evidence. Current producers
-    all supply the common per-allele report before this dispatch.
 
     Active vaccine types come from :func:`resolve_vaccine_types`
     (``--vaccine-type`` is multi-valued). Each writer fires when
@@ -1023,20 +1013,19 @@ def emit_outputs(args, ranked, source, *, state=None):
         else getattr(args, '_design_dataset', None)
     )
 
+    csv_future = None
     if args.output_csv or args.output_xlsx_report:
-        _lazy("make_csv_report")(ranked, excel_report_path=args.output_xlsx_report,
-                        csv_report_path=args.output_csv,
-                        source_evidence=(dataset.selection.get('source_evidence', {})
-                            if dataset is not None else None),
-                        mhc_allele_status=(dataset.selection.get('mhc_allele_status')
-                            if dataset is not None else None))
-
-    if args.output_neoepitope_report and source == 'pipeline':
-        num_epitopes = getattr(args, 'num_epitopes_per_vaccine_peptide', None)
-        _lazy("make_minimal_neoepitope_report")(
-            ranked,
-            num_epitopes_per_peptide=num_epitopes,
-            excel_report_path=args.output_neoepitope_report)
+        write_candidates = partial(
+            _lazy("make_csv_report"), ranked,
+            excel_report_path=args.output_xlsx_report,
+            csv_report_path=args.output_csv,
+            source_evidence=dataset.selection.get('source_evidence', {}) if dataset is not None else None,
+            mhc_allele_status=dataset.selection.get('mhc_allele_status') if dataset is not None else None,
+        )
+        if report_pool is None:
+            write_candidates()
+        else:
+            csv_future = report_pool.submit(write_candidates)
 
     output_dir = getattr(args, 'output_dir', '') or ''
     fired = []
@@ -1085,18 +1074,18 @@ def emit_outputs(args, ranked, source, *, state=None):
             raise
         fired.append(vtype)
 
-    if source == 'external':
-        from ..direct_input import has_direct_input
-        from ..external_rescoring import external_inputs
-        ext_fmts = {fmt for fmt, _ in external_inputs(args)}
-        source_label = (
-            'direct variant evidence' if has_direct_input(args)
-            else 'fusion import' if ext_fmts == {'fusions'}
-            else 'LENS import' if ext_fmts == {'lens'}
-            else 'pVACseq import' if ext_fmts == {'pvacseq'}
-            else 'external import')
-    else:
-        source_label = 'full pipeline'
+    if csv_future is not None:
+        csv_future.result()
+    from ..direct_input import has_direct_input
+    from ..external_rescoring import external_inputs
+    ext_fmts = {fmt for fmt, _ in external_inputs(args)}
+    source_label = (
+        'saved ranked report' if getattr(args, 'input_json_file', None)
+        else 'direct variant evidence' if has_direct_input(args)
+        else 'fusion import' if ext_fmts == {'fusions'}
+        else 'LENS import' if ext_fmts == {'lens'}
+        else 'pVACseq import' if ext_fmts == {'pvacseq'}
+        else 'external import')
     types_desc = ", ".join(vaccine_types) if vaccine_types else "none"
     if fired:
         logger.info(
@@ -1773,7 +1762,7 @@ def validate_input_paths(args):
 
 
 def write_run_summary(
-    args, patient_info, source, products=None, oncovirus_classification=None, *, state=None
+    args, patient_info, *, products=None, oncovirus_classification=None, state=None
 ):
     """Write a top-level ``run_summary.txt`` in --output-dir.
 
@@ -1802,7 +1791,11 @@ def write_run_summary(
     lines.extend(coverage_lines(host.coverage if host is not None else None))
     lines.append('')
     provenance = getattr(patient_info, 'input_provenance', ())
-    if source == 'external':
+    replay_path = getattr(args, 'input_json_file', None)
+    if replay_path:
+        lines.append(f"Input: saved ranked JSON — {replay_path}")
+        lines.append("Prediction evidence: saved windows only. Native predictions unavailable.")
+    else:
         if not getattr(patient_info, 'inputs', None):
             from ..external_rescoring import external_inputs
             labels = {'lens': 'LENS', 'pvacseq': 'pVACseq', 'exacto': 'Exacto',
@@ -1882,13 +1875,12 @@ def write_run_summary(
                 lines.append("    Declared genotype: %s; report coverage: %s" % (
                     ', '.join(scope.mhc_alleles) if scope.mhc_alleles else 'unknown',
                     ', '.join(source_input.observed_mhc_alleles) or 'none'))
-    else:
-        lines.append("Input: full pipeline")
-        for label, attr in (("vcf", "vcf"), ("bam", "bam")):
-            val = getattr(args, attr, None)
-            if val:
-                formatted = ", ".join(str(item) for item in val) if isinstance(val, (list, tuple)) else str(val)
-                lines.append("  %s: %s" % (label, formatted))
+        if not input_labels:
+            for attr in ("vcf", "bam"):
+                value = getattr(args, attr, None)
+                if value:
+                    formatted = ", ".join(map(str, value)) if isinstance(value, (list, tuple)) else str(value)
+                    lines.append(f"  {attr}: {formatted}")
 
     alleles = resolve_target_alleles(args, state=state)
     if alleles:
@@ -1903,13 +1895,13 @@ def write_run_summary(
         if raw_policy_for_note is None:
             raw_policy_for_note = getattr(args, 'external_predictions', 'keep')
         mode_for_note = normalize_external_prediction_mode(raw_policy_for_note)
-        if source == 'external' and mode_for_note == 'fresh':
+        if not replay_path and mode_for_note == 'fresh':
             note = " (fresh prediction targets)"
-        elif source == 'external' and mode_for_note == 'additive':
+        elif not replay_path and mode_for_note == 'additive':
             note = " (additive prediction targets)"
         elif declared:
             note = " (declared genotype)"
-        elif source == 'external' and inferred:
+        elif inferred:
             note = " (inferred from report)"
         else:
             note = ""
@@ -2453,19 +2445,6 @@ def public_serializable_args(args_or_dict):
     }
 
 
-def sync_selected_candidate_counts(patient_info, ranked):
-    """Synchronize selected-candidate counts on *patient_info* with *ranked*."""
-    if patient_info is None:
-        return
-    selected_count = sum(bool(peptides) for _, peptides in ranked)
-    patient_info.num_variants_with_vaccine_peptides = selected_count
-    if isinstance(getattr(patient_info, 'antigen_summary', None), dict):
-        patient_info.antigen_summary = {
-            **patient_info.antigen_summary,
-            'ranked_sources': selected_count,
-        }
-
-
 def write_ranked_json_report(args, data):
     """Serialize final post-selection ranked JSON using public args only (#1164)."""
     output_json = getattr(args, 'output_json_file', None)
@@ -2482,13 +2461,17 @@ def write_ranked_json_report(args, data):
     logger.info('Wrote JSON report data to %s', output_json)
 
 
-def _load_ranked_input_data(args, *, state=None):
-    """Resolve one policy and rank all direct, imported or saved evidence."""
+def load_ranked_input(args, *, state=None) -> RankedRun:
+    """Restore a report or rank evidence, then expose the same result to the CLI."""
     from types import SimpleNamespace
     from ..external_input import load_ranked_run
 
-    if state is None:
-        state = RunState()
+    if getattr(args, 'input_json_file', None):
+        run = RankedRun.from_report_json(args.input_json_file, max_sources=getattr(args, 'max_sources', None))
+        run.report_metadata['args'] = merge_replay_args(run.report_metadata.get('args'), args)
+        return run
+
+    state = state or RunState()
     merged_config = _lazy("load_vaxrank_config")(args, state=state)
     epitope_config = epitope_config_from_args(
         args, merged_config=merged_config)
@@ -2520,7 +2503,11 @@ def _load_ranked_input_data(args, *, state=None):
         manufacturability_config=manufacturability_config,
         state=state,
         direct_runner=_invoke_entry_direct_runner,
-        build_report_frame=bool(getattr(args, 'output_neoepitope_report', None)),
+        # A rank-limited native export needs the same ordering as the optional table.
+        build_report_frame=(
+            bool(getattr(args, 'output_neoepitope_report', None))
+            or getattr(args, 'output_epitopes_max_rank', None) is not None
+        ),
     )
     if run is None:
         raise ValueError('No antigen input supplied; provide direct variants, an antigen input or a saved report')
@@ -2533,13 +2520,7 @@ def _load_ranked_input_data(args, *, state=None):
             context = dataset.selection['cancer_context']
             args.cancer_type = context['cancer_type']
             args.cancer_lineage = context.get('cancer_lineage')
-    data = dict(
-        variants=run.ranked,
-        patient_info=run.patient_info,
-        args=public_serializable_args(args),
-        dna_vaf_by_variant=run.dna_vaf_by_variant,
-    )
-    return data, run
+    return run
 
 
 def _invoke_entry_direct_runner(args, *, state=None, **kwargs):
@@ -2563,7 +2544,6 @@ def export_post_assembly_artifacts(
     *,
     ranked_variants_with_vaccine_peptides,
     patient_info,
-    source,
     products,
     dataset,
     export_keys,
@@ -2679,7 +2659,6 @@ def export_post_assembly_artifacts(
         lambda: write_run_summary(
             args,
             patient_info,
-            source,
             products=products,
             oncovirus_classification=oncovirus_classification,
             state=state,
@@ -2872,26 +2851,24 @@ def run_parsed_cli(args, args_list, *, cleanup):
     processing_runtime = require_pepsickle_if_requested(args)
     confirm_output_dir_overwrite(args)
 
-    # Every producer enters the same evidence scoring, selection and output
-    # path. Historical report JSON remains an explicit compatibility reader.
-    state = RunState()
-    patient_info = None
-    args_for_report = args
-    report_df = None
-    predictions = None
-    export_keys = None
-    data = {}
-
-    if not getattr(args, 'input_json_file', None):
-        data, run = _load_ranked_input_data(args, state=state)
-        report_df = run.report_df
-        predictions = run.predictions
-        epitope_config = run.epitope_config
-        ranked_variants_with_vaccine_peptides = data['variants']
-        patient_info = data['patient_info']
-        if (report_df.attrs.get('saved_evidence_input')
-                and not _explicit_processing_aware_requested(args)):
-            args.processing_aware_annotation = False
+    # Assembly shares replay state across modalities. Only the independent
+    # report writers run concurrently, and ExitStack joins them on errors.
+    report_pool = None
+    if getattr(args, 'output_dir', ''):
+        report_pool = cleanup.enter_context(
+            ThreadPoolExecutor(max_workers=3, thread_name_prefix="vaxrank-reports")
+        )
+    run = load_ranked_input(args)
+    state = run.state
+    dataset = run.dataset
+    patient_info = run.patient_info
+    report_df = run.report_df
+    predictions = run.predictions
+    ranked_variants_with_vaccine_peptides = run.ranked
+    saved_input = predictions is None or (report_df is not None and report_df.attrs.get('saved_evidence_input'))
+    if saved_input and not _explicit_processing_aware_requested(args):
+        args.processing_aware_annotation = False
+    if predictions is not None:
         if not ranked_variants_with_vaccine_peptides:
             logger.warning(
                 "No input candidates produced ranked vaccine peptides; "
@@ -2922,28 +2899,16 @@ def run_parsed_cli(args, args_list, *, cleanup):
                     else "Configured" if getattr(args, 'external_predictions', 'input') in ('fresh', 'additive')
                     else "Inferred from the report",
                     len(alleles), ", ".join(alleles))
-        # Emit the same per-(peptide, allele) report for every input producer.
-        prepare_output_destinations(args)
-        if getattr(args, 'output_topiary_tsv', None) and state.topiary_result is not None:
-            from ..epitope_logic import write_topiary_result
-            state.upstream_exports['topiary_tsv'] = write_topiary_result(
-                state.topiary_result, args.output_topiary_tsv
-            )
-        export_keys = emit_external_neoepitope_report(
-            args, report_df, predictions, epitope_config, state=state)
-        # Template reports want a dict here, not a Namespace —
-        # ``public_serializable_args(args)`` matches the pipeline path's
-        # ``data['args']`` shape without leaking private runtime fields.
-        args_for_report = public_serializable_args(args)
-        data['args'] = dict(args_for_report)
-        source = 'external'
-    else:
-        data = ranked_vaccine_peptides_with_metadata_from_parsed_args(args, state=state)
-        ranked_variants_with_vaccine_peptides = data['variants']
-        patient_info = data['patient_info']
-        args_for_report = data['args']
-        source = 'pipeline'
-        prepare_output_destinations(args)
+        if dataset is not None:
+            dataset.epitopes = tuple(predictions)
+    prepare_output_destinations(args)
+    if getattr(args, 'output_topiary_tsv', None) and state.topiary_result is not None:
+        from ..epitope_logic import write_topiary_result
+        state.upstream_exports['topiary_tsv'] = write_topiary_result(
+            state.topiary_result, args.output_topiary_tsv
+        )
+    data = run.report_data(public_serializable_args(args))
+    args_for_report = data['args']
 
     # Issue #249 / #272: build per-(peptide, source) ProcessingPrediction
     # records via pepsickle. Doesn't affect ranking — purely additional
@@ -2951,7 +2916,6 @@ def run_parsed_cli(args, args_list, *, cleanup):
     # at render time by ``(peptide, source, peptide_offset, predictor_name)``. On by
     # default; opt-out via --no-processing-aware-annotation.
     from ..prediction_policy import retained_processing, effective_prediction_configuration
-    dataset = state.dataset
     processing_predictions_by_key = retained_processing([dataset]) if dataset is not None else {}
     from ..input_scope import validate_processing_host
     validate_processing_host(args, [getattr(source, 'genome', None)
@@ -3055,9 +3019,8 @@ def run_parsed_cli(args, args_list, *, cleanup):
             ClonalityPolicy,
             apply_clonality_to_ranked,
             build_direct_dna_clonality_records,
-            detect_and_load_clonality_file,
+            load_candidate_clonality,
             load_sequenza_segments,
-            merge_clonality_records,
         )
         if not (clonality_inputs or direct_dna_requested or saved_clonality_dict):
             raise ValueError(
@@ -3069,21 +3032,13 @@ def run_parsed_cli(args, args_list, *, cleanup):
                 f"--tumor-purity must be in (0.0, 1.0], got {tumor_purity_arg!r}"
             )
         raw_clonality_cfg = dict(_lazy("load_vaxrank_config")(args).get('clonality') or {})
+        restore_clonality = bool(saved_clonality_dict and not (clonality_inputs or direct_dna_requested))
+        if restore_clonality:
+            raw_clonality_cfg = dict(saved_clonality_dict.get('policy') or raw_clonality_cfg)
         if clonality_mode_override:
             raw_clonality_cfg['mode'] = clonality_mode_override
-        elif saved_clonality_dict and not (clonality_inputs or direct_dna_requested):
-            raw_clonality_cfg = dict(saved_clonality_dict.get('policy') or raw_clonality_cfg)
         clonality_policy = ClonalityPolicy.from_dict(raw_clonality_cfg)
-
-        loaded_maps = []
-        if saved_clonality_dict and not (clonality_inputs or direct_dna_requested):
-            restored_bundle = ClonalityBundle.from_dict(saved_clonality_dict)
-            loaded_maps.append(restored_bundle.records)
-            clonality_audit = dict((dataset.selection.get('clonality_audit') if dataset is not None else None) or {})
-        else:
-            for cpath in clonality_inputs:
-                loaded_maps.append(detect_and_load_clonality_file(cpath, policy=clonality_policy))
-
+        direct_records = None
         direct_summary = None
         if direct_dna_requested:
             cn_segments = None
@@ -3160,27 +3115,22 @@ def run_parsed_cli(args, args_list, *, cleanup):
                     'warnings': list(resolved_purity_evidence.warnings),
                     'evidence_path': resolved_purity_evidence.source_path,
                 })
-            loaded_maps.append(direct_records)
 
-        if saved_clonality_dict and not (clonality_inputs or direct_dna_requested or clonality_mode_override):
+        if restore_clonality:
             clonality_bundle = ClonalityBundle.from_dict(saved_clonality_dict)
-            if not clonality_audit:
-                _, clonality_audit = apply_clonality_to_ranked(
-                    ranked_variants_with_vaccine_peptides,
-                    clonality_bundle,
-                )
-                if dataset is not None:
-                    dataset.selection['clonality_audit'] = clonality_audit
+            clonality_bundle.policy = clonality_policy
         else:
-            merged_clonality_records = merge_clonality_records(loaded_maps, policy=clonality_policy)
-            clonality_bundle = ClonalityBundle(
-                policy=clonality_policy,
-                records=merged_clonality_records,
+            clonality_bundle = load_candidate_clonality(
+                clonality_inputs, ranked_variants_with_vaccine_peptides, dataset=dataset,
+                direct_records=direct_records, policy=clonality_policy,
             )
-            ranked_variants_with_vaccine_peptides, clonality_audit = apply_clonality_to_ranked(
-                ranked_variants_with_vaccine_peptides,
-                clonality_bundle,
-            )
+        ranked_variants_with_vaccine_peptides, clonality_audit = apply_clonality_to_ranked(
+            ranked_variants_with_vaccine_peptides, clonality_bundle,
+        )
+        if restore_clonality and dataset is not None:
+            # Preserve input provenance but recompute decisions for this selection.
+            clonality_audit = {**(dataset.selection.get('clonality_audit') or {}), **clonality_audit}
+        else:
             if clonality_inputs and direct_dna_requested:
                 clonality_audit['precedence_rule'] = 'imported_caller_over_direct_dna'
             elif direct_dna_requested:
@@ -3191,16 +3141,14 @@ def run_parsed_cli(args, args_list, *, cleanup):
                 clonality_audit['input_paths'] = [str(p) for p in clonality_inputs]
             if direct_summary is not None:
                 clonality_audit['direct_dna_provenance'] = direct_summary
-            data['variants'] = ranked_variants_with_vaccine_peptides
-            if dataset is not None:
-                dataset.selection['clonality'] = clonality_bundle.to_dict()
-                dataset.selection['clonality_audit'] = clonality_audit
-            logger.info(
-                "Applied AntigenClonality (%s mode, %d record(s), %d dropped).",
-                clonality_policy.mode,
-                len(merged_clonality_records),
-                len(clonality_audit.get('dropped', ())),
-            )
+        data['variants'] = ranked_variants_with_vaccine_peptides
+        if dataset is not None:
+            dataset.selection['clonality'] = clonality_bundle.to_dict()
+            dataset.selection['clonality_audit'] = clonality_audit
+        logger.info(
+            "Applied AntigenClonality (%s mode, %d candidate records, %d dropped).",
+            clonality_policy.mode, len(clonality_bundle.records), len(clonality_audit['dropped']),
+        )
 
     from ..longitudinal_observations import (
         AssayObservation,
@@ -3270,6 +3218,7 @@ def run_parsed_cli(args, args_list, *, cleanup):
             observations = observation_report(
                 existing_obs,
                 patient_id=getattr(patient_info, 'patient_id', None),
+                sampling_visits=(observations or {}).get('sampling_visits', ()),
             )
     if observations:
         if dataset is not None:
@@ -3460,9 +3409,25 @@ def run_parsed_cli(args, args_list, *, cleanup):
     if dataset is not None:
         dataset.selection['oncovirus_classification'] = oncovirus_classification
     data.setdefault('selection', {})['oncovirus_classification'] = oncovirus_classification
-    write_ranked_json_report(args, data)
+    run.ranked = ranked_variants_with_vaccine_peptides
+    export_keys = emit_neoepitope_report(args, run, report_pool=report_pool)
+    json_future = None
+    if report_pool is not None and getattr(args, 'output_json_file', None):
+        # Assembly adds replay data to the selection mapping. The ranked JSON
+        # captures the pre-assembly state, as in sequential report-only runs.
+        snapshot = dict(data)
+        if isinstance(snapshot.get('selection'), dict):
+            snapshot['selection'] = dict(snapshot['selection'])
+        json_future = report_pool.submit(write_ranked_json_report, args, snapshot)
+    else:
+        write_ranked_json_report(args, data)
 
-    products = emit_outputs(args, ranked_variants_with_vaccine_peptides, source, state=state)
+    products = emit_outputs(
+        args, ranked_variants_with_vaccine_peptides, state=state, report_pool=report_pool)
+    if json_future is not None:
+        json_future.result()
+    if isinstance(export_keys, Future):
+        export_keys = export_keys.result()
     if safety_policy.is_active and safety_result is not None:
         from ..safety_enforcement import (
             construct_sequences_from_emitted_products,
@@ -3580,7 +3545,6 @@ def run_parsed_cli(args, args_list, *, cleanup):
         args,
         ranked_variants_with_vaccine_peptides=ranked_variants_with_vaccine_peptides,
         patient_info=patient_info,
-        source=source,
         products=products,
         dataset=dataset,
         export_keys=export_keys,
@@ -3665,6 +3629,13 @@ _REPLAY_RESTORABLE_ARGS = frozenset({
     'cancer_type', 'cancer_lineage',
 })
 
+# Keep saved prediction settings in the report. Only a current request
+# should start a predictor or supply executable paths for a new run.
+_REPLAY_PREDICTION_ARGS = frozenset({
+    'mrna_optimize_linkers', 'mrna_junction_predictor', 'mrna_junction_alleles',
+    'mrna_junction_predictor_path', 'mrna_junction_predictor_models_path',
+})
+
 
 def merge_replay_args(saved_args, args) -> dict:
     """Merge explicit replay CLI overrides onto saved JSON run args (#1163, #1164, #1291).
@@ -3703,7 +3674,7 @@ def merge_replay_args(saved_args, args) -> dict:
             merged_args[key] = value
         elif hasattr(args, key) and (
             key in _REPLAY_RESTORABLE_ARGS
-            or key.startswith(('peptide_', 'mrna_'))
+            or (key.startswith(('peptide_', 'mrna_')) and key not in _REPLAY_PREDICTION_ARGS)
         ):
             saved_val = merged_args[key]
             setattr(args, key, saved_val)
@@ -3737,41 +3708,10 @@ def ranked_vaccine_peptides_with_metadata_from_parsed_args(args, *, state=None):
     - patient info object
     """
 
-    if getattr(args, 'input_json_file', None):
-        from ..text_io import open_text_auto
-
-        with open_text_auto(args.input_json_file) as f:
-
-            data = _lazy("serializable").from_json(f.read())
-            from ..allele_validation import validate_peptide_alleles
-            for variant_index, (_, peptides) in enumerate(data["variants"], start=1):
-                for peptide_index, peptide in enumerate(peptides, start=1):
-                    for epitope in peptide.epitopes:
-                        validate_peptide_alleles(
-                            epitope, f"{args.input_json_file}, variant {variant_index}, "
-                            f"vaccine peptide {peptide_index}")
-            data['args'] = merge_replay_args(data.get('args'), args)
-
-            max_sources = getattr(args, 'max_sources', None)
-            if max_sources is not None:
-                if max_sources < 0:
-                    raise ValueError(
-                        f"--max-sources must be a non-negative integer, got {max_sources!r}"
-                    )
-                # Apply --max-sources directly to saved rankings without
-                # reconstructing a full design VaccineConfig on the report-only
-                # replay parser (#1163).
-                data['variants'] = [
-                    (source, peptides)
-                    for source, peptides in data['variants']
-                    if peptides
-                ][:max_sources]
-            sync_selected_candidate_counts(data.get('patient_info'), data['variants'])
-            return data
-    if state is None:
-        state = RunState()
-    data, run = _load_ranked_input_data(args, state=state)
-    write_ranked_json_report(args, data)
-    if getattr(args, 'output_epitopes', None) and run.dataset is not None:
-        run.dataset.save(args.output_epitopes)
+    run = load_ranked_input(args, state=state)
+    data = run.report_data(public_serializable_args(args))
+    if run.predictions is not None:
+        write_ranked_json_report(args, data)
+        if getattr(args, 'output_epitopes', None) and run.dataset is not None:
+            run.dataset.save(args.output_epitopes)
     return data

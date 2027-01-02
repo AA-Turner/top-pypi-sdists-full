@@ -1,18 +1,14 @@
 import warnings
-from typing import Any, Callable, Dict, Optional, Type
-
-try:
-    # If the user has genpy on their PATH from an existing ROS1 environment, use that.
-    # This ensures that `isinstance(msg, genpy.Message)` succeeds on objects returned
-    # by decode().
-    from genpy import dynamic  # type: ignore
-except ImportError:
-    from ._vendor.genpy import dynamic  # type: ignore
+from typing import Any, Callable, Dict, Optional, Tuple, Type
 
 from mcap.decoder import DecoderFactory as McapDecoderFactory
 from mcap.exceptions import McapError
 from mcap.records import Message, Schema
 from mcap.well_known import MessageEncoding, SchemaEncoding
+
+# Always use the vendored generator, even when genpy is installed, because it escapes schema
+# text. Generated classes still extend an installed genpy's Message, see _genpy.py.
+from ._vendor.genpy import dynamic  # type: ignore
 
 
 class McapROS1DecodeError(McapError):
@@ -46,7 +42,7 @@ def _check_constant_names(msg_text: str) -> None:
         clean_line = orig_line.split("#")[0].strip()
         if "=" not in clean_line:
             continue
-        tokens = [token for token in clean_line.split(" ") if token]
+        tokens = [token.strip() for token in clean_line.split(" ") if token.strip()]
         if tokens[0] == "string":
             name = orig_line[orig_line.find(" ") + 1 : orig_line.find("=")]
         else:
@@ -79,7 +75,7 @@ class DecoderFactory(McapDecoderFactory):
     """
 
     def __init__(self) -> None:
-        self._types: Dict[int, Type[Any]] = {}
+        self._types: Dict[int, Tuple[str, bytes, Type[Any]]] = {}
 
     def decoder_for(
         self, message_encoding: str, schema: Optional[Schema]
@@ -90,15 +86,18 @@ class DecoderFactory(McapDecoderFactory):
             or schema.encoding != SchemaEncoding.ROS1
         ):
             return None
-        generated_type = self._types.get(schema.id)
-        if generated_type is None:
+        # Schema IDs are local to a file. A factory can serve multiple readers.
+        cached = self._types.get(schema.id)
+        if cached is not None and cached[0] == schema.name and cached[1] == schema.data:
+            generated_type = cached[2]
+        else:
             msg_cat = schema.data.decode()
             _check_schema_names(schema.name, msg_cat)
             type_dict: Dict[str, Type[Any]] = dynamic.generate_dynamic(  # type: ignore
                 schema.name, msg_cat
             )
             generated_type = type_dict[schema.name]
-            self._types[schema.id] = generated_type
+            self._types[schema.id] = (schema.name, schema.data, generated_type)
 
         def decoder(data: bytes):
             ros_msg = generated_type()

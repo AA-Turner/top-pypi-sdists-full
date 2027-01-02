@@ -81,7 +81,7 @@ def check(program):
             base = root.replace('default_target = "dev"', '') if project.startswith('default_target') else root
             (directory / f"{product}_project.toml").write_text(prefix + "\n" + base + target)
             (directory / f"{product}_local.toml").write_text(local)
-            jobs.write_text(job + extra)
+            jobs.write_text(job + (extra.replace("settings.no_cache=", "settings.reuse=") if standalone else extra))
             groups.write_text(group.replace('"orders_job"', '"absent"') if members == 'absent' else group + members)
             override = ["--target", "dev"] if key == "default_target" else []
             for command in ("plan", "build"):
@@ -223,7 +223,11 @@ CASES = [
     ("", "", "retry.attempts=1", "", "D017", "attempts"),
     ("", "", "", "retry.attempts=2", "", ""),
     ("", "", "", "retry.attempts=1", "D017", "attempts"),
-    ("", "", "resources.cpus=0", "", "D017", "cpus"),
+    ("", "", "resources.cpus=2", "", "D017", "resources"),
+    ("", "", "container_limits.cpus=2\nresources.cpus=1", "", "D017", "resources"),
+    ("", "", "container_limits.cpus=0", "", "D017", "cpus"),
+    ("", "", 'container_limits.cpus=2\ncontainer_limits.memory="3g"', "", "", ""),
+    ("", "", 'settings.resources="cpu=2"', "", "D017", "resources"),
     ("", "", 'schedule.cron="bad"', "", "D017", "timezone"),
     ("", "", "settings.concurrency=0", "", "D017", "concurrency"),
     ("", "", "", 'dependencies.wait_for="bad"', "D017", "wait_for"),

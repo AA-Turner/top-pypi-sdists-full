@@ -12,8 +12,9 @@ from .. import errors
 from ...foundation.process_rank import read_process_ranks
 from ..client.client import Client
 from ..client import FROM_ENV, to_key_metrics
-from ..values.run_type import to_run_type
+from ..values.run_type import LibraryRunType, to_run_type
 from ..values.total_steps import to_total_steps
+from ..values.values import to_config
 from .script_text import TEXT_KWARGS, offer_script_text, read_script_text
 
 if TYPE_CHECKING:
@@ -179,6 +180,10 @@ def _join_from_env(client: Client, kw: dict) -> "tuple[Run, Callable[[], None]] 
     if not run_id:
         return None
     _refuse_join_without_token(client, run_id)
+    # Before any request or warning: init drops a bad one and joins again.
+    run_type, total_steps = read_declared(kw)
+    config = to_config(kw["config"]) if kw.get("config") is not None else None
+    pinned = to_key_metrics(kw["key_metrics"]) if kw.get("key_metrics") is not None else None
     from_token = run_id != named or (bool(named) and named == _EXPORTED_RUN_ID)
     if kw.get("stage") is not None:
         # The run's stage is the launcher's to set (R34): named on its own, not in the generic list below.
@@ -225,10 +230,6 @@ def _join_from_env(client: Client, kw: dict) -> "tuple[Run, Callable[[], None]] 
     # are the exceptions: they reach the joined run below, from global rank 0 only;
     # `hw` starts (or keeps off) this machine's hardware collector, as a create's does; `snapshot` this job's own
     # record of its packages and machine.
-    config = kw.get("config")
-    run_type = to_run_type(kw["run_type"]) if kw.get("run_type") is not None else None
-    total_steps = to_total_steps(kw["total_steps"]) if kw.get("total_steps") is not None else None
-    pinned = to_key_metrics(kw["key_metrics"]) if kw.get("key_metrics") is not None else None
     agreed = {k for k, agrees in verdicts.items() if agrees}  # a different slug is named as ignored below
     name, text = kw.get("name"), read_script_text(kw)
     if name is not None and data is None:
@@ -346,15 +347,29 @@ def _apply_script_choices(client: Client, run: "Run", *, name: str | None, read_
         # config, so this is the only place it can arrive. One rank is enough:
         # every rank of a job passes the same config.
         run.update_config(config)
-    if run_type is not None and _nonzero_global_rank() is None:
-        # The launcher opened the run without the script's type: a choice, applied once per job. Sent even when
-        # the run already reads it: an undeclared run reads `general`, and only a stored choice keeps a later
-        # sample batch from declaring it `rl`.
-        run.set_run_type(run_type)
-    if total_steps is not None and _nonzero_global_rank() is None:
-        run.set_total_steps(total_steps)  # the launcher opened the run without it: a choice, once per job
+    if _nonzero_global_rank() is None:  # one rank is enough: every rank of a job passes the same
+        apply_declared(run, run_type=run_type, total_steps=total_steps)
     if pinned is not None and _nonzero_global_rank() is None:
         run._send_key_metrics(pinned, run_type=run_type)  # after the type PATCH, so it pins the declared type's list
+
+
+def read_declared(kw: dict) -> tuple[str | None, int | None]:
+    """The type and total steps in ``kw``, checked."""
+    run_type, total_steps = kw.get("run_type"), kw.get("total_steps")
+    return (to_run_type(run_type) if run_type is not None else None,
+            to_total_steps(total_steps) if total_steps is not None else None)
+
+
+def apply_declared(run: "Run", *, run_type: str | None, total_steps: int | None) -> None:
+    """The type and total steps a start gave for a run that was there before it (joined or continued): a choice, except
+    the type a library opens its runs with, which fills only an undeclared one. The type is sent even when the run
+    already reads it: an undeclared run reads `general`, and only a stored choice keeps a later sample batch from
+    declaring it `rl`."""
+    if run_type is not None:
+        run.set_run_type(run_type, is_automatic=isinstance(run_type, LibraryRunType))
+    if total_steps is not None:
+        run.set_total_steps(total_steps)
+
 
 def _read_run_quietly(client: Client, run_id: str) -> dict | None:
     """The joined run's row, or None when it cannot be read (then nothing is applied to it)."""

@@ -9,7 +9,7 @@ from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
 from starlette.concurrency import run_in_threadpool
 
 from cosmosforge import config
-from cosmosforge.core.checks import parse_checks
+from cosmosforge.core.checks import MODEL_CHECKS, parse_checks
 from cosmosforge.server import store
 from cosmosforge.server.upload import write_upload
 
@@ -38,7 +38,7 @@ def submit(archive, metadata, checks, mirrors, token, concurrency=None):
                 raise ValueError('Invalid relative task path')
         if meta['target_type'] == 'task' and list(mapping.values()) != ['.']:
             raise ValueError('Single task must have one source path')
-        if {'rubrics', 'tbs-analyze', 'trace-audit'}.intersection(selected):
+        if set(selected).intersection(MODEL_CHECKS):
             from cosmosforge.core.providers.deepseek import admission_model
             require_credentials(admission_model('deepseek-flash', 'review'))
     except (ValueError, TypeError, KeyError) as exc:

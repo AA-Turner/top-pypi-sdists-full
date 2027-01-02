@@ -33,7 +33,7 @@ from guardianhub.agents import governance
 from guardianhub.agents import change_gate
 from guardianhub.agents.plan_risk import describe
 from .constants import get_activity_options
-from .utils import end_if_cancelled, failure_reason, with_unfinished_steps
+from .utils import closing, end_if_cancelled, failure_reason, left_unfinished, outcome_status, with_unfinished_steps
 from guardianhub.config.settings import settings
 from guardianhub.models.template.agent_plan import MacroPlan, MissionRequest
 from guardianhub import get_logger
@@ -406,15 +406,7 @@ class SpecialistMissionWorkflow:
             end_if_cancelled(e)
             await self._ledger_close("FAILED", f"{type(e).__name__}: {e}")
             raise
-        status = str((result or {}).get("status") or "COMPLETED").upper()
-        # The mission sidebar knows COMPLETED / FAILED / HEALTHY_EQUILIBRIUM / CANCELLED as final states
-        if status == "PARTIAL":
-            await self._ledger_close("COMPLETED", "Partial success: not every plan step attained its objective")
-        elif status == "HALTED":
-            by = "the planner" if (result or {}).get("halted_by") == "planner" else "tactical audit"
-            await self._ledger_close("FAILED", f"Halted by {by}: {(result or {}).get('reason', '')}")
-        else:
-            await self._ledger_close(status)
+        await self._ledger_close(*closing(result))
         await self._check_budget(self._budget_request, "end", final=True)
         await self._collect_evaluations()
         return result
@@ -1127,6 +1119,7 @@ class SpecialistMissionWorkflow:
                        else lambda key: getattr(mission_outcome, key, None))
             execution_results = with_unfinished_steps(execution_results, _plan_steps(request.macro_plan),
                                                       stopped("status"), stopped("error"))
+        execution_results, unfinished = left_unfinished(execution_results)
 
         # =====================================================================
         # 7. 📖 DEBRIEF: Narrative Synthesis (Avatar: Rama)
@@ -1214,7 +1207,6 @@ class SpecialistMissionWorkflow:
             (r.attained if hasattr(r, 'attained') else r.get('attained', False))
             for r in execution_results
         ) if execution_results else True
-        steps_attained = all_attained
         if diagnosed_only:
             all_attained = False
 
@@ -1259,14 +1251,7 @@ class SpecialistMissionWorkflow:
         # =====================================================================
         # 9. 🏁 COMPLETION: The Callback (Avatar: Buddha)
         # =====================================================================
-        if all_attained:
-            final_status = "COMPLETED"
-        elif diagnosed_only and steps_attained:
-            final_status = "PARTIAL"
-        elif any((r.attained if hasattr(r, 'attained') else r.get('attained', False)) for r in execution_results):
-            final_status = "PARTIAL"
-        else:
-            final_status = "FAILED"
+        final_status = outcome_status([bool(is_attained(r)) for r in execution_results], diagnosed_only, unfinished)
 
         # Learning edge: derive constraints from this run's verdicts; score the ones it was planned with
         if workflow.patched("learning-edge-v1") and request.template_id:
@@ -1371,6 +1356,7 @@ class SpecialistMissionWorkflow:
             "anchored_wisdom_id": anchored_wisdom_id,
             "next_steps_token": continuation_token,
             "debug_mode": debug_mode,
+            **({"unfinished": unfinished} if unfinished else {}),
             "report": report_text
         }
 

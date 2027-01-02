@@ -17,6 +17,7 @@ try:
     import numpy as np
 except ImportError:  # NumPy is optional; the interop round-trips are then skipped
     np = None
+_NUMPY_2_6 = np is not None and tuple(int(part) for part in np.__version__.split(".")[:2]) >= (2, 6)
 
 
 _GLIBC_INVERSE = {"arcsin": "casin", "arccos": "cacos", "arctan": "catan", "arcsinh": "casinh", "arccosh": "cacosh",
@@ -225,8 +226,9 @@ class HighRanks(unittest.TestCase):
                 t = numerical.asarray(a)
                 for exponent in (2, -1, 2.0, -1.0, 3, -2, 5, -7, 0, 1):
                     want, got = a**exponent, np.asarray(t**exponent)
+                    zero = (a == 0) & (exponent == -1) & (not _NUMPY_2_6)  # two NaNs before NumPy 2.6
                     for x, y in ((want.real, got.real), (want.imag, got.imag)):
-                        same = (np.isnan(x) & np.isnan(y)) | ((x == y) & (np.signbit(x) == np.signbit(y)))
+                        same = zero | (np.isnan(x) & np.isnan(y)) | ((x == y) & (np.signbit(x) == np.signbit(y)))
                         self.assertTrue(np.all(same), (np.dtype(dtype).name, exponent, int(np.sum(~same))))
 
     def test_complex_square_roots_are_glibcs(self):
@@ -338,15 +340,16 @@ class HighRanks(unittest.TestCase):
                 getattr(numerical, name)(t, axis=(0, 0))
 
     def test_numpys_reductions_take_a_tensor(self):
-        # numpy.sum(t) and the like call the Tensor's method with `out` (and `dtype` for a mean), as for any object
+        # numpy.sum(t) and the like are NumericAL's (NEP 18), and NumPy's own given out= a NumPy array
         a = np.random.default_rng(41).standard_normal((3, 4))
         t = numerical.asarray(a)
         for f in (np.sum, np.mean, np.max, np.min):
             self.assertAlmostEqual(f(t), f(a), places=12)
             np.testing.assert_allclose(np.asarray(f(t, axis=1, keepdims=True)), f(a, axis=1, keepdims=True), rtol=1e-12)
         self.assertEqual(np.asarray(np.mean(t, axis=0, dtype=np.complex128)).dtype, np.complex128)
-        with self.assertRaises(TypeError):
-            np.sum(t, out=np.zeros(()))
+        total = np.zeros(())
+        self.assertIs(np.sum(t, out=total), total)  # NumPy's, into its array
+        self.assertEqual(total, np.sum(a))
 
     def test_ellipsis_and_new_axes_index_as_numpy(self):
         a = np.arange(24.0).reshape(2, 3, 4)

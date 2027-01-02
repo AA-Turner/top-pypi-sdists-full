@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from ...compat import StrEnum
 from ..cluster.vocabulary import SchedulerKind
 
@@ -14,6 +16,15 @@ class InstallMode(StrEnum):
     POD = "pod"
     #: A queue reader beside a scheduler (the SkyPilot API server's sidecar, T5): no GPUs, never a machine.
     QUEUE = "queue"
+
+
+#: What a person reads for each.
+INSTALL_MODE_LABELS: Mapping[InstallMode, str] = {
+    InstallMode.CLUSTER: "Cluster",
+    InstallMode.HOST: "Plain server",
+    InstallMode.POD: "Container",
+    InstallMode.QUEUE: "Queue reader",
+}
 
 
 class Capacity(StrEnum):
@@ -108,14 +119,16 @@ class ReportFeature(StrEnum):
     SELF_UPDATE = "self_update"
     #: `MachineReportIn.stop_kind` and `stop_message`.
     STOP = "stop"
+    #: `self_update` of a machine in a Kubernetes cluster, with `chart_version` and the block `cannot_run`.
+    CLUSTER_SELF_UPDATE = "cluster_self_update"
 
 
 class SelfUpdateBlock(StrEnum):
-    """Why this install does not update itself. The first five last until its service restarts."""
+    """Why this install does not update itself. The first five last until its service or pod restarts."""
 
     PINNED = "pinned"
     OFF = "off"
-    #: Not running as the systemd service `probe-node install` wrote.
+    #: Nothing here can start a newer one: not the systemd service `probe-node install` wrote, or a chart older than its image.
     NO_SERVICE = "no_service"
     #: A development build.
     NO_RELEASE = "no_release"
@@ -126,6 +139,8 @@ class SelfUpdateBlock(StrEnum):
     WRONG_DIGEST = "wrong_digest"
     #: The version it runs now fails the same checks.
     MACHINE_CHECK_FAILED = "machine_check_failed"
+    #: In a cluster: its folder refuses programs, or a newer version that worked here stopped working.
+    CANNOT_RUN = "cannot_run"
 
 
 class SelfUpdateFailure(StrEnum):

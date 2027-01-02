@@ -2,6 +2,7 @@
 
 import json
 import os
+import random
 import threading
 from contextlib import contextmanager
 from unittest import mock
@@ -17,11 +18,12 @@ from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core import checks
 from django.core.checks.model_checks import check_all_models
 from django.core.exceptions import PermissionDenied
-from django.db.models import Manager, ProtectedError
+from django.db.models import CheckConstraint, Manager, ProtectedError, Q, UniqueConstraint
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.forms import ValidationError
 from django.test.client import RequestFactory
+from django.test.utils import isolate_apps
 from django.utils.timezone import now
 
 from tests import models
@@ -248,23 +250,73 @@ def capture_signals():
         lt_nodes_deleted.disconnect(lt_nodes_deleted_handler)
 
 
+class PythonTree:
+    """
+    A tree of node names held in plain Python lists, applying the same insert and move
+    semantics as treebeard. Used as the source of truth in `TestMoveBranch`.
+    """
+
+    def __init__(self):
+        self.children = {None: []}
+
+    def load_bulk(self, data, parent=None):
+        """
+        Adds the nodes in a `load_bulk` style data structure.
+        """
+        for entry in data:
+            desc = entry["data"]["desc"]
+            self.insert(desc, parent, "last-child")
+            self.load_bulk(entry.get("children", []), desc)
+
+    def add_root(self, node):
+        self.insert(node, None, "last-child")
+
+    def insert(self, node, target, pos):
+        self.children.setdefault(node, [])
+        if pos in ("first-child", "last-child"):
+            siblings = self.children[target]
+            index = 0 if pos == "first-child" else len(siblings)
+        else:
+            siblings = next(group for group in self.children.values() if target in group)
+            index = {
+                "first-sibling": 0,
+                "last-sibling": len(siblings),
+                "left": siblings.index(target),
+                "right": siblings.index(target) + 1,
+            }[pos]
+        siblings.insert(index, node)
+
+    def move(self, node, target, pos):
+        next(group for group in self.children.values() if node in group).remove(node)
+        self.insert(node, target, pos)
+
+    def descendants(self, node=None):
+        """
+        Yields the names of the node's descendants, depth first.
+        """
+        for child in self.children[node]:
+            yield child
+            yield from self.descendants(child)
+
+
 class TestTreeBase:
-    def got(self, model):
+    def got(self, model, manager=None):
+        manager = manager or model.objects
         if model in [models.NS_TestNode, models.NS_TestNode_Proxy]:
             # this slows down nested sets tests quite a bit, but it has the
             # advantage that we'll check the node edges are correct
             d = {}
-            for tree_id, lft, rgt in model.objects.values_list("tree_id", "lft", "rgt"):
+            for tree_id, lft, rgt in manager.values_list("tree_id", "lft", "rgt"):
                 d.setdefault(tree_id, []).extend([lft, rgt])
             for tree_id, got_edges in d.items():
                 assert len(got_edges) == max(got_edges)
                 good_edges = list(range(1, len(got_edges) + 1))
                 assert sorted(got_edges) == good_edges
 
-        return [(o.desc, o.get_depth(), model.objects.get_children_count(o)) for o in model.objects.get_tree()]
+        return [(o.desc, o.get_depth(), manager.get_children_count(o)) for o in manager.get_tree()]
 
-    def _assert_get_annotated_list(self, model, expected, parent=None):
-        results = model.objects.get_annotated_list(parent)
+    def _assert_get_annotated_list(self, model, expected, parent=None, max_depth=None):
+        results = model.objects.get_annotated_list(parent, max_depth=max_depth)
         got = [(obj[0].desc, obj[1]["open"], obj[1]["close"], obj[1]["level"]) for obj in results]
         assert expected == got
         assert all(isinstance(obj[0], model) for obj in results)
@@ -485,6 +537,36 @@ class TestClassMethods(TestNonEmptyTree):
         with django_assert_max_num_queries(max_queries):
             self._assert_get_annotated_list(model, expected, node)
 
+    def test_get_annotated_list_max_depth(self, model):
+        self._assert_get_annotated_list(
+            model,
+            [("1", True, [], 0), ("2", False, [], 0), ("3", False, [], 0), ("4", False, [0], 0)],
+            max_depth=1,
+        )
+        # Relative to the parent: one level below "2", so "231" is excluded
+        # even though its absolute depth is 3.
+        node = model.objects.get(desc="2")
+        self._assert_get_annotated_list(
+            model,
+            [
+                ("2", True, [], 0),
+                ("21", True, [], 1),
+                ("22", False, [], 1),
+                ("23", False, [], 1),
+                ("24", False, [0, 1], 1),
+            ],
+            node,
+            max_depth=1,
+        )
+        # The same limit from a deeper parent still reaches its children.
+        node = model.objects.get(desc="23")
+        self._assert_get_annotated_list(
+            model,
+            [("23", True, [], 0), ("231", True, [0, 1], 1)],
+            node,
+            max_depth=1,
+        )
+
     def test_get_annotated_list_leaf(self, model, django_assert_max_num_queries):
         node = model.objects.get(desc="1")
         expected = [("1", True, [0], 0)]
@@ -568,6 +650,23 @@ class TestClassMethods(TestNonEmptyTree):
         got = model.objects.get_last_root_node()
         assert got.desc == "5"
         assert isinstance(got, model)
+
+    def test_add_root_keeps_insertion_order_beyond_a_single_character_label(self, model):
+        # LT_Node labels are drawn from a 26 letter alphabet, so the 27th root is the first
+        # one that needs a longer label. It must still sort after the 26th.
+        for number in range(5, 31):
+            model.objects.add_root({"desc": str(number)})
+
+        expected = [str(number) for number in range(1, 31)]
+        assert [node.desc for node in model.objects.get_root_nodes()] == expected
+
+    def test_add_root_after_deleting_the_first_root_is_added_last(self, model):
+        model.objects.get(desc="1").delete()
+
+        # The new root must not reuse the position freed by the deleted root
+        model.objects.add_root({"desc": "5"})
+
+        assert [node.desc for node in model.objects.get_root_nodes()] == ["2", "3", "4", "5"]
 
     def test_add_root_with_passed_instance(self, model):
         obj = model(desc="5")
@@ -895,6 +994,7 @@ class TestSimpleNodeMethods(TestNonEmptyTree):
             with django_assert_max_num_queries(max_queries):
                 got = model.objects.get_descendant_count(parent)
             assert got == expected
+            assert type(got) is int
 
     def test_get_descendant_count_max_depth(self, model, django_assert_max_num_queries):
         data = [
@@ -1836,13 +1936,14 @@ class TestDelete(TestTreeBase):
                 ("nodes_deleted", delete_model, ["A", "B", "C", "D"], "default"),
             ]
 
-    def test_delete_with_prefetch_related(self, related_model):
+    def test_delete_with_prefetch_and_select_related(self, related_model):
         # Regression test for https://github.com/django-treebeard/django-treebeard/issues/405
-        # If `delete()` is run on a queryset with `prefetch_related()` set, then Treebeard's use
-        # of `iterator()` will throw an exception unless the prefetch is cleared.
+        # and https://github.com/django-treebeard/django-treebeard/issues/428
+        # If `delete()` is run on a queryset with `prefetch_related()` or `select_related()` set,
+        # then Treebeard's use of `iterator()` will throw an exception unless the prefetches are cleared.
         related = models.RelatedModel.objects.create(desc=f"Test {related_model.__name__}")
         related_model.objects.add_root({"desc": "A", "related": related})
-        num_deleted, _ = related_model.objects.prefetch_related("related_m2m").all().delete()
+        num_deleted, _ = related_model.objects.prefetch_related("related_m2m").select_related("related").all().delete()
         assert num_deleted == 1
 
     def test_delete_protected_node_mp(self):
@@ -3145,6 +3246,75 @@ class TestMoveBranch(TestNonEmptyTree):
                 ("subtree_moved", model, "D", "B.C.B", "default"),
             ]
 
+    def test_making_room_for_a_new_sibling_keeps_the_order_of_the_other_siblings(self, model):
+        # Insert siblings until there is no room left between 21 and the sibling after it,
+        # so that the existing siblings have to be moved to make room for a new node. The
+        # nodes that are moved must keep their relative order.
+        model.objects.add_sibling(model.objects.get(desc="22"), "right", {"desc": "22a"})
+        model.objects.add_sibling(model.objects.get(desc="21"), "right", {"desc": "21a"})
+        model.objects.add_sibling(model.objects.get(desc="21"), "right", {"desc": "21b"})
+
+        expected = [
+            ("1", 1, 0),
+            ("2", 1, 7),
+            ("21", 2, 0),
+            ("21b", 2, 0),
+            ("21a", 2, 0),
+            ("22", 2, 0),
+            ("22a", 2, 0),
+            ("23", 2, 1),
+            ("231", 3, 0),
+            ("24", 2, 0),
+            ("3", 1, 0),
+            ("4", 1, 1),
+            ("41", 2, 0),
+        ]
+        assert self.got(model) == expected
+
+    @pytest.mark.parametrize("seed", range(5))
+    def test_inserts_and_moves_match_a_plain_python_tree(self, model, seed):
+        """
+        Apply a pseudo-random (but repeatable) sequence of inserts and moves, checking the
+        resulting node order against the same operations applied to a plain Python tree.
+        """
+        sibling_positions = ["left", "right", "first-sibling", "last-sibling"]
+        child_positions = ["first-child", "last-child"]
+        rng = random.Random(seed)
+        py_tree = PythonTree()
+        py_tree.load_bulk(BASE_DATA)
+
+        for counter in range(1, 41):
+            desc = f"n{counter}"
+            nodes = list(py_tree.descendants())
+            operation = rng.choice(["root", "child", "sibling", "move"])
+
+            if operation == "root":
+                model.objects.add_root({"desc": desc})
+                py_tree.add_root(desc)
+            elif operation == "child":
+                target = rng.choice(nodes)
+                model.objects.add_child(model.objects.get(desc=target), {"desc": desc})
+                py_tree.insert(desc, target, "last-child")
+            elif operation == "sibling":
+                target = rng.choice(nodes)
+                pos = rng.choice(sibling_positions)
+                model.objects.add_sibling(model.objects.get(desc=target), pos, {"desc": desc})
+                py_tree.insert(desc, target, pos)
+            else:
+                node = rng.choice(nodes)
+                # A node can't be moved relative to itself or to one of its own descendants
+                forbidden = {node, *py_tree.descendants(node)}
+                targets = [candidate for candidate in nodes if candidate not in forbidden]
+                if not targets:
+                    continue
+                target = rng.choice(targets)
+                pos = rng.choice(sibling_positions + child_positions)
+                model.objects.move(model.objects.get(desc=node), model.objects.get(desc=target), pos)
+                py_tree.move(node, target, pos)
+
+            actual_descs = [row.desc for row in model.objects.get_tree()]
+            assert actual_descs == list(py_tree.descendants()), f"diverged at step {counter} ({operation})"
+
 
 @pytest.mark.django_db
 class TestStaleNodes(TestTreeBase):
@@ -3344,6 +3514,26 @@ class TestTreeSorted(TestTreeBase):
         ]
         assert self.got(sorted_model) == expected
 
+    def test_get_prev_and_next_sibling_sorted(self, sorted_model):
+        root = sorted_model.objects.add_root({"val1": 2, "val2": 0, "desc": "root"})
+        sorted_model.objects.add_root({"val1": 1, "val2": 0, "desc": "first root"})
+        sorted_model.objects.add_child(root, {"val1": 3, "val2": 3, "desc": "abc"})
+        sorted_model.objects.add_child(root, {"val1": 1, "val2": 4, "desc": "bcd"})
+        sorted_model.objects.add_child(root, {"val1": 3, "val2": 3, "desc": "zxy"})
+        data = [
+            ("first root", None, "root"),
+            ("root", "first root", None),
+            ("bcd", None, "zxy"),
+            ("zxy", "bcd", "abc"),
+            ("abc", "zxy", None),
+        ]
+        for desc, expected_prev, expected_next in data:
+            node = sorted_model.objects.get(desc=desc)
+            prev_sibling = sorted_model.objects.get_prev_sibling(node)
+            next_sibling = sorted_model.objects.get_next_sibling(node)
+            assert (prev_sibling and prev_sibling.desc) == expected_prev
+            assert (next_sibling and next_sibling.desc) == expected_next
+
     def test_add_child_nonroot_sorted(self, sorted_model):
         def get_node(node_id):
             return sorted_model.objects.get(pk=node_id)
@@ -3458,6 +3648,162 @@ class TestTreeSorted(TestTreeBase):
             (3, 1, "ac3", 3, 0),
         ]
         assert self.got(sorted_model) == expected
+
+    def test_add_root_sorted_last_after_deleting_first_root(self, sorted_model):
+        first = sorted_model.objects.add_root({"val1": 1, "val2": 1, "desc": "a"})
+        sorted_model.objects.add_root({"val1": 2, "val2": 1, "desc": "b"})
+        sorted_model.objects.add_root({"val1": 3, "val2": 1, "desc": "c"})
+        first.delete()
+
+        # Nothing sorts after the new root, so it must be added after the existing roots
+        sorted_model.objects.add_root({"val1": 4, "val2": 1, "desc": "d"})
+
+        expected = [
+            (2, 1, "b", 1, 0),
+            (3, 1, "c", 1, 0),
+            (4, 1, "d", 1, 0),
+        ]
+        assert self.got(sorted_model) == expected
+
+    def test_add_child_sorted_last_after_deleting_first_child(self, sorted_model):
+        root = sorted_model.objects.add_root({"val1": 0, "val2": 0, "desc": "root"})
+        first = sorted_model.objects.add_child(root, {"val1": 1, "val2": 1, "desc": "a"})
+        sorted_model.objects.add_child(root, {"val1": 2, "val2": 1, "desc": "b"})
+        sorted_model.objects.add_child(root, {"val1": 3, "val2": 1, "desc": "c"})
+        first.delete()
+
+        root = sorted_model.objects.get(pk=root.pk)
+        sorted_model.objects.add_child(root, {"val1": 4, "val2": 1, "desc": "d"})
+
+        expected = [
+            (0, 0, "root", 1, 3),
+            (2, 1, "b", 2, 0),
+            (3, 1, "c", 2, 0),
+            (4, 1, "d", 2, 0),
+        ]
+        assert self.got(sorted_model) == expected
+
+    def test_add_sibling_sorted_last_after_inserts_at_the_front(self, sorted_model):
+        # No node is deleted here: adding two nodes at the front is enough to leave a
+        # position free in front of the existing siblings.
+        node = sorted_model.objects.add_root({"val1": 3, "val2": 1, "desc": "c"})
+        sorted_model.objects.add_sibling(node, "sorted-sibling", {"val1": 2, "val2": 1, "desc": "b"})
+        sorted_model.objects.add_sibling(node, "sorted-sibling", {"val1": 1, "val2": 1, "desc": "a"})
+
+        sorted_model.objects.add_sibling(node, "sorted-sibling", {"val1": 4, "val2": 1, "desc": "d"})
+
+        expected = [
+            (1, 1, "a", 1, 0),
+            (2, 1, "b", 1, 0),
+            (3, 1, "c", 1, 0),
+            (4, 1, "d", 1, 0),
+        ]
+        assert self.got(sorted_model) == expected
+
+    @pytest.mark.parametrize("pos", ["sorted-sibling", "sorted-child"])
+    def test_move_sorted_last_after_deleting_first_sibling(self, sorted_model, pos):
+        root = sorted_model.objects.add_root({"val1": 0, "val2": 0, "desc": "root"})
+        first = sorted_model.objects.add_child(root, {"val1": 1, "val2": 1, "desc": "a"})
+        sibling = sorted_model.objects.add_child(root, {"val1": 2, "val2": 1, "desc": "b"})
+        sorted_model.objects.add_child(root, {"val1": 3, "val2": 1, "desc": "c"})
+        node = sorted_model.objects.add_root({"val1": 4, "val2": 1, "desc": "d"})
+        first.delete()
+
+        target = sibling if pos == "sorted-sibling" else root
+        sorted_model.objects.move(sorted_model.objects.get(pk=node.pk), sorted_model.objects.get(pk=target.pk), pos)
+
+        expected = [
+            (0, 0, "root", 1, 3),
+            (2, 1, "b", 2, 0),
+            (3, 1, "c", 2, 0),
+            (4, 1, "d", 2, 0),
+        ]
+        assert self.got(sorted_model) == expected
+
+    @pytest.mark.parametrize("seed", range(5))
+    def test_sorted_inserts_moves_and_deletes_match_a_plain_python_tree(self, sorted_model, seed):
+        """
+        Apply a pseudo-random (but repeatable) sequence of sorted inserts, sorted moves and
+        deletes, checking the resulting node order against the same operations applied to
+        sorted Python lists.
+        """
+        rng = random.Random(seed)
+        children = {None: []}  # Parent name -> names of its children, in order
+        values = {}  # Name -> (val1, val2, desc)
+
+        def sort_key(name):
+            val1, val2, desc = values[name]
+            # node_order_by is ["val1", "val2", "-desc"]
+            return val1, val2, [-ord(char) for char in desc]
+
+        def parent_of(name):
+            return next(parent for parent, group in children.items() if name in group)
+
+        def insert_sorted(name, parent):
+            # A node goes in front of the first sibling that sorts after it, so after any
+            # siblings it ties with.
+            group = children[parent]
+            index = next((i for i, other in enumerate(group) if sort_key(other) > sort_key(name)), len(group))
+            group.insert(index, name)
+
+        def descendants(name=None):
+            for child in children[name]:
+                yield child
+                yield from descendants(child)
+
+        def get(name):
+            return sorted_model.objects.get(pk=pks[name])
+
+        pks = {}
+        for counter in range(1, 41):
+            name = f"n{counter}"
+            names = list(descendants())
+            operation = rng.choice(["root", "child", "sibling", "move-sibling", "move-child", "delete"])
+            if not names:
+                operation = "root"
+
+            if operation in ("root", "child", "sibling"):
+                # The name makes every node sort differently: AL_Node has no defined order
+                # for siblings that tie on node_order_by.
+                values[name] = (rng.randint(1, 4), rng.randint(1, 3), name)
+                val1, val2, desc = values[name]
+                create_kwargs = {"val1": val1, "val2": val2, "desc": desc}
+                if operation == "root":
+                    parent = None
+                    node = sorted_model.objects.add_root(create_kwargs)
+                elif operation == "child":
+                    parent = rng.choice(names)
+                    node = sorted_model.objects.add_child(get(parent), create_kwargs)
+                else:
+                    target = rng.choice(names)
+                    parent = parent_of(target)
+                    node = sorted_model.objects.add_sibling(get(target), "sorted-sibling", create_kwargs)
+                pks[name] = node.pk
+                children[name] = []
+                insert_sorted(name, parent)
+            elif operation == "delete":
+                target = rng.choice(names)
+                for removed in [target, *descendants(target)]:
+                    del children[removed]
+                children[parent_of(target)].remove(target)
+                get(target).delete()
+            else:
+                node = rng.choice(names)
+                # A node can't be moved relative to itself or to one of its own descendants
+                forbidden = {node, *descendants(node)}
+                targets = [candidate for candidate in names if candidate not in forbidden]
+                if not targets:
+                    continue
+                target = rng.choice(targets)
+                pos = "sorted-sibling" if operation == "move-sibling" else "sorted-child"
+                sorted_model.objects.move(get(node), get(target), pos)
+                new_parent = parent_of(target) if pos == "sorted-sibling" else target
+                children[parent_of(node)].remove(node)
+                insert_sorted(node, new_parent)
+
+            names_by_pk = {pk: name for name, pk in pks.items()}
+            actual = [names_by_pk[node.pk] for node in sorted_model.objects.get_tree()]
+            assert actual == list(descendants()), f"diverged at step {counter} ({operation})"
 
 
 @pytest.mark.django_db
@@ -3800,6 +4146,11 @@ class TestMP_Tree(TestTreeBase):
     Tests specific to MP_Tree behaviour.
     """
 
+    def test_dump_bulk_with_stale_depth(self, mp_model):
+        expected = mp_model.objects.dump_bulk()
+        mp_model.objects.filter(desc="2").update(depth=3)
+        assert mp_model.objects.dump_bulk() == expected
+
     def test_sorted_sibling_move_noop_path_not_changed(self, mpsorted_model):
         # Regression test for https://github.com/django-treebeard/django-treebeard/issues/389
         # A noop on a sorted-sibling should not increment the path of siblings
@@ -3831,6 +4182,12 @@ class TestMP_Tree(TestTreeBase):
             obj = mpshortnotsorted_model.objects.add_child(obj, {})
         with pytest.raises(PathOverflow):
             mpshortnotsorted_model.objects.add_child(obj, {})
+
+    def test_delete_node_with_no_path_doesnt_delete_tree(self, mp_model):
+        bad = mp_model.objects.create(desc="bad path", path="", depth=0, numchild=1)
+        bad.delete()
+        # Other nodes should still exist
+        assert mp_model.objects.count() == 10
 
 
 @pytest.mark.skipif(os.getenv("DATABASE_ENGINE") in ["mysql", "mssql"], reason="Unsupported database backend")
@@ -4983,23 +5340,57 @@ class TestLT_Insertion(TestTreeBase):
 
         assert signals == []
 
-        # A sibling inserted before A.0 causes existing siblings to be moved right (i.e. 'A' appended to their labels)
+        # A sibling inserted before A.0 causes existing siblings to be moved right (i.e. '0' appended to their labels)
         with capture_signals() as signals:
             new_node_a_0 = lt_model.objects.add_sibling(node_a_0, "first-sibling", {"desc": "new A.0"})
 
         assert str(new_node_a_0.path) == "A.0"
         node_a_0.refresh_from_db()
-        assert str(node_a_0.path) == "A.0A"
+        assert str(node_a_0.path) == "A.00"
         node_a_a.refresh_from_db()
-        assert str(node_a_a.path) == "A.AA"
+        assert str(node_a_a.path) == "A.A0"
 
-        expected_paths = ["A", "A.0", "A.0A", "A.AA", "A.AA.A", "B", "B.A"]
+        expected_paths = ["A", "A.0", "A.00", "A.A0", "A.A0.A", "B", "B.A"]
         actual_paths = [str(node.path) for node in lt_model.objects.all()]
         assert actual_paths == expected_paths
 
         assert signals == [
             ("subtree_moved_right", lt_model, "A.0", "default"),
         ]
+
+
+@pytest.mark.django_db
+class TestLT_Deletion(TestTreeBase):
+    def test_delete_node_with_no_path_doesnt_delete_tree(self, lt_model):
+        lt_model.objects.add_root({"desc": "A"})
+        bad = lt_model.objects.create(desc="missing path")
+        bad.delete()
+        # The A node should still exist
+        assert lt_model.objects.count() == 1
+
+
+@pytest.mark.django_db
+class TestLT_DeferredPath(TestTreeBase):
+    @pytest.mark.parametrize("method", ["only", "defer"])
+    def test_deferred_path_is_loaded_when_read(self, lt_model, method, django_assert_num_queries):
+        lt_model.objects.add_root({"desc": "1"})
+        queryset = lt_model.objects.only("desc") if method == "only" else lt_model.objects.defer("path")
+        node = queryset.get()
+        assert node.get_deferred_fields() == {"path"}
+
+        with django_assert_num_queries(1):
+            assert str(node.path) == "A"
+
+        assert node.get_depth() == 1
+
+    def test_refresh_from_db_loads_a_deferred_path(self, lt_model):
+        lt_model.objects.add_root({"desc": "1"})
+        node = lt_model.objects.defer("path").get()
+
+        node.refresh_from_db(fields=["path"])
+
+        assert node.get_deferred_fields() == set()
+        assert str(node.path) == "A"
 
 
 @pytest.mark.django_db
@@ -5012,4 +5403,120 @@ class TestChecks:
         errors = check_all_models(configs)
         assert len(errors) == 1
         assert isinstance(errors[0], checks.Error)
+        assert errors[0].id == "treebeard.E001"
         assert "does not subclass treebeard." in errors[0].msg
+
+    def test_checks_warning_if_lt_model_is_missing_the_path_constraints(self):
+        with isolate_apps("tests"):
+            # A Meta that doesn't inherit from LT_Node.Meta drops its constraints
+            class NodeWithOwnMeta(LT_Node):
+                class Meta:
+                    verbose_name = "node"
+
+            # As does a Meta that sets its own constraints without including the inherited ones
+            class NodeWithOwnConstraints(LT_Node):
+                class Meta(LT_Node.Meta):
+                    constraints = [
+                        UniqueConstraint(name="unique_path", fields=["path"]),
+                    ]
+
+            class NodeWithInheritedMeta(LT_Node):
+                class Meta(LT_Node.Meta):
+                    verbose_name = "node"
+
+            class NodeWithExtraConstraints(LT_Node):
+                class Meta(LT_Node.Meta):
+                    constraints = [
+                        *LT_Node.Meta.constraints,
+                        CheckConstraint(name="pk_not_zero", condition=~Q(pk=0)),
+                    ]
+
+            # The path column and its constraints belong to the parent model
+            class NodeChild(NodeWithInheritedMeta):
+                class Meta:
+                    constraints = []
+
+        assert NodeWithInheritedMeta.check() == []
+        assert NodeWithExtraConstraints.check() == []
+        assert NodeChild.check() == []
+
+        warnings = NodeWithOwnMeta.check()
+        assert [warning.id for warning in warnings] == ["treebeard.W001"]
+        assert isinstance(warnings[0], checks.Warning)
+        assert "'tests_nodewithownmeta_deferred_unique_path'" in warnings[0].msg
+
+        warnings = NodeWithOwnConstraints.check()
+        assert [warning.id for warning in warnings] == ["treebeard.W001"]
+        assert "'tests_nodewithownconstraints_deferred_unique_path'" in warnings[0].msg
+
+
+@pytest.mark.django_db(databases=("default", "other"))
+@pytest.mark.skipif(
+    os.getenv("DATABASE_ENGINE") == "psql",
+    reason="TODO: set up multi-db support in postgres test infrastructure",
+)
+class TestMultiDb(TestTreeBase):
+    """
+    Tests for multi-database setups, to ensure that model managers
+    use the correct database for treebeard operations.
+    """
+
+    def test_get_root_nodes(self, model):
+        assert model.objects.exists()
+        other = model.objects.db_manager("other")
+        assert not other.exists()
+        assert not other.get_root_nodes()
+        other.add_root({"desc": "secondary root"})
+        assert other.get_root_nodes().exists()
+
+    def test_get_tree(self, model_without_data):
+        other = model_without_data.objects.db_manager("other")
+        model_without_data.objects.add_root({"desc": "default root"})  # Should not appear in other db
+        parent = other.add_root({"desc": "root"})
+        other.add_child(parent, {"desc": "child"})
+        assert [obj.desc for obj in other.get_tree()] == ["root", "child"]
+
+    def test_get_children(self, model_without_data):
+        other = model_without_data.objects.db_manager("other")
+        model_without_data.objects.add_root({"desc": "default root"})  # Should not appear in other db
+        parent = other.add_root({"desc": "root"})
+        other.add_child(parent, {"desc": "child"})
+        assert other.get_children(parent).get().desc == "child"
+
+    def test_get_descendants(self, model_without_data):
+        other = model_without_data.objects.db_manager("other")
+        model_without_data.objects.add_root({"desc": "default root"})  # Should not appear in other db
+        parent = other.add_root({"desc": "root"})
+        other.add_child(parent, {"desc": "child"})
+        descs = other.get_descendants(parent)
+        assert len(descs) == 1
+        assert descs[0].desc == "child"
+
+    def test_add_root(self, model_without_data):
+        other = model_without_data.objects.db_manager("other")
+        other.add_root({"desc": "secondary root"})
+        assert not model_without_data.objects.exists()
+        assert other.get_root_nodes().exists()
+
+    def test_add_child(self, model_without_data):
+        other = model_without_data.objects.db_manager("other")
+        parent = other.add_root({"desc": "root"})
+        other.add_child(parent, {"desc": "child"})
+        assert not model_without_data.objects.exists()
+        assert self.got(other.model, other) == [("root", 1, 1), ("child", 2, 0)]
+
+    def test_add_sibling(self, model_without_data):
+        other = model_without_data.objects.db_manager("other")
+        parent = other.add_root({"desc": "root"})
+        child = other.add_child(parent, {"desc": "child"})
+        other.add_sibling(child, "first-sibling", {"desc": "sibling"})
+        assert not model_without_data.objects.exists()
+        assert self.got(other.model, other) == [("root", 1, 2), ("sibling", 2, 0), ("child", 2, 0)]
+
+    def test_move(self, model_without_data):
+        other = model_without_data.objects.db_manager("other")
+        parent = other.add_root({"desc": "root"})
+        child = other.add_child(parent, {"desc": "child"})
+        sibling = other.add_sibling(child, "first-sibling", {"desc": "sibling"})
+        other.move(sibling, parent, "last-sibling")
+        assert self.got(other.model, other) == [("root", 1, 1), ("child", 2, 0), ("sibling", 1, 0)]

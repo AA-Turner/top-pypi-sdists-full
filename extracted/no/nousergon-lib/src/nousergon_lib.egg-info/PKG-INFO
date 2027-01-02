@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: nousergon-lib
-Version: 0.124.611
+Version: 0.124.660
 Summary: Shared Python utilities for scheduled jobs, AWS and GitHub automation, cost control, retrieval and quantitative finance. The README lists every module.
 Author: Brian McMahon
 License: AGPL-3.0-only
@@ -147,6 +147,7 @@ All are under `nousergon_lib`. This list says what each is for. How to use one, 
 - `review_request`: The review that a pull request asks for: on which commit, since when, and what the reviewer answered.
 - `success_share` †: The share of each job's runs that finished correctly, reruns included.
 - `work_days` †: Keep daily figures per model in Postgres (tried, merged, paid, and the same tokens at API price) for any period.
+- `workload` †: Measure the longest wait for a review, and what is approved and not merged.
 - `alert_senders` †: Find who can alert a person without the alert log hearing of it.
 - `alert_delivery` †, `alert_transport_probe`: Prove that an alert sent from here arrives.
 - `agent_heartbeat`: Heartbeats and structured log lines for agents.
@@ -169,6 +170,8 @@ All are under `nousergon_lib`. This list says what each is for. How to use one, 
 - `host_deploy` †, `host_release`: Install hash-locked releases on a systemd host, and roll back.
 - `host_files`: Check nginx and cloud-init files before they merge.
 - `release_channel` †, `release_follow` †: Publish a tested wheel as a release; open pull requests that move release pins.
+- `newest_release`: Find the newest release that GitHub holds fixed, for a host that takes new versions by itself.
+- `dependency_updates` †: Ask the merge bot for each small, green update from Dependabot, and fail when one waits too long.
 - `retired_uses` †: Find systemd units that still use a retired repository.
 - `text_copies` †: Check that each selected section of a source file appears exactly once in each configured copy across GitHub repositories.
 - `security_findings` †: Report the open security findings: GitHub's three alert lists, container image scans (and start the next one), and host patch compliance.
@@ -176,7 +179,7 @@ All are under `nousergon_lib`. This list says what each is for. How to use one, 
 ### Cost
 
 - `cost_gate`: Refuse a change that adds spend with no budget line (`nousergon-cost-gate`).
-- `costs`: Forecasts, a daily cost ledger, a check of which IAM grants can spend, and a check of Neon usage and compute limits. Commands: `costs.ledger` †, `costs.capability` †, `costs.neon` †.
+- `costs`: Forecasts, a daily cost ledger, a check of which IAM grants can spend, and a check of Neon usage and compute limits. Commands: `costs.ledger` †, `costs.capability` †, `costs.neon` †, `costs.aws_resources` †.
 - `spend`: Month-to-date spend per provider against a budget, and how long each prepaid credit lasts. Command: `spend.monitor` †.
 - `actions_billing` †: Daily GitHub Actions minutes against a cap.
 - `actions_workflows` †: Actions minutes of private repositories by repository and workflow, the settled day and today's pace against caps.
@@ -193,7 +196,6 @@ All are under `nousergon_lib`. This list says what each is for. How to use one, 
 - `cron`: Read the schedules of GitHub Actions workflows.
 - `pr_rubric` †, `review_rubric`: Check a pull request body and its review answers.
 - `principles_review` †: Run review tools on a change and report only new findings.
-- `private_repo_check` †: Refuse general code in a private repository.
 - `commit-msg`: Refuse a commit that holds a key or a password. A git hook: link to it from a repository's `.git/hooks`, or from `hooks` in git's `init.templateDir` for every new clone. It applies `secret-rules.toml` with [Kingfisher](https://github.com/mongodb/kingfisher).
 - `repo_lines` †: Count lines per repository.
 

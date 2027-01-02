@@ -12,6 +12,13 @@ from collections import defaultdict
 from pathlib import Path
 
 _JS_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs")
+_AST_TOKEN_TYPES = (
+    ast.expr_context,
+    ast.operator,
+    ast.unaryop,
+    ast.cmpop,
+    ast.boolop,
+)
 
 
 class _ScopeBindings(dict):
@@ -35,15 +42,42 @@ def _selected_branch(node):
     return None
 
 
+def _scope_skip_types(only) -> tuple[type[ast.AST], ...]:
+    if only is ast.Call or only == (ast.Yield, ast.YieldFrom):
+        return (ast.Name, ast.Constant, *_AST_TOKEN_TYPES)
+    if isinstance(only, tuple) and ast.Name not in only:
+        return (ast.Name, *_AST_TOKEN_TYPES)
+    return ()
+
+
+def _keep_scope_child(
+    item: object, skip_types: tuple[type[ast.AST], ...]
+) -> bool:
+    return isinstance(item, ast.AST) and (
+        not skip_types or not isinstance(item, skip_types)
+    )
+
+
+def _push_scope_children(
+    node: ast.AST, pending: list[ast.AST], skip_types: tuple[type[ast.AST], ...]
+) -> None:
+    if isinstance(node, (ast.Name, ast.Constant)):
+        return
+    for field_name in node._fields:
+        value = getattr(node, field_name, None)
+        if isinstance(value, list):
+            pending.extend(item for item in value if _keep_scope_child(item, skip_types))
+        elif _keep_scope_child(value, skip_types):
+            pending.append(value)
+
+
 def _scope_nodes(scope: ast.AST, *, only=None):
     """Executable nodes of one owner, excluding docstrings and nested bodies."""
-    # A name has only a context child, and constants have no AST children.
-    # Other consumers of this walk still need the names and contexts.
-    skip_leaves = only is ast.Call or only == (ast.Yield, ast.YieldFrom)
+    skip_types = _scope_skip_types(only)
     pending = list(getattr(scope, "body", ()))
     while pending:
         node = pending.pop()
-        if skip_leaves and (not node._fields or type(node) in (ast.Name, ast.Constant)):
+        if skip_types and isinstance(node, skip_types):
             continue
         if isinstance(node, ast.Expr) and (
             isinstance(node.value, ast.JoinedStr)
@@ -64,7 +98,7 @@ def _scope_nodes(scope: ast.AST, *, only=None):
             if branch is not None:
                 pending.extend(branch)
                 continue
-        pending.extend(ast.iter_child_nodes(node))
+        _push_scope_children(node, pending, skip_types)
 
 
 class _PythonReferenceProof:

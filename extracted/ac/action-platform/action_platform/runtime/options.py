@@ -207,6 +207,7 @@ class DatabaseConfig:
     max_overflow: int = 5
     pool_recycle: int = 1800
     pgbouncer: bool | None = None
+    lock_host: str = ""
     lock_timeout: int = 10
     statement_timeout: int = 30
     worker_lock_timeout: int = 60
@@ -224,6 +225,7 @@ class DatabaseConfig:
             max_overflow=int(env.get("AP_DATABASE_MAX_OVERFLOW", "5")),
             pool_recycle=int(env.get("AP_DATABASE_POOL_RECYCLE", "1800")),
             pgbouncer=switch(env.get("AP_DATABASE_PGBOUNCER", "")),
+            lock_host=env.get("AP_DB_LOCK_HOST", ""),
             lock_timeout=int(env.get("AP_DB_LOCK_TIMEOUT", "10")),
             statement_timeout=int(env.get("AP_DB_STATEMENT_TIMEOUT", "30")),
             worker_lock_timeout=int(env.get("AP_DB_WORKER_LOCK_TIMEOUT", "60")),

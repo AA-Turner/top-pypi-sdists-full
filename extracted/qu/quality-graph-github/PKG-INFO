@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: quality-graph-github
-Version: 0.2.28
+Version: 0.2.29
 Summary: GitHub provider and Action runtime for Quality Graph
 Project-URL: Homepage, https://quality-graph.xyz/
 Project-URL: Source, https://github.com/alchemmist/quality-graph
@@ -11,7 +11,7 @@ Requires-Python: >=3.12
 Requires-Dist: httpx>=0.28.1
 Requires-Dist: jinja2>=3.1.6
 Requires-Dist: pyyaml>=6.0.2
-Requires-Dist: quality-graph-core==0.2.28
+Requires-Dist: quality-graph-core==0.2.29
 Description-Content-Type: text/markdown
 
 # Quality Graph GitHub Provider

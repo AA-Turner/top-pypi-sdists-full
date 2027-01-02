@@ -11,7 +11,7 @@ from pathlib import Path, PureWindowsPath
 import re
 import sqlite3
 import stat
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from types import MappingProxyType
 from uuid import uuid4
 from zipfile import BadZipFile
@@ -21,25 +21,44 @@ from .domain import require
 from .intake.bundle import json_object, json_value
 from .native.session import NativeProvider
 
-
 _ORIGINS = {"document_fact": "facts", "user_assumption": "assumptions", "system_default": "defaults"}
 _ERRORS = (ValueError, TypeError, LookupError, OSError, ArithmeticError, ImportError, BadZipFile, RuntimeError, sqlite3.Error)
-
 
 def _json(data):
     return json.dumps(data, ensure_ascii=False, sort_keys=True, allow_nan=False).encode()
 
-
 def _public(result):
     # Include nested exceptions, file names and user-supplied labels in the projection.
     return json.loads(re.sub("[0-9a-fA-F]{64}", "[internal]", _json(result).decode()))
-
 
 def _ledger(origins=(), unverified=()):
     groups = {group: [] for group in _ORIGINS.values()}
     for item in origins:
         groups[_ORIGINS[item.kind]].append(asdict(item))
     return dict(provenance=groups, unverified_items=list(unverified))
+
+def _ond_component_origins(details, nameplate, origins):
+    if nameplate.get("three_voltage_curves") is not None:
+        origins.append(domain.InputProvenance("efficiency_curve", "三电压曲线", "user_assumption", "nameplate",
+                                              "三电压曲线用户假设"))
+        estimate = "效率曲线采用三电压曲线用户假设"
+    elif any(key.startswith("three_voltage_") for key in nameplate):
+        origins.append(domain.InputProvenance("efficiency_curve", "三电压曲线", "system_default", "estimated_efficiency",
+                                              "三电压曲线默认估算"))
+        estimate = "效率曲线为三电压曲线默认估算"
+    else:
+        origins.append(domain.InputProvenance("efficiency_curve", "默认估算", "system_default", "estimated_efficiency"))
+        estimate = "效率曲线为默认估算"
+    for key, source in (("p_seuil_w", "default_p_seuil_w"),
+                        ("effic_euro_pct", "default_effic_euro_pct"),
+                        ("night_loss_w", "default_night_loss_w")):
+        if key not in nameplate and details.get(key) is not None:
+            note = "默认启动阈值功率（0.475% Pnom）" if key == "p_seuil_w" else None
+            origins.append(domain.InputProvenance(key, str(details[key]), "system_default", source, note))
+    if "terminals_per_mppt" not in nameplate and details.get("terminals_per_mppt") is not None:
+        origins.append(domain.InputProvenance("terminals_per_mppt", str(details["terminals_per_mppt"]),
+                                              "system_default", "default_terminals_per_mppt"))
+    return estimate
 
 
 def _component_ledger(details, nameplate):
@@ -48,7 +67,10 @@ def _component_ledger(details, nameplate):
     model = details["model"] or Path(details["filename"]).stem
     origins = [domain.InputProvenance("model", model, "document_fact", details["filename"], note)]
     if not nameplate:
-        return _ledger(origins)
+        source = str(details.get("data_source") or "")
+        warning = (f"该 .{kind} 由铭牌参数自建（{source}），正式设计建议核实厂家官方 .{kind} 文件。"
+                   if source.startswith("Nameplate,") else None)
+        return _ledger(origins, (warning,) if warning else ())
     custom = nameplate.get("iam_profile") is not None
     for key, value in nameplate.items():
         if value is not None and key != "model" and not (custom and key == "iam_mode"):
@@ -72,18 +94,14 @@ def _component_ledger(details, nameplate):
             glass = "AR 镀膜玻璃" if mode == "FresnelAR" else "普通未镀膜玻璃"
             origins.append(domain.InputProvenance("iam_profile", mode, "system_default", "PVsyst 8.1", glass))
             estimate += f"，入射角修正曲线（IAM）采用{glass}默认曲线"
+        if "cells_in_series" not in nameplate:
+            origins.append(domain.InputProvenance("cells_in_series", "72", "system_default", "default_cells_in_series"))
+        if "technology" not in nameplate:
+            origins.append(domain.InputProvenance("technology", "Si-mono", "system_default", "default_technology"))
+        if "pnom_tol_low_pct" not in nameplate and "pnom_tol_up_pct" not in nameplate:
+            origins.append(domain.InputProvenance("pnom_tol_pct", "0.0/+0.0%", "system_default", "default_pnom_tol"))
     elif kind == "OND":
-        if nameplate.get("three_voltage_curves") is not None:
-            origins.append(domain.InputProvenance("efficiency_curve", "三电压曲线", "user_assumption", "nameplate",
-                                                  "三电压曲线用户假设"))
-            estimate = "效率曲线采用三电压曲线用户假设"
-        elif any(key.startswith("three_voltage_") for key in nameplate):
-            origins.append(domain.InputProvenance("efficiency_curve", "三电压曲线", "system_default", "estimated_efficiency",
-                                                  "三电压曲线默认估算"))
-            estimate = "效率曲线为三电压曲线默认估算"
-        else:
-            origins.append(domain.InputProvenance("efficiency_curve", "默认估算", "system_default", "estimated_efficiency"))
-            estimate = "效率曲线为默认估算"
+        estimate = _ond_component_origins(details, nameplate, origins)
     else:
         source = f"{nameplate.get('chemistry', 'LFP')}_default"
         origins.append(domain.InputProvenance("battery_model", "化学体系默认参数估算", "system_default", source))
@@ -92,7 +110,6 @@ def _component_ledger(details, nameplate):
     if kind == "BTR":
         risk = "储能电池模型采用化学体系默认参数估算，正式设计请核实厂家 .BTR 或电芯参数。"
     return _ledger(origins, [risk])
-
 
 def _pdf_spec(pdf):
     if pdf is None or pdf is False:
@@ -104,10 +121,11 @@ def _pdf_spec(pdf):
         return domain.PdfReportSpec(language=pdf.get("language", "zh"), pages=tuple(pdf.get("pages") or ()))
     raise ValueError("pdf must be true, false, or an object")
 
-
-def _error(message, stage, field, code="invalid_input", actual=None, limit=None, unit=None):
-    return dict(code=code, stage=stage, field=field, message=message, actual=actual, limit=limit, unit=unit)
-
+def _error(message, stage, field, code="invalid_input", actual=None, limit=None, unit=None, *, retryable=None):
+    error = dict(code=code, stage=stage, field=field, message=message, actual=actual, limit=limit, unit=unit)
+    if retryable is not None:
+        error["retryable"] = retryable
+    return error
 
 class _Missing(ValueError):
     def __init__(self, field):
@@ -118,6 +136,9 @@ class _Missing(ValueError):
 def _failure(exc, stage, field="request"):
     if isinstance(exc, _Missing):
         return dict(status="needs_input", missing_inputs=[exc.field], **_ledger())
+    if isinstance(exc, (ConnectionError, TimeoutError)):
+        return dict(status="error", errors=[_error(str(exc), stage, field, "upstream_unavailable", retryable=True)],
+                    **_ledger())
     code = "file_not_found" if isinstance(exc, FileNotFoundError) else "invalid_input"
     if isinstance(exc, ImportError):
         code = "capability_unavailable"
@@ -144,6 +165,17 @@ def _name(value):
             and not value.endswith(".") and not PureWindowsPath(value).is_reserved()
             and all(c.isprintable() and c not in '/\\:*?"<>|' for c in value), "invalid short name")
     return value
+
+
+def _component_stem(model: str) -> str:
+    chars = []
+    for char in model:
+        char = "-" if char in '/\\:*?"<>|' else char
+        if char == "-" and chars and chars[-1] == "-":
+            continue
+        chars.append(char)
+    stem = "".join(chars).strip().rstrip(". ")
+    return _name(stem)
 
 
 def _path(root, name, *, internal=False):
@@ -668,8 +700,24 @@ def _form(files, root, data, retained, inherited=()):
     return prepared, documents, spec, {**resolved, "site": site}
 
 
+def _explicit_plane_keys(data):
+    raw = data.get("geometry")
+    planes = [raw] if isinstance(raw, dict) else (raw if isinstance(raw, (list, tuple)) else ())
+    explicit = set()
+    for index, plane in enumerate(planes, 1):
+        if not isinstance(plane, dict):
+            continue
+        pid = plane.get("plane_id", f"plane-{index}")
+        prefix = "geometry." if len(planes) == 1 else f"geometry.{pid}."
+        for key in ("azimuth_deg", "tilt_deg"):
+            if key in plane and plane[key] is not None:
+                explicit.add(prefix + key)
+    return explicit
+
+
 def _source_origins(packet, path, site, data, inherited):
     prior = {(p.parameter, p.value): p for p in inherited}
+    explicit = _explicit_plane_keys(data)
     for item in packet.provenance:
         if item.parameter.startswith("site."):
             if path and item.parameter[5:] in site:
@@ -678,6 +726,8 @@ def _source_origins(packet, path, site, data, inherited):
                 item = prior.get((item.parameter, item.value), item)
         if item.parameter == "family" and not data.get("family"):
             item = replace(item, kind="system_default", source="default_family")
+        if item.parameter in explicit and item.kind == "system_default":
+            item = replace(item, kind="user_assumption", source="user_input")
         yield item
 
 
@@ -720,14 +770,42 @@ def _saved_run(root, run_id, artifact):
     return runs[0]
 
 
-def _select(root, study, run):
+def _study_state_path(root, study):
+    return _path(root, f".pvsyst/studies/{_name(study)}/study_state.json", internal=True)
+
+
+def _load_study_state(root, study):
+    path = _study_state_path(root, study)
+    return json_object(path.read_bytes()) if path.is_file() else None
+
+
+def _save_study_state(root, study, state):
+    _publish(_study_state_path(root, study), _json(_public(state)), update=True)
+
+
+def _select_study(root, study, run):
     require(bool(study) != bool(run), "select one study or run")
     if run:
-        return [_load(root, run)]
+        return [_load(root, run)], None
+    state = _load_study_state(root, study)
     folder = _study(root, study)
     paths = [p for p in folder.glob("*.zip") if p.stem.rpartition("-")[0] == study]
-    require(paths, "no completed runs in this study")
-    return [_load(root, path.stem) for path in sorted(paths, key=lambda p: int(p.stem.rpartition("-")[2]))]
+    if not paths:
+        if state is not None:
+            return [], state
+        require(False, "no completed runs in this study")
+    by_id = {path.stem: _load(root, path.stem) for path in sorted(paths, key=lambda p: int(p.stem.rpartition("-")[2]))}
+    if state and isinstance(state.get("run_ids"), list):
+        ordered = [by_id.pop(key) for key in state["run_ids"] if key in by_id]
+        ordered.extend(by_id.values())
+        return ordered, state
+    return list(by_id.values()), state
+
+
+def _is_comparison_study(runs, state):
+    if len(runs) != 1:
+        return True
+    return state is not None and (state.get("total_candidates", 0) > 1 or state.get("failed_count", 0) > 0)
 
 
 def _reserve(root, study, request_id, payload):
@@ -770,11 +848,40 @@ def _combined(rows):
     return _ledger(dict.fromkeys(origins), dict.fromkeys(items))
 
 
-def _views(rows, comparison=None):
+def _resolve_routing_lead(root, item):
+    if not isinstance(item, dict) or not isinstance(item.get("module_lead"), str):
+        return item
+    path = _path(root, item["module_lead"])
+    lead = json_object(path.read_bytes())
+    lead.setdefault("source", path.name)
+    return dict(item, module_lead=lead)
+
+
+def _resolve_routing_sources(root, spec):
+    def source(value):
+        if isinstance(value, str):
+            return _path(root, value)
+        require(value is None or isinstance(value, (list, tuple)), "expected routing rows or a CSV path")
+        return value
+
+    return source(spec.get("modules")), source(spec.get("mppt_schedule"))
+
+
+def _attach_routing(meta, plan):
+    if meta.get("objective"):
+        plan["name"] = meta["name"]
+    origins = [*_origins(meta), *(domain.InputProvenance(**p) for p in plan["provenance"])]
+    items = dict.fromkeys((*meta["unverified_items"], *plan["unverified_items"]))
+    meta.update(routing=plan, **_ledger(origins, items))
+    meta["warnings"].extend(plan["native_wiring"]["warnings"])
+
+
+def _views(rows, comparison=None, routing_comparison=None, *, study_id=None):
     from . import delivery
 
     ledger = _combined(rows)
-    return delivery.build_views(study_id=rows[0]["study_id"], runs=tuple(rows), comparison=comparison,
+    return delivery.build_views(study_id=study_id or rows[0]["study_id"], runs=tuple(rows), comparison=comparison,
+                                routing_comparison=routing_comparison,
                                 provenance=_origins(ledger), unverified_items=tuple(ledger["unverified_items"]),
                                 warnings=tuple(w for row in rows for w in row.get("warnings", ())))
 
@@ -860,17 +967,37 @@ def _zip(members):
     return stream.getvalue()
 
 
-def _archive(runs, views, comparison):
+def _archive(runs, views, comparison, *, cost_model=None):
     from . import delivery
 
-    if len(runs) == 1:
+    if comparison is None and len(runs) == 1:
         return _seal(runs[0])
     keys = [run.metadata["run_id"] for run in runs]
     members = {f"runs/{key}.zip": _seal(run) for key, run in zip(keys, runs, strict=True)}
-    members.update({"comparison.json": _json(dict(run_ids=keys, **comparison)),
+    payload = dict(run_ids=keys, **(comparison or {}))
+    if cost_model:
+        payload["cost_model"] = dict(cost_model)
+    members.update({"comparison.json": _json(payload),
                     "report.md": delivery.render_report(views).encode(), "summary.csv": delivery.render_csv(views)})
     members["manifest.json"] = _json(dict(files={k: sha256(v).hexdigest() for k, v in members.items()}))
     return _zip(members)
+
+
+def _project_evidence(files, compiled, record, model):
+    # The native ledger binds the record read from the patched variant before routing updates its advice.
+    source, = model.spec.ledger.sources
+    if sha256(_json(record)).hexdigest() == source.sha256:
+        return record
+    inputs = dict(compiled.inputs)
+    with TemporaryDirectory() as temporary:
+        root = Path(temporary).resolve()
+        for dependency in compiled.dependencies:
+            path = _path(root, files.layout(dependency))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(inputs[dependency.name])
+        _, _, evidence = files.project(root, record["project"], record["variant"], record["year"])
+    require(sha256(_json(evidence)).hexdigest() == source.sha256, "native project evidence mismatch")
+    return evidence
 
 
 def _native_files(files, runs):
@@ -937,10 +1064,11 @@ def _wiring_notices(packet):
     design = packet.design
     features = design.features if isinstance(design, domain.DetailedDesignSpec) else None
     notices = []
-    if features is None or (features.losses.ac_wiring is None and features.losses.transformers is None):
+    losses = features.losses if features else None
+    if not losses or not (losses.ac_wiring or losses.transformers):
         notices.append("交流线缆 ACWireLength=0 且未配置交流线缆或变压器损耗，结果未计入交流线损；"
                        "如有逆变器至配电柜/并网点实际走线与截面，请通过 losses.ac_wiring 补充")
-    if design.wiring_loss is None or design.wiring_loss > 0:
+    if not (losses and losses.dc_wiring_mohm) and (design.wiring_loss is None or design.wiring_loss > 0):
         notices.append("直流线损按固定百分比假设（RSCablageCh 由 STC 电阻换算）建模，未按逐串实际走线回算；"
                        "请结合组串端点、桥架、竖井与直流正负极回路长度核对")
     return tuple(notices)
@@ -958,6 +1086,13 @@ class StudyService:
         if extension is None:
             raise ImportError("BESS extension is not enabled")
         require(isinstance(bess, dict), "bess must be an object")
+        return extension
+
+    def _routing_extension(self, routing):
+        extension = self.extensions.get("routing")
+        if extension is None:
+            raise ImportError("Routing extension is not enabled")
+        require(isinstance(routing, dict), "routing must be an object")
         return extension
 
     @_operation
@@ -978,8 +1113,8 @@ class StudyService:
                     pvsyst_roots=[str(p) for p in roots[1:]],
                     capabilities={"catalog": True, "local_catalog": len(roots) > 1, "offline_design": can_design,
                                   "component": True, "native_simulation": ready, "bess": "bess" in self.extensions,
-                    "bom": "bom" in self.extensions, "pdf": True, "online_weather": True,
-                    "native_storage": True})
+                                  "bom": "bom" in self.extensions, "routing": "routing" in self.extensions,
+                                  "pdf": True, "online_weather": True, "native_storage": True})
 
     @_operation
     def catalog(self, workspace_root: Path, *, kind: str = "components", query: str | None = None,
@@ -1008,30 +1143,33 @@ class StudyService:
                     "unknown component library")
         else:
             require(action == "create" and nameplate, "supply a component nameplate")
-            data = self.files.create_component(kind, nameplate)
-            path = _path(workspace_root, destination or f"{_name(nameplate['model'])}.{kind}")
+            normalized = self.files.normalize_nameplate(kind, nameplate)
+            data = self.files.create_component(kind, normalized)
+            filename = destination if destination is not None else f"{_component_stem(normalized['model'])}.{kind}"
+            path = _path(workspace_root, filename)
             require(not re.search("[0-9a-fA-F]{64}", str(path.relative_to(workspace_root))), "use a readable name")
             require(path.suffix.upper() == "." + kind, "wrong component extension")
             _publish(path, data)
             require(path.read_bytes() == data, "component changed after creation")
         details = self.files.inspect_component(path)
         if action == "create":
-            require(details["model"] == nameplate["model"] and details["kind"] == kind, "component readback mismatch")
+            require(details["model"] == normalized["model"] and details["kind"] == kind, "component readback mismatch")
         if path.is_relative_to(workspace_root):
             details["path"] = path.relative_to(workspace_root).as_posix()
-        ledger = _component_ledger(details, nameplate if action == "create" else None)
+        ledger = _component_ledger(details, normalized if action == "create" else None)
         return dict(status="ok", component=details, **details, **ledger)
 
     @_operation
     def design(self, workspace_root: Path, *, design: dict[str, object], study_id: str | None = None,
                base_run: str | None = None, pricing: dict[str, object] | None = None, preview_only: bool = False,
                request_id: str | None = None, pdf: bool | dict[str, object] | None = None,
-               bess: dict[str, object] | None = None) -> dict[str, object]:
+               bess: dict[str, object] | None = None,
+               routing: dict[str, object] | None = None) -> dict[str, object]:
         return self._design(workspace_root, design, study_id, base_run, pricing, preview_only, request_id,
-                            pdf=pdf, bess=bess)
+                            pdf=pdf, bess=bess, routing=routing)
 
     def _design(self, root, design, study, base_run, pricing, preview, request, *, candidate=None, objective=None,
-                reference=None, pdf=None, bess=None):
+                reference=None, pdf=None, bess=None, routing=None):
         pdf_spec = _pdf_spec(pdf)
         if bess is not None:
             self._bess_extension(bess)
@@ -1047,19 +1185,17 @@ class StudyService:
             if pricing is None:
                 pricing = previous.metadata["pricing"]
         study = _name(study or ("roof" if design.get("family") == "ci_roof" else "ground"))
-        form = _form(self.files, root, design, retained, inherited)
+        form, plan = self._design_form(root, design, retained, inherited, routing)
         if isinstance(form, dict):
             return {**_ledger(), **form}
         packet, documents, spec, restored = form
         terms = _pricing(root, pricing)
-        origins = list(packet.provenance)
         pdf_origin = _pdf_origin(pdf_spec, isinstance(pdf, dict) and "language" in pdf)
-        if pdf_origin is not None:
-            origins.append(pdf_origin)
+        report_origins = (pdf_origin,) if pdf_origin else ()
         unverified = tuple(dict.fromkeys((*packet.unverified_items, *_wiring_notices(packet))))
         meta = dict(study_id=study, name=candidate or study, design=restored, base_run=base_run,
                     objective=objective, reference=reference, spec=json.loads(domain.canonical_bytes(spec)),
-                    warnings=list(packet.warnings), **_ledger(origins, unverified))
+                    warnings=list(packet.warnings), **_ledger((*packet.provenance, *report_origins), unverified))
         if missing := _missing_wiring(packet.design):
             return dict(status="needs_input", missing_inputs=missing, **_combined([meta]))
         try:
@@ -1067,20 +1203,37 @@ class StudyService:
         except ValueError as exc:
             return dict(status="error", errors=[_error(str(exc), "modeling", "design", "infeasible")],
                         **_combined([meta]))
-        merged_origins = list(origins)
-        if pdf_origin is not None:
-            merged_origins.append(pdf_origin)
-        meta.update(_ledger(merged_origins, unverified))
+        meta.update(_ledger((*origins, *report_origins), unverified))
         meta.update(self.files.ratings(model, **verify.component_inputs(packet, documents)))
         meta.update(module_count=model.spec.intent.module_count, inverter_count=len(model.inverters),
                     string_count=len(model.spec.wiring.topology.strings))
         _price_origins(meta, terms)
+        if plan is not None:
+            _attach_routing(meta, plan)
         if preview:
             return dict(status="preview", **_summary_preview(meta))
         try:
             return self._simulate_design(root, meta, request, documents, packet, pdf_spec=pdf_spec, bess=bess)
         except _ERRORS as exc:
             return {**_failure(exc, "native", "simulation"), **_combined([meta])}
+
+    def _design_form(self, root, design, retained, inherited, routing):
+        extension = self._routing_extension(routing) if routing is not None else None
+        form = _form(self.files, root, design, retained, inherited)
+        if extension is None or isinstance(form, dict) or _missing_wiring(form[0].design):
+            return form, None
+        packet = form[0]
+        model, *_ = verify.solve(packet, packet.weather.source_sha256)
+        components = packet.components or (packet.module, packet.inverter)
+        electrical, arrays, inverters = extension.design_inputs(model, components)
+        modules, schedule = _resolve_routing_sources(root, routing)
+        spec = _resolve_routing_lead(root, routing)
+        plan = extension.plan_siting_candidate(spec, modules_source=modules, mppt_source=schedule,
+                                               phases=spec.get("phases", 3), **electrical)
+        extension.check_inventory(plan, electrical["default_mppt_rows"], len(inverters))
+        losses = extension.design_losses_patch(plan, subarray_ids=arrays, inverter_ids=inverters)
+        routed = _merge(design, {"losses": losses})
+        return _form(self.files, root, routed, retained, inherited), plan
 
     def _simulate_design(self, root, meta, request, documents, packet, *, pdf_spec=None, bess=None):
         require(self.provider.runtime is not None, "native simulation unavailable")
@@ -1122,15 +1275,19 @@ class StudyService:
 
     @_operation
     def compare(self, workspace_root: Path, *, candidates: tuple[dict[str, object], ...],
-                base: dict[str, object] | None = None, study_id: str | None = None, objective: str = "energy",
+                base: dict[str, object] | None = None, study_id: str | None = None, objective: str | None = None,
                 reference: str | None = None, pricing: dict[str, object] | None = None, preview_only: bool = False,
                 request_id: str | None = None, pdf: bool | dict[str, object] | None = None,
-                bess: dict[str, object] | None = None) -> dict[str, object]:
+                bess: dict[str, object] | None = None,
+                routing: dict[str, object] | None = None) -> dict[str, object]:
+        if routing is not None:
+            self._routing_extension(routing)
         study = _name(study_id or "comparison")
         names = [c.get("name", f"option-{i}") for i, c in enumerate(candidates, 1)]
         require(names and len(set(names)) == len(names), "expected distinct candidate names")
-        require(objective in ("energy", "year1_revenue", "npv", "incremental_npv"), "unknown objective")
-        require(objective != "incremental_npv" or reference in names, "select a reference candidate")
+        has_routing = bool(routing or any(isinstance(c, dict) and c.get("routing") for c in candidates))
+        eff_objective, obj_source = verify.resolve_objective(objective, has_routing=has_routing, fallback="energy")
+        require(eff_objective != "incremental_npv" or reference in names, "select a reference candidate")
         terms = _pricing(workspace_root, pricing)
         evaluated = []
         for name, candidate in zip(names, candidates, strict=True):
@@ -1138,16 +1295,22 @@ class StudyService:
             try:
                 if candidate.get("run_id"):
                     result = self._reuse(workspace_root, candidate["run_id"], study, name, terms, preview_only,
-                                         request, objective, reference, pdf=pdf, bess=bess)
+                                         request, eff_objective, reference, pdf=pdf, bess=bess)
                 else:
-                    changes = candidate.get("design", {k: v for k, v in candidate.items() if k != "name"})
+                    changes = {k: v for k, v in candidate.get("design", candidate).items()
+                               if k not in ("name", "routing")}
+                    cand_routing = routing
+                    if candidate.get("routing") is not None:
+                        self._routing_extension(candidate["routing"])
+                        cand_routing = _merge(routing or {}, candidate["routing"])
                     result = self._design(workspace_root, _merge(base or {}, changes), study, None, terms,
-                                          preview_only, request, candidate=name, objective=objective,
-                                          reference=reference, pdf=pdf, bess=bess)
+                                          preview_only, request, candidate=name, objective=eff_objective,
+                                          reference=reference, pdf=pdf, bess=bess, routing=cand_routing)
             except _ERRORS as exc:
                 result = _failure(exc, "comparison", name)
             evaluated.append({**result, "name": name})
-        return _comparison_result(study, evaluated, preview_only, objective, reference)
+        return _finalize_comparison(workspace_root, study, evaluated, preview_only, eff_objective, obj_source,
+                                    reference, self.extensions.get("routing"), (routing or {}).get("cost_model"))
 
     def _reuse(self, root, key, study, name, pricing, preview, request, objective, reference, *, pdf=None,
                bess=None):
@@ -1172,19 +1335,90 @@ class StudyService:
                    year: int | None = None, run_id: str | None = None, artifact: str | None = None,
                    study_id: str | None = None, pricing: dict[str, object] | None = None, preview_only: bool = False,
                    request_id: str | None = None, pdf: bool | dict[str, object] | None = None,
-                   bess: dict[str, object] | None = None) -> dict[str, object]:
+                   bess: dict[str, object] | None = None, routing: dict[str, object] | None = None,
+                   objective: str | None = None, reference: str | None = None) -> dict[str, object]:
+        require(sum(bool(x) for x in (project, run_id, artifact)) == 1, "select a project, saved run or archive")
+        options = dict(project=project, variant=variant, year=year, study_id=study_id, pricing=pricing,
+                       preview_only=preview_only, request_id=request_id, pdf=pdf, bess=bess)
+        if routing is not None:
+            return self._run_native_routed(workspace_root, routing=routing, objective=objective,
+                                           reference=reference, **options)
+        require(objective is None and reference is None, "objective applies only to multi-candidate runs")
+        return self._native(workspace_root, run_id=run_id, artifact=artifact, **options)
+
+    def _run_native_routed(self, root, *, project, variant, year, study_id, request_id, preview_only, routing,
+                           pricing, pdf, bess, objective=None, reference=None):
+        extension = self._routing_extension(routing)
+        require(project, "routing requires an imported project")
+        candidates = extension.project_candidates(routing)
+        routing_obj = routing.get("objective")
+        require(routing_obj is None or objective is None or routing_obj == objective,
+                "conflicting objective in request and routing")
+        explicit = objective if objective is not None else routing_obj
+        eff_objective, obj_source = verify.resolve_objective(explicit, has_routing=True)
+        names = [c["name"] for c in candidates if c]
+        require(eff_objective != "incremental_npv" or reference in names, "select a reference candidate")
+        study = _name(study_id or Path(project).stem)
+        spec = _resolve_routing_lead(root, routing)
+        modules, schedule = _resolve_routing_sources(root, spec)
+        elec = self.files.inspect_project_electrical(root, project, variant)
+        ratings = {key: elec[key] for key in ("pan_vmp_v", "pan_imp_a", "ac_power_kw", "ac_voltage_v")}
+        if "pan_model" in elec:
+            ratings["pan_model"] = elec["pan_model"]
+        if schedule is None:
+            model, _, _ = self.files.project(root, project, variant, year)
+            ratings["default_mppt_rows"] = extension.project_mppt_rows(model, elec["subarrays"])
+        evaluated = []
+        for candidate in candidates:
+            item = _resolve_routing_lead(root, candidate) if candidate else None
+            name = item["name"] if item else spec.get("name", study)
+            request = sha256(_json([request_id, name])).hexdigest() if request_id and item else request_id
+            try:
+                plan = extension.plan_siting_candidate(spec, candidate=item, modules_source=modules,
+                                                       mppt_source=schedule, phases=spec.get("phases", 3), **ratings)
+                extension.check_inventory(plan, elec["subarrays"], elec["inverter_count"])
+                run_obj = eff_objective if item is not None else None
+                run_ref = reference if item is not None else None
+                result = self._native(root, project=project, variant=variant, year=year, study_id=study, pricing=pricing,
+                                      preview_only=preview_only, request_id=request, pdf=pdf, bess=bess,
+                                      routing_plan=plan, wiring_overrides=extension.project_wiring_overrides(plan),
+                                      objective=run_obj, reference=run_ref)
+            except _ERRORS as exc:
+                result = _failure(exc, "routing", name)
+            if candidate is None:
+                return result
+            evaluated.append(dict(result, name=name))
+        return _finalize_comparison(root, study, evaluated, preview_only, eff_objective, obj_source,
+                                    reference, extension, spec.get("cost_model"))
+
+    def _project_inputs(self, root, project, variant, year, study_id, routing_plan, overrides, preview,
+                        objective=None, reference=None):
+        options = {"wiring_overrides": overrides} if overrides else {}
+        model, compiled, record = self.files.project(root, project, variant, year, **options)
+        facts = tuple(domain.InputProvenance(key, str(value), "document_fact", record["variant"])
+                      for key, value in record.items() if value is not None and key != "unverified_items")
+        meta = dict(study_id=_name(study_id or Path(project).stem), project=record, spec=None, warnings=[],
+                    pricing=None, objective=objective, reference=reference, name=record["variant"],
+                    **_ledger(facts, record["unverified_items"]))
+        if routing_plan is not None:
+            meta["name"] = routing_plan["name"]
+            if not preview:
+                meta["project"] = _project_evidence(self.files, compiled, record, model)
+            _attach_routing(meta, routing_plan)
+        inputs = dict(compiled.inputs)
+        meta.update(self.files.capacity(model, inputs, compiled.dependencies))
+        return model, compiled, inputs, meta
+
+    def _native(self, workspace_root, *, project, variant, year, study_id, pricing, preview_only, request_id,
+                pdf, bess, run_id=None, artifact=None, routing_plan=None, wiring_overrides=None,
+                objective=None, reference=None):
         pdf_spec = _pdf_spec(pdf)
         if bess is not None:
             self._bess_extension(bess)
-        require(sum(bool(x) for x in (project, run_id, artifact)) == 1, "select a project, saved run or archive")
         if project:
-            model, compiled, record = self.files.project(workspace_root, project, variant, year)
-            facts = tuple(domain.InputProvenance(key, str(value), "document_fact", record["variant"])
-                          for key, value in record.items() if value is not None and key != "unverified_items")
-            meta = dict(study_id=_name(study_id or Path(project).stem), project=record, spec=None, warnings=[],
-                        pricing=None, name=record["variant"], **_ledger(facts, record["unverified_items"]))
-            inputs = dict(compiled.inputs)
-            meta.update(self.files.capacity(model, inputs, compiled.dependencies))
+            model, compiled, inputs, meta = self._project_inputs(
+                workspace_root, project, variant, year, study_id, routing_plan, wiring_overrides, preview_only,
+                objective=objective, reference=reference)
             packet, points, documents = None, None, {}
         else:
             prior = _saved_run(workspace_root, run_id, artifact)
@@ -1223,127 +1457,359 @@ class StudyService:
                 view: str = "summary", routes: tuple[dict[str, object], ...] | None = None,
                 offset: int = 0, limit: int = 50) -> dict[str, object]:
         require(routes is None or view == "bom", "routes are supported only for BOM results")
-        runs = _select(workspace_root, study_id, run_id)
+        runs, state = _select_study(workspace_root, study_id, run_id)
+        routing_ext = self.extensions.get("routing")
+        is_study_comp = study_id is not None and _is_comparison_study(runs, state)
+        comp, routing_comp, _ = _study_comparison(runs, state, routing_ext) if is_study_comp else (None, None, None)
         if view == "bom":
-            bom_ext = self.extensions.get("bom")
-            if bom_ext is None:
-                raise ImportError("BOM extension is not enabled")
-            rows = []
-            for run in runs:
-                summary = dict(bom_ext.summarize_bom(run.receipt.execution.model, routes=routes))
-                risks = list(summary.pop("unverified_items", ()))
-                if routes:
-                    risks.append('pv_results(view="bom", routes=...) 仅按给定单程路径统计工程量，'
-                                 "不会自动回写或重算已运行仿真的交直流原生线损；如需按实线长计损请更新 losses 后重算并避免重复扣损")
-                row = _summary(run.metadata)
-                row.update(bom=summary, **_ledger(_origins(row),
-                                                 dict.fromkeys((*row.get("unverified_items", ()), *risks))))
-                rows.append(dict(run_id=row["run_id"], bom=row["bom"],
-                                 **_ledger(_origins(row), row["unverified_items"])))
-            result = dict(status="ok", study_id=runs[0].metadata["study_id"], view=view,
+            return self._bom_results(runs, study_id, routes, state, comp)
+        if not runs:
+            return _empty_study_results(study_id, view, state, comp)
+        rows = [dict(_project_view(r, view, offset, limit), run_status="ok") for r in runs]
+        if not is_study_comp:
+            result = dict(status="ok", run_status="ok", study_id=runs[0].metadata["study_id"], view=view,
                           **_combined(rows))
-            result.update(rows[0] if len(rows) == 1 else {"runs": rows})
+            result.update(rows[0])
+            if run_id and (parent := _load_study_state(workspace_root, runs[0].metadata["study_id"])):
+                if parent.get("comparison_complete") is False:
+                    result.update(study_status=parent["study_status"], comparison_complete=False)
             return result
-        rows = [_project_view(r, view, offset, limit) for r in runs]
-        result = dict(status="ok", study_id=runs[0].metadata["study_id"], view=view, **_combined(rows))
-        if len(rows) == 1:
+        return _study_results_payload(runs[0].metadata["study_id"], view, rows, state, comp, routing_comp)
+
+    def _bom_results(self, runs, study_id, routes, state, comp):
+        bom_ext = self.extensions.get("bom")
+        if bom_ext is None:
+            raise ImportError("BOM extension is not enabled")
+        if not runs:
+            return _empty_study_results(study_id, "bom", state, comp)
+        rows = []
+        for run in runs:
+            summary = dict(bom_ext.summarize_bom(run.receipt.execution.model, routes=routes))
+            risks = list(summary.pop("unverified_items", ()))
+            routing = run.metadata.get("routing")
+            if routes is None and routing and (extension := self.extensions.get("routing")):
+                summary = {key: summary[key] for key in ("model_id", "modules_by_model", "inverters_by_model")}
+                summary.update(extension.routing_bom_view(routing))
+                risks = []
+            elif routes:
+                risks.append('pv_results(view="bom", routes=...) 仅按给定单程路径统计工程量，'
+                             "不会自动回写或重算已运行仿真的交直流原生线损；如需按实线长计损请更新 losses 后重算并避免重复扣损")
+            row = run.metadata
+            items = dict.fromkeys((*row["unverified_items"], *risks))
+            rows.append(dict(run_id=row["run_id"], status="ok", run_status="ok", bom=summary,
+                             **_ledger(_origins(row), items)))
+        result = dict(status="ok", study_id=runs[0].metadata["study_id"], view="bom", **_combined(rows))
+        if comp is not None:
+            result.update(runs=rows, **_partial_meta(comp, state))
+        elif len(rows) == 1:
             result.update(rows[0])
         else:
             result["runs"] = rows
-            if view == "summary":
-                result.update(_comparison(runs))
         return result
 
     @_operation
     def reprice(self, workspace_root: Path, *, pricing: dict[str, object] | None = None,
                 bess: dict[str, object] | None = None, study_id: str | None = None,
-                run_id: str | None = None) -> dict[str, object]:
-        require(pricing is not None or bess is not None, "supply pricing or bess")
+                run_id: str | None = None, objective: str | None = None,
+                reference: str | None = None) -> dict[str, object]:
+        require(pricing is not None or bess is not None or objective is not None, "supply pricing, bess or objective")
+        require(objective is None or study_id is not None, "objective requires study_id")
         terms = _pricing(workspace_root, pricing) if pricing is not None else None
-        runs = _select(workspace_root, study_id, run_id)
+        runs, state = _select_study(workspace_root, study_id, run_id)
+        require(runs, "no completed runs in this study")
+        is_study_comp = study_id is not None and _is_comparison_study(runs, state)
+        if study_id is not None and not is_study_comp:
+            require(objective is None, "objective requires a multi-candidate study")
+        if is_study_comp:
+            state = _apply_reprice_objective(runs, state, objective, reference)
         for run in runs:
             if terms is not None:
                 _reprice(self.files, run, terms)
             spec = bess if bess is not None else run.metadata.get("bess_spec")
             if spec is not None:
                 _apply_bess(self._bess_extension(spec), self.files, run, spec)
-        comparison = _comparison(runs)
+            if is_study_comp and state and state.get("objective"):
+                run.metadata["objective"] = state["objective"]
+                if "reference" in state:
+                    run.metadata["reference"] = state["reference"]
         rows = [_save(workspace_root, run, update=True) for run in runs]
-        if len(rows) == 1:
+        if run_id is not None:
+            return _reprice_single_reply(workspace_root, runs[0], rows[0], self.extensions.get("routing"))
+        if not is_study_comp:
             return rows[0]
-        return dict(status="ok", study_id=study_id, runs=rows, **comparison, **_combined(rows))
+        comp, routing_comp, cost_model = _study_comparison(runs, state, self.extensions.get("routing"))
+        _refresh_study_state(workspace_root, study_id, runs, state, comp, cost_model)
+        run_warnings = list(dict.fromkeys(w for row in rows for w in row.get("warnings") or ()))
+        payload = _attach_comparison_payload(dict(study_id=study_id, runs=rows, warnings=run_warnings,
+                                                  **_combined(rows)), comp, routing_comp, state)
+        if len(rows) == 1:
+            return {**rows[0], "run_status": "ok", **payload}
+        return payload
 
     @_operation
     def export(self, workspace_root: Path, *, format: str = "markdown", study_id: str | None = None,
                run_id: str | None = None, destination: str | None = None) -> dict[str, object]:
         from . import delivery
 
-        runs = _select(workspace_root, study_id, run_id)
-        rows = [r.metadata for r in runs]
-        comparison = _comparison(runs)
-        views = _views(rows, comparison)
+        runs, state = _select_study(workspace_root, study_id, run_id)
         suffixes = {"markdown": ".md", "csv": ".csv", "native": "-native", "zip": ".zip", "pdf": ".pdf"}
         require(format in suffixes, "unknown export format")
+        if format in ("pdf", "native"):
+            require(runs, "no completed runs in this study")
+        rows = [r.metadata for r in runs]
+        is_study_comp = study_id is not None and _is_comparison_study(runs, state)
+        comp, routing_comp, cost_model = _study_comparison(runs, state, self.extensions.get("routing")) if is_study_comp else (None, None, None)
+        if not is_study_comp and rows:
+            routing_comp = _routing_comparison(self.extensions.get("routing"), rows)
+        study_label = study_id or runs[0].metadata["study_id"]
+        views = _views(rows, comp, routing_comp, study_id=study_label)
+        name = _export_name(destination, format, suffixes[format], study_id, run_id, len(runs))
         if format == "pdf":
-            require(all(run.pdf is not None for run in runs),
-                    "run has no saved official PDF, re-run with pdf=true")
-            if len(runs) == 1:
-                name = destination or f"exports/{run_id or study_id}.pdf"
-                require(not re.search("[0-9a-fA-F]{64}", name), "use a readable export name")
-                _publish(_path(workspace_root, name), runs[0].pdf)
-            else:
-                name = destination or f"exports/{study_id}-pdf"
-                require(not re.search("[0-9a-fA-F]{64}", name), "use a readable export name")
-                target = _path(workspace_root, name)
-                target.mkdir(parents=True, exist_ok=False)
-                for run in runs:
-                    child = f"{name}/{run.metadata['run_id']}.pdf"
-                    _publish(_path(workspace_root, child), run.pdf)
-            return dict(status="ok", format=format, path=name, artifact=name, **_combined(rows))
-        name = destination or f"exports/{run_id or study_id}{suffixes[format]}"
-        require(not re.search("[0-9a-fA-F]{64}", name), "use a readable export name")
-        target = _path(workspace_root, name)
-        if format == "native":
-            members = dict(_native_files(self.files, runs))
-            target.mkdir(parents=True, exist_ok=False)
-            for relative, content in members.items():
-                _publish(_path(workspace_root, name + "/" + relative), content)
+            _export_pdf(workspace_root, runs, name)
+        elif format == "native":
+            _export_native(workspace_root, self.files, runs, name)
         else:
             if format == "markdown":
                 data = delivery.render_report(views).encode()
             elif format == "csv":
                 data = delivery.render_csv(views)
             else:
-                data = _archive(runs, views, comparison)
-            _publish(target, data)
-        return dict(status="ok", format=format, path=name, artifact=name, **_combined(rows))
+                data = _archive(runs, views, comp, cost_model=cost_model)
+            _publish(_path(workspace_root, name), data)
+        return _export_reply(format, name, rows, comp)
 
     @_operation
     def verify(self, workspace_root: Path, *, artifact: str, mode: str = "integrity") -> dict[str, object]:
         data = _path(workspace_root, artifact).read_bytes()
-        checked = verify.verify_study(self.files, data, mode)
+        checked = verify.verify_study(self.files, data, mode, routing_ext=self.extensions.get("routing"))
         return {**checked, **_combined(checked["runs"])}
 
 
-def _comparison_result(study, evaluated, preview, objective, reference):
-    rows = [row for row in evaluated if row["status"] == ("preview" if preview else "ok")]
-    outcome = "preview" if preview else "ok"
-    if not rows:
-        outcome = "needs_input" if all(r["status"] == "needs_input" for r in evaluated) else "error"
-    response = {"status": outcome, "study_id": study, "candidates": evaluated, **_combined(evaluated)}
-    if rows and not preview:
-        response.update(verify.rank(rows, objective, reference))
-    if not rows:
-        response.update(errors=[e for r in evaluated for e in r.get("errors", [])],
-                        missing_inputs=sorted({k for r in evaluated for k in r.get("missing_inputs", [])}))
-    return response
+def _export_name(destination, fmt, suffix, study_id, run_id, count):
+    if fmt == "pdf":
+        name = destination or (f"exports/{run_id or study_id}.pdf" if count == 1 else f"exports/{study_id}-pdf")
+    else:
+        name = destination or f"exports/{run_id or study_id}{suffix}"
+    require(not re.search("[0-9a-fA-F]{64}", name), "use a readable export name")
+    return name
 
 
-def _comparison(runs):
-    first = runs[0].metadata
+def _export_pdf(root, runs, name):
+    require(all(run.pdf is not None for run in runs), "run has no saved official PDF, re-run with pdf=true")
     if len(runs) == 1:
-        return {}
-    return verify.rank([r.metadata for r in runs], first.get("objective") or "energy", first.get("reference"))
+        _publish(_path(root, name), runs[0].pdf)
+        return
+    target = _path(root, name)
+    target.mkdir(parents=True, exist_ok=False)
+    for run in runs:
+        _publish(_path(root, f"{name}/{run.metadata['run_id']}.pdf"), run.pdf)
+
+
+def _export_native(root, files, runs, name):
+    members = dict(_native_files(files, runs))
+    _path(root, name).mkdir(parents=True, exist_ok=False)
+    for relative, content in members.items():
+        _publish(_path(root, name + "/" + relative), content)
+
+
+def _export_reply(fmt, name, rows, comp):
+    reply = dict(status="ok", export_status="ok", format=fmt, path=name, artifact=name, **_combined(rows))
+    if comp is None:
+        return reply
+    for key in ("study_status", "comparison_complete", "objective", "objective_source", "total_candidates",
+                "succeeded_count", "failed_count", "failed_candidates", "failed_details"):
+        if key in comp:
+            reply[key] = comp[key]
+    if comp.get("comparison_complete") and comp.get("pricing_consistent") is not False:
+        for key in ("recommendation", "selected_id"):
+            if key in comp:
+                reply[key] = comp[key]
+    if comp.get("pricing_consistent") is False:
+        reply["pricing_consistent"] = False
+    warnings = list(dict.fromkeys((*comp.get("warnings", ()), *(w for row in rows for w in row.get("warnings", ())))))
+    if warnings:
+        reply["warnings"] = warnings
+    return reply
+
+
+def _routing_comparison(extension, rows, cost_model=None):
+    if extension and rows and all(row.get("routing") for row in rows):
+        if cost_model is None:
+            cost_model = rows[0]["routing"].get("cost_model")
+        return extension.evaluate_candidates_lifecycle(rows, cost_model=cost_model)
+    return None
+
+
+def _reprice_single_reply(root, run, row, routing_ext):
+    parent_study = run.metadata["study_id"]
+    parent_runs, parent_state = _select_study(root, parent_study, None)
+    if not _is_comparison_study(parent_runs, parent_state):
+        return row
+    comp, _, cost_model = _study_comparison(parent_runs, parent_state, routing_ext)
+    _refresh_study_state(root, parent_study, parent_runs, parent_state, comp, cost_model)
+    reply = dict(row, run_status="ok", study_status=comp["study_status"],
+                 comparison_complete=comp["comparison_complete"])
+    if comp.get("pricing_consistent") is False:
+        reply["pricing_consistent"] = False
+        reply["warnings"] = list(dict.fromkeys((*(reply.get("warnings") or ()), *(comp.get("warnings") or ()))))
+    return reply
+
+
+def _apply_reprice_objective(runs, state, objective, reference):
+    if objective is None and reference is None:
+        return state
+    updated = dict(state or {})
+    if objective is not None:
+        require(objective in verify.OBJECTIVES, "unsupported objective")
+        require(objective != "routing_lifecycle_npv" or all(r.metadata.get("routing") for r in runs),
+                "routing_lifecycle_npv requires routed candidates")
+        updated.update(objective=objective, objective_source="explicit")
+    if reference is not None:
+        updated["reference"] = reference
+    eff_obj = updated.get("objective")
+    if eff_obj == "incremental_npv":
+        names = {r.metadata["name"] for r in runs}
+        require(updated.get("reference") in names, "select a reference candidate")
+    return updated
+
+
+def _study_comparison(runs, state, routing_ext):
+    rows = [r.metadata for r in runs]
+    all_routed = bool(rows) and all(row.get("routing") for row in rows)
+    if state and state.get("objective"):
+        objective = state["objective"]
+        obj_source = state.get("objective_source") or "explicit"
+    elif rows and rows[0].get("objective"):
+        objective = rows[0]["objective"]
+        obj_source = "explicit"
+    elif all_routed and routing_ext is not None:
+        objective, obj_source = "routing_lifecycle_npv", "routing_default"
+    else:
+        objective, obj_source = "energy", "fallback_default"
+    reference = state.get("reference") if state else (rows[0].get("reference") if rows else None)
+    base_cost = ((state.get("base_cost_model") if state else None)
+                 or (rows[0]["routing"].get("cost_model") if all_routed else None)
+                 or (state.get("cost_model") if state else None))
+    cost_model = verify.effective_routing_cost_model(rows, base_cost) if all_routed else None
+    failed = tuple(state.get("failed_details") or ()) if state else ()
+    total = state.get("total_candidates") if state else len(rows)
+    raw = _routing_comparison(routing_ext, rows, cost_model)
+    comp = verify.build_comparison(rows, objective=objective, objective_source=obj_source, reference=reference,
+                                   failed_details=failed, total_candidates=total, routing_comparison=raw)
+    sanitized = verify.sanitize_routing_comparison(
+        raw, complete=comp["comparison_complete"], objective=objective,
+        pricing_consistent=comp.get("pricing_consistent", True))
+    return comp, sanitized, cost_model
+
+
+def _partial_meta(comp, state):
+    fields = ("status", "study_status", "comparison_complete", "objective", "objective_source", "total_candidates",
+              "succeeded_count", "failed_count", "failed_candidates", "failed_details", "warnings")
+    meta = {key: comp[key] for key in fields if key in comp}
+    if state and not comp["comparison_complete"]:
+        meta["errors"] = list(state.get("errors") or ())
+        meta["missing_inputs"] = list(state.get("missing_inputs") or ())
+    return meta
+
+
+def _attach_comparison_payload(base, comp, routing_comp, state):
+    result = dict(base, **comp)
+    warnings = list(dict.fromkeys((*comp.get("warnings", ()), *(base.get("warnings") or ()))))
+    result["warnings"] = warnings
+    if not comp["comparison_complete"]:
+        if state:
+            result["errors"] = list(state.get("errors") or ())
+            result["missing_inputs"] = list(state.get("missing_inputs") or ())
+        if comp.get("provisional_ranking"):
+            result["partial_ranking"] = dict(
+                objective=comp["objective"], objective_source=comp["objective_source"],
+                provisional_ranking=comp["provisional_ranking"],
+                **({"provisional_leader": comp["provisional_leader"]} if "provisional_leader" in comp else {}),
+            )
+        if routing_comp:
+            result["partial_routing_comparison"] = routing_comp
+    elif routing_comp:
+        result["routing_comparison"] = routing_comp
+    return result
+
+
+def _empty_study_results(study_id, view, state, comp):
+    base = dict(study_id=study_id, view=view, runs=[], candidates=list((state or {}).get("candidates") or ()),
+                **_ledger())
+    return _attach_comparison_payload(base, comp, None, state)
+
+
+def _study_results_payload(study_id, view, rows, state, comp, routing_comp):
+    run_warnings = list(dict.fromkeys(w for row in rows for w in row.get("warnings") or ()))
+    base = dict(study_id=study_id, view=view, runs=rows, warnings=run_warnings, **_combined(rows))
+    if view != "summary":
+        base.update(_partial_meta(comp, state))
+        base["warnings"] = list(dict.fromkeys((*(comp.get("warnings") or ()), *run_warnings)))
+        return base
+    if state and state.get("candidates"):
+        by_run = {row["run_id"]: row for row in rows if row.get("run_id")}
+        base["candidates"] = [by_run[c["run_id"]] if c.get("run_id") in by_run else c for c in state["candidates"]]
+    else:
+        base["candidates"] = list(rows)
+    return _attach_comparison_payload(base, comp, routing_comp, state)
+
+
+def _candidate_snapshot(row):
+    item = dict(name=row.get("name"), status=row.get("status"))
+    for key in ("run_id", "errors", "missing_inputs", "warnings"):
+        if row.get(key) is not None:
+            item[key] = row[key]
+    return item
+
+
+def _refresh_study_state(root, study, runs, state, comp, cost_model):
+    existing = {c.get("name"): c for c in (state or {}).get("candidates") or ()}
+    by_name = {r.metadata["name"]: r.metadata for r in runs}
+    candidates = []
+    for name in dict.fromkeys((*existing, *by_name)):
+        if name in by_name:
+            meta = by_name[name]
+            candidates.append(dict(name=name, status="ok", run_id=meta["run_id"], warnings=meta.get("warnings", [])))
+        else:
+            candidates.append(existing[name])
+    base_cost = ((state.get("base_cost_model") if state else None)
+                 or (runs[0].metadata["routing"].get("cost_model") if runs and runs[0].metadata.get("routing") else None)
+                 or (state.get("cost_model") if state else None))
+    saved = dict(schema_version=1, study_id=study, run_ids=[r.metadata["run_id"] for r in runs],
+                 candidates=candidates, base_cost_model=dict(base_cost or {}), cost_model=dict(cost_model or {}),
+                 errors=list((state or {}).get("errors") or ()),
+                 missing_inputs=list((state or {}).get("missing_inputs") or ()), **comp)
+    _save_study_state(root, study, saved)
+
+
+def _finalize_comparison(root, study, evaluated, preview, objective, objective_source, reference,
+                         routing_ext, cost_model):
+    outcome = "preview" if preview else "ok"
+    rows = [row for row in evaluated if row["status"] == outcome]
+    failed = [row for row in evaluated if row["status"] != outcome]
+    failed_details = [verify.failed_record(row) for row in failed]
+    errors = [e for row in failed for e in row.get("errors", ())]
+    missing = sorted({k for row in failed for k in row.get("missing_inputs", ())})
+    raw_routing = _routing_comparison(routing_ext, rows, cost_model) if (not preview and rows) else None
+    comp = verify.build_comparison(rows, objective=objective, objective_source=objective_source, reference=reference,
+                                   failed_details=failed_details, total_candidates=len(evaluated),
+                                   routing_comparison=raw_routing, preview=preview)
+    routing_comp = verify.sanitize_routing_comparison(raw_routing, complete=comp["comparison_complete"],
+                                                      objective=objective)
+    candidates = [dict(row, run_status="ok") if row["status"] == "ok" else row for row in evaluated]
+    state_meta = dict(errors=errors, missing_inputs=missing)
+    cand_warnings = list(dict.fromkeys(w for row in evaluated for w in row.get("warnings") or ()))
+    response = _attach_comparison_payload(
+        dict(study_id=study, candidates=candidates, warnings=cand_warnings, **_combined(evaluated)),
+        comp, routing_comp, state_meta)
+    if not preview:
+        saved = dict(schema_version=1, study_id=study,
+                     run_ids=[row["run_id"] for row in rows if row.get("run_id")],
+                     candidates=[_candidate_snapshot(row) for row in evaluated],
+                     base_cost_model=dict(cost_model or {}), cost_model=dict(cost_model or {}),
+                     errors=errors, missing_inputs=missing, **comp)
+        _save_study_state(root, study, saved)
+    return response
 
 
 def _year(packet):
@@ -1353,4 +1819,5 @@ def _year(packet):
 
 def _summary_preview(meta):
     return {key: meta[key] for key in ("study_id", "name", "module_count", "inverter_count", "string_count",
-                                       "dc_kwp", "ac_kw", "warnings", "provenance", "unverified_items") if key in meta}
+                                       "dc_kwp", "ac_kw", "warnings", "provenance", "unverified_items", "routing")
+            if key in meta}

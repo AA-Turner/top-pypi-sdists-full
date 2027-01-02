@@ -114,6 +114,7 @@ from kohakuterrarium.api.routes.attach import policies as attach_policies
 from kohakuterrarium.api.routes.catalog import builtins as catalog_builtins
 from kohakuterrarium.api.routes.catalog import commands as catalog_commands
 from kohakuterrarium.api.routes.catalog.creatures import creatures as catalog_creatures
+from kohakuterrarium.api.routes.catalog.creatures import deleted as catalog_deleted
 from kohakuterrarium.api.routes.catalog.creatures import scan as catalog_creatures_scan
 from kohakuterrarium.api.routes.catalog import extensions as catalog_extensions
 from kohakuterrarium.api.routes.catalog import manifest as catalog_manifest
@@ -173,6 +174,9 @@ from kohakuterrarium.api.routes.persistence import (
 )
 from kohakuterrarium.api.routes.persistence.resume import resume as persistence_resume
 from kohakuterrarium.api.routes.persistence import saved as persistence_saved
+from kohakuterrarium.api.routes.persistence import (
+    recently_deleted as persistence_recently_deleted,
+)
 from kohakuterrarium.api.routes.persistence import (
     session_marks as persistence_session_marks,
 )
@@ -261,6 +265,7 @@ from kohakuterrarium.api.studio import build_studio_router
 from kohakuterrarium.api.caller.typed_rights import rights_now
 from kohakuterrarium.api.caller.work_folders import account_folders
 from kohakuterrarium.studio.manage.catalog import OWN_KIND, WORKER_KIND
+from kohakuterrarium.api.whole_names import WholeNamesMiddleware
 from kohakuterrarium.api.ws import changes as ws_changes
 from kohakuterrarium.api.ws import daemon_logs as ws_daemon_logs
 from kohakuterrarium.api.ws import files as ws_files
@@ -274,6 +279,7 @@ from kohakuterrarium.api.ws import pty as ws_pty
 from kohakuterrarium.api.ws import runtime_graph as ws_runtime_graph
 from kohakuterrarium.api.ws import screen as ws_screen
 from kohakuterrarium.api.ws import trace as ws_trace
+from kohakuterrarium.api.auth.gates.only_here import OnlyHere, OnlyHereMiddleware
 
 
 class PollingAccessLogFilter(logging.Filter):
@@ -370,6 +376,7 @@ def create_app(
         any_known=partial(app.state.joining.let_in_from_afar, by="ssh"),
     )
 
+    app.add_middleware(WholeNamesMiddleware, routes=app.router.routes)
     app.add_middleware(JsonCompressionMiddleware)
 
     app.add_middleware(CallerLimitsMiddleware)
@@ -430,6 +437,10 @@ def create_app(
 
     # Requests from the internet, while neither L2 nor L4 protects the server.
     app.add_middleware(PublicRequestMiddleware, requests=public_requests)
+
+    # Everybody elsewhere, while nobody can read who may come in.
+    app.state.only_here = OnlyHere(app.state)
+    app.add_middleware(OnlyHereMiddleware, only_here=app.state.only_here)
 
     # Desktop shells set a per-launch token, checked before everything above.
     app.state.launch_gate = launch_gate = LaunchGate.from_env()
@@ -503,6 +514,9 @@ def create_app(
     )
     app.include_router(
         persistence_session_marks.router, prefix="/api/sessions", tags=["sessions"]
+    )
+    app.include_router(
+        persistence_recently_deleted.router, prefix="/api/sessions", tags=["sessions"]
     )
     app.include_router(
         persistence_saved.router, prefix="/api/sessions", tags=["sessions"]
@@ -727,6 +741,7 @@ def _mount_phase0_stubs(app: FastAPI) -> None:
     app.include_router(
         catalog_creatures.router, prefix="/api/catalog/creatures", tags=["catalog"]
     )
+    app.include_router(catalog_deleted.router, prefix="/api/catalog", tags=["catalog"])
     app.include_router(
         catalog_modules.router, prefix="/api/catalog/modules", tags=["catalog"]
     )

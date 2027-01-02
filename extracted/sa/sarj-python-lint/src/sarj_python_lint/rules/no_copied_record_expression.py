@@ -20,7 +20,7 @@ from sarj_python_lint.rules._repeated_statements import is_reusable_module
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
     from pathlib import Path
 
     from sarj_python_lint._file_context import PythonFileContext
@@ -64,7 +64,7 @@ _FOCUS: Final = "app/fines.py"
 
 class _Record(NamedTuple):
     symbol: SymbolRef
-    fields: Sequence[str]
+    fields: tuple[str, ...]
     shape: str
 
 
@@ -86,9 +86,16 @@ class _Property(NamedTuple):
     record: _Record
 
 
+class _ModuleRecords(NamedTuple):
+    properties: Sequence[_Property]
+    places: Sequence[_Place]
+
+
 type _Function = ast.AsyncFunctionDef | ast.FunctionDef
 
 _COPIES: WeakKeyDictionary[ProjectIndexSet, _Copies] = WeakKeyDictionary()
+_SEARCHES: WeakKeyDictionary[ProjectIndexSet, int] = WeakKeyDictionary()
+_MOST_SEARCHES: Final = 4
 
 
 @final
@@ -192,9 +199,9 @@ class NoCopiedRecordExpression(ProjectRule):
             or context.generated
             or not is_reusable_module(context.path)
             or (unit := project.unit(context.path)) is None
+            or (copies := _copies_if_any_in(unit, project)) is None
         ):
             return []
-        copies = _copies(project)
         return [
             Diagnostic(
                 context.path,
@@ -231,40 +238,55 @@ def _listed(names: Sequence[str]) -> str:
     return f"{', '.join(others)} and {last}"
 
 
-def _copies(project: ProjectIndexSet) -> _Copies:
+def _copies_if_any_in(unit: SourceUnit, project: ProjectIndexSet) -> _Copies | None:
     if (cached := _COPIES.get(project)) is not None:
         return cached
+    tree = unit.tree_without_keeping_it()
+    if tree is None or not (places := _module_records(project, unit, tree).places):
+        return None
+    fields = {place.record.fields for place in places}
+    searches = _SEARCHES[project] = _SEARCHES.get(project, 0) + 1
+    if searches > _MOST_SEARCHES or not all(name.isascii() for names in fields for name in names):
+        copies = _COPIES[project] = _copies_in(project, project.source_units)
+        return copies
+    return _copies_in(
+        project,
+        (item for item in project.source_units if any(project.unit_may_contain_all(item, names) for names in fields)),
+    )
+
+
+def _copies_in(project: ProjectIndexSet, units: Iterable[SourceUnit]) -> _Copies:
     found: dict[_Record, list[_Place]] = defaultdict(list)
     properties: dict[_Record, str] = {}
-    for unit, tree in _application_modules(project):
-        answering: set[_Function] = set()
-        for owner, symbol in _module_classes(unit, tree):
-            answers = tuple(_properties(unit, owner, symbol))
-            for answer in answers:
-                properties.setdefault(answer.record, answer.method.name)
-                answering.add(answer.method)
-            for place in _places_on_self(unit, owner, symbol, answers):
-                found[place.record].append(place)
-        for place in _module_places(project, unit, tree, answering):
+    for unit in units:
+        if (
+            not is_reusable_module(unit.path)
+            or project.is_generated_unit(unit)
+            or (tree := unit.tree_without_keeping_it()) is None
+        ):
+            continue
+        records = _module_records(project, unit, tree)
+        for answer in records.properties:
+            properties.setdefault(answer.record, answer.method.name)
+        for place in records.places:
             found[place.record].append(place)
     copied: dict[Path, list[_Place]] = defaultdict(list)
     for record, places in found.items():
         if record in properties or _is_spread_out(places):
             for place in places:
                 copied[place.path].append(place)
-    copies = _Copies({path: list(_outermost(places)) for path, places in copied.items()}, properties)
-    _COPIES[project] = copies
-    return copies
+    return _Copies({path: list(_outermost(places)) for path, places in copied.items()}, properties)
 
 
-def _application_modules(project: ProjectIndexSet) -> Iterator[tuple[SourceUnit, ast.Module]]:
-    for unit in project.source_units:
-        if (
-            is_reusable_module(unit.path)
-            and not project.is_generated_unit(unit)
-            and (tree := unit.tree_without_keeping_it()) is not None
-        ):
-            yield unit, tree
+def _module_records(project: ProjectIndexSet, unit: SourceUnit, tree: ast.Module) -> _ModuleRecords:
+    properties: list[_Property] = []
+    places: list[_Place] = []
+    for owner, symbol in _module_classes(unit, tree):
+        answers = tuple(_properties(unit, owner, symbol))
+        properties.extend(answers)
+        places.extend(_places_on_self(unit, owner, symbol, answers))
+    places.extend(_module_places(project, unit, tree, {answer.method for answer in properties}))
+    return _ModuleRecords(properties, places)
 
 
 def _is_spread_out(places: Collection[_Place]) -> bool:

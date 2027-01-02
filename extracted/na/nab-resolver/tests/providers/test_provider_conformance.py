@@ -21,8 +21,9 @@ from nab_resolver.types import (
     Term,
 )
 
-from ..conformance_fixture import FixtureProvider, Graph, check_fixture
+from ..conformance_fixture import FixtureProvider, check_fixture
 from ..property.providers import FuzzProvider
+from ..solver_fixtures import Graph
 
 
 @pytest.mark.parametrize(
@@ -87,7 +88,7 @@ def test_omitted_feasible_version_is_detected() -> None:
 
 def test_solution_pin_outside_fixture_reports_the_selection() -> None:
     solution = Solution({"app": 2}, (), ("app",))
-    with pytest.raises(ProviderConformanceError, match="bad pin.*app.*2") as caught:
+    with pytest.raises(ProviderConformanceError, match=r"bad pin.*app.*2") as caught:
         _check_solution(
             "bad pin", solution, {"app": frozenset({1})}, {"app": {1: {}}}, {}
         )
@@ -127,7 +128,7 @@ def test_known_candidate_outside_the_query_is_detected() -> None:
             return 1
 
     with pytest.raises(
-        ProviderConformanceError, match="outside query.*app.*1"
+        ProviderConformanceError, match=r"outside query.*app.*1"
     ) as caught:
         check_fixture({"app": {1: {}, 2: {}}}, IgnoresRange)
     assert caught.value.scenario == "custom"
@@ -481,5 +482,5 @@ def test_provider_cannot_mutate_the_query_range(phase: str) -> None:
                 self.change_full_range(version_range)
             return super().choose_version(package, version_range)
 
-    with pytest.raises(ProviderConformanceError, match="mutated.*range"):
+    with pytest.raises(ProviderConformanceError, match=r"mutated.*range"):
         check_fixture({"app": {1: {}, 2: {}}}, MutatingQuery)

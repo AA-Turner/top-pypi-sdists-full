@@ -22,8 +22,8 @@ logger = get_logger(__name__)
 _SEARCH_ONLY_OPTIONS = ("top_k", "limit", "hybrid", "rerank", "filters", "visible_to")
 
 # Options of one model call: never sent to the store
-_MODEL_OPTIONS = ("temperature", "max_tokens", "top_p", "stop", "seed", "presence_penalty",
-                  "frequency_penalty", "reasoning_effort")
+_MODEL_OPTIONS = ("temperature", "max_tokens", "max_completion_tokens", "top_p", "stop", "seed",
+                  "presence_penalty", "frequency_penalty", "reasoning_effort")
 
 
 def _model_options(options: Dict[str, Any]) -> Dict[str, Any]:
@@ -41,7 +41,17 @@ def store_reranks(knowledge: Any) -> bool:
     backend = config.get("reranker") if isinstance(config, dict) else None
     if not isinstance(backend, dict) or not backend.get("provider"):
         return False
-    return getattr(getattr(knowledge, "memory", None), "reranks", True) is not False
+    if getattr(knowledge, "reranks", None) is False:
+        return False
+    memory = getattr(knowledge, "memory", None)
+    if getattr(memory, "reranks", True) is False:
+        return False
+    if not hasattr(knowledge, "reranks") and not hasattr(memory, "reranks"):
+        logger.debug(
+            "Trusting store %s to apply configured reranker (no 'reranks' attribute)",
+            type(knowledge).__name__,
+        )
+    return True
 
 
 def _accepted(function, options):
@@ -98,20 +108,22 @@ class DefaultCitationFormatter:
             source = _extract_metadata_value(result, metadata, "source")
             filename = _extract_metadata_value(result, metadata, "filename")
             
-            if is_dict:
-                doc_id = result.get("id") or metadata.get("doc_id", "")
-            else:
-                doc_id = getattr(result, "id", None) or metadata.get("doc_id", "")
-                
-            chunk_id = metadata.get("chunk_id", "")
+            # Keep store IDs first, then recover RetrievalResult provenance.
+            # A zero index identifies the first passage.
+            doc_id = _extract_value(result, "id")
+            if doc_id in (None, ""):
+                doc_id = _extract_metadata_value(result, metadata, "doc_id")
+            chunk_id = _extract_metadata_value(result, metadata, "chunk_id")
+            if chunk_id in (None, ""):
+                chunk_id = _extract_metadata_value(result, metadata, "chunk_index")
             
             citation = Citation(
                 id=str(start_id + i),
                 source=filename or source or f"Source {start_id + i}",
                 text=text[:500] if text else "",  # Limit snippet length
                 score=float(score) if score else 0.0,
-                doc_id=str(doc_id) if doc_id else None,
-                chunk_id=str(chunk_id) if chunk_id else None,
+                doc_id=str(doc_id) if doc_id not in (None, "") else None,
+                chunk_id=str(chunk_id) if chunk_id not in (None, "") else None,
                 metadata=metadata,
             )
             citations.append(citation)

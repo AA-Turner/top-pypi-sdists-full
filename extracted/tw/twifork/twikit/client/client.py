@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import inspect
-import io
 import json
 import os
 import secrets
@@ -10,12 +10,16 @@ import re
 
 import warnings
 from functools import partial
+from http.cookiejar import CookieJar
 from typing import Any, AsyncGenerator, Awaitable, Callable, Literal
 from urllib.parse import urlparse
 
 import filetype
 import pyotp
-from httpx import AsyncClient, AsyncHTTPTransport, HTTPError, Request, Response
+from httpx import (
+    AsyncClient, AsyncHTTPTransport, Cookies, HTTPError, RemoteProtocolError,
+    Request, Response, Timeout, TooManyRedirects
+)
 from httpx._utils import URLPattern
 
 from .._captcha import Capsolver
@@ -33,6 +37,7 @@ from ..errors import (
     CouldNotTweet,
     Forbidden,
     InvalidMedia,
+    InvalidSession,
     NotFound,
     RequestTimeout,
     ServerError,
@@ -47,7 +52,7 @@ from ..errors import (
 from ..geo import Place, _places_from_response
 from ..group import Group, GroupMessage
 from ..list import List
-from ..message import Conversation, Message
+from ..message import Conversation, Message, _partner_id
 from ..notification import Notification
 from ..spaces import Spaces
 from ..streaming import Payload, StreamingSession, _payload_from_data
@@ -68,6 +73,7 @@ from ..utils import (
     find_entry_by_type,
     first_dict,
     last_cursor,
+    curl_proxy,
     httpx_transport_to_url,
     subobject
 )
@@ -127,12 +133,100 @@ class _TransactionSession:
     """
     Minimal session the transaction handshake needs, routed through
     Client._send so impersonate= applies to it too.
+
+    It works on a copy of the cookies, so nothing the page sets reaches the
+    client, and stops as soon as set_cookies() changed the account.
     """
     def __init__(self, client: Client) -> None:
         self._client = client
+        self._account = client.http.cookies
+        self._cookies = Cookies(self._account)
 
     async def request(self, method: str = 'GET', url: str = '', **kwargs):
-        return await self._client._send(method, url, **kwargs)
+        self._client._raise_if_account_changed(self._account)
+        return await self._client._send(
+            method, url, jar=self._cookies, **kwargs
+        )
+
+
+def _curl_timeout(timeout: Any) -> float | tuple[float, float] | None:
+    """
+    An httpx timeout as curl_cffi takes it. httpx limits every read and write
+    separately, curl the request as a whole.
+    """
+    timeout = Timeout(timeout)
+    if timeout.read is None or timeout.write is None:
+        # curl_cffi takes a connect limit only next to one for the request; a
+        # day stands for none.
+        return timeout.connect and (timeout.connect, 86400)
+    if timeout.connect == timeout.read == timeout.write:
+        return timeout.read
+    return timeout.connect or 0, max(timeout.read, timeout.write)
+
+
+def _curl_cookies(jar: Cookies, url: str) -> CookieJar:
+    """
+    The cookies as curl_cffi takes them, with their domain, path and secure
+    flag, so that curl sends only those that belong to the URL.
+    """
+    cookies = CookieJar()
+    for cookie in jar.jar:
+        cookie = copy.copy(cookie)
+        if not cookie.domain:
+            # httpx sends such a cookie to every host.
+            cookie.domain = urlparse(url).hostname or ''
+        # Without the dot it is exactly this host (RFC 6265), not its
+        # subdomains.
+        cookie.domain_specified = cookie.domain.startswith('.')
+        cookies.set_cookie(cookie)
+    return cookies
+
+
+def _cookies_from_export(cookies: list) -> dict:
+    """
+    Name and value of the cookies in a browser export that belong to X.
+
+    An export holds every site of the browser, and everything the client is
+    given goes to X. x.com and twitter.com can also be signed in to different
+    accounts in it; only the one on x.com is taken then.
+    """
+    # In the order in which they are preferred. A cookie without a domain can
+    # belong to either of the two.
+    sites = {DOMAIN: {}, '': {}, 'twitter.com': {}}
+    for cookie in cookies:
+        if not (isinstance(cookie, dict)
+                and 'name' in cookie and 'value' in cookie):
+            continue
+        domain = str(cookie.get('domain') or '').lower()
+        host = domain.lstrip('.')
+        for site in sites:
+            if host == site or (site and host.endswith(f'.{site}')):
+                break
+        else:
+            continue
+        # The session cookies are the ones for the whole site; X also leaves
+        # copies for single hosts, which are not renewed.
+        scope = (
+            (cookie.get('path') or '/') == '/',
+            domain == f'.{site}', host == site
+        )
+        name = cookie['name']
+        if name not in sites[site] or scope >= sites[site][name][0]:
+            sites[site][name] = (scope, cookie['value'])
+
+    account = None
+    result = {}
+    for found in sites.values():
+        if 'auth_token' in found:
+            token = found['auth_token'][1]
+            if account is None:
+                account = token
+            elif token != account:
+                # The rest of this site belongs to the other account too.
+                continue
+        for name, (_, value) in found.items():
+            result.setdefault(name, value)
+    return result
 
 
 def _conversation_author_id(item: dict) -> str | None:
@@ -150,6 +244,83 @@ def _conversation_author_id(item: dict) -> str | None:
         result = result['tweet']
     user = result.get('core', {}).get('user_results', {}).get('result', {})
     return user.get('rest_id')
+
+
+def _module_replies(client: Client, items: list, user_id: str) -> list[Tweet]:
+    """
+    The user's tweets out of a conversation on the Replies tab, each with the
+    tweets it answers in `reply_to` and the answers to it in `replies`.
+
+    The order of the entries does not say what answers what: two of them can
+    be replies to the same tweet. `in_reply_to` does. An entry without it is
+    read as a reply to the one before, the usual layout of this tab being
+    [what was replied to, the user's reply].
+    """
+    tweets = {}
+    parents = {}
+    own = []
+    previous = None
+    for item in items:
+        tweet = tweet_from_data(client, item)
+        if tweet is None:
+            previous = None
+            continue
+        tweets[tweet.id] = tweet
+        parents[tweet.id] = tweet.in_reply_to or previous
+        previous = tweet.id
+        if _conversation_author_id(item) == user_id:
+            own.append(tweet)
+
+    for tweet in own:
+        chain = [tweet]
+        parent = tweets.get(parents[tweet.id])
+        while parent is not None and parent not in chain:
+            chain.insert(0, parent)
+            parent = tweets.get(parents[parent.id])
+        # X can leave out a part of the chain, but the tweet the conversation
+        # started with is above every other one.
+        root = tweets.get(tweet._legacy.get('conversation_id_str'))
+        if root is not None and root not in chain:
+            chain.insert(0, root)
+        tweet.reply_to = chain[:-1]
+        tweet.replies = Result([
+            t for t in tweets.values()
+            if parents[t.id] == tweet.id and t is not tweet
+        ])
+    return own
+
+
+def _page_errors(
+    response: dict, key: str, *, allow_cursor: bool = False
+) -> list | None:
+    """
+    The errors of a page that came without the list `key`, or None.
+
+    An error next to a usable list is about a detail of it and does not
+    count. `allow_cursor` is for pages that can have nothing under `key` and
+    still carry the cursor to the next one.
+    """
+    if not isinstance(response, dict):
+        return None
+    data = response.get('data')
+    if isinstance(first_dict(data, key), list):
+        return None
+    entries = first_dict(data, 'entries')
+    if allow_cursor and isinstance(entries, list) and last_cursor(entries):
+        return None
+    return fatal_errors({'errors': response.get('errors')})
+
+
+def _raise_page_errors(
+    response: dict, message: str, key: str = 'instructions'
+) -> None:
+    """
+    Raises when X sent errors in place of a page, which otherwise reads as an
+    empty one. A timeline with nothing on it still has its `instructions`.
+    """
+    errors = _page_errors(response, key)
+    if errors:
+        raise TwitterException(errors[0].get('message') or message)
 
 
 class Client:
@@ -172,11 +343,8 @@ class Client:
     --------
     >>> client = Client(language='en-US')
 
-    >>> await client.login(
-    ...     auth_info_1='example_user',
-    ...     auth_info_2='email@example.com',
-    ...     password='00000000'
-    ... )
+    >>> # Cookies of a browser where the account is logged in
+    >>> client.set_cookies({'auth_token': '...', 'ct0': '...'})
     """
 
     def __init__(
@@ -199,6 +367,7 @@ class Client:
         # kwargs (verify, http2, ...); going through the `proxy` setter here
         # swapped in a bare transport and dropped them.
         self.http = AsyncClient(proxy=proxy, **kwargs)
+        self._proxy = proxy
         self.language = language
         # Optional curl_cffi transport: some X edges reject httpx's TLS fingerprint
         # with a 403 HTML page, so impersonate a browser when requested.
@@ -206,11 +375,20 @@ class Client:
         self._curl_session = None
         if impersonate is not None:
             from curl_cffi.requests import AsyncSession
-            self._curl_session = AsyncSession(proxy=proxy, impersonate=impersonate)
+            # curl_cffi's own default (30 s) stays unless a timeout was asked
+            # for: httpx's is 5 s, too short for a whole upload or download.
+            options = (
+                {'timeout': _curl_timeout(kwargs['timeout'])}
+                if 'timeout' in kwargs else {}
+            )
+            self._curl_session = AsyncSession(
+                proxy=curl_proxy(proxy), impersonate=impersonate, **options
+            )
         self.captcha_solver = captcha_solver
         if captcha_solver is not None:
             captcha_solver.client = self
         self.client_transaction = ClientTransaction()
+        self._handshake_lock = asyncio.Lock()
 
         self._token = TOKEN
         self._user_id = None
@@ -221,14 +399,30 @@ class Client:
         self.v11 = V11Client(self)
         # Spaces (create/join/listen/speak/end/chat) — see twikit/spaces.py
         self.spaces = Spaces(self)
+
+        # Cookies given as a dict carry no domain, and httpx sends those to
+        # every host. A jar that names its domains is left as it is.
+        for cookie in list(self.http.cookies.jar):
+            if cookie.domain in ('', DOMAIN):
+                self._set_cookie(cookie.name, cookie.value)
         # Headers of the most recent response. X reports the remaining budget
         # on every call, but until now it was only reachable from a 429, which
         # is exactly one request too late to be useful.
         self._response_headers: dict | None = None
 
-    async def _send(self, method, url, **kwargs) -> Response:
+    async def _send(
+        self, method, url, jar: Cookies | None = None, **kwargs
+    ) -> Response:
+        # Held on to for the whole request: another account gets a new jar,
+        # and what X sets in answer to the previous one must not end up there.
+        if jar is None:
+            jar = self.http.cookies
         if self._curl_session is None:
-            return await self.http.request(method, url, **kwargs)
+            # httpx stores response cookies in the client that sent the
+            # request, so send from a view of it that keeps this jar.
+            http = copy.copy(self.http)
+            http._cookies = jar
+            return await http.request(method, url, **kwargs)
         # Route through curl_cffi, sharing the httpx cookie jar both ways so that
         # ct0, auth and cookie persistence keep working unchanged.
         #
@@ -242,6 +436,8 @@ class Client:
                 'headers', 'params', 'data', 'json', 'timeout'
             ) if key in kwargs
         }
+        if 'timeout' in forwarded:
+            forwarded['timeout'] = _curl_timeout(forwarded['timeout'])
         files = kwargs.get('files')
         if files:
             # curl_cffi has no `files=`; it wants a CurlMime. Translate the
@@ -264,54 +460,67 @@ class Client:
                     data=payload
                 )
             forwarded['multipart'] = mime
-        # curl_cffi spells this allow_redirects and defaults it to True, httpx
-        # calls it follow_redirects and defaults to False. Passing it only when
-        # the caller did left the two transports disagreeing on every other
-        # call, so turning impersonate= on silently started following redirects
-        # - including the /account/access bounce this client checks for.
-        forwarded['allow_redirects'] = kwargs.get('follow_redirects', False)
-        # Handing curl_cffi the whole jar as a flat dict strips the domains and
-        # sends every cookie to whatever host is being called - measured:
-        # auth_token, ct0, kdt and twid all went to abs.twimg.com on the
-        # handshake fetch, and to pbs.twimg.com on media downloads. Send only
-        # what belongs to this host.
-        sent = self._cookies_for(url)
-        r = await self._curl_session.request(
-            method, url,
-            cookies=sent,
-            **forwarded
-        )
-        # `Cookies.items()` looks up each name and raises CookieConflict as soon
-        # as one exists for two hosts - and X sets twid on both api.x.com and
-        # abs.twimg.com during the handshake, so the first v1.1 call after it
-        # killed the client. Walk the jar, which carries the domain with it.
-        #
-        # `r.cookies` is the curl session jar, not this response's Set-Cookie,
-        # so copying it wholesale re-imported a host-scoped duplicate of every
-        # cookie we had just sent - which is what resurrected the previous
-        # account's auth_token after a rotation. Take only what actually
-        # changed.
-        for cookie in r.cookies.jar:
-            if sent.get(cookie.name) == cookie.value:
-                continue
-            self.http.cookies.set(
-                cookie.name, cookie.value, domain=cookie.domain or ''
+        # Redirects are followed here and only when asked for, as httpx does:
+        # curl reports the headers of the last answer alone, so a cookie set
+        # or deleted on the way would be lost, and the handshake has to know
+        # that the request ended up on /account/access.
+        for _ in range(self.http.max_redirects + 1):
+            # Handing curl_cffi a flat dict strips the domains and sends every
+            # cookie to whatever host is being called - measured: auth_token,
+            # ct0, kdt and twid all went to abs.twimg.com on the handshake
+            # fetch, and to pbs.twimg.com on media downloads.
+            try:
+                r = await self._curl_session.request(
+                    method, url,
+                    cookies=_curl_cookies(jar, url),
+                    allow_redirects=False,
+                    **forwarded
+                )
+            finally:
+                # Every request supplies its cookies explicitly, so curl's own
+                # jar is not state we need - and leaving it to accumulate, also
+                # after a failed request, lets the two jars drift and merge
+                # conflicting values into one Cookie header.
+                self._curl_session.cookies.clear()
+            response = Response(
+                status_code=r.status_code,
+                # curl_cffi already decompressed the body; drop encoding/length
+                # headers so httpx doesn't try to decode it a second time.
+                headers=[
+                    (k, v) for k, v in r.headers.multi_items()
+                    if k.lower() not in ('content-encoding', 'content-length')
+                ],
+                content=r.content,
+                request=Request(
+                    method, url, params=forwarded.get('params'),
+                    headers=forwarded.get('headers')
+                ),
             )
-        # Every request supplies its cookies explicitly, so curl's own jar is
-        # not state we need - and leaving it to accumulate lets the two jars
-        # drift and merge conflicting values into one Cookie header.
-        self._curl_session.cookies.clear()
-        # curl_cffi already decompressed the body; drop encoding/length headers
-        # so httpx doesn't try to decode it a second time.
-        resp_headers = {
-            k: v for k, v in r.headers.items()
-            if k.lower() not in ('content-encoding', 'content-length')
-        }
-        return Response(
-            status_code=r.status_code,
-            headers=resp_headers,
-            content=r.content,
-            request=Request(method, url),
+            # Read from this answer, not from `r.cookies`: that is the curl
+            # session jar, with the cookies just sent among them and without
+            # the deleted ones, and copying it back is what resurrected the
+            # previous account's auth_token after a rotation.
+            jar.extract_cookies(response)
+            if not (kwargs.get('follow_redirects', False)
+                    and response.has_redirect_location):
+                return response
+            # httpx decides what the next request looks like, so both
+            # transports follow a redirect alike.
+            request = self.http._build_redirect_request(
+                response.request, response
+            )
+            if request.method != method:
+                for key in ('data', 'json', 'multipart'):
+                    forwarded.pop(key, None)
+            forwarded.pop('params', None)
+            if 'authorization' not in request.headers:
+                forwarded['headers'] = {
+                    k: v for k, v in (forwarded.get('headers') or {}).items()
+                    if k.lower() != 'authorization'
+                }
+            method, url = request.method, str(request.url)
+        raise TooManyRedirects(
+            'Exceeded maximum allowed redirects.', request=request
         )
 
     @property
@@ -341,30 +550,39 @@ class Client:
     ) -> tuple[dict | Any, Response]:
         ':meta private:'
         headers = kwargs.pop('headers', {})
+        # The account this call is for, and the ct0 its headers were built with.
+        account = self.http.cookies
+        csrf_token = self._get_csrf_token()
 
         if not self.client_transaction.is_inited():
-            cookies_backup = self.get_cookies().copy()
             ct_headers = {
-                'Accept-Language': f'{self.language},{self.language.split("-")[0]};q=0.9',
+                'Accept-Language': f'{self.language},{(self.language or "").split("-")[0]};q=0.9',
                 'Cache-Control': 'no-cache',
                 'Referer': f'https://{DOMAIN}',
                 'User-Agent': self._user_agent
             }
-            # The handshake used to go out on raw httpx, so impersonate= did
-            # not cover the very first (and most filtered) request - users set
-            # it to get past Cloudflare and still got 403 here.
-            await self.client_transaction.init(
-                _TransactionSession(self), ct_headers
-            )
-            # Internal restore: must not invalidate the handshake we just did.
-            self._restore_cookies(cookies_backup)
+            if self.language is None:
+                del ct_headers['Accept-Language']
+            async with self._handshake_lock:
+                # The handshake used to go out on raw httpx, so impersonate=
+                # did not cover the very first (and most filtered) request -
+                # users set it to get past Cloudflare and still got 403 here.
+                if not self.client_transaction.is_inited():
+                    await self.client_transaction.init(
+                        _TransactionSession(self), ct_headers
+                    )
+            self._raise_if_account_changed(account)
+            csrf_token = self._renew_csrf_header(headers, csrf_token)
 
         tid = self.client_transaction.generate_transaction_id(method=method, path=urlparse(url).path)
         headers['X-Client-Transaction-Id'] = tid
 
-        cookies_backup = self.get_cookies().copy()
         response = await self._send(method, url, headers=headers, **kwargs)
-        self._response_headers = dict(response.headers)
+        # Only the lookup in _get_user_state() passes check_user_state=False.
+        # The caller never asked for it, so rate_limit_remaining must not
+        # describe it.
+        if check_user_state:
+            self._response_headers = dict(response.headers)
         self._remove_duplicate_ct0_cookie()
 
         try:
@@ -388,34 +606,28 @@ class Client:
 
             if error_code == 326:
                 # Account unlocking
-                if self.captcha_solver is None:
+                if self.captcha_solver is None or not auto_unlock:
                     raise AccountLocked(
                         'Your account is locked. Visit '
                         f'https://{DOMAIN}/account/access to unlock it.'
                     )
-                if auto_unlock:
-                    await self.unlock()
-                    self._restore_cookies(cookies_backup)
-                    # The retry used to go out without headers, so a freshly
-                    # unlocked account still got 401 - the whole unlock path
-                    # was effectively dead. The id also has to be minted
-                    # again: it encodes a timestamp and X enforces the header
-                    # selectively, so replaying the failed attempt's id is
-                    # exactly the stale-id case that answers 404.
-                    headers['X-Client-Transaction-Id'] = (
-                        self.client_transaction.generate_transaction_id(
-                            method=method, path=urlparse(url).path
-                        )
-                    )
-                    response = await self._send(
-                        method, url, headers=headers, **kwargs
-                    )
-                    self._response_headers = dict(response.headers)
-                    self._remove_duplicate_ct0_cookie()
-                    try:
-                        response_data = response.json()
-                    except json.decoder.JSONDecodeError:
-                        response_data = response.text
+                # Never unlock, or repeat this with, another account.
+                self._raise_if_account_changed(account)
+                await self.unlock()
+                self._raise_if_account_changed(account)
+                # X renews cookies while unlocking; keep them, and sign the
+                # repeated request with what the jar holds now.
+                self._renew_csrf_header(headers, csrf_token)
+                # A whole new request: it needs its own transaction id (that
+                # encodes a timestamp, and X answers a stale one with 404), a
+                # handshake if the keys were reset meanwhile, and the same
+                # errors raised if the account turns out to be still locked.
+                return await self.request(
+                    method, url, auto_unlock=False,
+                    raise_exception=raise_exception,
+                    check_user_state=check_user_state,
+                    headers=headers, **kwargs
+                )
 
         status_code = response.status_code
 
@@ -436,7 +648,9 @@ class Client:
                 # `_get_user_state()` itself — otherwise a 429 on the nested
                 # user_state GET would re-enter this branch, call
                 # `_get_user_state()` again, and loop until RecursionError.
-                if check_user_state and await self._get_user_state() == 'suspended':
+                # The state of another account says nothing about this one.
+                if (check_user_state and self.http.cookies is account
+                        and await self._get_user_state() == 'suspended'):
                     raise AccountSuspended(message, headers=response.headers)
                 raise TooManyRequests(message, headers=response.headers)
             elif 500 <= status_code < 600:
@@ -445,6 +659,33 @@ class Client:
                 raise TwitterException(message, headers=response.headers)
 
         return response_data, response
+
+    def _raise_if_account_changed(self, account: Cookies) -> None:
+        """
+        Stop a call when the account changed while it waited: going on would
+        do with one account what was asked of another. ``account`` is the
+        ``http.cookies`` the call started with.
+        """
+        if self.http.cookies is not account:
+            raise ClientTransactionError(
+                'The cookies were replaced with another account, or the client '
+                'was logged out, while this call was still waiting, so it was '
+                'not carried out. Repeat it if the new account should make it.'
+            )
+
+    def _renew_csrf_header(
+        self, headers: dict, csrf_token: str | None
+    ) -> str | None:
+        """
+        Brings headers built before a wait up to date: X may have renewed ct0
+        in answer to another request since. ``csrf_token`` is the ct0 they were
+        built with; a token the caller chose itself is left alone.
+        """
+        current = self._get_csrf_token()
+        for key, value in headers.items():
+            if key.lower() == 'x-csrf-token' and value == csrf_token:
+                headers[key] = current
+        return current
 
     async def get(self, url, **kwargs) -> tuple[dict | Any, Response]:
         ':meta private:'
@@ -472,6 +713,14 @@ class Client:
             self.http.cookies.jar.clear(
                 cookie.domain, cookie.path, cookie.name
             )
+        # X renews ct0 for .x.com only. The old one left under .twitter.com
+        # was then read for the CSRF header, and every later request failed
+        # with 403, code 353.
+        ct0 = self.http.cookies.get('ct0', domain=f'.{DOMAIN}', path='/')
+        if ct0 is not None:
+            for domain in COOKIE_DOMAINS:
+                if self.http.cookies.get('ct0', domain=domain, path='/') != ct0:
+                    self.http.cookies.set('ct0', ct0, domain=domain)
 
     @property
     def proxy(self) -> str:
@@ -486,6 +735,11 @@ class Client:
     @proxy.setter
     def proxy(self, url: str) -> None:
         self.http._mounts = {URLPattern('all://'): AsyncHTTPTransport(proxy=url)}
+        self._proxy = url
+        if self._curl_session is not None:
+            # With impersonate= the requests go out here, and kept using the
+            # proxy the client was created with.
+            self._curl_session.proxies = {'all': curl_proxy(url)} if url else {}
 
     def _get_csrf_token(self) -> str:
         """
@@ -623,13 +877,10 @@ class Client:
 
         Examples
         --------
-        >>> await client.login(
-        ...     auth_info_1='example_user',
-        ...     auth_info_2='email@example.com',
-        ...     password='00000000'
-        ... )
+        >>> # Instead of login(), which X no longer accepts
+        >>> client.load_cookies('cookies.json')
         """
-        self.http.cookies.clear()
+        self._start_session()
 
         if cookies_file and os.path.exists(cookies_file):
             self.load_cookies(cookies_file)
@@ -841,17 +1092,34 @@ class Client:
         :func:`set_cookies` or :func:`load_cookies` gives it a new session.
         A cookie file saved before the call holds the dead session - discard
         it, a client loaded from it gets InvalidSession. If X refuses the
-        logout the exception is raised and the cookies are left alone.
+        logout the exception is raised and the cookies are left alone. An
+        account chosen with :func:`set_delegate_account` is dropped as well.
         """
+        account = self.http.cookies
         response, _ = await self.v11.account_logout()
+        if self.http.cookies is not account:
+            # set_cookies() was faster; the session it set is not the one
+            # that was logged out.
+            return response
         # Left in the jar they looked like a session, got saved by
         # save_cookies() and answered InvalidSession on every later call.
-        self.http.cookies.clear()
-        if self._curl_session is not None:
-            self._curl_session.cookies.clear()
+        self._start_session()
+        self._act_as = None
+        return response
+
+    def _start_session(self, cookies: Cookies | None = None) -> None:
+        """
+        Leaves the current account, with everything that was kept for it.
+
+        The next one gets a cookie jar of its own. Requests of the previous
+        account may still be running, and what X sets in answer to them used
+        to end up among the new account's cookies.
+        """
+        self.http.cookies = cookies
         self._user_id = None
         self.client_transaction.reset()
-        return response
+        # Spaces logs in to its own API and kept acting as the old account.
+        self.spaces = Spaces(self)
 
     async def unlock(self) -> None:
         """
@@ -870,6 +1138,8 @@ class Client:
 
         Raises
         ------
+        ValueError
+            If the client was created without a `captcha_solver`.
         UnlockUnavailable
             If X asks for something this method cannot do. Its ``reason``
             names it; it is an :class:`AccountLocked`.
@@ -881,7 +1151,16 @@ class Client:
         if self.captcha_solver is None:
             raise ValueError('Captcha solver is not provided.')
 
-        response, html = await self.captcha_solver.get_unlock_html()
+        # A solver shared by several clients points at the last one made with
+        # it, and would fetch and submit that one's page.
+        solver = self.captcha_solver
+        if getattr(solver, 'client', None) is not self:
+            solver = copy.copy(solver)
+            solver.client = self
+        account = self.http.cookies
+
+        response, html = await solver.get_unlock_html()
+        self._raise_if_account_changed(account)
         if await self._raise_if_unlock_unavailable(response):
             return
 
@@ -907,30 +1186,32 @@ class Client:
                 # where the flow really is (seen live: "Account unlocked"
                 # with Continue to X a moment later).
                 reread = True
-                response, html = await self.captcha_solver.get_unlock_html()
+                response, html = await solver.get_unlock_html()
+                self._raise_if_account_changed(account)
                 if await self._raise_if_unlock_unavailable(response):
                     return
                 continue
             if presses == 3 or not has_button:
                 break
             presses += 1
-            response, html = await self.captcha_solver.confirm_unlock(
+            response, html = await solver.confirm_unlock(
                 html.authenticity_token,
                 html.assignment_token,
                 ui_metrics=True,
                 nsi=html.nsi,
             )
+            self._raise_if_account_changed(account)
             if await self._raise_if_unlock_unavailable(response):
                 return
 
-        cookies_backup = self.get_cookies().copy()
-        max_unlock_attempts = self.captcha_solver.max_attempts
+        max_unlock_attempts = solver.max_attempts
         attempt = 0
         while attempt < max_unlock_attempts:
             attempt += 1
 
             if html.authenticity_token is None:
-                response, html = await self.captcha_solver.get_unlock_html()
+                response, html = await solver.get_unlock_html()
+                self._raise_if_account_changed(account)
                 if await self._raise_if_unlock_unavailable(response):
                     return
 
@@ -944,25 +1225,26 @@ class Client:
                     'no_challenge'
                 )
 
-            result = self.captcha_solver.solve_funcaptcha(html.blob)
+            result = solver.solve_funcaptcha(html.blob)
             if result['errorId'] == 1:
                 continue
 
-            self._restore_cookies(cookies_backup)
-            response, html = await self.captcha_solver.confirm_unlock(
+            response, html = await solver.confirm_unlock(
                 html.authenticity_token,
                 html.assignment_token,
                 result['solution']['token'],
                 nsi=html.nsi,
             )
+            self._raise_if_account_changed(account)
 
             if html.finish_button:
-                response, html = await self.captcha_solver.confirm_unlock(
+                response, html = await solver.confirm_unlock(
                     html.authenticity_token,
                     html.assignment_token,
                     ui_metrics=True,
                     nsi=html.nsi,
                 )
+                self._raise_if_account_changed(account)
             # `next_request` is only ever populated by httpx's own redirect
             # machinery, and the Response synthesised for the curl_cffi
             # transport never goes through it - so with impersonate= set this
@@ -1061,11 +1343,15 @@ class Client:
         # dict(jar) raises CookieConflict as soon as X sets the same name for
         # two domains - __cf_bm does exactly that - and this is called on
         # every transaction-id handshake, so the whole client would die on a
-        # duplicate. Walk the jar instead, last value wins.
+        # duplicate. Walk the jar instead, last value wins - unless there is one
+        # for .x.com: X renews ct0 there only, so any other copy can be old.
         cookies = {}
+        renewed = {}
         for cookie in self.http.cookies.jar:
             cookies[cookie.name] = cookie.value
-        return cookies
+            if cookie.domain == f'.{DOMAIN}' and cookie.path == '/':
+                renewed[cookie.name] = cookie.value
+        return cookies | renewed
 
     def save_cookies(self, path: str) -> None:
         """
@@ -1090,26 +1376,6 @@ class Client:
         """
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(self.get_cookies(), f)
-
-    def _cookies_for(self, url: str) -> dict:
-        """Cookies from the jar that belong to this URL's host."""
-        host = urlparse(url).hostname or ''
-        cookies = {}
-        for cookie in self.http.cookies.jar:
-            domain = cookie.domain or ''
-            if not domain:
-                cookies[cookie.name] = cookie.value
-            elif domain.startswith('.'):
-                # Domain cookie: this host and everything under it.
-                base = domain[1:]
-                if host == base or host.endswith('.' + base):
-                    cookies[cookie.name] = cookie.value
-            elif host == domain:
-                # Host-only cookie (RFC 6265): exactly this host, not its
-                # subdomains. Suffix-matching these sent a cookie X scoped to
-                # x.com out to every *.x.com host as well.
-                cookies[cookie.name] = cookie.value
-        return cookies
 
     def _set_cookie(self, name: str, value: str) -> None:
         ''':meta private:'''
@@ -1136,12 +1402,6 @@ class Client:
         for domain in COOKIE_DOMAINS:
             self.http.cookies.set(name, value, domain=domain)
 
-    def _restore_cookies(self, cookies: dict) -> None:
-        ''':meta private:'''
-        self.http.cookies.clear()
-        for key, value in dict(cookies).items():
-            self._set_cookie(key, value)
-
     def set_cookies(
         self, cookies: dict | list, clear_cookies: bool = False
     ) -> None:
@@ -1156,7 +1416,18 @@ class Client:
             as exported by a browser / Playwright / the "EditThisCookie"
             extension (each item a dict with ``name`` and ``value``) is also
             accepted, so you can log in once in a real browser and reuse the
-            exported jar directly.
+            exported jar directly. Items whose ``domain`` is another site than
+            x.com or twitter.com are left out. If the two sites are signed in
+            to different accounts, the one on x.com is used.
+        clear_cookies : :class:`bool`, default=False
+            Whether to drop the cookies the client already has. With an
+            ``auth_token`` other than the current one they are dropped
+            either way, since they belong to the previous account.
+
+        Raises
+        ------
+        ValueError
+            If a list holds cookies, but none of them for X.
 
         Examples
         --------
@@ -1175,12 +1446,27 @@ class Client:
         # sequence element", so normalise it here - login once in a browser,
         # export the jar, reuse it as-is.
         if isinstance(cookies, list):
-            cookies = {
-                c['name']: c['value']
-                for c in cookies
-                if isinstance(c, dict) and 'name' in c and 'value' in c
-            }
-        if clear_cookies:
+            exported = cookies
+            cookies = _cookies_from_export(exported)
+            if exported and not cookies:
+                # Carrying on would leave the previous account active.
+                raise ValueError(
+                    f'The list holds no cookies of {DOMAIN}; export them from '
+                    'a browser that is logged in to X.'
+                )
+        account = self.get_cookies().get('auth_token')
+        new_account = dict(cookies).get(
+            'auth_token', None if clear_cookies else account
+        )
+        if new_account != account:
+            # Only what was set before there was an account is carried over:
+            # the ct0, twid and kdt of the previous one used to be sent along
+            # with the new auth_token.
+            self._start_session(
+                self.http.cookies if account is None and not clear_cookies
+                else None
+            )
+        elif clear_cookies:
             self.http.cookies.clear()
         # Updating from a plain dict produces cookies with no domain, and
         # httpx sends those to *every* host - the handshake alone would ship
@@ -1256,6 +1542,8 @@ class Client:
         ):
             raise ValueError(f'Invalid user id: {user_id!r}')
         self._act_as = user_id
+        # X names the delegated account as the own one from here on.
+        self._user_id = None
 
     async def user_id(self) -> str:
         """
@@ -1263,9 +1551,14 @@ class Client:
         """
         if self._user_id is not None:
             return self._user_id
+        account = self.http.cookies
         response, _ = await self.v11.settings()
-        screen_name = response['screen_name']
-        self._user_id = (await self.get_user_by_screen_name(screen_name)).id
+        self._raise_if_account_changed(account)
+        user = await self.get_user_by_screen_name(response['screen_name'])
+        # Keeping the id of a replaced account addressed the wrong "me" in
+        # every later call.
+        self._raise_if_account_changed(account)
+        self._user_id = user.id
         return self._user_id
 
     async def user(self) -> User:
@@ -1292,17 +1585,18 @@ class Client:
         --------
         >>> client.load_cookies('cookies.json')
         >>> if not await client.is_logged_in():
-        ...     await client.login(...)
+        ...     raise SystemExit('The session expired, export the cookies again.')
 
         Note
         ----
         This only reports whether X still accepts the session. A locked or
-        suspended account answers False as well.
+        suspended account answers False as well. Other handshake errors are
+        raised, since they say nothing about the cookies.
         """
         try:
             response, _ = await self.v11.settings()
         except (Unauthorized, Forbidden, AccountLocked, AccountSuspended,
-                ClientTransactionError):
+                InvalidSession):
             return False
         except HTTPError:
             raise
@@ -1332,7 +1626,7 @@ class Client:
             The type of tweets to retrieve.
         count : :class:`int`, default=20
             The number of tweets to retrieve, between 1 and 20.
-        cursor : :class:`str`, default=20
+        cursor : :class:`str`, default=None
             Token to retrieve more tweets.
 
         Returns
@@ -1487,7 +1781,12 @@ class Client:
         ...
         """
         response, _ = await self.gql.search_timeline(query, 'People', count, cursor)
-        items = first_dict(response, 'entries', [])
+        errors = _page_errors(response, 'entries')
+        if errors:
+            raise TwitterException(
+                errors[0].get('message', 'Failed to search users.')
+            )
+        items = first_dict(response, 'entries') or []
         next_cursor = last_cursor(items)
 
         results = []
@@ -1526,6 +1825,7 @@ class Client:
             similar to the specified tweet.
         """
         response, _ = await self.gql.similar_posts(tweet_id)
+        _raise_page_errors(response, 'Failed to retrieve similar tweets.')
         items_ = find_dict(response, 'entries', find_one=True)
         results = []
         if not items_:
@@ -1581,6 +1881,7 @@ class Client:
         ...
         """
         response, _ = await self.gql.user_highlights_tweets(user_id, count, cursor)
+        _raise_page_errors(response, 'Failed to retrieve the highlights.')
 
         instructions = first_dict(response, 'instructions', [])
         instruction = find_entry_by_type(instructions, 'TimelineAddEntries')
@@ -1700,6 +2001,28 @@ class Client:
                 wait_for_completion = False
 
         total_bytes = len(binary)
+        account = self.http.cookies
+        delegate = self._act_as
+
+        def raise_if_changed():
+            # X ties the media to whoever sent INIT, so every later part has
+            # to come from the same account, acting as the same one.
+            self._raise_if_account_changed(account)
+            if self._act_as != delegate:
+                raise ClientTransactionError(
+                    'The delegated account was changed during the upload, so '
+                    'it was not finished. Repeat it if the new one should '
+                    'make it.'
+                )
+
+        async def append(segment_index, chunk):
+            # A task starts later than it is created.
+            raise_if_changed()
+            # Bytes, not a stream: repeated after an unlock, a stream that was
+            # read already went out as an empty part.
+            await self.v11.upload_media_append(
+                is_long_video, media_id, segment_index, chunk
+            )
 
         # ============ INIT =============
         response, _ = await self.v11.upload_media_init(
@@ -1707,35 +2030,31 @@ class Client:
         )
         media_id = response['media_id']
         # =========== APPEND ============
-        segment_index = 0
-        bytes_sent = 0
         MAX_SEGMENT_SIZE = 8 * 1024 * 1024  # The maximum segment size is 8 MB
-        append_tasks = []
-        chunk_streams: list[io.BytesIO] = []
-
-        while bytes_sent < total_bytes:
-            chunk = binary[bytes_sent:bytes_sent + MAX_SEGMENT_SIZE]
-            chunk_stream = io.BytesIO(chunk)
-            coro = self.v11.upload_media_append(is_long_video, media_id, segment_index, chunk_stream)
-            append_tasks.append(asyncio.create_task(coro))
-            chunk_streams.append(chunk_stream)
-
-            segment_index += 1
-            bytes_sent += len(chunk)
-
-        append_gather = asyncio.gather(*append_tasks)
-        await append_gather
-
-        # Close chunk streams
-        for chunk_stream in chunk_streams:
-            chunk_stream.close()
+        append_tasks = [
+            asyncio.create_task(
+                append(segment_index, binary[start:start + MAX_SEGMENT_SIZE])
+            )
+            for segment_index, start in enumerate(
+                range(0, total_bytes, MAX_SEGMENT_SIZE)
+            )
+        ]
+        try:
+            await asyncio.gather(*append_tasks)
+        finally:
+            # After a failed part the others went on sending for nothing.
+            for task in append_tasks:
+                task.cancel()
+            await asyncio.gather(*append_tasks, return_exceptions=True)
 
         # ========== FINALIZE ===========
+        raise_if_changed()
         await self.v11.upload_media_finelize(is_long_video, media_id)
         # ===============================
 
         if wait_for_completion:
             while True:
+                raise_if_changed()
                 state = await self.check_media_status(media_id, is_long_video)
                 processing_info = state['processing_info']
                 if 'error' in processing_info:
@@ -1860,7 +2179,10 @@ class Client:
         Parameters
         ----------
         selected_choice : :class:`str`
-            The label of the selected choice for the vote.
+            The number of the choice ('1', '2', ...), or its label. X only
+            accepts the number, so for a label the tweet is fetched first to
+            look it up. A label that reads like a number ('1' to '4') is
+            taken for the number; :func:`.Poll.vote` tells them apart.
         card_uri : :class:`str`
             The URI of the poll card.
         tweet_id : :class:`str`
@@ -1871,8 +2193,22 @@ class Client:
         -------
         :class:`Poll`
             The Poll object representing the updated poll after voting.
+
+        Raises
+        ------
+        :exc:`ValueError` : If the poll has no such choice.
         """
-        response, _ = await self.v11.vote(selected_choice, card_uri, tweet_id, card_name)
+        choice = str(selected_choice)
+        if choice not in ('1', '2', '3', '4'):
+            account = self.http.cookies
+            poll = (await self.get_tweet_by_id(tweet_id)).poll
+            self._raise_if_account_changed(account)
+            choice = poll and poll._choice_number(selected_choice)
+            if not choice:
+                raise ValueError(
+                    f'The poll has no choice {selected_choice!r}.'
+                )
+        response, _ = await self.v11.vote(choice, card_uri, tweet_id, card_name)
         card_data = {
             'rest_id': response['card']['url'],
             'legacy': response['card']
@@ -1977,6 +2313,8 @@ class Client:
                 'mentioned': 'ByInvitation'
             }[conversation_control]
 
+        # Rich text selects CreateNoteTweet even for a short post.
+        is_note_tweet = is_note_tweet or richtext_options is not None
         response, _ = await self.gql.create_tweet(
             is_note_tweet, text, media_entities, poll_uri,
             reply_to, attachment_url, community_id, share_with_followers,
@@ -2032,7 +2370,7 @@ class Client:
         ...     await client.upload_media('image2.png')
         ... ]
         >>> await client.create_scheduled_tweet(
-        ...     scheduled_time
+        ...     scheduled_time,
         ...     tweet_text,
         ...     media_ids=media_ids
         ... )
@@ -2064,7 +2402,7 @@ class Client:
         Examples
         --------
         >>> tweet_id = '0000000000'
-        >>> await delete_tweet(tweet_id)
+        >>> await client.delete_tweet(tweet_id)
         """
         data, response = await self.gql.delete_tweet(tweet_id)
         _raise_for_refusal(data, 'Failed to delete the tweet.')
@@ -2088,7 +2426,7 @@ class Client:
         Examples
         --------
         >>> target_screen_name = 'example_user'
-        >>> user = await client.get_user_by_name(target_screen_name)
+        >>> user = await client.get_user_by_screen_name(target_screen_name)
         >>> print(user)
         <User id="...">
         """
@@ -2121,8 +2459,8 @@ class Client:
 
         Examples
         --------
-        >>> target_screen_name = '000000000'
-        >>> user = await client.get_user_by_id(target_screen_name)
+        >>> user_id = '000000000'
+        >>> user = await client.get_user_by_id(user_id)
         >>> print(user)
         <User id="000000000">
         """
@@ -2217,7 +2555,12 @@ class Client:
         self, tweet_id: str, cursor: str
     ) -> Result[Tweet]:
         response, _ = await self.gql.tweet_detail(tweet_id, cursor)
-        entries = first_dict(response, 'entries', [])
+        errors = _page_errors(response, 'entries')
+        if errors:
+            raise TweetNotAvailable(
+                errors[0].get('message', 'The tweet is not available.')
+            )
+        entries = first_dict(response, 'entries') or []
 
         results = []
         for entry in entries:
@@ -2254,7 +2597,12 @@ class Client:
         self, tweet_id: str, cursor: str
     ) -> Result[Tweet]:
         response, _ = await self.gql.tweet_detail(tweet_id, cursor)
-        items = first_dict(response, 'moduleItems', [])
+        errors = _page_errors(response, 'moduleItems')
+        if errors:
+            raise TweetNotAvailable(
+                errors[0].get('message', 'The tweet is not available.')
+            )
+        items = first_dict(response, 'moduleItems') or []
         results = []
         for item in items:
             if 'tweet' not in item['entryId']:
@@ -2283,7 +2631,7 @@ class Client:
         Examples
         --------
         >>> target_tweet_id = '...'
-        >>> tweet = client.get_tweet_by_id(target_tweet_id)
+        >>> tweet = await client.get_tweet_by_id(target_tweet_id)
         >>> print(tweet)
         <Tweet id="...">
         """
@@ -2752,6 +3100,9 @@ class Client:
             List of ScheduledTweet objects representing the scheduled tweets.
         """
         response, _ = await self.gql.fetch_scheduled_tweets()
+        _raise_page_errors(
+            response, 'Failed to retrieve the scheduled tweets.', 'scheduled_tweet_list'
+        )
         tweets = first_dict(response, 'scheduled_tweet_list', [])
         return [ScheduledTweet(self, tweet) for tweet in tweets]
 
@@ -2782,6 +3133,7 @@ class Client:
         type1: favoriters
         """
         response, _ = await f(tweet_id, count, cursor)
+        _raise_page_errors(response, 'Failed to retrieve the users.')
         items_ = find_dict(response, 'entries', True)
         if not items_:
             return Result([])
@@ -2833,11 +3185,11 @@ class Client:
         Examples
         --------
         >>> tweet_id = '...'
-        >>> retweeters = client.get_retweeters(tweet_id)
+        >>> retweeters = await client.get_retweeters(tweet_id)
         >>> print(retweeters)
         [<User id="...">, <User id="...">, ..., <User id="...">]
 
-        >>> more_retweeters = retweeters.next()  # Retrieve more retweeters.
+        >>> more_retweeters = await retweeters.next()  # Retrieve more retweeters.
         >>> print(more_retweeters)
         [<User id="...">, <User id="...">, ..., <User id="...">]
         """
@@ -2899,7 +3251,7 @@ class Client:
         Examples
         --------
         >>> note_id = '...'
-        >>> note = client.get_community_note(note_id)
+        >>> note = await client.get_community_note(note_id)
         >>> print(note)
         <CommunityNote id="...">
         """
@@ -2948,7 +3300,7 @@ class Client:
         If you only have the screen name, you can get the user id as follows:
 
         >>> screen_name = 'example_user'
-        >>> user = client.get_user_by_screen_name(screen_name)
+        >>> user = await client.get_user_by_screen_name(screen_name)
         >>> user_id = user.id
 
         >>> tweets = await client.get_user_tweets(user_id, 'Tweets', count=20)
@@ -3047,7 +3399,7 @@ class Client:
         # than among the entries, so iterating the entries alone silently drops
         # it. It belongs at the top, the way the profile shows it, and only on
         # the first page - otherwise every page would repeat it.
-        pinned_ids = set()
+        pinned_ids = {}
         if tweet_type == 'Tweets' and cursor is None:
             for instruction in instructions:
                 if instruction.get('type') != 'TimelinePinEntry':
@@ -3055,7 +3407,7 @@ class Client:
                 pinned = instruction.get('entry', {}).get('content', {})
                 pinned_tweet = tweet_from_data(self, pinned.get('itemContent', {}))
                 if pinned_tweet is not None:
-                    pinned_ids.add(pinned_tweet.id)
+                    pinned_ids[pinned_tweet.id] = len(results)
                     results.append(pinned_tweet)
 
         for item in items:
@@ -3076,43 +3428,15 @@ class Client:
                     # first entry hands back somebody else's tweet - the
                     # opposite of what the tab is for. Emit the user's own
                     # entries and keep the rest as context.
-                    own = [
-                        t for t in tweets
-                        if _conversation_author_id(t) == user_id
-                    ]
-                    context = [
-                        t for t in tweets
-                        if _conversation_author_id(t) != user_id
-                    ]
-                    if own:
-                        replies = []
-                        for other in context:
-                            tweet_object = tweet_from_data(self, other)
-                            if tweet_object is None:
-                                continue
-                            replies.append(tweet_object)
-                        # Taking own[-1] threw away every earlier reply the
-                        # author made in the same conversation - a self-thread
-                        # under someone else's post lost all but its last
-                        # tweet, silently. Emit them all.
-                        extra_own = own[:-1]
-                        for other in extra_own:
-                            tweet_object = tweet_from_data(self, other)
-                            if tweet_object is None:
-                                continue
-                            tweet_object.replies = replies
-                            # These leave through a second door, so they need
-                            # the same two things the tweet below gets: the
-                            # module's ids, and the pinned check that stops a
-                            # tweet already injected at the top coming back.
-                            tweet_object.conversation_ids = conversation_ids
-                            if tweet_object.id in pinned_ids:
-                                continue
-                            results.append(tweet_object)
-                        item = own[-1]
-                    else:
-                        replies = None
-                        item = tweets[0]
+                    if any(
+                        _conversation_author_id(t) == user_id for t in tweets
+                    ):
+                        for tweet in _module_replies(self, tweets, user_id):
+                            tweet.conversation_ids = conversation_ids
+                            results.append(tweet)
+                        continue
+                    replies = None
+                    item = tweets[0]
                 else:
                     replies = []
                     for reply in tweets[1:]:
@@ -3127,7 +3451,7 @@ class Client:
             tweet = tweet_from_data(self, item)
             if tweet is None:
                 continue
-            tweet.replies = replies
+            tweet.replies = None if replies is None else Result(replies)
             tweet.conversation_ids = conversation_ids
             if replies and all(
                 r.user is not None and tweet.user is not None
@@ -3142,10 +3466,17 @@ class Client:
                 tweet.thread = [tweet, *replies]
             if tweet.id in pinned_ids:
                 # X usually keeps the pinned tweet out of the entries, but not
-                # when it heads a conversation module - then it arrives twice
-                # and the injected copy above already covered it. (It can still
-                # come back at its chronological place on a later page, which
-                # is X repeating itself across cursors, not a duplicate here.)
+                # when it heads a conversation module - then it arrives twice.
+                # The copy injected above keeps its place at the top and only
+                # takes over what the module adds to it. (It can still come
+                # back at its chronological place on a later page, which is X
+                # repeating itself across cursors, not a duplicate here.)
+                pin = results[pinned_ids[tweet.id]]
+                if tweet.conversation_ids is not None:
+                    pin.conversation_ids = tweet.conversation_ids
+                if tweet.replies or pin.replies is None:
+                    pin.replies = tweet.replies
+                    pin.thread = [pin, *tweet.replies] if tweet.thread else None
                 continue
             results.append(tweet)
 
@@ -3203,6 +3534,7 @@ class Client:
         ...
         """
         response, _ = await self.gql.home_timeline(count, seen_tweet_ids, cursor)
+        _raise_page_errors(response, 'Failed to retrieve the timeline.')
         items = first_dict(response, 'entries', [])
         next_cursor = last_cursor(items)
         results = []
@@ -3269,6 +3601,7 @@ class Client:
         ...
         """
         response, _ = await self.gql.home_latest_timeline(count, seen_tweet_ids, cursor)
+        _raise_page_errors(response, 'Failed to retrieve the timeline.')
         items = first_dict(response, 'entries', [])
         next_cursor = last_cursor(items)
         results = []
@@ -3527,6 +3860,7 @@ class Client:
             response, _ = await self.gql.bookmarks(count, cursor)
         else:
             response, _ = await self.gql.bookmark_folder_timeline(count, cursor, folder_id)
+        _raise_page_errors(response, 'Failed to retrieve the bookmarks.')
 
         items_ = find_dict(response, 'entries', find_one=True)
         if not items_:
@@ -3974,6 +4308,7 @@ class Client:
         ]
         if not entries:
             if not retry:
+                _raise_page_errors(response, 'Failed to retrieve the trends.')
                 return []
             # Retrying passed `retry` through unchanged, so a category that
             # never yields trends recursed until X rate-limited the account -
@@ -3981,6 +4316,7 @@ class Client:
             # made this look like "get_trends never returns". Count down.
             attempts_left = (retry - 1) if isinstance(retry, int) and retry is not True else 2
             if attempts_left <= 0:
+                _raise_page_errors(response, 'Failed to retrieve the trends.')
                 return []
             # A Twitter hiccup can drop the trend entries; give it a couple of
             # tries, then accept that the category has nothing to show.
@@ -4010,6 +4346,7 @@ class Client:
         <Trend name="...">
         """
         response, _ = await self.gql.explore_page()
+        _raise_page_errors(response, 'Failed to retrieve the trends.')
         entries = first_dict(response, 'entries', [])
         results = []
         for entry in entries:
@@ -4068,6 +4405,7 @@ class Client:
                 user_result.get('message') or
                 'The account is protected, suspended or deactivated.'
             )
+        _raise_page_errors(response, 'Failed to retrieve the users.')
 
         # X omits the bottom cursor on the last page, which left this
         # unbound and raised UnboundLocalError instead of ending the walk.
@@ -4241,6 +4579,7 @@ class Client:
         .get_lists
         """
         response, _ = await self.gql.combined_lists(user_id, count, cursor)
+        _raise_page_errors(response, 'Failed to retrieve the lists.')
 
         entries_ = find_dict(response, 'entries', find_one=True)
         if not entries_:
@@ -4558,8 +4897,9 @@ class Client:
         .upload_media
         .delete_dm
         """
+        my_id = await self.user_id()
         response = await self._send_dm(
-            f'{user_id}-{await self.user_id()}', text, media_id, reply_to
+            f'{user_id}-{my_id}', text, media_id, reply_to
         )
 
         message_data = first_dict(response, 'message_data')
@@ -4567,18 +4907,13 @@ class Client:
             raise TwitterException(
                 'X accepted the request but returned no message.'
             )
-        users = list(response['users'].values())
-        # The sender used to be read off dictionary order, which X does not
-        # guarantee - a flipped pair made message.reply() answer yourself.
-        sender_id = message_data.get('sender_id') or users[0]['id_str']
-        recipient_id = message_data.get('recipient_id') or (
-            users[1]['id_str'] if len(users) == 2 else users[0]['id_str']
-        )
+        # Not read off the order of `users`, which X does not guarantee - a
+        # flipped pair made message.reply() answer yourself.
         return Message(
             self,
             message_data,
-            sender_id,
-            recipient_id
+            message_data.get('sender_id') or my_id,
+            message_data.get('recipient_id') or str(user_id)
         )
 
     async def add_reaction_to_message(
@@ -4722,9 +5057,8 @@ class Client:
         ...
         ...
         """
-        response = await self._get_dm_history(
-            f'{user_id}-{await self.user_id()}', max_id
-        )
+        my_id = await self.user_id()
+        response = await self._get_dm_history(f'{user_id}-{my_id}', max_id)
 
         if 'entries' not in response['conversation_timeline']:
             return Result([])
@@ -4741,7 +5075,10 @@ class Client:
                 self,
                 message_info,
                 message_info['sender_id'],
-                message_info.get('recipient_id')
+                # Without one, it is whichever of the two did not send it.
+                message_info.get('recipient_id') or {
+                    str(user_id): my_id, my_id: str(user_id)
+                }.get(str(message_info['sender_id']))
             )
             # X keeps the reactions beside message_data, not inside it.
             message.reactions = (
@@ -4754,9 +5091,17 @@ class Client:
 
         return Result(
             messages,
-            partial(self.get_dm_history, user_id, messages[-1].id),
+            partial(self._next_dm_history, user_id, my_id, messages[-1].id),
             messages[-1].id
         )
+
+    async def _next_dm_history(
+        self, user_id: str, my_id: str, max_id: str
+    ) -> Result[Message]:
+        # After a change of the account this read on in another conversation,
+        # the one the new account has with `user_id`.
+        partner_id = await _partner_id(self, user_id, my_id)
+        return await self.get_dm_history(partner_id, max_id)
 
     async def get_dm_inbox(
         self, cursor: str | None = None
@@ -4786,6 +5131,10 @@ class Client:
         --------
         .get_dm_history
         """
+        # Before the request: asked for after it, this was already the new
+        # account when the client was switched meanwhile, and the partner of
+        # every conversation came out wrong.
+        my_id = await self.user_id()
         if cursor is None:
             response, _ = await self.v11.dm_inbox(None)
         else:
@@ -4797,7 +5146,6 @@ class Client:
         state = response.get('inbox_initial_state') or response.get('user_events') or {}
 
         conversations = state.get('conversations') or {}
-        my_id = await self.user_id()
         results = [
             Conversation(self, data, my_id)
             for data in conversations.values()
@@ -4982,11 +5330,10 @@ class Client:
             raise TwitterException(
                 'X accepted the request but returned no message.'
             )
-        users = list(response['users'].values())
         return GroupMessage(
             self,
             message_data,
-            message_data.get('sender_id') or users[0]['id_str'],
+            message_data.get('sender_id') or await self.user_id(),
             group_id
         )
 
@@ -5265,7 +5612,7 @@ class Client:
         Examples
         --------
         >>> await client.edit_list(
-        ...     'new name', 'new description', True
+        ...     'list id', 'new name', 'new description', is_private=True
         ... )
         """
         response, _ = await self.gql.update_list(list_id, name, description, is_private)
@@ -5348,14 +5695,14 @@ class Client:
 
         Examples
         --------
-        >>> lists = client.get_lists()
+        >>> lists = await client.get_lists()
         >>> for list_ in lists:
         ...     print(list_)
         <List id="...">
         <List id="...">
         ...
         ...
-        >>> more_lists = lists.next()  # Retrieve more lists
+        >>> more_lists = await lists.next()  # Retrieve more lists
         """
         response, _ = await self.gql.list_management_pace_timeline(count, cursor)
 
@@ -5504,6 +5851,7 @@ class Client:
         Base function to retrieve the users associated with a list.
         """
         response, _ = await f(list_id, count, cursor)
+        _raise_page_errors(response, 'Failed to retrieve the users.')
 
         # X omits the bottom cursor on the last page, which left this
         # unbound and raised UnboundLocalError instead of ending the walk.
@@ -5554,14 +5902,14 @@ class Client:
 
         Examples
         --------
-        >>> members = client.get_list_members(123456789)
+        >>> members = await client.get_list_members('123456789')
         >>> for member in members:
         ...     print(member)
         <User id="...">
         <User id="...">
         ...
         ...
-        >>> more_members = members.next()  # Retrieve more members
+        >>> more_members = await members.next()  # Retrieve more members
         """
         return await self._get_list_users(self.gql.list_members, list_id, count, cursor)
 
@@ -5584,14 +5932,14 @@ class Client:
 
         Examples
         --------
-        >>> members = client.get_list_subscribers(123456789)
+        >>> subscribers = await client.get_list_subscribers('123456789')
         >>> for subscriber in subscribers:
         ...     print(subscriber)
         <User id="...">
         <User id="...">
         ...
         ...
-        >>> more_subscribers = members.next()  # Retrieve more subscribers
+        >>> more_subscribers = await subscribers.next()  # Retrieve more subscribers
         """
         return await self._get_list_users(self.gql.list_subscribers, list_id, count, cursor)
 
@@ -5626,12 +5974,20 @@ class Client:
         >>> more_lists = await lists.next()  # Retrieve more lists
         """
         response, _ = await self.gql.search_timeline(query, 'Lists', count, cursor)
-        entries = first_dict(response, 'entries', [])
+        errors = _page_errors(
+            response, 'entries' if cursor is None else 'moduleItems',
+            allow_cursor=cursor is not None
+        )
+        if errors:
+            raise TwitterException(
+                errors[0].get('message', 'Failed to search lists.')
+            )
+        entries = first_dict(response, 'entries') or []
 
         if cursor is None:
             items = (entries[0].get('content', {}).get('items') or []) if entries else []
         else:
-            items = first_dict(response, 'moduleItems', [])
+            items = first_dict(response, 'moduleItems') or []
 
         lists = []
         for item in items:
@@ -5819,7 +6175,7 @@ class Client:
 
         Examples
         --------
-        >>> communities = await client.search_communities('query')
+        >>> communities = await client.search_community('query')
         >>> for community in communities:
         ...     print(community)
         <Community id="...">
@@ -5830,6 +6186,9 @@ class Client:
         >>> more_communities = await communities.next()
         """
         response, _ = await self.gql.search_community(query, cursor)
+        _raise_page_errors(
+            response, 'Failed to search communities.', 'items_results'
+        )
 
         items = first_dict(response, 'items_results', [])
         communities = []
@@ -5858,7 +6217,7 @@ class Client:
 
         Parameters
         ----------
-        list_id : :class:`str`
+        community_id : :class:`str`
             The ID of the community to retrieve.
 
         Returns
@@ -5930,6 +6289,7 @@ class Client:
             response, _ = await self.gql.community_tweets_timeline(community_id, 'Recency', count, cursor)
         else:
             raise ValueError(f'Invalid tweet_type: {tweet_type}')
+        _raise_page_errors(response, 'Failed to retrieve the tweets.')
 
         # X omits the bottom cursor on the last page, which left this
         # unbound and raised UnboundLocalError instead of ending the walk.
@@ -5999,6 +6359,7 @@ class Client:
         >>> more_tweets = await tweets.next()  # Retrieve more tweets
         """
         response, _ = await self.gql.communities_main_page_timeline(count, cursor)
+        _raise_page_errors(response, 'Failed to retrieve the tweets.')
         items = first_dict(response, 'entries', [])
         tweets = []
         for item in items:
@@ -6124,6 +6485,9 @@ class Client:
         Base function to retrieve community users.
         """
         response, _ = await f(community_id, count, cursor)
+        _raise_page_errors(
+            response, 'Failed to retrieve the users.', 'items_results'
+        )
 
         items = first_dict(response, 'items_results', [])
         users = []
@@ -6221,6 +6585,7 @@ class Client:
             List of retrieved tweets.
         """
         response, _ = await self.gql.community_tweet_search_module_query(community_id, query, count, cursor)
+        _raise_page_errors(response, 'Failed to search tweets.')
 
         items = first_dict(response, 'entries', [])
         tweets = []
@@ -6246,13 +6611,20 @@ class Client:
             page_size=count
         )
 
-    async def _stream(self, topics: set[str]) -> AsyncGenerator[tuple[str, Payload]]:
+    async def _stream(
+        self, topics: set[str], account: Cookies
+    ) -> AsyncGenerator[tuple[str, Payload]]:
         url = f'https://api.{DOMAIN}/live_pipeline/events'
         params = {'topics': ','.join(topics)}
         headers = self._base_headers
         headers.pop('content-type', None)
 
-        async with self.http.stream('GET', url, params=params, headers=headers, timeout=None) as response:
+        self._raise_if_account_changed(account)
+        # Keeps the jar of the account it was opened with, as in _send().
+        http = copy.copy(self.http)
+        http._cookies = account
+        async with http.stream('GET', url, params=params, headers=headers, timeout=None) as response:
+            self._raise_if_account_changed(account)
             self._remove_duplicate_ct0_cookie()
             # A dead session answers 401 with a JSON error body, which used
             # to surface as KeyError: 'payload' on the first line.
@@ -6270,6 +6642,9 @@ class Client:
                     exception = ServerError if response.status_code >= 500 else TwitterException
                 raise exception(message, headers=response.headers)
             async for line in response.aiter_lines():
+                # Events of one account read after switching to another made
+                # a bot answer them as the wrong one.
+                self._raise_if_account_changed(account)
                 try:
                     data = json.loads(line)
                 except json.JSONDecodeError:
@@ -6278,6 +6653,17 @@ class Client:
                     continue
                 payload = _payload_from_data(data['payload'])
                 yield data.get('topic'), payload
+
+    async def _open_stream(
+        self, topics: set[str], account: Cookies
+    ) -> tuple[AsyncGenerator[tuple[str, Payload]], tuple[str, Payload]]:
+        stream = self._stream(topics, account)
+        config_event = await anext(stream, None)
+        if config_event is None:
+            # A StopAsyncIteration would turn into a RuntimeError in the
+            # generator that iterates the session.
+            raise RemoteProtocolError('The stream ended before it started.')
+        return stream, config_event
 
     async def get_streaming_session(
         self, topics: set[str], auto_reconnect: bool = True
@@ -6300,7 +6686,9 @@ class Client:
             The set of topics to stream.
             Topics can be generated using :class:`.Topic`.
         auto_reconnect : :class:`bool`, default=True
-            Whether to automatically reconnect when disconnected.
+            Whether to automatically reconnect when disconnected. Events sent
+            in the meantime are lost. A refusal from X (401, 429, ...) is
+            raised, not retried.
 
         Returns
         -------
@@ -6323,21 +6711,22 @@ class Client:
         ...         conversation_id = payload.dm_update.conversation_id
         ...         user_id = payload.dm_update.user_id
         ...         print(f'{conversation_id}: {user_id} sent a message')
-        >>>
-        >>>     if payload.dm_typing:
+        ...
+        ...     if payload.dm_typing:
         ...         conversation_id = payload.dm_typing.conversation_id
         ...         user_id = payload.dm_typing.user_id
         ...         print(f'{conversation_id}: {user_id} is typing')
-        >>>
-        >>>     if payload.tweet_engagement:
+        ...
+        ...     if payload.tweet_engagement:
         ...         like = payload.tweet_engagement.like_count
         ...         retweet = payload.tweet_engagement.retweet_count
         ...         view = payload.tweet_engagement.view_count
-        ...         print('Tweet engagement updated:'
+        ...         print('Tweet engagement updated: '
         ...               f'likes: {like} retweets: {retweet} views: {view}')
 
         Topics to stream can be added or deleted using
-        :attr:`.StreamingSession.update_subscriptions` method.
+        :attr:`.StreamingSession.update_subscriptions` method while the session
+        is open: inside the loop above, or from another task.
 
         >>> subscribe_topics = {
         ...     Topic.tweet_engagement('1749528513'),
@@ -6346,7 +6735,7 @@ class Client:
         >>> unsubscribe_topics = {
         ...     Topic.tweet_engagement('1739617652'),
         ...     Topic.dm_update('17544932482-174455537996'),
-        ...     Topic.dm_update('17544932482-174455537996')
+        ...     Topic.dm_typing('17544932482-174455537996')
         ... }
         >>> await session.update_subscriptions(
         ...     subscribe_topics, unsubscribe_topics
@@ -6359,8 +6748,11 @@ class Client:
         .Payload
         .Topic
         """
-        stream = self._stream(topics)
-        config = (await anext(stream))[1].config
+        # A copy: the set is changed when the subscriptions are updated, and
+        # two sessions opened with one set changed each other's topics.
+        topics = set(topics)
+        stream, config_event = await self._open_stream(topics, self.http.cookies)
+        config = config_event[1].config
         session = StreamingSession(self, config.session_id, stream, topics, auto_reconnect)
         session.subscription_ttl_millis = config.subscription_ttl_millis
         return session
@@ -6375,6 +6767,7 @@ class Client:
         # then fail on `set |= list`, leaving the local topics stale.
         subscribe = set(subscribe or ())
         unsubscribe = set(unsubscribe or ())
+        self._raise_if_account_changed(session._account)
 
         response, _ = await self.v11.live_pipeline_update_subscriptions(
             session.id, ','.join(subscribe), ','.join(unsubscribe)
@@ -6403,14 +6796,8 @@ class Client:
         # a transport error (httpx or curl_cffi), a 5xx, a body that is not
         # the JSON we expect - must not replace the 429 the caller actually
         # got, so all of them read as 'normal'.
-        # The lookup goes through request() as well, which records its own
-        # response headers; keep the ones from the 429 that sent us here so
-        # rate_limit_reset/remaining describe the endpoint that was limited.
-        response_headers = self._response_headers
         try:
             response, _ = await self.v11.user_state(check_user_state=False)
             return response['userState']
         except Exception:
             return 'normal'
-        finally:
-            self._response_headers = response_headers

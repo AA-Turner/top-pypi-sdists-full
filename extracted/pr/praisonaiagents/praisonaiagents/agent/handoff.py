@@ -220,10 +220,50 @@ _handoff_targets_var: "contextvars.ContextVar[Dict[int, Optional[float]]]" = con
 )
 
 # Targets (by id) whose handoff waits for the code that runs in this context. The value is a
-# list that is emptied when the handoff ends, because a copied context may outlive it.
-_handoff_waiting_var: "contextvars.ContextVar[Dict[int, List[bool]]]" = contextvars.ContextVar(
+# set of owning task/thread places that is emptied when the handoff ends, because a copied
+# context may outlive it or be inherited by a detached background task.
+_handoff_waiting_var: "contextvars.ContextVar[Dict[int, set]]" = contextvars.ContextVar(
     "handoff_waiting", default={}
 )
+
+
+def _is_waiting_here(mark) -> bool:
+    """True if an active waiting handoff owns the current task/thread."""
+    if not mark:
+        return False
+    from .turn_lock import _place
+    place = _place()
+    if place in mark:
+        return True
+    # Sync tool-pool and timeout worker threads inherit contextvars from their
+    # awaiting parent thread/task; detached asyncio tasks have a distinct Task.
+    return isinstance(place, threading.Thread)
+
+
+def _active_waiting_marks() -> List[set]:
+    """Return waiting marks owned by the current task/thread (captured before spawning a child)."""
+    return [mark for mark in _handoff_waiting_var.get().values() if _is_waiting_here(mark)]
+
+
+@contextmanager
+def _inherit_waiting(marks: Optional[List[set]] = None):
+    """Mark the current child task/thread as awaited by the caller's active handoffs."""
+    targets = _active_waiting_marks() if marks is None else marks
+    if not targets:
+        yield
+        return
+    from .turn_lock import _place
+    place = _place()
+    added = []
+    for mark in targets:
+        if mark and place not in mark:
+            mark.add(place)
+            added.append(mark)
+    try:
+        yield
+    finally:
+        for mark in added:
+            mark.discard(place)
 
 def _get_handoff_chain() -> List[str]:
     """Get current handoff chain for this task/thread."""
@@ -569,12 +609,14 @@ async def _wait_for_handoff(run, timeout: float) -> Any:
     # Here it runs in a task: hand back the context variables it sets, such as answers to approvals.
     from ..hooks.middleware import _keep_changes
     before, after = contextvars.copy_context(), []
+    caller_marks = _active_waiting_marks()
 
     async def keep_context():
-        try:
-            return await run
-        finally:
-            after.append(contextvars.copy_context())
+        with _inherit_waiting(caller_marks):
+            try:
+                return await run
+            finally:
+                after.append(contextvars.copy_context())
 
     task = asyncio.ensure_future(keep_context())
     try:
@@ -850,7 +892,7 @@ class Handoff:
         This is no choice, unlike ``detect_cycles``: the target's history is locked until its
         own handoff ends.
         """
-        if _handoff_waiting_var.get().get(id(self.agent)):
+        if _is_waiting_here(_handoff_waiting_var.get().get(id(self.agent))):
             source_name = getattr(source_agent, "name", "unknown")
             raise HandoffCycleError(
                 f"{self.agent.name} is waiting for this handoff, so it cannot take it. "
@@ -864,7 +906,8 @@ class Handoff:
     @contextmanager
     def _mark_waiting(self):
         """Around the target's turn: a handoff back to it from in here is refused."""
-        mark = [True]
+        from .turn_lock import _place
+        mark = {_place()}
         token = _handoff_waiting_var.set({**_handoff_waiting_var.get(), id(self.agent): mark})
         try:
             yield
@@ -1150,9 +1193,11 @@ class Handoff:
         seeded history and its lock, and gives them back when the target really ends.
         """
         from .chat_mixin import _chat_or_raise_if_cut, _stop_scope
+        from .tool_execution import abandoned_stop
 
         timeout = self.config.timeout_seconds
         deadline = time.monotonic() + min(timeout, threading.TIMEOUT_MAX) if timeout > 0 else None
+        stop = abandoned_stop()
 
         def _call():
             return self._raise_if_target_failed(
@@ -1169,9 +1214,15 @@ class Handoff:
 
         # Handoffs of this loop queue here first, so that they do not fill the thread pool.
         async with _get_handoff_seed_lock(self.agent)._get_async_lock():
-            with _stop_scope() as stop:  # set once nobody waits for the thread any more
-                return await asyncio.get_running_loop().run_in_executor(
+            with _stop_scope(stop):  # set only if nobody waits for the thread any more
+                fut = asyncio.get_running_loop().run_in_executor(
                     None, _context_until(deadline).run, _worker)
+                try:
+                    return await fut
+                except BaseException:
+                    if not fut.done() or fut.cancelled():
+                        stop.set()
+                    raise
 
     def _trace_handoff(self, source_agent: 'Agent', context: Optional[Dict[str, Any]], reason: Optional[str] = None) -> None:
         """Record the hand-off on the replay trace (no-op when tracing is off)."""
@@ -1957,6 +2008,7 @@ async def parallel_handoffs(
     
     # Create semaphore for concurrency control (0 or negative = unlimited)
     semaphore = asyncio.Semaphore(effective_max_concurrent) if effective_max_concurrent > 0 else None
+    caller_marks = _active_waiting_marks()
     
     async def _run_one(agent, prompt):
         # Each gathered task shares a copied context, but a copied ContextVar
@@ -1984,9 +2036,11 @@ async def parallel_handoffs(
         
         if semaphore:
             async with semaphore:
-                return await _do_handoff()
+                with _inherit_waiting(caller_marks):
+                    return await _do_handoff()
         else:
-            return await _do_handoff()
+            with _inherit_waiting(caller_marks):
+                return await _do_handoff()
     
     # Execute all handoffs concurrently
     from .turn_lock import awaited

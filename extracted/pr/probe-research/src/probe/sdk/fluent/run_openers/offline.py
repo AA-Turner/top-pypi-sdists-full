@@ -91,9 +91,14 @@ def _attach_offline(named: str, kw: dict, *, reinit_mode: str, capture: dict) ->
     from ...client import FROM_ENV
     from ...delivery.offline.deferred import read_deferred_manifest
     from ...delivery.offline.offline import attach_offline_run
-    from ..attach import _CHOOSING_KWARGS, _IDENTITY_KWARGS, _LABEL_KWARGS, _nonzero_global_rank, _should_join_launchers_run
+    from ..attach import _CHOOSING_KWARGS, _IDENTITY_KWARGS, _LABEL_KWARGS, _nonzero_global_rank, _should_join_launchers_run, apply_declared, read_declared
+    from ...values.values import to_config
     from ..script_text import TEXT_KWARGS, queue_script_text, read_script_text
 
+    # Before any warning, as online: init drops a bad one and joins again.
+    run_type, total_steps = read_declared(kw)
+    config = to_config(kw["config"]) if kw.get("config") is not None else None
+    kw = {k: v for k, v in kw.items() if k not in ("run_type", "total_steps", "config")}
     name, authored_by, text = kw.get("name"), kw.get("authored_by"), read_script_text(kw)
     if kw.get("project") is FROM_ENV:
         kw = {k: v for k, v in kw.items() if k != "project"}
@@ -114,7 +119,6 @@ def _attach_offline(named: str, kw: dict, *, reinit_mode: str, capture: dict) ->
             "and handed it to this process. Drop those arguments to join that run, or unset "
             "PROBE_RUN_ID to create a new one."
         )
-    config = kw.pop("config", None)
     dropped = sorted(k for k, v in kw.items() if v is not None)
     if dropped:
         from ....foundation.safe_warn import safe_warn  # may name a `slug=`, which never stops a run (D34)
@@ -141,6 +145,8 @@ def _attach_offline(named: str, kw: dict, *, reinit_mode: str, capture: dict) ->
         queue_script_text(run, named, text, name=name, authored_by=authored_by)
     if config is not None and _nonzero_global_rank() is None:
         run.update_config(config)
+    if _nonzero_global_rank() is None:
+        apply_declared(run, run_type=run_type, total_steps=total_steps)
     _start_offline_lineage(run, capture, ignore)
     _start_offline_log(run, capture)
     return run

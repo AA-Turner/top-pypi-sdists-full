@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: jinjanator
-Version: 26.4.1
+Version: 26.4.2
 Summary: Command-line interface to Jinja2 for templating in shell scripts.
 Project-URL: Bug Tracker, https://github.com/kpfleming/jinjanator/issues
 Project-URL: Homepage, https://github.com/kpfleming/jinjanator
@@ -567,7 +567,7 @@ def extra_tests():
 ## Release Information
 ### Fixes
 
-- Read the data file and write the output file (`-o`) as UTF-8, like the template, instead of in the locale encoding, which broke non-ASCII text on Windows.
+- Ensure that suffix and option-name parsing is done consistently.
   
 
 ---

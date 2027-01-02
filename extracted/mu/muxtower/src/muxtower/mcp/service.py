@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from muxtower import __version__
 from muxtower.concierge.service import ConciergeService
-from muxtower.errors import BoxNotKnown, Conflict, Invalid, NotFound, box_not_known
+from muxtower.errors import BoxNotKnown, Conflict, Invalid, NotFound, box_not_known, nothing_typed
 from muxtower.mcp.caller import CALLER, Caller
 from muxtower.mcp.describe import NOT_THE_CONCIERGE, line
 from muxtower.mcp.local import eligible, guarded
@@ -141,9 +141,11 @@ class McpTools:
         # Tools for the concierge alone (the Inbox): no other caller lists or calls them. Set by the app.
         self.local_tools: dict[str, Tool] = {}  # never available to node dispatch
         self.concierge_tools: dict[str, Tool] = {}
-        self.concierge_sees: dict[str, Tool] = {}  # everyone's tools it is shown otherwise: same name, its own words
+        self.concierge_sees: dict[str, Tool] = {}  # everyone's tools as it has them: its own words, its own fields
         self.standalone: Callable[[], bool] = lambda: False  # local tools need a confirmed absence of membership
         self.is_node: Callable[[], bool] = lambda: False
+        # A message typed at once went in, or may have: who from, and its receiver as it was before. Never raises.
+        self.wrote: Callable[[Caller, Session], object] = lambda _caller, _session: None
         # This daemon's version and its nodes' (set by the app; a node's is asked of its hub: `versions`).
         self.versions_here: Callable[[], str] = lambda: f"{hub} (this machine) {__version__}"
 
@@ -188,7 +190,7 @@ class McpTools:
         if tool := self.tools.get(name):
             if tool.sessions_only and (not caller.session_id or self.is_concierge(caller)):
                 return None
-            return tool
+            return self.concierge_sees.get(name, tool) if self.is_concierge(caller) else tool
         return self.concierge_tools.get(name) if self.is_concierge(caller) else None
 
     def _target(self, session_id: str) -> Session:
@@ -209,7 +211,7 @@ class McpTools:
         concierge = self.concierge.session_id if self.concierge else None
         hide = concierge if concierge and CALLER.get().session_id == concierge else None
         sessions = [s for s in self.directory.list() if s.id != hide and (args.all or s.listing is Listing.LISTED)]
-        sessions.sort(key=lambda s: (not s.needs_attention, -s.updated_at.timestamp()))
+        sessions.sort(key=lambda s: (not s.needs_you, -s.updated_at.timestamp()))
         return "\n".join(self._line(s) for s in sessions) or "No sessions."
 
     def read_session(self, args: ReadArgs) -> str:
@@ -217,7 +219,7 @@ class McpTools:
         out = [self._line(s, note_chars=NOTE_CHARS)]
         if s.state == AgentState.ERROR:
             out.append(f"TURN FAILED: {failure_said(s)}: {(s.pending.detail if s.pending else None) or '-'}")
-        elif s.needs_attention and s.pending:
+        elif s.needs_you and s.pending:
             options = ", ".join(f"{o.key}={o.label}" for o in s.pending.options) or "-"
             if s.pending.more_choices:
                 options += f" {MORE_CHOICES}"
@@ -290,12 +292,17 @@ class McpTools:
             if not text.startswith(HEAD):  # a task's text is headed: as one it would be no command
                 raise BoxNotKnown("nothing was typed. Try again once the box shows, empty") from None
             raise BoxNotKnown("nothing was typed. Use send_task: it waits until the box shows, empty") from None
+        except Exception as exc:
+            if not nothing_typed(exc):
+                self.wrote(caller, s)
+            raise
         if self.directory.sent_after(s.id, mark) is False:
             raise Conflict(
                 f"Typed into {s.name}'s input box, but its Enter was not taken: the message waits there unsent "
                 "(the owner can send it, and muxtower presses Enter on it again before the next message an agent sends "
                 "it). Not delivered yet: do not send it again."
             )
+        self.wrote(caller, s)
         said = f"Typed into {s.name} directly" + (
             "." if text.startswith(HEAD) else ", as it is (it answers what it asks, or is a command)."
         )

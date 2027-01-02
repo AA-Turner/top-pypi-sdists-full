@@ -39,7 +39,7 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, replace
 
-from . import lifetime_store, store
+from . import life_log, lifetime_store, store
 
 DATA = 0
 RESIZE = 1
@@ -96,7 +96,7 @@ class Record:
 
     @property
     def claude_id(self) -> str:
-        """Claude's session id: the matched one, else the one ``--resume`` names, else ``""``.
+        """Claude's session id: the matched one, else the one ``--resume`` or ``--session-id`` names, else ``""``.
 
         A session the daemon starts for a role is not matched by a viewer yet, but its command
         says which conversation it continues.
@@ -104,7 +104,7 @@ class Record:
         if self.session_id:
             return self.session_id
         for flag, value in zip(self.command, self.command[1:], strict=False):
-            if flag == "--resume":
+            if flag in ("--resume", "--session-id"):
                 return value
         return ""
 
@@ -273,9 +273,10 @@ def _open_session(command: tuple[str, ...], *, keep: bool, env: dict[str, str]) 
     try:
         conn = store.connect()
         try:
-            lifetime_store.resume(
-                conn, conversation, keep=keep, config_dir=env.get("CLAUDE_CONFIG_DIR", "")
-            )
+            with life_log.decided_by("host", "start of a resume"):
+                lifetime_store.resume(
+                    conn, conversation, keep=keep, config_dir=env.get("CLAUDE_CONFIG_DIR", "")
+                )
         finally:
             conn.close()
     except (Refused, Conflict) as exc:
@@ -299,7 +300,8 @@ def _close_session(pid: int, conversation: str) -> None:
     with contextlib.suppress(Exception):
         conn = store.connect()
         try:
-            lifetime_store.end_process(conn, pid, conversation)
+            with life_log.decided_by("host"):
+                lifetime_store.end_process(conn, pid, conversation)
         finally:
             conn.close()
 

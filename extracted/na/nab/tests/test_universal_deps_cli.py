@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import io
 import re
-import tarfile
 from contextlib import nullcontext
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
 
 import pytest
 from packaging.pylock import PackageSdist, Pylock
@@ -16,11 +15,14 @@ from nab.cli import run
 from nab_project.toml_io import loads
 from nab_provider.index.config import IndexConfig
 from nab_provider.metadata import parse_metadata
+from nab_provider.targets.environment import marker_environment
 from nab_provider.targets.model import ResolveTarget
 from nab_provider.targets.tags import PlatformSpec
 from nab_provider.testing import make_coordinator as make_provider_coordinator
 from nab_provider.testing import make_metadata, make_sdist, make_wheel
+from nab_test_support.archives import build_tarball
 from nab_test_support.coordinator import make_coordinator
+from nab_test_support.lockfiles import tables
 
 from ._local_artifacts import make_wheel_archive, publish_artifacts
 
@@ -46,14 +48,9 @@ def _dynamic_sdist(version: str = "6.0.0") -> bytes:
             'requires-python = ">=3.10"\ndynamic = ["dependencies"]\n'
         ),
     }
-    content = io.BytesIO()
-    with tarfile.open(fileobj=content, mode="w:gz") as archive:
-        for name, text in members.items():
-            payload = text.encode("utf-8")
-            member = tarfile.TarInfo(f"watchdog-{version}/{name}")
-            member.size = len(payload)
-            archive.addfile(member, io.BytesIO(payload))
-    return content.getvalue()
+    return build_tarball(
+        (f"watchdog-{version}/{name}", text.encode()) for name, text in members.items()
+    )
 
 
 @pytest.fixture
@@ -109,7 +106,7 @@ def release_project(hermetic_roots: Path) -> Path:
 def _lock(project: Path, *flags: str) -> int:
     """Resolve to stdout without reading or populating a remote cache."""
     return run(
-        ["lock", str(project), "--offline", "--no-cache", "--output", "-", *flags]
+        ("lock", str(project), "--offline", "--no-cache", "--output", "-", *flags)
     )
 
 
@@ -476,7 +473,7 @@ def test_dynamic_sdist_hint_adds_to_an_existing_bare_table(
             stream.write("assume-universal-deps = true\n")
 
     assert _lock(project) == 0
-    assert loads(capsys.readouterr().out)["packages"][0]["name"] == "watchdog"
+    assert tables(loads(capsys.readouterr().out), "packages")[0]["name"] == "watchdog"
 
 
 def test_dynamic_sdist_hint_requests_revision_of_a_legacy_selector(
@@ -502,7 +499,7 @@ def test_dynamic_sdist_hint_requests_revision_of_a_legacy_selector(
         encoding="utf-8",
     )
     assert _lock(project) == 0
-    assert loads(capsys.readouterr().out)["packages"][0]["name"] == "watchdog"
+    assert tables(loads(capsys.readouterr().out), "packages")[0]["name"] == "watchdog"
 
 
 @pytest.mark.parametrize("surface", ["package", "cli"])
@@ -543,7 +540,8 @@ def test_assertion_locks_the_sdist_with_target_conditioned_dependencies(
         selected = {
             str(package.name): artifact
             for package, artifact in pylock.select(
-                environment=target.marker_env, tags=[Tag("py3", "none", "any")]
+                environment=marker_environment(target.marker_env),
+                tags=[Tag("py3", "none", "any")],
             )
         }
         assert set(selected) == {"watchdog", dependency}
@@ -563,7 +561,7 @@ def test_dynamic_sdist_hint_recovers_missing_wheel_metadata(
     assumed: bool,
 ) -> None:
     built = parse_metadata(make_metadata("watchdog", "6.0.0"))
-    ports: list[FakeFetchPort] = []
+    build = Mock(return_value=built)
     wheels = (
         []
         if wheel_state == "absent"
@@ -579,9 +577,8 @@ def test_dynamic_sdist_hint_recovers_missing_wheel_metadata(
             package="watchdog",
             sdist_pkg_info=make_metadata("watchdog", "6.0.0", metadata_version="2.2")
             + "Dynamic: Requires-Dist\n",
-            build_sdist=lambda *_args: built,
+            build_sdist=build,
         )
-        ports.append(port)
         return nullcontext(port)
 
     monkeypatch.setattr("nab_project.resolve.FetchCoordinator", coordinator)
@@ -603,7 +600,7 @@ def test_dynamic_sdist_hint_recovers_missing_wheel_metadata(
     assert ("assume-universal-deps = true" in failure.err) is (
         mode == "universal" and not assumed
     )
-    assert ports[-1].calls_to("build_sdist_metadata") == []
+    build.assert_not_called()
 
     edits = re.findall(r"append (\{[^}]+\}) to package-rules", failure.err)
     assert edits, failure.err
@@ -612,7 +609,7 @@ def test_dynamic_sdist_hint_recovers_missing_wheel_metadata(
         project.write_text(_project_rules(body, edits[:1]), encoding="utf-8")
         assert run(args) == 1
         assert 'build-policy = "build-remote"' in capsys.readouterr().err
-        assert ports[-1].calls_to("build_sdist_metadata") == []
+        build.assert_not_called()
 
     project.write_text(_project_rules(body, edits), encoding="utf-8")
 
@@ -621,4 +618,4 @@ def test_dynamic_sdist_hint_recovers_missing_wheel_metadata(
     pylock.validate()
     assert [str(package.version) for package in pylock.packages] == ["6.0.0"]
     assert pylock.packages[0].sdist is not None
-    assert len(ports[-1].calls_to("build_sdist_metadata")) == 1
+    build.assert_called_once()

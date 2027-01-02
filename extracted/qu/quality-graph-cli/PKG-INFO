@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: quality-graph-cli
-Version: 0.2.28
+Version: 0.2.29
 Summary: Provider-driven Quality Graph command-line application
 Project-URL: Homepage, https://quality-graph.xyz/
 Project-URL: Source, https://github.com/alchemmist/quality-graph
@@ -8,7 +8,7 @@ Project-URL: Changelog, https://github.com/alchemmist/quality-graph/releases
 Project-URL: Documentation, https://quality-graph.xyz/
 License-Expression: MIT
 Requires-Python: >=3.12
-Requires-Dist: quality-graph-core==0.2.28
+Requires-Dist: quality-graph-core==0.2.29
 Description-Content-Type: text/markdown
 
 # qg

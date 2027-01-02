@@ -7,6 +7,7 @@ metadata for a project with a dynamic version.
 from __future__ import annotations
 
 import asyncio
+import errno
 import gc
 import hashlib
 import io
@@ -19,6 +20,7 @@ import sys
 import sysconfig
 import tarfile
 import tempfile
+import venv
 import zipfile
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext
@@ -26,8 +28,8 @@ from datetime import datetime, timezone
 from functools import partial
 from importlib.util import cache_from_source
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn
-from unittest.mock import MagicMock, Mock, patch
+from typing import TYPE_CHECKING, Literal, NoReturn
+from unittest.mock import Mock, patch
 
 import httpx
 import pyproject_hooks
@@ -40,6 +42,8 @@ from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
 
 if TYPE_CHECKING:
+    from types import TracebackType
+
     from installer.scripts import LauncherKind
 
 from nab_candidates.records import replace_record
@@ -49,10 +53,10 @@ from nab_index.http.httpx2 import Httpx2AsyncTransport
 from nab_index.http.transport import AsyncHttpTransport, HttpResponse
 from nab_index.http.urllib3 import Urllib3AsyncTransport
 from nab_index.simple.local import LocalIndexClient
+from nab_project import resolve as project_resolve
 from nab_project._build import runner as runner_mod
 from nab_project._build.cache import BuildMetadataEntry
 from nab_project._build.env import environment as env_mod
-from nab_project._build.env import installation as install_mod
 from nab_project._build.env import requirements as requirements_mod
 from nab_project._build.env.environment import NabBuildEnv
 from nab_project._build.env.installation import (
@@ -66,6 +70,7 @@ from nab_project._build.env.requirements import (
     _PendingBuild,
 )
 from nab_project._build.errors import BuildEnvError
+from nab_project._build.preparation import BuildInputPreparation
 from nab_project._build.pyproject import _read_build_system
 from nab_project._build.runner import (
     _extract_wheel_metadata,
@@ -90,6 +95,7 @@ from nab_project.resolve import ResolveResult, TargetResult, resolve_for_targets
 from nab_provider.fetch_port import PrefetchSettings
 from nab_provider.index.config import IndexConfig
 from nab_provider.index.files import SdistFile, WheelFile
+from nab_provider.metadata import WheelMetadata
 from nab_provider.overrides import IndexOverride, PackageOverride
 from nab_provider.policy import MetadataPolicy
 from nab_provider.provider import (
@@ -104,14 +110,13 @@ from nab_provider.testing import FakeFetchPort, make_metadata, make_wheel, pkg_o
 from nab_resolver.diagnostics import error_message
 from nab_resolver.errors import ResolutionError, ResolutionLimitError
 from nab_test_support import get_int_max_str_digits
+from nab_test_support.archives import build_tarball, build_zip
 from nab_test_support.coordinator import make_coordinator
 
 from ..data import DATA_DIR
+from ..data.backends.project_backend import ProjectBackendSettings
+from ..data.backends.sdist_backend import SdistBackendSettings
 from ..data.backends.wheels import make_installable_wheel, wheel_record_hash
-
-if TYPE_CHECKING:
-    from ..data.backends.project_backend import BackendSettings
-    from ..data.backends.sdist_backend import SdistSettings
 
 requires_int_limit = pytest.mark.skipif(
     get_int_max_str_digits() == 0, reason="requires an enabled integer conversion limit"
@@ -141,11 +146,8 @@ _BACKENDS = DATA_DIR / "backends"
 
 def _make_pep643_sdist(path: Path, name: str, version: str) -> None:
     """Write an sdist whose PKG-INFO is static (PEP 643), so no build is needed."""
-    pkg_info = f"Metadata-Version: 2.2\nName: {name}\nVersion: {version}\n".encode()
-    with tarfile.open(path, "w:gz") as tf:
-        info = tarfile.TarInfo(f"{name}-{version}/PKG-INFO")
-        info.size = len(pkg_info)
-        tf.addfile(info, io.BytesIO(pkg_info))
+    metadata = make_metadata(name, version, metadata_version="2.2").encode()
+    path.write_bytes(build_tarball([(f"{name}-{version}/PKG-INFO", metadata)]))
 
 
 def _make_buildable_sdist(
@@ -164,13 +166,14 @@ def _make_buildable_sdist(
     if dynamic is None and requires_python is not None:
         dynamic = "Requires-Python"
     dynamic_header = f"Dynamic: {dynamic}\n" if dynamic is not None else ""
-    settings: SdistSettings = {
-        "name": name,
-        "version": version,
-        "requires_python": requires_python,
-        "wheel_tag": wheel_tag,
-        "trace_build": trace_build,
-    }
+
+    settings = SdistBackendSettings(
+        name=name,
+        version=version,
+        requires_python=requires_python,
+        wheel_tag=wheel_tag,
+        trace_build=trace_build,
+    )
     members = {
         "PKG-INFO": (
             f"Metadata-Version: 2.2\nName: {name}\nVersion: {version}\n{dynamic_header}"
@@ -183,19 +186,14 @@ def _make_buildable_sdist(
         ).encode(),
         "fixture_backend/__init__.py": (_BACKENDS / "sdist_backend.py").read_bytes(),
         "fixture_backend/wheels.py": (_BACKENDS / "wheels.py").read_bytes(),
-        "fixture_backend/backend-settings.json": json.dumps(settings).encode(),
+        "fixture_backend/backend-settings.json": json.dumps(
+            settings._asdict()
+        ).encode(),
     }
-    if path.suffix == ".zip":
-        with zipfile.ZipFile(path, "w") as archive:
-            for member, data in members.items():
-                archive.writestr(f"{root}/{member}", data)
-        return
-
-    with tarfile.open(path, "w:gz") as archive:
-        for member, data in members.items():
-            info = tarfile.TarInfo(f"{root}/{member}")
-            info.size = len(data)
-            archive.addfile(info, io.BytesIO(data))
+    files = [(f"{root}/{member}", data) for member, data in members.items()]
+    path.write_bytes(
+        build_zip(files) if path.suffix == ".zip" else build_tarball(files)
+    )
 
 
 def _build_remote_python_requirement(
@@ -212,9 +210,8 @@ def _build_remote_python_requirement(
     return str(result.requires_python)
 
 
-@respx.mock
 def test_build_metadata_reuse_follows_the_archive_and_clear(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    respx_mock: respx.MockRouter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     archive = tmp_path / "demo-1.0.zip"
     url = "https://files.example.com/demo-1.0.zip"
@@ -225,7 +222,7 @@ def test_build_metadata_reuse_follows_the_archive_and_clear(
     )
     data = archive.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
-    source = respx.get(url).mock(return_value=httpx.Response(200, content=data))
+    source = respx_mock.get(url).mock(return_value=httpx.Response(200, content=data))
     build = partial(_build_remote_python_requirement, tmp_path / "cache", url)
 
     assert build(digest) == ">=3.10"
@@ -250,12 +247,12 @@ def test_build_metadata_reuse_follows_the_archive_and_clear(
     assert source.call_count == 2
 
 
-@respx.mock
 @pytest.mark.parametrize(
     ("enabled", "hashed", "name"),
     [(False, True, "demo"), (True, False, "demo"), (True, True, "other")],
 )
 def test_metadata_is_rebuilt_without_a_matching_cache_identity(
+    respx_mock: respx.MockRouter,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -271,7 +268,7 @@ def test_metadata_is_rebuilt_without_a_matching_cache_identity(
     )
     data = archive.read_bytes()
     digest = hashlib.sha256(data).hexdigest() if hashed else ""
-    source = respx.get(url).mock(return_value=httpx.Response(200, content=data))
+    source = respx_mock.get(url).mock(return_value=httpx.Response(200, content=data))
 
     for required in (">=3.10", ">=3.11"):
         monkeypatch.setenv("NAB_TEST_PYTHON_1.0", required)
@@ -285,7 +282,6 @@ def test_metadata_is_rebuilt_without_a_matching_cache_identity(
     assert source.call_count == (1 if hashed else 2)
 
 
-@respx.mock
 @pytest.mark.parametrize(
     ("cache_default", "package_rule", "index_rule", "builds"),
     [
@@ -320,6 +316,7 @@ def test_metadata_is_rebuilt_without_a_matching_cache_identity(
     ],
 )
 def test_cached_build_metadata_in_a_resolve(
+    respx_mock: respx.MockRouter,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -333,14 +330,14 @@ def test_cached_build_metadata_in_a_resolve(
     data = archive.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     url = f"https://files.example.com/{archive.name}"
-    respx.get("https://pypi.org/simple/demo/").mock(
+    respx_mock.get("https://pypi.org/simple/demo/").mock(
         return_value=httpx.Response(
             200,
             headers={"content-type": "text/html"},
             text=f'<a href="{url}#sha256={digest}">{archive.name}</a>',
         ),
     )
-    respx.get(url).mock(return_value=httpx.Response(200, content=data))
+    respx_mock.get(url).mock(return_value=httpx.Response(200, content=data))
     backend = Mock(wraps=extract_metadata)
     monkeypatch.setattr("nab_project.build_backend.extract_metadata", backend)
     project = tmp_path / "pyproject.toml"
@@ -413,7 +410,7 @@ def _write_fake_backend_project(
     *,
     extra_pyproject: str = "",
     requires: tuple[str, ...] = (),
-    settings: BackendSettings | None = None,
+    settings: ProjectBackendSettings | None = None,
     backend: str = "project_backend.py",
     module_name: str = "nab_test_backend",
 ) -> Path:
@@ -422,11 +419,13 @@ def _write_fake_backend_project(
     if module.parent != tmp_path:
         module.parent.mkdir(parents=True, exist_ok=True)
         (module.parent / "__init__.py").touch()
+
     shutil.copyfile(_BACKENDS / backend, module)
-    if settings:
+    if settings is not None:
         module.with_name("backend-settings.json").write_text(
-            json.dumps(settings), encoding="utf-8"
+            json.dumps(settings._asdict()), encoding="utf-8"
         )
+
     pyproject = tmp_path / "pyproject.toml"
     pyproject.write_text(
         "[build-system]\n"
@@ -461,10 +460,13 @@ def _write_wheel_backend_project(path: Path, *, name: str, skip_prepare: bool) -
     )
 
 
-def _inspect_installation(
-    env: NabBuildEnv, *args: str, environ: Mapping[str, str] | None = None
-) -> str | list[list[str]]:
-    """Read from the build interpreter without inheriting the test import path."""
+def _check_installation(
+    env: NabBuildEnv,
+    *args: str,
+    expected: str | list[list[str]],
+    environ: Mapping[str, str] | None = None,
+) -> None:
+    """Check the interpreter output here so decoded JSON stays at the boundary."""
     isolation = ("-I",) if environ is None else ()
     output = subprocess.check_output(  # noqa: S603 - interpreter and checked fixture
         [
@@ -476,25 +478,23 @@ def _inspect_installation(
         env=environ,
         timeout=30,
     )
-    result: str | list[list[str]] = json.loads(output)
-    return result
+
+    assert json.loads(output) == expected
 
 
-def _tempdir_denying(denied: str) -> Callable[..., tempfile.TemporaryDirectory[str]]:
-    """Return a ``TemporaryDirectory`` stand-in that refuses one prefix.
+def _deny_tempdir(monkeypatch: pytest.MonkeyPatch, denied: str) -> None:
+    """Fail the chosen build step and let earlier stages create their directories."""
+    create = tempfile.TemporaryDirectory
 
-    A full temp filesystem raises ``OSError`` out of ``mkdtemp``.  Calls
-    with any other prefix are delegated, so the rest of the build still
-    gets scratch space.
-    """
-    real = tempfile.TemporaryDirectory
+    def directory(
+        *, prefix: str | None = None, ignore_cleanup_errors: bool = False
+    ) -> tempfile.TemporaryDirectory[str]:
+        if prefix == denied:
+            raise OSError(errno.ENOSPC, "No space left on device")
 
-    def factory(*args: Any, **kwargs: Any) -> tempfile.TemporaryDirectory[str]:
-        if kwargs.get("prefix") == denied:
-            raise OSError(28, "No space left on device")
-        return real(*args, **kwargs)
+        return create(prefix=prefix, ignore_cleanup_errors=ignore_cleanup_errors)
 
-    return factory
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", directory)
 
 
 @pytest.fixture
@@ -506,9 +506,9 @@ def config() -> ResolveInputs:
 @pytest.fixture
 def _stub_build_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Stub interpreter provisioning and scheme queries for a real build environment."""
-    monkeypatch.setattr("venv.EnvBuilder", _StubEnvBuilder)
+    monkeypatch.setattr(venv.EnvBuilder, "create", _create_empty_venv)
     monkeypatch.setattr(
-        env_mod, "venv_scheme_paths", lambda _python: {"purelib": str(tmp_path)}
+        env_mod, "venv_scheme_paths", Mock(return_value={"purelib": str(tmp_path)})
     )
 
 
@@ -532,7 +532,7 @@ class TestRunBuildBackend:
     def test_missing_pyproject_and_setup_py(
         self, tmp_path: Path, config: ResolveInputs
     ) -> None:
-        with pytest.raises(BuildBackendError, match="no pyproject.toml or setup.py"):
+        with pytest.raises(BuildBackendError, match=r"no pyproject\.toml or setup\.py"):
             run_build_backend(tmp_path, config=config)
 
     def test_oversized_integer_pyproject(
@@ -541,7 +541,7 @@ class TestRunBuildBackend:
         (tmp_path / "pyproject.toml").write_text(
             f"[tool.other]\ncount = {oversized_integer}\n", encoding="utf-8"
         )
-        with pytest.raises(BuildBackendError, match="could not read pyproject.toml"):
+        with pytest.raises(BuildBackendError, match=r"could not read pyproject\.toml"):
             run_build_backend(tmp_path, config=config)
 
     def test_unsearchable_pyproject_reports_the_errno(
@@ -555,7 +555,9 @@ class TestRunBuildBackend:
         (tmp_path / "pyproject.toml").write_text("[build-system]\n", encoding="utf-8")
         with (
             deny_access(tmp_path / "pyproject.toml"),
-            pytest.raises(BuildBackendError, match="could not read.*Permission denied"),
+            pytest.raises(
+                BuildBackendError, match=r"could not read.*Permission denied"
+            ),
         ):
             run_build_backend(tmp_path, config=config)
 
@@ -697,11 +699,14 @@ class TestRunBuildBackend:
         read_text = Path.read_text
         denied_paths: list[Path] = []
 
-        def deny_metadata(path: Path, *args: Any, **kwargs: Any) -> str:
+        def deny_metadata(
+            path: Path, encoding: str | None = None, errors: str | None = None
+        ) -> str:
             if path.name == "METADATA":
                 denied_paths.append(path)
                 raise PermissionError(13, "Permission denied", str(path))
-            return read_text(path, *args, **kwargs)
+
+            return read_text(path, encoding=encoding, errors=errors)
 
         monkeypatch.setattr(Path, "read_text", deny_metadata)
         errors = []
@@ -806,10 +811,12 @@ class TestRunBuildBackend:
             "[build-system]\n" + table, encoding="utf-8"
         )
 
-        def _no_env(**_kwargs: object) -> NabBuildEnv:
-            raise AssertionError("the build env must not be opened")
+        monkeypatch.setattr(
+            runner_mod,
+            "NabBuildEnv",
+            Mock(side_effect=AssertionError("unexpected build environment")),
+        )
 
-        monkeypatch.setattr(runner_mod, "NabBuildEnv", _no_env)
         with pytest.raises(BuildBackendError, match=message):
             run_build_backend(tmp_path, config=config)
 
@@ -873,10 +880,12 @@ class TestRunBuildBackend:
             encoding="utf-8",
         )
 
-        def _no_env(**_kwargs: object) -> NabBuildEnv:
-            raise AssertionError("the build env must not be opened")
+        monkeypatch.setattr(
+            runner_mod,
+            "NabBuildEnv",
+            Mock(side_effect=AssertionError("unexpected build environment")),
+        )
 
-        monkeypatch.setattr(runner_mod, "NabBuildEnv", _no_env)
         with pytest.raises(BuildBackendError, match="outside the source tree"):
             run_build_backend(source, config=config)
 
@@ -893,61 +902,53 @@ class TestRunBuildBackend:
             encoding="utf-8",
         )
 
-        class _Builder:
-            def __init__(self, **_kw: object) -> None:
-                pass
+        error = OSError(errno.ENOSPC, "No space left on device")
+        monkeypatch.setattr(venv.EnvBuilder, "create", Mock(side_effect=error))
 
-            def create(self, _path: Path) -> None:
-                raise OSError(28, "No space left on device")
-
-        import venv as venv_mod
-
-        monkeypatch.setattr(venv_mod, "EnvBuilder", _Builder)
         with pytest.raises(BuildBackendError, match="build env setup"):
             run_build_backend(tmp_path, config=config)
 
-    def test_temp_root_oserror_wrapped(
+    @pytest.mark.parametrize(
+        ("prefix", "diagnostic"),
+        [
+            (
+                "nab-build-env-",
+                r"build env setup.*could not create a temporary build directory",
+            ),
+            (
+                "nab-build-meta-",
+                "temporary metadata directory for build backend 'nab_test_backend'",
+            ),
+        ],
+        ids=["environment", "metadata"],
+    )
+    def test_temporary_directory_failure_preserves_the_cause(
         self,
         tmp_path: Path,
         config: ResolveInputs,
         monkeypatch: pytest.MonkeyPatch,
+        prefix: str,
+        diagnostic: str,
     ) -> None:
-        """An OSError creating the env's temp root is wrapped as BuildBackendError."""
         _write_fake_backend_project(tmp_path)
-        monkeypatch.setattr(
-            env_mod.tempfile,
-            "TemporaryDirectory",
-            _tempdir_denying("nab-build-env-"),
-        )
-        with pytest.raises(
-            BuildBackendError,
-            match="build env setup.*could not create a temporary build directory",
-        ):
+        _deny_tempdir(monkeypatch, prefix)
+
+        with pytest.raises(BuildBackendError, match=diagnostic) as caught:
             run_build_backend(tmp_path, config=config)
 
-    def test_metadata_directory_oserror_wrapped(
-        self,
-        tmp_path: Path,
-        config: ResolveInputs,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """An OSError creating the metadata directory is wrapped the same way."""
-        _write_fake_backend_project(tmp_path)
-        monkeypatch.setattr(
-            runner_mod.tempfile,
-            "TemporaryDirectory",
-            _tempdir_denying("nab-build-meta-"),
-        )
-        with pytest.raises(
-            BuildBackendError,
-            match="temporary metadata directory for build backend 'nab_test_backend'",
-        ):
-            run_build_backend(tmp_path, config=config)
+        cause = caught.value.__cause__
+        if isinstance(cause, BuildEnvError):
+            cause = cause.__cause__
+
+        assert isinstance(cause, OSError)
+        assert cause.errno == errno.ENOSPC
 
     def test_requirement_hook_must_return_a_list(
         self, tmp_path: Path, config: ResolveInputs
     ) -> None:
-        _write_fake_backend_project(tmp_path, settings={"hook_requirements": "wheel"})
+        _write_fake_backend_project(
+            tmp_path, settings=ProjectBackendSettings(hook_requirements="wheel")
+        )
 
         with pytest.raises(BuildBackendError, match="must return a list"):
             run_build_backend(tmp_path, config=config, offline=True)
@@ -958,7 +959,8 @@ class TestRunBuildBackend:
         config: ResolveInputs,
     ) -> None:
         source = _write_fake_backend_project(
-            tmp_path, settings={"hook_requirements": ["setuptools", None]}
+            tmp_path,
+            settings=ProjectBackendSettings(hook_requirements=["setuptools", None]),
         )
 
         with pytest.raises(BuildBackendError, match="non-string"):
@@ -975,12 +977,12 @@ class TestRunBuildBackend:
         """
         source = _write_fake_backend_project(
             tmp_path,
-            settings={
-                "hook_requirements": [
+            settings=ProjectBackendSettings(
+                hook_requirements=[
                     "setuptools",
                     "pkg @ file:///vendor/p\udce9kg-1.0-py3-none-any.whl",
                 ],
-            },
+            ),
         )
 
         with pytest.raises(BuildBackendError) as excinfo:
@@ -997,42 +999,30 @@ class TestShouldSkipPrepare:
     """Unit tests for the hatchling+dynamic-deps detection predicate."""
 
     def test_non_hatchling_backend_does_not_skip(self) -> None:
-        from nab_project._build.runner import _should_skip_prepare
-
         data = {"project": {"dynamic": ["dependencies"]}}
-        assert _should_skip_prepare("setuptools.build_meta", data) is False
-        assert _should_skip_prepare("flit_core.buildapi", data) is False
+        assert runner_mod._should_skip_prepare("setuptools.build_meta", data) is False
+        assert runner_mod._should_skip_prepare("flit_core.buildapi", data) is False
 
     def test_hatchling_without_dynamic_deps_does_not_skip(self) -> None:
-        from nab_project._build.runner import _should_skip_prepare
-
         data = {"project": {"dynamic": ["version"]}}
-        assert _should_skip_prepare("hatchling.build", data) is False
+        assert runner_mod._should_skip_prepare("hatchling.build", data) is False
 
     def test_hatchling_with_dynamic_deps_skips(self) -> None:
-        from nab_project._build.runner import _should_skip_prepare
-
         data = {"project": {"dynamic": ["version", "dependencies"]}}
-        assert _should_skip_prepare("hatchling.build", data) is True
+        assert runner_mod._should_skip_prepare("hatchling.build", data) is True
 
     def test_hatchling_with_dynamic_optional_dependencies_skips(self) -> None:
-        from nab_project._build.runner import _should_skip_prepare
-
         data = {"project": {"dynamic": ["optional-dependencies"]}}
-        assert _should_skip_prepare("hatchling.build", data) is True
+        assert runner_mod._should_skip_prepare("hatchling.build", data) is True
 
     def test_no_project_table_does_not_skip(self) -> None:
-        from nab_project._build.runner import _should_skip_prepare
-
-        assert _should_skip_prepare("hatchling.build", {}) is False
+        assert runner_mod._should_skip_prepare("hatchling.build", {}) is False
 
     def test_dynamic_not_a_list_does_not_skip(self) -> None:
         """``dynamic`` value of the wrong type is treated as no dynamic
         fields; the prepare hook is allowed to run."""
-        from nab_project._build.runner import _should_skip_prepare
-
         data = {"project": {"dynamic": "wrong-shape"}}
-        assert _should_skip_prepare("hatchling.build", data) is False
+        assert runner_mod._should_skip_prepare("hatchling.build", data) is False
 
 
 class TestReadBuildSystem:
@@ -1061,7 +1051,7 @@ class TestReadBuildSystem:
         )
 
     def test_build_backend_wrong_type_raises(self) -> None:
-        with pytest.raises(BuildBackendError, match="build-backend.*must be a string"):
+        with pytest.raises(BuildBackendError, match=r"build-backend.*must be a string"):
             _read_build_system(
                 {"build-system": {"build-backend": 1234, "requires": []}}
             )
@@ -1075,7 +1065,7 @@ class TestReadBuildSystem:
         "value", ["not-a-list", ["hatchling", 42], {"a": "b"}, 1234]
     )
     def test_requires_wrong_type_raises(self, value: object) -> None:
-        with pytest.raises(BuildBackendError, match="requires.*array of strings"):
+        with pytest.raises(BuildBackendError, match=r"requires.*array of strings"):
             _read_build_system(
                 {"build-system": {"build-backend": "x", "requires": value}}
             )
@@ -1093,7 +1083,7 @@ class TestReadBuildSystem:
         assert backend_path == ("src", "vendor")
 
     def test_backend_path_wrong_type_raises(self) -> None:
-        with pytest.raises(BuildBackendError, match="backend-path.*array of strings"):
+        with pytest.raises(BuildBackendError, match=r"backend-path.*array of strings"):
             _read_build_system(
                 {
                     "build-system": {
@@ -1119,10 +1109,8 @@ class TestParseMetadata:
             runner_mod._parse_metadata(path)
 
     def test_missing_metadata_file_raises(self, tmp_path: Path) -> None:
-        from nab_project._build.runner import _parse_metadata
-
         with pytest.raises(BuildBackendError, match="no METADATA file"):
-            _parse_metadata(tmp_path / "DOES-NOT-EXIST")
+            runner_mod._parse_metadata(tmp_path / "DOES-NOT-EXIST")
 
     def test_metadata_outside_output_dir_retains_path(self, tmp_path: Path) -> None:
         path = tmp_path / "external.dist-info" / "METADATA"
@@ -1142,8 +1130,6 @@ class TestParseMetadata:
         deny_access: Callable[[Path], AbstractContextManager[None]],
     ) -> None:
         """A METADATA that cannot be read is a read failure, not an absent file."""
-        from nab_project._build.runner import _parse_metadata
-
         path = tmp_path / "METADATA"
         path.write_text(
             "Metadata-Version: 2.1\nName: foo\nVersion: 1.0\n", encoding="utf-8"
@@ -1152,64 +1138,45 @@ class TestParseMetadata:
         with (
             deny_access(path),
             pytest.raises(
-                BuildBackendError, match="could not be read.*Permission denied"
+                BuildBackendError, match=r"could not be read.*Permission denied"
             ),
         ):
-            _parse_metadata(path)
+            runner_mod._parse_metadata(path)
 
     def test_non_utf8_metadata_raises_build_backend_error(self, tmp_path: Path) -> None:
-        from nab_project._build.runner import _parse_metadata
-
         path = tmp_path / "METADATA"
         path.write_bytes(
             "Metadata-Version: 2.1\nName: pkg\nVersion: 1.0\nAuthor: café\n".encode(
                 "latin-1"
             )
         )
+
         with pytest.raises(BuildBackendError, match="not valid UTF-8"):
-            _parse_metadata(path)
+            runner_mod._parse_metadata(path)
 
     def test_invalid_version_raises(self, tmp_path: Path) -> None:
-        from nab_project._build.runner import _parse_metadata
-
         path = tmp_path / "METADATA"
         path.write_text(
             "Metadata-Version: 2.1\nName: foo\nVersion: not-a-version\n",
             encoding="utf-8",
         )
-        with pytest.raises(BuildBackendError, match="invalid Version"):
-            _parse_metadata(path)
 
-    @requires_int_limit
-    def test_oversized_version_raises(self, tmp_path: Path) -> None:
-        """A release segment past the int-from-string limit is corrupt too."""
-        from nab_project._build.runner import _parse_metadata
-
-        oversized = "1" * ((get_int_max_str_digits() or 4300) + 1)
-        path = tmp_path / "METADATA"
-        path.write_text(
-            f"Metadata-Version: 2.1\nName: foo\nVersion: {oversized}\n",
-            encoding="utf-8",
-        )
         with pytest.raises(BuildBackendError, match="invalid Version"):
-            _parse_metadata(path)
+            runner_mod._parse_metadata(path)
 
     def test_invalid_requires_python_raises(self, tmp_path: Path) -> None:
-        from nab_project._build.runner import _parse_metadata
-
         path = tmp_path / "METADATA"
         path.write_text(
             "Metadata-Version: 2.1\nName: foo\nVersion: 1.0\n"
             "Requires-Python: not-a-specifier\n",
             encoding="utf-8",
         )
+
         with pytest.raises(BuildBackendError, match="invalid Requires-Python"):
-            _parse_metadata(path)
+            runner_mod._parse_metadata(path)
 
     def test_unparseable_requires_dist_raises(self, tmp_path: Path) -> None:
         """A malformed Requires-Dist line is invalid metadata, so parsing raises."""
-        from nab_project._build.runner import _parse_metadata
-
         path = tmp_path / "METADATA"
         path.write_text(
             "Metadata-Version: 2.1\nName: foo\nVersion: 1.0\n"
@@ -1217,42 +1184,34 @@ class TestParseMetadata:
             "Requires-Dist: click>=8\n",
             encoding="utf-8",
         )
+
         with pytest.raises(BuildBackendError, match="invalid Requires-Dist") as caught:
-            _parse_metadata(path)
+            runner_mod._parse_metadata(path)
 
         error = caught.value.__cause__
         assert isinstance(error, ValueError)
         assert isinstance(error.__cause__, InvalidRequirement)
 
-    @requires_int_limit
-    def test_oversized_requires_python_raises(self, tmp_path: Path) -> None:
-        """A specifier parses fine and only fails when something compares it."""
-        from nab_project._build.runner import _parse_metadata
-
-        oversized = "1" * ((get_int_max_str_digits() or 4300) + 1)
+    @pytest.mark.parametrize(
+        ("field", "template"),
+        [
+            ("Version", "Version: {}"),
+            ("Requires-Python", "Version: 1.0\nRequires-Python: >={}"),
+            ("Requires-Dist", "Version: 1.0\nRequires-Dist: click>={}"),
+        ],
+    )
+    def test_oversized_version_in_metadata(
+        self, tmp_path: Path, oversized_integer: str, field: str, template: str
+    ) -> None:
+        # Specifiers can defer converting their version components until comparison.
         path = tmp_path / "METADATA"
+        fields = template.format(oversized_integer)
         path.write_text(
-            f"Metadata-Version: 2.1\nName: foo\nVersion: 1.0\n"
-            f"Requires-Python: >={oversized}\n",
-            encoding="utf-8",
+            f"Metadata-Version: 2.1\nName: foo\n{fields}\n", encoding="utf-8"
         )
-        with pytest.raises(BuildBackendError, match="invalid Requires-Python"):
-            _parse_metadata(path)
 
-    @requires_int_limit
-    def test_oversized_requires_dist_version_raises(self, tmp_path: Path) -> None:
-        """The same deferred conversion applies to a Requires-Dist specifier."""
-        from nab_project._build.runner import _parse_metadata
-
-        oversized = "1" * ((get_int_max_str_digits() or 4300) + 1)
-        path = tmp_path / "METADATA"
-        path.write_text(
-            f"Metadata-Version: 2.1\nName: foo\nVersion: 1.0\n"
-            f"Requires-Dist: click>={oversized}\n",
-            encoding="utf-8",
-        )
-        with pytest.raises(BuildBackendError, match="invalid Requires-Dist"):
-            _parse_metadata(path)
+        with pytest.raises(BuildBackendError, match=f"invalid {field}"):
+            runner_mod._parse_metadata(path)
 
     def test_cached_build_retains_core_metadata(self, tmp_path: Path) -> None:
         _write_metadata_backend_project(
@@ -1282,50 +1241,37 @@ class TestBuildWheelExtraction:
     wheel's own filename names, and refuses one that does not match.
     """
 
-    def _metadata(self, name: str, version: str, requires: str) -> str:
-        return (
-            "Metadata-Version: 2.1\n"
-            f"Name: {name}\n"
-            f"Version: {version}\n"
-            f"Requires-Dist: {requires}\n"
-        )
-
-    def test_wheel_without_dist_info_raises(self, tmp_path: Path) -> None:
-        wheel_path = tmp_path / "fake-1.0-py3-none-any.whl"
-        with zipfile.ZipFile(wheel_path, "w") as zf:
-            zf.writestr("loose-file.txt", "hi")
-
-        with pytest.raises(BuildBackendError, match="no .dist-info"):
-            _extract_wheel_metadata(wheel_path, tmp_path)
-
-    def test_leftover_dist_info_from_another_release_raises(
-        self, tmp_path: Path
+    @pytest.mark.parametrize(
+        ("records", "message"),
+        [
+            pytest.param([], r"no \.dist-info", id="missing"),
+            pytest.param(
+                [("bar", "1.9", "old-dep==1"), ("bar", "2.0", "new-dep>=2")],
+                r"multiple \.dist-info",
+                id="stale-release",
+            ),
+            pytest.param(
+                [("aaa", "1.0", "old-dep==1")],
+                "different distribution",
+                id="wrong-name",
+            ),
+        ],
+    )
+    def test_refuses_ambiguous_or_missing_dist_info(
+        self, tmp_path: Path, records: list[tuple[str, str, str]], message: str
     ) -> None:
-        """A stale ``<name>-<oldver>.dist-info/`` left in the source tree can
-        get swept into the built wheel alongside the real one.
-        """
         wheel_path = tmp_path / "bar-2.0-py3-none-any.whl"
-        with zipfile.ZipFile(wheel_path, "w") as zf:
-            zf.writestr(
-                "bar-1.9.dist-info/METADATA", self._metadata("bar", "1.9", "old-dep==1")
+        members = [
+            (
+                f"{name}-{version}.dist-info/METADATA",
+                make_metadata(name, version, dependency).encode(),
             )
-            zf.writestr(
-                "bar-2.0.dist-info/METADATA", self._metadata("bar", "2.0", "new-dep>=2")
-            )
-            zf.writestr("bar/__init__.py", "")
+            for name, version, dependency in records
+        ]
+        members.append(("bar/__init__.py", b""))
+        wheel_path.write_bytes(build_zip(members))
 
-        with pytest.raises(BuildBackendError, match="multiple .dist-info"):
-            _extract_wheel_metadata(wheel_path, tmp_path)
-
-    def test_dist_info_for_another_distribution_raises(self, tmp_path: Path) -> None:
-        wheel_path = tmp_path / "bar-2.0-py3-none-any.whl"
-        with zipfile.ZipFile(wheel_path, "w") as zf:
-            zf.writestr(
-                "aaa-1.0.dist-info/METADATA", self._metadata("aaa", "1.0", "old-dep==1")
-            )
-            zf.writestr("bar/__init__.py", "")
-
-        with pytest.raises(BuildBackendError, match="different distribution"):
+        with pytest.raises(BuildBackendError, match=message):
             _extract_wheel_metadata(wheel_path, tmp_path)
 
     def test_extracts_dist_info_named_by_filename(self, tmp_path: Path) -> None:
@@ -1333,16 +1279,20 @@ class TestBuildWheelExtraction:
         (``zope.interface`` as ``zope_interface``) still matches.
         """
         wheel_path = tmp_path / "zope_interface-5.0-py3-none-any.whl"
-        with zipfile.ZipFile(wheel_path, "w") as zf:
-            zf.writestr("zope/interface/__init__.py", "")
-            zf.writestr(
-                "zope_interface-5.0.dist-info/METADATA",
-                self._metadata("zope.interface", "5.0", "new-dep>=2"),
+        metadata = make_metadata("zope.interface", "5.0", "new-dep>=2")
+        wheel_path.write_bytes(
+            build_zip(
+                [
+                    ("zope/interface/__init__.py", b""),
+                    ("zope_interface-5.0.dist-info/METADATA", metadata.encode()),
+                    ("zope_interface-5.0.dist-info/WHEEL", b"Wheel-Version: 1.0\n"),
+                ]
             )
-            zf.writestr("zope_interface-5.0.dist-info/WHEEL", "Wheel-Version: 1.0\n")
+        )
 
         out_dir = tmp_path / "out"
         out_dir.mkdir()
+
         result = _extract_wheel_metadata(wheel_path, out_dir)
 
         assert result == out_dir / "zope_interface-5.0.dist-info"
@@ -1438,15 +1388,11 @@ class TestRunBuildBackendCorruptBuiltWheel:
     def test_wheel_without_metadata_reports_the_missing_member(
         self, tmp_path: Path, config: ResolveInputs, skip_prepare: bool
     ) -> None:
-        data = io.BytesIO()
-        with zipfile.ZipFile(data, "w") as wheel:
-            wheel.writestr("foo.py", "")
-
         self._run(
             tmp_path,
             config,
             "foo-1.0-py3-none-any.whl",
-            data.getvalue(),
+            build_zip([("foo.py", b"")]),
             skip_prepare=skip_prepare,
             message=r"no \.dist-info/METADATA",
         )
@@ -1529,101 +1475,47 @@ class TestRunBuildBackendBuildTaggedWheel:
         assert [str(req) for req in metadata.requires_dist] == ["attrs>=1"]
 
 
-_HOOK_MISSING = object()
+@pytest.mark.usefixtures("_stub_build_env")
+@pytest.mark.parametrize(
+    ("mode", "invalid"),
+    [
+        pytest.param("prepare", None, id="no-prepare-result"),
+        pytest.param("prepare", 1, id="numeric-prepare-result"),
+        pytest.param("prepare", ["foo-1.0.dist-info"], id="list-prepare-result"),
+        pytest.param("fallback", 1, id="missing-prepare-hook"),
+        pytest.param("skip", None, id="dynamic-dependencies"),
+    ],
+)
+def test_backend_hook_must_return_a_filename(
+    tmp_path: Path,
+    config: ResolveInputs,
+    mode: Literal["prepare", "fallback", "skip"],
+    invalid: int | list[str] | None,
+) -> None:
+    _write_wheel_backend_project(tmp_path, name="foo", skip_prepare=mode == "skip")
+    hooks = pyproject_hooks.BuildBackendHookCaller
+    missing = pyproject_hooks.HookMissing("prepare_metadata_for_build_wheel")
 
-
-class TestRunBuildBackendNonStringHookPath:
-    """The prepare and build hooks must return the basename of their output."""
-
-    def _pyproject(self, tmp_path: Path) -> None:
-        (tmp_path / "pyproject.toml").write_text(
-            "[build-system]\n"
-            "requires = []\n"
-            'build-backend = "nab_test_backend"\n'
-            'backend-path = ["."]\n',
-            encoding="utf-8",
-        )
-
-    def _stub_hooks(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        *,
-        prepare: object = _HOOK_MISSING,
-        build_wheel: object = "foo-1.0-py3-none-any.whl",
-    ) -> None:
-        """Answer the wheel hooks in-process, so no backend subprocess runs.
-
-        A ``prepare`` of ``_HOOK_MISSING`` raises ``HookMissing``, which is what
-        sends the runner down its ``build_wheel`` fallback.
-        """
-
-        def _prepare(*_a: object, **_k: object) -> object:
-            if prepare is _HOOK_MISSING:
-                raise pyproject_hooks.HookMissing("prepare_metadata_for_build_wheel")
-            return prepare
-
-        monkeypatch.setattr(
-            pyproject_hooks.BuildBackendHookCaller,
-            "get_requires_for_build_wheel",
-            lambda *_a, **_k: [],
-        )
-        monkeypatch.setattr(
-            pyproject_hooks.BuildBackendHookCaller,
+    with (
+        patch.object(
+            hooks, "get_requires_for_build_wheel", autospec=True, return_value=[]
+        ),
+        patch.object(
+            hooks,
             "prepare_metadata_for_build_wheel",
-            _prepare,
-        )
-        monkeypatch.setattr(
-            pyproject_hooks.BuildBackendHookCaller,
-            "build_wheel",
-            lambda *_a, **_k: build_wheel,
-        )
+            autospec=True,
+            return_value=invalid,
+            side_effect=missing if mode == "fallback" else None,
+        ) as prepare,
+        patch.object(
+            hooks, "build_wheel", autospec=True, return_value=invalid
+        ) as build,
+        pytest.raises(BuildBackendError, match="non-string path"),
+    ):
+        run_build_backend(tmp_path, config=config)
 
-    def _run(self, tmp_path: Path, config: ResolveInputs) -> None:
-        env = MagicMock()
-        env.__enter__ = MagicMock(return_value=env)
-        env.__exit__ = MagicMock(return_value=None)
-        with (
-            patch("nab_project._build.runner.NabBuildEnv", return_value=env),
-            pytest.raises(BuildBackendError, match="non-string path"),
-        ):
-            run_build_backend(tmp_path, config=config)
-
-    @pytest.mark.parametrize("value", [None, 1, ["foo-1.0.dist-info"]])
-    def test_prepare_hook_non_string_wrapped(
-        self,
-        tmp_path: Path,
-        config: ResolveInputs,
-        monkeypatch: pytest.MonkeyPatch,
-        value: object,
-    ) -> None:
-        self._pyproject(tmp_path)
-        self._stub_hooks(monkeypatch, prepare=value)
-        self._run(tmp_path, config)
-
-    def test_build_wheel_fallback_non_string_wrapped(
-        self,
-        tmp_path: Path,
-        config: ResolveInputs,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """With no prepare hook, the runner falls back to ``build_wheel``,
-        whose return hits the same join.
-        """
-        self._pyproject(tmp_path)
-        self._stub_hooks(monkeypatch, build_wheel=1)
-        self._run(tmp_path, config)
-
-    def test_skip_prepare_non_string_wrapped(
-        self,
-        tmp_path: Path,
-        config: ResolveInputs,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """The skip-prepare path calls ``build_wheel`` from the runner itself."""
-        self._pyproject(tmp_path)
-        monkeypatch.setattr(runner_mod, "_should_skip_prepare", lambda *_a: True)
-        self._stub_hooks(monkeypatch, build_wheel=None)
-        self._run(tmp_path, config)
+    assert prepare.call_count == (0 if mode == "skip" else 1)
+    assert build.call_count == (0 if mode == "prepare" else 1)
 
 
 class TestRunBuildBackendDefaults:
@@ -1640,10 +1532,10 @@ class TestRunBuildBackendDefaults:
         project.mkdir()
         _write_fake_backend_project(
             project,
-            settings={
-                "hook_requirements": ["buildstub"],
-                "import_in_metadata_hook": "buildstub",
-            },
+            settings=ProjectBackendSettings(
+                hook_requirements=["buildstub"],
+                import_in_metadata_hook="buildstub",
+            ),
         )
 
         metadata = run_build_backend(project, config=config)
@@ -1653,7 +1545,9 @@ class TestRunBuildBackendDefaults:
     def test_backend_exception_remapped(
         self, tmp_path: Path, config: ResolveInputs
     ) -> None:
-        _write_fake_backend_project(tmp_path, settings={"error": "hook crashed"})
+        _write_fake_backend_project(
+            tmp_path, settings=ProjectBackendSettings(error="hook crashed")
+        )
 
         with pytest.raises(BuildBackendError, match="nab_test_backend"):
             run_build_backend(tmp_path, config=config)
@@ -1762,7 +1656,7 @@ class TestNabBuildEnvInstall:
         with NabBuildEnv(requires, config=config) as env:
             if stage == "hook":
                 env.install(["basedep"])
-            assert _inspect_installation(env, "version", "basedep") == "1.0"
+            _check_installation(env, "version", "basedep", expected="1.0")
 
     def test_install_wraps_missing_wheel_directory(self) -> None:
         with NabBuildEnv([], config=ResolveInputs(), offline=True) as env:
@@ -1808,64 +1702,58 @@ class TestResolveAndDownload:
             assert probe.call_count == 2
 
     @staticmethod
-    def _capture_inner_inputs(
-        env: BuildRequirements, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> ResolveInputs:
-        """Run the inner resolve against stubs and return the settings it got."""
-        from nab_project.resolve import ResolveResult, TargetResult
-
-        target = ResolveTarget.for_host()
-        fake_result = ResolveResult(
-            targets=(target,),
+    def _capture_inner_inputs(env: BuildRequirements, tmp_path: Path) -> ResolveInputs:
+        """Check the build interpreter and return the inputs sent to its resolver."""
+        host = ResolveTarget.for_host()
+        result = ResolveResult(
+            targets=(host,),
             target_results=[
                 TargetResult(
-                    target=target,
+                    target=host,
                     success=True,
                     pins={},
-                    lock=TargetLock(target=target, pins={}),
+                    lock=TargetLock(target=host, pins={}),
                 )
             ],
         )
-        captured: dict[str, object] = {}
 
-        def fake_resolve(
-            _path: Path, _transport: object, **kwargs: object
-        ) -> ResolveResult:
-            captured.update(kwargs)
-            return fake_result
+        with (
+            patch.object(
+                project_resolve,
+                "resolve_for_targets",
+                autospec=True,
+                return_value=result,
+            ) as resolve,
+            patch.object(
+                requirements_mod,
+                "download_lock",
+                autospec=True,
+                return_value=DownloadResult(written=(), skipped=()),
+            ),
+        ):
+            paths = env.resolve_and_download(tmp_path / "wheels")
 
-        monkeypatch.setattr("nab_project.resolve.resolve_for_targets", fake_resolve)
-        monkeypatch.setattr(
-            "nab_project._build.env.requirements.download_lock",
-            lambda *_a, **_k: DownloadResult(written=(), skipped=()),
-        )
-        wheel_dir = tmp_path / "wheels"
-        wheel_dir.mkdir()
-
-        env.resolve_and_download(wheel_dir)
-        inner = captured["inputs"]
+        assert paths == []
+        resolve.assert_called_once()
+        options = resolve.call_args.kwargs
+        assert options["targets"] == (host,)
+        assert "python_version" not in options
+        inner = options["inputs"]
         assert isinstance(inner, ResolveInputs)
         return inner
 
-    def test_inner_resolve_admits_both_artifact_kinds(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    def test_inner_resolve_uses_the_host_and_permits_source_candidates(
+        self, tmp_path: Path
     ) -> None:
-        """Candidacy is not narrowed to wheels.
-
-        Hiding the wheel-less versions from the resolver would settle
-        on an older build backend than the requirement asked for and
-        say nothing about it; whether the one it settles on can be
-        installed is decided after the resolve, by ``_plan_install``.
-        """
+        """Defer the wheel or source decision until the host install plan is known."""
         env = BuildRequirements(requires=["foo"], config=ResolveInputs())
 
-        inner = self._capture_inner_inputs(env, tmp_path, monkeypatch)
+        inner = self._capture_inner_inputs(env, tmp_path)
 
         assert inner.dist_policy is DistPolicy.WHEEL_OR_SDIST
+        assert inner.decision_order is DecisionOrder.STABLE
 
-    def test_inner_resolve_reads_metadata_statically(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_inner_resolve_reads_metadata_statically(self, tmp_path: Path) -> None:
         """The build env's own resolve never invokes a backend.
 
         A build the depth budget does not count is one it cannot bound,
@@ -1886,7 +1774,7 @@ class TestResolveAndDownload:
             ),
         )
 
-        inner = self._capture_inner_inputs(env, tmp_path, monkeypatch)
+        inner = self._capture_inner_inputs(env, tmp_path)
 
         assert inner.build_policy is BuildPolicy.NEVER
         assert [o.build_policy for o in inner.package_overrides] == [
@@ -1895,53 +1783,8 @@ class TestResolveAndDownload:
         ]
         assert inner.index_overrides["pypi"].build_policy is None
 
-    def test_inner_resolve_runs_for_the_host(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The inner resolve gets no Python override.
-
-        The venv is built from the host interpreter, so a target
-        Python would pick wheels for another ABI and evaluate the
-        build requirements' markers against the wrong interpreter.
-        """
-        from nab_project.lockfile.model import TargetLock
-        from nab_project.resolve import ResolveResult, TargetResult
-        from nab_provider.targets.model import ResolveTarget
-
-        env = BuildRequirements(requires=["foo"], config=ResolveInputs())
-        target = ResolveTarget.for_host()
-        fake_result = ResolveResult(
-            targets=(target,),
-            target_results=[
-                TargetResult(
-                    target=target,
-                    success=True,
-                    pins={},
-                    lock=TargetLock(target=target, pins={}),
-                )
-            ],
-        )
-        captured: dict[str, object] = {}
-
-        def fake_resolve(
-            _path: Path, _transport: object, **kwargs: object
-        ) -> ResolveResult:
-            captured.update(kwargs)
-            return fake_result
-
-        monkeypatch.setattr("nab_project.resolve.resolve_for_targets", fake_resolve)
-        monkeypatch.setattr(
-            "nab_project._build.env.requirements.download_lock",
-            lambda *_a, **_k: DownloadResult(written=(), skipped=()),
-        )
-        wheel_dir = tmp_path / "wheels"
-        wheel_dir.mkdir()
-
-        assert env.resolve_and_download(wheel_dir) == []
-        assert "python_version" not in captured
-
     def test_inner_resolve_takes_indexes_cutoff_order_and_overrides_only(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path
     ) -> None:
         """The inner settings forward the indexes, cutoff, order and overrides.
 
@@ -1966,7 +1809,7 @@ class TestResolveAndDownload:
             ),
         )
 
-        inner = self._capture_inner_inputs(env, tmp_path, monkeypatch)
+        inner = self._capture_inner_inputs(env, tmp_path)
 
         assert inner.indexes == (index,)
         assert inner.uploaded_prior_to == cutoff
@@ -1977,16 +1820,6 @@ class TestResolveAndDownload:
         assert inner.constraints == ()
         assert inner.dist_policy is DistPolicy.WHEEL_OR_SDIST
         assert inner.local_sources == ()
-
-    def test_inner_resolve_keeps_the_default_decision_order(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A build resolve inherits the stable default when none is configured."""
-        env = BuildRequirements(requires=["hatchling"], config=ResolveInputs())
-
-        inner = self._capture_inner_inputs(env, tmp_path, monkeypatch)
-
-        assert inner.decision_order is DecisionOrder.STABLE
 
     def test_url_build_requirement_wrapped(self, tmp_path: Path) -> None:
         """A direct-URL build requirement the inner resolve refuses is
@@ -2016,72 +1849,42 @@ class TestResolveAndDownload:
         with pytest.raises(BuildEnvError, match="build env resolve"):
             env.resolve_and_download(wheel_dir)
 
-    def test_download_error_wrapped(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A DownloadError fetching a build-dep wheel is wrapped as
-        BuildEnvError, so the outer resolve skips the unbuildable sdist
-        instead of aborting on the raw DownloadError.
-        """
-        from nab_project.lockfile.model import TargetLock
-        from nab_project.resolve import ResolveResult, TargetResult
-        from nab_provider.targets.model import ResolveTarget
-
+    def test_download_error_wrapped(self, tmp_path: Path) -> None:
         env = BuildRequirements(requires=["foo"], config=ResolveInputs())
-        target = ResolveTarget.for_host()
-        fake_result = ResolveResult(
-            targets=(target,),
-            target_results=[
-                TargetResult(
-                    target=target,
-                    success=True,
-                    pins={},
-                    lock=TargetLock(target=target, pins={}),
-                )
-            ],
-        )
-        monkeypatch.setattr(
-            "nab_project.resolve.resolve_for_targets", lambda *_a, **_k: fake_result
-        )
+        host = ResolveTarget.for_host()
+        lock = LockInput(targets={host.label: TargetLock(target=host, pins={})})
+        failure = DownloadError("failed to fetch foo-1.0-py3-none-any.whl")
 
-        def _boom(*_a: object, **_k: object) -> DownloadResult:
-            msg = "foo==1.0: failed to fetch foo-1.0-py3-none-any.whl: GET x 404"
-            raise DownloadError(msg)
+        with (
+            patch.object(
+                env, "_resolve_requirements", autospec=True, return_value=lock
+            ),
+            patch.object(
+                requirements_mod, "download_lock", autospec=True, side_effect=failure
+            ),
+            pytest.raises(BuildEnvError, match="build env download") as caught,
+        ):
+            env.resolve_and_download(tmp_path / "wheels")
 
-        monkeypatch.setattr("nab_project._build.env.requirements.download_lock", _boom)
-        wheel_dir = tmp_path / "wheels"
-        wheel_dir.mkdir()
-        with pytest.raises(BuildEnvError, match="build env download"):
-            env.resolve_and_download(wheel_dir)
+        assert caught.value.__cause__ is failure
 
 
-def _no_network(*_a: object, **_k: object) -> NoReturn:
+def _no_network(*args: object, **kwargs: object) -> NoReturn:
     """Stand in for anything an offline build env must not call."""
     raise AssertionError("offline must not reach the network")
 
 
-class _StubEnvBuilder:
-    """Stand in for ``venv.EnvBuilder``: makes the directory, runs nothing."""
-
-    def __init__(self, **_kw: object) -> None:
-        pass
-
-    def create(self, path: Path) -> None:
-        path.mkdir(parents=True, exist_ok=True)
+def _create_empty_venv(builder: venv.EnvBuilder, path: Path) -> None:
+    """Keep the real environment lifecycle without launching an interpreter."""
+    path.mkdir(parents=True, exist_ok=True)
 
 
-class _PathsepRefusingEnvBuilder:
-    """Stand in for ``venv.EnvBuilder`` on 3.11+: refuses an ``os.pathsep`` path."""
-
-    def __init__(self, **_kw: object) -> None:
-        pass
-
-    def create(self, path: Path) -> None:
-        msg = (
-            f"Refusing to create a venv in {path} because it contains"
-            f" the PATH separator {os.pathsep}."
-        )
-        raise ValueError(msg)
+def _refuse_venv_path(builder: venv.EnvBuilder, path: Path) -> NoReturn:
+    msg = (
+        f"Refusing to create a venv in {path} because it contains"
+        f" the PATH separator {os.pathsep}."
+    )
+    raise ValueError(msg)
 
 
 def test_run_build_backend_names_the_missing_extra(tmp_path: Path) -> None:
@@ -2147,7 +1950,7 @@ class TestBuildEnvOffline:
         manifest = tmp_path / "pyproject.toml"
         manifest.write_text('[build_system]\nrequires = []\nbuild-backend = "custom"\n')
 
-        with pytest.raises(BuildBackendError, match="setuptools.build_meta"):
+        with pytest.raises(BuildBackendError, match=r"setuptools\.build_meta"):
             run_build_backend(tmp_path, config=ResolveInputs(), offline=True)
 
         assert f"Ignoring [build_system] in {manifest}" in caplog.text
@@ -2239,7 +2042,7 @@ class TestBuildEnvOffline:
         self, tmp_path: Path, requirements: list[str]
     ) -> None:
         source = _write_fake_backend_project(
-            tmp_path, settings={"hook_requirements": requirements}
+            tmp_path, settings=ProjectBackendSettings(hook_requirements=requirements)
         )
 
         with pytest.raises(
@@ -2271,11 +2074,7 @@ class TestResolveAndDownloadSiblingWheels:
         *,
         with_sdist: bool = False,
     ) -> tuple[list[str], list[Path]]:
-        """Resolve a pin carrying ``filenames`` for a cp312 linux target.
-
-        Returns the filenames handed to the downloader and the wheel
-        paths the caller gets back.
-        """
+        """Plan a CPython 3.12 Linux pin and record the requested and returned wheels."""
         sdist = (
             SdistArtifact(
                 filename=self.SDIST,
@@ -2303,28 +2102,22 @@ class TestResolveAndDownloadSiblingWheels:
         target = ResolveTarget.for_declared(
             python_version="3.12", spec=PlatformSpec(platform_id="linux_x86_64")
         )
-        fake_result = ResolveResult(
-            targets=(target,),
-            target_results=[
-                TargetResult(
-                    target=target,
-                    success=True,
-                    pins={"demo": Version("1.0")},
-                    lock=TargetLock(target=target, pins={"demo": pin}),
-                )
-            ],
+        lock = LockInput(
+            targets={target.label: TargetLock(target=target, pins={"demo": pin})}
         )
         monkeypatch.setattr(
-            "nab_project.resolve.resolve_for_targets", lambda *_a, **_k: fake_result
+            BuildRequirements, "_resolve_requirements", Mock(return_value=lock)
         )
 
         requested: list[str] = []
 
-        def _fake_download(
+        def download(
             lock_input: LockInput,
-            _transport: object,
+            transport: AsyncHttpTransport,
             output_dir: Path,
-            **_kwargs: object,
+            *,
+            build_wheel_cache: BuildWheelCache | None,
+            offline: bool,
         ) -> DownloadResult:
             written = []
             for entry in iter_artifacts(lock_input):
@@ -2334,16 +2127,15 @@ class TestResolveAndDownloadSiblingWheels:
                 written.append(wheel)
             return DownloadResult(written=tuple(written), skipped=())
 
-        monkeypatch.setattr(
-            "nab_project._build.env.requirements.download_lock", _fake_download
-        )
+        monkeypatch.setattr(requirements_mod, "download_lock", download)
 
         env = BuildRequirements(requires=["demo"], config=ResolveInputs())
 
         wheel_dir = tmp_path / "wheels"
         wheel_dir.mkdir()
 
-        return requested, env.resolve_and_download(wheel_dir)
+        installed = env.resolve_and_download(wheel_dir)
+        return requested, installed
 
     @pytest.mark.parametrize(
         "filenames",
@@ -2463,10 +2255,9 @@ class TestBuildEnvInstallsOnePreferredWheel:
         config = ResolveInputs(indexes=(IndexConfig("local", index_dir.as_uri()),))
 
         with NabBuildEnv(requires=["demo"], config=config) as env:
-            assert _inspect_installation(env, "distributions") == [["demo", "1.0"]]
-            assert (
-                _inspect_installation(env, "data", "demo", "selection-marker")
-                == "specific"
+            _check_installation(env, "distributions", expected=[["demo", "1.0"]])
+            _check_installation(
+                env, "data", "demo", "selection-marker", expected="specific"
             )
 
 
@@ -2564,21 +2355,20 @@ class TestDownloadedBuildWheelPython:
         client = LocalIndexClient(index.as_uri())
         records = asyncio.run(client.get_listing("demo")).files
         metadata = {
-            record.metadata_url: asyncio.run(
-                client.get_metadata_text("demo", "1.0", record.metadata_url)
-            )
+            url: asyncio.run(client.get_metadata_text("demo", "1.0", url))
             for record in records
-            if record.metadata_url is not None
+            if isinstance(record, WheelFile)
+            and (url := record.metadata_url) is not None
         }
 
-        resolutions = []
+        resolutions: list[ResolveInputs] = []
 
         def coordinator(
             _transport: AsyncHttpTransport,
             *,
             build_config: ResolveInputs,
             **_kwargs: object,
-        ) -> AbstractContextManager[FakeFetchPort]:
+        ) -> AbstractContextManager[FakeFetchPort[ResolveInputs]]:
             """Serve local records and sidecars without background fetch workers."""
             resolutions.append(build_config)
             return nullcontext(
@@ -2605,9 +2395,8 @@ class TestDownloadedBuildWheelPython:
                 _ = env.python_executable
         else:
             with env:
-                assert (
-                    _inspect_installation(env, "data", "demo", "selection-marker")
-                    == expected
+                _check_installation(
+                    env, "data", "demo", "selection-marker", expected=expected
                 )
 
         assert len(resolutions) == 1
@@ -2710,7 +2499,7 @@ class TestBuildInstallPlan:
             chain=("demo 1.0",),
         )
 
-        with pytest.raises(BuildEnvError, match="cyclic build requirement: demo 1.0"):
+        with pytest.raises(BuildEnvError, match=r"cyclic build requirement: demo 1\.0"):
             env._planned_pin(self._sdist_pin(), self._tags(), [])
 
     def test_a_pin_that_is_not_from_an_index_passes_through(self) -> None:
@@ -2768,19 +2557,27 @@ class TestRefusalNamesTheDistPolicyThatBarsTheWheels:
             ),
         )
 
-    def _refusal(self, **fields: Any) -> str:
-        """Return the message the env refuses ``_pin`` with.
+    def _refusal(
+        self,
+        *,
+        indexes: tuple[IndexConfig, ...] | None = None,
+        package_overrides: tuple[PackageOverride, ...] = (),
+        index_overrides: Mapping[str, IndexOverride] | None = None,
+    ) -> str:
+        """Explain why these settings leave the build environment without a wheel."""
+        if indexes is None:
+            indexes = (IndexConfig(self.INDEX_NAME, self.INDEX_URL),)
 
-        ``fields`` are the config fields the case sets.  The pin is
-        served by ``INDEX_NAME`` unless a case declares its own
-        ``indexes``.
-        """
-        fields.setdefault("indexes", (IndexConfig(self.INDEX_NAME, self.INDEX_URL),))
-        config = ResolveInputs(**fields)
+        config = ResolveInputs(
+            indexes=indexes,
+            package_overrides=package_overrides,
+            index_overrides=index_overrides or {},
+        )
         env = BuildRequirements(requires=[], config=config)
 
         with pytest.raises(BuildEnvError) as excinfo:
             env._planned_pin(self._pin(), self._tags(), [])
+
         return str(excinfo.value)
 
     @pytest.mark.parametrize(
@@ -2896,12 +2693,15 @@ class TestDistPolicyExcludesAWheelTheHostCanInstall:
     VERSION = "1.0"
     WHEEL = "buildstub-1.0-py3-none-any.whl"
 
-    def _config(self, tmp_path: Path, **fields: Any) -> ResolveInputs:
+    def _config(
+        self, tmp_path: Path, *, package_overrides: tuple[PackageOverride, ...] = ()
+    ) -> ResolveInputs:
         """Config over an index serving a wheel beside a PEP 643 sdist."""
         index_dir = tmp_path / "index"
         _make_local_index(index_dir, self.NAME, self.VERSION)
         return ResolveInputs(
-            indexes=(IndexConfig("local", index_dir.as_uri()),), **fields
+            indexes=(IndexConfig("local", index_dir.as_uri()),),
+            package_overrides=package_overrides,
         )
 
     @staticmethod
@@ -2911,17 +2711,17 @@ class TestDistPolicyExcludesAWheelTheHostCanInstall:
 
         def fake_download_lock(
             lock_input: LockInput,
-            _transport: object,
-            _wheel_dir: Path,
-            **_kwargs: object,
+            transport: AsyncHttpTransport,
+            wheel_dir: Path,
+            *,
+            build_wheel_cache: BuildWheelCache | None,
+            offline: bool,
         ) -> DownloadResult:
             for lock in lock_input.targets.values():
                 planned.extend(lock.pins.values())
             return DownloadResult(written=(), skipped=())
 
-        monkeypatch.setattr(
-            "nab_project._build.env.requirements.download_lock", fake_download_lock
-        )
+        monkeypatch.setattr(requirements_mod, "download_lock", fake_download_lock)
         return planned
 
     def _resolve(self, config: ResolveInputs, tmp_path: Path) -> None:
@@ -3016,7 +2816,9 @@ def test_build_wheel_cutoff_refusal_does_not_claim_nonpublication(
     source = tmp_path / "source"
     source.mkdir()
     _write_fake_backend_project(
-        source, requires=("buildstub==1.0",), settings={"import_on_load": "buildstub"}
+        source,
+        requires=("buildstub==1.0",),
+        settings=ProjectBackendSettings(import_on_load="buildstub"),
     )
 
     config = ResolveInputs(
@@ -3161,7 +2963,7 @@ class TestBuildRequirementNeedingItsOwnBuild:
         config = self._config(tmp_path, depth=1)
 
         with NabBuildEnv(requires=[self.NAME], config=config) as env:
-            assert _inspect_installation(env, "version", self.NAME) == self.VERSION
+            _check_installation(env, "version", self.NAME, expected=self.VERSION)
 
     def test_refused_at_the_default_depth(self, tmp_path: Path) -> None:
         """At depth 0 the sdist is not a candidate, and the error says why."""
@@ -3269,7 +3071,7 @@ class TestBuildRequirementPythonFallback:
             *,
             build_config: ResolveInputs,
             **_kwargs: object,
-        ) -> AbstractContextManager[FakeFetchPort]:
+        ) -> AbstractContextManager[FakeFetchPort[ResolveInputs]]:
             return nullcontext(
                 make_coordinator(
                     listings=listings,
@@ -3290,13 +3092,6 @@ class TestBuildRequirementPythonFallback:
             ),
             factory,
         )
-
-    @staticmethod
-    def _installed_distributions(env: NabBuildEnv) -> list[tuple[str, str]]:
-        """List packages installed in the build environment, ignoring PYTHONPATH."""
-        result = _inspect_installation(env, "distributions")
-        assert isinstance(result, list)
-        return [(name, version) for name, version in result]
 
     @pytest.mark.parametrize(
         (
@@ -3331,9 +3126,9 @@ class TestBuildRequirementPythonFallback:
         monkeypatch.setenv("NAB_TEST_PYTHON_2.0", ">=999")
 
         with env:
-            assert self._installed_distributions(env) == [
-                ("buildstub", expected_version)
-            ]
+            _check_installation(
+                env, "distributions", expected=[["buildstub", expected_version]]
+            )
 
         assert (tmp_path / "builds.txt").read_text().splitlines() == expected_builds
         assert all(client.closed for client in factory.clients)
@@ -3351,10 +3146,9 @@ class TestBuildRequirementPythonFallback:
             monkeypatch.setenv(f"NAB_TEST_PYTHON_{version}", ">=999")
 
         with env:
-            assert self._installed_distributions(env) == [
-                ("buildstub", "1.0"),
-                ("parent", "1.0"),
-            ]
+            _check_installation(
+                env, "distributions", expected=[["buildstub", "1.0"], ["parent", "1.0"]]
+            )
 
         assert (tmp_path / "builds.txt").read_text().splitlines() == [
             "3.0",
@@ -3385,7 +3179,7 @@ class TestBuildRequirementPythonFallback:
             monkeypatch.setenv(f"NAB_TEST_PYTHON_{version}", ">=999")
 
         with (
-            pytest.raises(BuildEnvError, match="requires Python >=999.*host") as exc,
+            pytest.raises(BuildEnvError, match=r"requires Python >=999.*host") as exc,
             env,
         ):
             pytest.fail("an incompatible build requirement was installed")
@@ -3455,10 +3249,11 @@ class TestBuildRequirementPythonFallback:
             monkeypatch.setenv(f"NAB_TEST_PYTHON_{version}", ">=999")
 
         with env:
-            assert self._installed_distributions(env) == [("buildstub", "1.0")]
+            _check_installation(env, "distributions", expected=[["buildstub", "1.0"]])
+
             monkeypatch.setenv("NAB_TEST_PYTHON_3.0", ">=3")
             env.install(["buildstub>=2"])
-            assert self._installed_distributions(env) == [("buildstub", "3.0")]
+            _check_installation(env, "distributions", expected=[["buildstub", "3.0"]])
 
         assert (tmp_path / "builds.txt").read_text().splitlines() == [
             "3.0",
@@ -3521,7 +3316,12 @@ class TestBuildRequirementTwoLevelsDown:
         config = self._config(tmp_path, depth=2)
 
         with NabBuildEnv(requires=[self.OUTER], config=config) as env:
-            assert _inspect_installation(env, "version", self.OUTER) == self.VERSION
+            _check_installation(env, "version", self.OUTER, expected=self.VERSION)
+
+
+def _return_source_directory(data: bytes, target: Path) -> Path:
+    """Leave the source directory empty for tests that supply the built wheel."""
+    return target
 
 
 class TestBuildRequirementBuildFailures:
@@ -3560,11 +3360,7 @@ class TestBuildRequirementBuildFailures:
     ) -> None:
         """The directory the nested build unpacks into cannot be created."""
         (tmp_path / self.PENDING.sdist.filename).write_bytes(b"sdist")
-        monkeypatch.setattr(
-            env_mod.tempfile,
-            "TemporaryDirectory",
-            _tempdir_denying("nab-build-req-"),
-        )
+        _deny_tempdir(monkeypatch, "nab-build-req-")
 
         with pytest.raises(
             BuildEnvError, match="could not create a temporary build directory"
@@ -3583,12 +3379,12 @@ class TestBuildRequirementBuildFailures:
                 'build-backend = "demo_missing_backend"\nbackend-path = ["."]\n'
             ),
         }
-        with tarfile.open(archive, "w:gz") as tf:
-            for member, text in members.items():
-                data = text.encode()
-                info = tarfile.TarInfo(f"demo-1.0/{member}")
-                info.size = len(data)
-                tf.addfile(info, io.BytesIO(data))
+        archive.write_bytes(
+            build_tarball(
+                (f"demo-1.0/{member}", text.encode())
+                for member, text in members.items()
+            )
+        )
         monkeypatch.setattr(
             "nab_project._build.env.requirements.extract_sdist_archive",
             _unpack_fixture_sdist,
@@ -3614,7 +3410,7 @@ class TestBuildRequirementBuildFailures:
             *,
             build_config: ResolveInputs,
             **_kwargs: object,
-        ) -> AbstractContextManager[FakeFetchPort]:
+        ) -> AbstractContextManager[FakeFetchPort[ResolveInputs]]:
             """Serve the nested requirement's metadata without fetch workers."""
             return nullcontext(
                 make_coordinator(
@@ -3628,7 +3424,7 @@ class TestBuildRequirementBuildFailures:
             )
 
         monkeypatch.setattr("nab_project.resolve.FetchCoordinator", coordinator)
-        with pytest.raises(BuildEnvError, match="build requirement demo 1.0") as info:
+        with pytest.raises(BuildEnvError, match=r"build requirement demo 1\.0") as info:
             self._env()._build_requirement(self.PENDING, tmp_path)
 
         assert isinstance(info.value.__cause__, BuildBackendError)
@@ -3654,15 +3450,15 @@ class TestBuildRequirementBuildFailures:
         make_installable_wheel(wheel, "demo", "1.0")
 
         monkeypatch.setattr(
-            env_mod.tempfile,
+            tempfile,
             "TemporaryDirectory",
             _CleanupErrorTemporaryDirectory,
         )
         monkeypatch.setattr(
-            requirements_mod, "extract_sdist_archive", lambda _data, target: target
+            requirements_mod, "extract_sdist_archive", _return_source_directory
         )
 
-        build = MagicMock(
+        build = Mock(
             return_value=wheel,
             side_effect=KeyboardInterrupt if cancel else None,
         )
@@ -3682,7 +3478,7 @@ class TestBuildRequirementBuildFailures:
         self, tmp_path: Path, result: int | str, message: str
     ) -> None:
         source = _write_fake_backend_project(
-            tmp_path, settings={"wheel_result": result}
+            tmp_path, settings=ProjectBackendSettings(wheel_result=result)
         )
 
         with pytest.raises(BuildBackendError, match=message):
@@ -3727,12 +3523,12 @@ class TestBuiltWheelValidation:
         make_installable_wheel(tmp_path / filename, "build_stub", "1.0")
 
         monkeypatch.setattr(
-            requirements_mod, "extract_sdist_archive", lambda _data, target: target
+            requirements_mod, "extract_sdist_archive", _return_source_directory
         )
         monkeypatch.setattr(
             runner_mod,
             "build_wheel_for_install",
-            MagicMock(return_value=tmp_path / filename),
+            Mock(return_value=tmp_path / filename),
         )
         env = BuildRequirements(
             requires=[], config=ResolveInputs(build_requires_depth=1)
@@ -3882,7 +3678,7 @@ class TestBuiltWheelValidation:
             make_installable_wheel(wheel, "other", "1.0")
 
         with pytest.raises(
-            BuildEnvError, match="(unreadable|no readable) wheel"
+            BuildEnvError, match=r"(unreadable|no readable) wheel"
         ) as exc:
             requirements_mod._check_built_wheel(
                 self.PENDING, wheel, ResolveTarget.for_host(), ()
@@ -3931,7 +3727,12 @@ class _CleanupErrorTemporaryDirectory:
     def __enter__(self) -> str:
         return self.name
 
-    def __exit__(self, *_args: object) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
         self.cleanup()
 
 
@@ -3940,11 +3741,11 @@ def _build_env_with_cleanup_error(
 ) -> NabBuildEnv:
     """Return an unprovisioned build env whose temp tree cannot be removed."""
     monkeypatch.setattr(
-        env_mod.tempfile,
+        tempfile,
         "TemporaryDirectory",
         _CleanupErrorTemporaryDirectory,
     )
-    monkeypatch.setattr(NabBuildEnv, "_provision", lambda self, _root: None)
+    monkeypatch.setattr(NabBuildEnv, "_provision", Mock(return_value=None))
     return NabBuildEnv(requires=[], config=ResolveInputs())
 
 
@@ -3981,30 +3782,24 @@ class TestNabBuildEnvLifecycle:
     def test_metadata_cleanup_error_does_not_replace_result_or_cancellation(
         self, monkeypatch: pytest.MonkeyPatch, *, cancel: bool
     ) -> None:
-        metadata = MagicMock()
-        prepared = MagicMock()
-        prepared.__enter__.return_value = (MagicMock(), "backend")
-        prepared.__exit__.return_value = False
-        monkeypatch.setattr(
-            runner_mod.tempfile,
-            "TemporaryDirectory",
-            _CleanupErrorTemporaryDirectory,
+        metadata = WheelMetadata(name="demo", version=Version("1"))
+        prepared = nullcontext(
+            (Mock(spec=pyproject_hooks.BuildBackendHookCaller), "backend")
         )
-        monkeypatch.setattr(runner_mod, "read_build_pyproject", lambda _source: {})
         monkeypatch.setattr(
-            runner_mod,
-            "_prepared_project",
-            lambda *_args, **_kwargs: prepared,
+            tempfile, "TemporaryDirectory", _CleanupErrorTemporaryDirectory
+        )
+        monkeypatch.setattr(runner_mod, "read_build_pyproject", Mock(return_value={}))
+        monkeypatch.setattr(
+            runner_mod, "_prepared_project", Mock(return_value=prepared)
         )
 
-        extract = MagicMock(
+        extract = Mock(
             return_value=Path("/tmp/metadata"),
             side_effect=KeyboardInterrupt if cancel else None,
         )
         monkeypatch.setattr(runner_mod, "_extract_metadata_dir", extract)
-        monkeypatch.setattr(
-            runner_mod, "_parse_metadata", lambda _path, **_kwargs: metadata
-        )
+        monkeypatch.setattr(runner_mod, "_parse_metadata", Mock(return_value=metadata))
 
         if cancel:
             with pytest.raises(KeyboardInterrupt):
@@ -4017,40 +3812,25 @@ class TestNabBuildEnvLifecycle:
 
 
 class TestNabBuildEnvEnterInstall:
+    @pytest.mark.usefixtures("_stub_build_env")
     def test_enter_cleans_up_on_resolve_failure(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """If the inner resolve raises during ``__enter__``, the temp
         directory is cleaned up and the exception propagates so the
         caller sees the real cause.
         """
 
-        class _Builder:
-            def __init__(self, **_kw: object) -> None:
-                pass
-
-            def create(self, path: Path) -> None:
-                path.mkdir(parents=True, exist_ok=True)
-                (path / "bin").mkdir(exist_ok=True)
-                (path / "bin" / "python").touch()
-
-        import venv as venv_mod
-
-        monkeypatch.setattr(venv_mod, "EnvBuilder", _Builder)
+        failure = RuntimeError("resolve failed")
         monkeypatch.setattr(
-            env_mod, "venv_scheme_paths", lambda _python: {"purelib": str(tmp_path)}
+            BuildRequirements, "resolve_and_download", Mock(side_effect=failure)
         )
-
-        def _boom(self: NabBuildEnv, _wd: Path) -> list[Path]:
-            msg = "resolve failed"
-            raise RuntimeError(msg)
-
-        monkeypatch.setattr(BuildRequirements, "resolve_and_download", _boom)
         env = NabBuildEnv(requires=["pip"], config=ResolveInputs())
-        with pytest.raises(RuntimeError, match="resolve failed"):
+
+        with pytest.raises(RuntimeError, match="resolve failed") as caught:
             env.__enter__()
+
+        assert caught.value is failure
         assert env._tmpdir is None
 
     def test_enter_wraps_venv_create_oserror(
@@ -4061,19 +3841,15 @@ class TestNabBuildEnvEnterInstall:
         BuildEnvError, and the temp directory is still cleaned up.
         """
 
-        class _Builder:
-            def __init__(self, **_kw: object) -> None:
-                pass
+        error = OSError(errno.ENOSPC, "No space left on device")
+        monkeypatch.setattr(venv.EnvBuilder, "create", Mock(side_effect=error))
 
-            def create(self, _path: Path) -> None:
-                raise OSError(28, "No space left on device")
-
-        import venv as venv_mod
-
-        monkeypatch.setattr(venv_mod, "EnvBuilder", _Builder)
         env = NabBuildEnv(requires=[], config=ResolveInputs())
-        with pytest.raises(BuildEnvError, match="build venv"):
+
+        with pytest.raises(BuildEnvError, match="build venv") as caught:
             env.__enter__()
+
+        assert caught.value.__cause__ is error
         assert env._tmpdir is None
 
     def test_enter_wraps_venv_create_valueerror(
@@ -4086,10 +3862,13 @@ class TestNabBuildEnvEnterInstall:
         From 3.11 ``venv`` refuses an env path containing ``os.pathsep``,
         which is where a TMPDIR named with one puts it.
         """
-        monkeypatch.setattr("venv.EnvBuilder", _PathsepRefusingEnvBuilder)
+        monkeypatch.setattr(venv.EnvBuilder, "create", _refuse_venv_path)
         env = NabBuildEnv(requires=[], config=ResolveInputs())
-        with pytest.raises(BuildEnvError, match="build venv"):
+
+        with pytest.raises(BuildEnvError, match="build venv") as caught:
             env.__enter__()
+
+        assert isinstance(caught.value.__cause__, ValueError)
         assert env._tmpdir is None
 
     def test_enter_wraps_build_install_oserror(self) -> None:
@@ -4128,7 +3907,9 @@ class TestInstallWheelsCorruptArtifact:
         installer = self._installer(tmp_path)
         corrupt = tmp_path / "setuptools-70.0.0-py3-none-any.whl"
         corrupt.write_bytes(b"<html><body>404 Not Found</body></html>")
-        with pytest.raises(BuildEnvError, match="setuptools-70.0.0-py3-none-any.whl"):
+        with pytest.raises(
+            BuildEnvError, match=r"setuptools-70\.0\.0-py3-none-any\.whl"
+        ):
             installer.replace([corrupt], self._scheme(tmp_path))
 
     def test_truncated_wheel_raises_build_env_error(self, tmp_path: Path) -> None:
@@ -4160,9 +3941,8 @@ class TestInstallWheelsCorruptArtifact:
         record += "brokenrow,onlytwocols\n"
         record += "good-1.0.dist-info/RECORD,,\n"
         files["good-1.0.dist-info/RECORD"] = record.encode()
-        with zipfile.ZipFile(broken, "w") as zf:
-            for member, data in files.items():
-                zf.writestr(member, data)
+        broken.write_bytes(build_zip(files.items()))
+
         with pytest.raises(BuildEnvError, match="could not install build dependency"):
             installer.replace([broken], self._scheme(tmp_path))
 
@@ -4172,35 +3952,17 @@ class TestInstallWheelsCorruptArtifact:
         config: ResolveInputs,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """A corrupt build-dep wheel makes ``run_build_backend`` raise
-        ``BuildBackendError`` (its documented contract) rather than a raw
-        ``zipfile.BadZipFile``.
-        """
-
-        class _Builder:
-            def __init__(self, **_kw: object) -> None:
-                pass
-
-            def create(self, path: Path) -> None:
-                path.mkdir(parents=True, exist_ok=True)
-                (path / "bin").mkdir(exist_ok=True)
-                (path / "bin" / "python").touch()
-
-        import venv as venv_mod
-
-        monkeypatch.setattr(venv_mod, "EnvBuilder", _Builder)
-        monkeypatch.setattr(
-            env_mod,
-            "venv_scheme_paths",
-            lambda _python: {
-                "purelib": str(tmp_path / "site"),
-                "headers": str(tmp_path / "include"),
-            },
-        )
+        """Report a corrupt wheel through the build backend error."""
+        monkeypatch.setattr(venv.EnvBuilder, "create", _create_empty_venv)
+        paths = {
+            "purelib": str(tmp_path / "site"),
+            "headers": str(tmp_path / "include"),
+        }
+        monkeypatch.setattr(env_mod, "venv_scheme_paths", Mock(return_value=paths))
         corrupt = tmp_path / "setuptools-70.0.0-py3-none-any.whl"
         corrupt.write_bytes(b"not a wheel")
         monkeypatch.setattr(
-            BuildRequirements, "resolve_and_download", lambda self, _wd: [corrupt]
+            BuildRequirements, "resolve_and_download", Mock(return_value=[corrupt])
         )
         (tmp_path / "pyproject.toml").write_text(
             "[build-system]\n"
@@ -4212,6 +3974,7 @@ class TestInstallWheelsCorruptArtifact:
             'dynamic = ["dependencies"]\n',
             encoding="utf-8",
         )
+
         with pytest.raises(BuildBackendError, match="build env setup"):
             run_build_backend(tmp_path, config=config)
 
@@ -4298,7 +4061,7 @@ class TestBuildEnvFollowUpInstall:
                 env.install(["additional"])
 
                 probe.assert_called_once_with(Path(env.python_executable))
-                assert _inspect_installation(env, "version", "additional") == "1.0"
+                _check_installation(env, "version", "additional", expected="1.0")
             probe.reset_mock()
 
     def test_lower_pin_replaces_the_installed_version(self, tmp_path: Path) -> None:
@@ -4325,7 +4088,7 @@ class TestBuildEnvFollowUpInstall:
                 "__init__.py"
             ]
             assert not (site / "probefoo-2.0.dist-info").exists()
-            assert _inspect_installation(env, "version", "probefoo") == "1.0"
+            _check_installation(env, "version", "probefoo", expected="1.0")
 
     def test_replacement_ignores_an_external_bytecode_cache(
         self, tmp_path: Path
@@ -4352,11 +4115,13 @@ class TestBuildEnvFollowUpInstall:
             inherited.pop("PYTHONDONTWRITEBYTECODE", None)
             inherited["PYTHONPYCACHEPREFIX"] = str(external_cache)
             unsanitized = {**inherited, "PYTHONPATH": ""}
-            assert (
-                _inspect_installation(
-                    env, "attribute", "probefoo", "VALUE", environ=unsanitized
-                )
-                == "v2"
+            _check_installation(
+                env,
+                "attribute",
+                "probefoo",
+                "VALUE",
+                expected="v2",
+                environ=unsanitized,
             )
             assert any(
                 p.parent.name == "probefoo" for p in external_cache.rglob("*.pyc")
@@ -4367,11 +4132,13 @@ class TestBuildEnvFollowUpInstall:
             os.utime(source, ns=(first_mtime, first_mtime))
 
             hook_environment = {**inherited, **env.make_extra_environ()}
-            assert (
-                _inspect_installation(
-                    env, "attribute", "probefoo", "VALUE", environ=hook_environment
-                )
-                == "v1"
+            _check_installation(
+                env,
+                "attribute",
+                "probefoo",
+                "VALUE",
+                expected="v1",
+                environ=hook_environment,
             )
 
     def test_package_dropped_by_the_new_resolve_is_removed(
@@ -4390,7 +4157,7 @@ class TestBuildEnvFollowUpInstall:
 
             env.install(["probefoo<2"])
 
-            assert _inspect_installation(env, "distributions") == [["probefoo", "1.0"]]
+            _check_installation(env, "distributions", expected=[["probefoo", "1.0"]])
 
     def test_dropped_package_does_not_take_a_shared_data_file_with_it(
         self, tmp_path: Path
@@ -4446,9 +4213,9 @@ class TestBuildEnvFollowUpInstall:
 
 
 # Windows rejects ``*`` and ``?`` in a filename, leaving the bracket stem.
-_GLOB_PATTERN_STEMS = ["mod[1]"]
-if sys.platform != "win32":
-    _GLOB_PATTERN_STEMS += ["mod*", "mod?", "mod**"]
+_GLOB_PATTERN_STEMS = (
+    ("mod[1]",) if sys.platform == "win32" else ("mod[1]", "mod*", "mod?", "mod**")
+)
 
 
 class TestRemoveFilesNameEscaping:
@@ -4479,29 +4246,30 @@ class TestRemoveFilesNameEscaping:
 class TestVenvSchemeProbeErrors:
     """A failed interpreter scheme probe is wrapped as BuildEnvError."""
 
-    def test_probe_called_process_error_wrapped(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A non-zero probe exit is wrapped as BuildEnvError."""
+    @pytest.mark.parametrize(
+        "nonzero", [True, False], ids=["process-error", "invalid-json"]
+    )
+    def test_interpreter_probe_failure(self, *, nonzero: bool) -> None:
+        python = Path("/nonexistent/venv/bin/python")
+        command = [str(python)]
+        error = subprocess.CalledProcessError(1, command) if nonzero else None
+        completed = subprocess.CompletedProcess(
+            command, 0, stdout="not json\n", stderr=""
+        )
 
-        def _run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-            raise subprocess.CalledProcessError(1, cmd)
+        with (
+            patch.object(
+                subprocess, "run", side_effect=error, return_value=completed
+            ) as run,
+            pytest.raises(BuildEnvError, match="interpreter probe") as caught,
+        ):
+            venv_scheme_paths(python)
 
-        monkeypatch.setattr(subprocess, "run", _run)
-        with pytest.raises(BuildEnvError, match="interpreter probe"):
-            venv_scheme_paths(Path("/nonexistent/venv/bin/python"))
-
-    def test_probe_non_json_output_wrapped(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Probe stdout that is not JSON is wrapped as BuildEnvError."""
-
-        def _run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="not json\n", stderr="")
-
-        monkeypatch.setattr(subprocess, "run", _run)
-        with pytest.raises(BuildEnvError, match="interpreter probe"):
-            venv_scheme_paths(Path("/nonexistent/venv/bin/python"))
+        run.assert_called_once()
+        if nonzero:
+            assert caught.value.__cause__ is error
+        else:
+            assert isinstance(caught.value.__cause__, json.JSONDecodeError)
 
 
 class TestVenvSchemeProbeIsolation:
@@ -4525,7 +4293,7 @@ class TestRunBuildBackendVenvRefused:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The wrapped ValueError reaches the caller with its venv path."""
-        monkeypatch.setattr("venv.EnvBuilder", _PathsepRefusingEnvBuilder)
+        monkeypatch.setattr(venv.EnvBuilder, "create", _refuse_venv_path)
 
         source = tmp_path / "src"
         source.mkdir()
@@ -4552,9 +4320,7 @@ class TestVenvPythonWindows:  # pragma: no cover
     """
 
     def test_windows_layout(self, tmp_path: Path) -> None:
-        from nab_project._build.env.environment import _venv_python
-
-        result = _venv_python(tmp_path)
+        result = env_mod._venv_python(tmp_path)
         assert result.name == "python.exe"
         assert result.parent.name == "Scripts"
 
@@ -4632,7 +4398,9 @@ def test_build_backend_uses_selected_transport_for_nested_and_extra_requirements
     source = tmp_path / "source"
     source.mkdir()
     _write_fake_backend_project(
-        source, requires=("buildstub",), settings={"hook_requirements": ["extradep"]}
+        source,
+        requires=("buildstub",),
+        settings=ProjectBackendSettings(hook_requirements=["extradep"]),
     )
     project = tmp_path / "pyproject.toml"
     project.write_text(
@@ -4754,7 +4522,7 @@ def test_offline_build_installs_only_verified_cached_wheels(
         pass
 
     with resolve_cache_scope(directory), offline() as env:
-        assert _inspect_installation(env, "version", "basedep") == "1.0"
+        _check_installation(env, "version", "basedep", expected="1.0")
 
     # Start a fresh resolve after each cache change.
     cache.clear_cache(kind="build-wheels")
@@ -4781,7 +4549,7 @@ def test_build_skips_requirements_excluded_on_the_host(
         source = _write_fake_backend_project(tmp_path, requires=(excluded,))
     else:
         source = _write_fake_backend_project(
-            tmp_path, settings={"hook_requirements": [excluded]}
+            tmp_path, settings=ProjectBackendSettings(hook_requirements=[excluded])
         )
     factory = _BuildTransportFactory(Urllib3AsyncTransport)
 
@@ -4833,10 +4601,10 @@ def test_backend_repeats_bootstrap_requirement(
     source = _write_fake_backend_project(
         tmp_path,
         requires=("basedep",),
-        settings={
-            "hook_requirements": ["basedep"],
-            "import_in_requirement_hook": "basedep",
-        },
+        settings=ProjectBackendSettings(
+            hook_requirements=["basedep"],
+            import_in_requirement_hook="basedep",
+        ),
     )
     config = ResolveInputs(indexes=(IndexConfig("fixture", build_index_url),))
     factory = _BuildTransportFactory(Urllib3AsyncTransport)
@@ -4893,8 +4661,6 @@ def test_build_prefetches_one_sidecar_even_with_other_requirements(
 def test_local_builds_share_a_preparation_worker(
     build_index_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from nab_project._build.preparation import BuildInputPreparation
-
     index = tmp_path / "index"
     _make_local_index(index, "click", "8.0")
     names = ("first", "later")
@@ -4905,7 +4671,9 @@ def test_local_builds_share_a_preparation_worker(
         source = tmp_path / name
         source.mkdir()
         _write_fake_backend_project(
-            source, requires=(f"{requirement}>=1",), settings={"name": name}
+            source,
+            requires=(f"{requirement}>=1",),
+            settings=ProjectBackendSettings(name=name),
         )
         declarations.append(LocalSource(name, str(source)))
 
@@ -4913,7 +4681,7 @@ def test_local_builds_share_a_preparation_worker(
     project.write_text(
         '[project]\nname="root"\nversion="1"\ndependencies=["first","later"]\n'
     )
-    workers = []
+    workers: list[subprocess.Popen[bytes]] = []
     start = BuildInputPreparation._start
 
     def observe(self: BuildInputPreparation, source: Path, requirement: str) -> None:
@@ -5021,7 +4789,7 @@ def test_invalid_requirement_does_not_create_a_build_transport(
             project.read_text().replace("requires = []", 'requires = ["bad ???"]')
         )
 
-    monkeypatch.setattr(env_mod.venv, "EnvBuilder", _StubEnvBuilder)
+    monkeypatch.setattr(venv.EnvBuilder, "create", _create_empty_venv)
     get_requires = Mock(return_value=["bad ???"])
     monkeypatch.setattr(
         pyproject_hooks.BuildBackendHookCaller,
@@ -5035,24 +4803,28 @@ def test_invalid_requirement_does_not_create_a_build_transport(
         stdout=json.dumps({"paths": {}, "prefix": str(tmp_path), "py_version": "3.10"}),
     )
 
+    extract = partial(
+        extract_metadata, source, config=ResolveInputs(), transport_factory=factory
+    )
+
     async def extract_from_loop() -> None:
         """Call the synchronous API while the caller's event loop is running."""
-        extract_metadata(source, config=ResolveInputs(), transport_factory=factory)
+        extract()
 
-    def extract_with_caller_context() -> None:
+    def invoke() -> None:
         if caller_context == "async":
             asyncio.run(extract_from_loop())
         else:
-            extract_metadata(source, config=ResolveInputs(), transport_factory=factory)
+            extract()
 
     with (
-        patch.object(install_mod.subprocess, "run", return_value=scheme_probe),
+        patch.object(subprocess, "run", return_value=scheme_probe),
         pytest.raises(
             BuildBackendError,
             match=r"build env resolve failed: invalid requirement in \[project\]\.dependencies",
         ),
     ):
-        extract_with_caller_context()
+        invoke()
 
     assert get_requires.call_count == (1 if requirement_source == "hook" else 0)
     assert not factory.clients

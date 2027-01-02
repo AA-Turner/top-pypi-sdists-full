@@ -67,7 +67,8 @@ class KnowledgeStore(Protocol):
 
     # documents (latest extracted content, independent of index versions)
     async def known_documents(self, corpus: str, source_id: str) -> Dict[str, dict]:
-        """canonical url -> {doc_id, content_hash, etag, last_modified, status, missed_runs, raw_hash, duplicate}"""
+        """canonical url -> {doc_id, content_hash, etag, last_modified, status, missed_runs, raw_hash, duplicate,
+        by_hand}"""
         ...
 
     async def save_document(self, doc: DocumentRecord, *, etag: str = "", last_modified: str = "",
@@ -76,6 +77,15 @@ class KnowledgeStore(Protocol):
         """Mark documents as seen in this run without changing their content."""
         ...
     async def load_document(self, corpus: str, doc_id: str) -> Optional[DocumentRecord]: ...
+    async def labelled_documents(self, corpus: str, source_id: Optional[str] = None) -> List[dict]:
+        """{doc_id, source_id, url, title, facets, by_hand} of every document that is not withdrawn."""
+        ...
+    async def set_facets(self, corpus: str, facets: Dict[str, Dict[str, List[str]]]) -> None:
+        """doc id -> its facets, on the document and on its passages in every index version."""
+        ...
+    async def set_label_by_hand(self, corpus: str, doc_id: str, name: str, value: Optional[str]) -> bool:
+        """Keep a person's choice for one facet (None: back to the rules). False when there is no such document."""
+        ...
     async def find_near_duplicate(self, corpus: str, simhash: int, *, exclude_doc_id: str,
                                   max_distance: int = 3) -> Optional[str]: ...
     async def mark_missing(self, corpus: str, source_id: str, run_id: str, *,

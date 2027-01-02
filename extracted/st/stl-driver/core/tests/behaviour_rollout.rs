@@ -12,7 +12,7 @@ use common::scenario::{curved_route, straight_into_a_bend, straight_route, Scena
 use stl_driver_core::real::Dual;
 use stl_driver_core::rollout::{
     self, braking_need_mps2, knot_params, knot_step_limit, knot_times_s, speed_reference,
-    ActorRole, Envelope, Params, RolloutInputs, N_PARAMS,
+    ActorRole, CrossingWay, Envelope, Params, RolloutInputs, N_PARAMS,
 };
 use stl_driver_core::rules::build_rules;
 use stl_driver_core::ruleset::RuleSet;
@@ -970,6 +970,60 @@ fn the_longitudinal_gradient_points_the_right_way() {
     assert!(g[..4].iter().sum::<f64>() < 0.0);
 }
 
+/// A plan that ends in a road user's way ([`CrossingWay`]) -- its front
+/// past where it reaches the way, its rear not past it by the time the road
+/// user comes, going on at the speed it ends at -- reads a breach on its
+/// last row's clearance, however far past the horizon the road user comes:
+/// no more than a touch within the clearance. One ending short of the way,
+/// or past it in time, reads as before; no other row changes.
+#[test]
+fn a_plan_that_ends_in_a_way_a_road_user_is_yet_to_come_along_reads_a_breach() {
+    let config = config();
+    let floor = config.limits.clearance_m();
+    // The ways' stations from where the ego is.
+    let scene = |speed: f64, ways: Vec<CrossingWay>| {
+        let mut inputs = Scenario::at(speed).inputs(&config);
+        let s0 = inputs.station0_m;
+        inputs.crossing_ways = ways
+            .into_iter()
+            .map(|w| CrossingWay {
+                enter_m: s0 + w.enter_m,
+                leave_m: s0 + w.leave_m,
+                ..w
+            })
+            .collect();
+        rollout(&constant_accel(0.0, 0.0), &inputs, &config).column(col::CLEARANCE)
+    };
+    let way = |from: f64, to: f64, arrives_s: f64| CrossingWay {
+        enter_m: from,
+        leave_m: to,
+        arrives_s,
+    };
+    let close = |a: f64, b: f64, tol: f64| assert!((a - b).abs() <= tol, "{a} vs {b}");
+    let clear = scene(0.0, Vec::new());
+    let n = clear.len();
+    // At rest, the ego's front 1 m into a way the road user reaches in 10 s,
+    // or within the horizon: a breach, how far short of past the rear is,
+    // saturated at the clearance.
+    for arrives_s in [10.0, 2.0] {
+        let stood = scene(0.0, vec![way(-1.0, 8.0, arrives_s)]);
+        assert_eq!(stood[..n - 1], clear[..n - 1]);
+        let last = stood[n - 1];
+        assert!(last < 0.0 && last > -floor, "{last}");
+        close(last, saturate(-8.0, floor), 1e-12);
+    }
+    // Short of it, or past it: as before.
+    assert_eq!(scene(0.0, vec![way(0.5, 8.0, 10.0)]), clear);
+    assert_eq!(scene(0.0, vec![way(-9.0, -0.5, 10.0)]), clear);
+    // At 3 m/s, 12 m on at the end, the rear 20 m short of past the way at
+    // the start: the road user coming in 10 s, the ego is past by then
+    // (12 + 3 x 6 > 20); coming in 5 s, it is not (12 + 3 < 20).
+    let moving = scene(3.0, Vec::new());
+    assert_eq!(scene(3.0, vec![way(-1.0, 20.0, 10.0)]), moving);
+    let late = scene(3.0, vec![way(-1.0, 20.0, 5.0)]);
+    close(late[n - 1], saturate(12.0 + 3.0 - 20.0, floor), 1e-9);
+}
+
 #[test]
 fn gradients_cannot_escape_an_already_colliding_plan() {
     let config = config();
@@ -1100,11 +1154,19 @@ fn the_route_table_covers_any_plan_the_optimizer_can_produce() {
         &inputs,
         &config,
     );
-    let travelled = signal
-        .column(col::PROGRESS_SLACK)
+    // From its speeds: `progress_slack` reads no further than the target
+    // speed allows.
+    let dt = config.horizon.step_s;
+    let mut before = inputs.speed0_mps;
+    let travelled: f64 = signal
+        .column(col::SPEED)
         .iter()
-        .map(|s| s + inputs.progress_target_m)
-        .fold(f64::NEG_INFINITY, f64::max);
+        .map(|speed| {
+            let step = 0.5 * (before + speed) * dt;
+            before = *speed;
+            step
+        })
+        .sum();
     let table_length = (inputs.route_xy.len() - 1) as f64 * inputs.route_ds;
     assert!(inputs.station0_m + travelled < table_length);
 }
@@ -1885,4 +1947,183 @@ fn a_path_outside_a_bend_brakes_as_it_was_paced() {
         assert!(paced.worst_mean >= lowest - 0.05, "{}", paced.worst_mean);
         assert!(paced.worst_step >= stepped.worst_step);
     }
+}
+
+/// `makes_progress` pays for no distance past what the target speed allows
+/// (#3631): from the target, a plan speeding up reads no more progress than
+/// one holding it; from above a lower limit, a plan staying fast reads no
+/// more than one slowing down to it more gently than the speed reference
+/// does. A plan falling short still reads short.
+#[test]
+fn progress_is_paid_for_no_further_than_the_target_speed_allows() {
+    let cfg = config();
+    let progress = |params: &Params, inputs: &RolloutInputs| {
+        *rollout(params, inputs, &cfg)
+            .column(col::PROGRESS_SLACK)
+            .last()
+            .unwrap()
+    };
+    let duration = cfg.horizon.duration_s();
+
+    // At the target, and no reference: the target's distance.
+    let mut at_target = Scenario::at(4.0).inputs(&cfg);
+    at_target.speed_limit_mps = 4.0;
+    at_target.progress_target_m = cfg.paced_progress_target_m(4.0, 4.0);
+    let ceiling = rollout::progress_ceiling_m(&at_target, &cfg);
+    assert!((ceiling - 4.0 * duration).abs() < 1e-9, "{ceiling}");
+    let held = progress(&HOLD, &at_target);
+    let faster = progress(&constant_accel(1.0, 0.0), &at_target);
+    let slower = progress(&constant_accel(-0.5, 0.0), &at_target);
+    assert!(held > 0.0, "{held}");
+    assert!((faster - held).abs() < 1e-3, "{faster} vs {held}");
+    assert!(slower < held - 0.5, "{slower} vs {held}");
+
+    // From 12 m/s above a limit of 2: the reference's slow-down.
+    let mut above = Scenario::at(12.0).inputs(&cfg);
+    above.speed_limit_mps = 2.0;
+    above.progress_target_m = cfg.paced_progress_target_m(2.0, 12.0);
+    above.speed_reference_mps = speed_reference(&above, &cfg);
+    let ceiling = rollout::progress_ceiling_m(&above, &cfg);
+    assert!(ceiling > 2.0 * duration + 1.0, "{ceiling}");
+    let stays = progress(&HOLD, &above);
+    let eases = progress(&constant_accel(-0.5, 0.0), &above);
+    assert!((stays - eases).abs() < 1e-3, "{stays} vs {eases}");
+    let surplus = ceiling - above.progress_target_m;
+    assert!((stays - saturate(surplus, cfg.limits.saturation_m)).abs() < 1e-6);
+}
+
+/// A config asking for `headway_s` of time headway.
+fn with_time_headway(headway_s: f64) -> StlDriverConfig {
+    let mut config = config();
+    config.limits.time_headway_s = Some(headway_s);
+    config
+}
+
+/// The scenario's inputs with its lead moving on at its speed over the
+/// horizon, rear and centre.
+fn moving_lead(scenario: &Scenario, config: &StlDriverConfig) -> RolloutInputs {
+    let mut inputs = scenario.inputs(config);
+    let dt = config.horizon.step_s;
+    for t in 0..config.horizon.n_steps {
+        let moved = scenario.lead_speed_mps * (t + 1) as f64 * dt;
+        inputs.lead_station_m[t] = scenario.lead_station_m + moved;
+        inputs.lead_centre_station_m[t] = scenario.lead_centre_station_m() + moved;
+    }
+    inputs
+}
+
+#[test]
+fn no_time_headway_is_asked_for_without_a_requirement_or_a_lead() {
+    let cap = config().limits.saturation_m;
+    let followed = Scenario {
+        lead_station_m: 12.0,
+        lead_speed_mps: 6.0,
+        ..Scenario::at(8.0)
+    };
+    let free = rollout(&HOLD, &followed.inputs(&config()), &config());
+    assert!(free
+        .column(col::TIME_HEADWAY_SLACK)
+        .iter()
+        .all(|s| *s == cap));
+    assert!(!rules(&config()).names().contains(&"time_headway"));
+    let config = with_time_headway(2.0);
+    let alone = rollout(&HOLD, &Scenario::at(8.0).inputs(&config), &config);
+    assert!(alone
+        .column(col::TIME_HEADWAY_SLACK)
+        .iter()
+        .all(|s| *s == cap));
+    let rule = build_rules(&config)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.name == "time_headway")
+        .expect("a time_headway rule");
+    assert!(!rule.hard);
+    assert!(rule.priority > 0);
+}
+
+/// In reach, the column is the centre-to-centre gap along the route less
+/// the headway times the planned speed.
+#[test]
+fn a_time_headway_in_reach_is_the_centre_gap_less_the_headway() {
+    let config = with_time_headway(1.5);
+    let scenario = Scenario {
+        lead_station_m: 40.0,
+        lead_speed_mps: 8.0,
+        ..Scenario::at(8.0)
+    };
+    let signal = rollout(&HOLD, &moving_lead(&scenario, &config), &config);
+    let centre_gap = scenario.lead_centre_station_m() - config.limits.ego_rear_axle_to_centre_m;
+    let expected = saturate(centre_gap - 1.5 * 8.0, config.limits.saturation_m);
+    for slack in signal.column(col::TIME_HEADWAY_SLACK) {
+        assert!((slack - expected).abs() < 1e-6, "{slack} for {expected}");
+    }
+}
+
+/// Short of the headway after a cut-in -- 0.9 s at 11 m/s behind a lead
+/// at 10 -- no plan has it at once. The plan braking as hard as the comfort
+/// envelope allows, ramped in at the jerk bound as the search's seeds are,
+/// keeps the rule; one braking at `pace_decel_mps2` breaks
+/// it, and holding the speed breaks it more, the longer it holds.
+#[test]
+fn short_of_a_time_headway_braking_at_the_envelope_keeps_it() {
+    let config = with_time_headway(1.5);
+    let speed = 11.0;
+    let centre = config.limits.ego_rear_axle_to_centre_m;
+    let scenario = Scenario {
+        // The lead's centre 0.9 s ahead of the ego's.
+        lead_station_m: centre + 0.9 * speed - 2.25,
+        lead_speed_mps: 10.0,
+        ..Scenario::at(speed)
+    };
+    let inputs = moving_lead(&scenario, &config);
+    let rules = RuleSet::new(build_rules(&config).unwrap(), &DRIVING_COLUMNS).unwrap();
+    let robustness = |params: &Params| {
+        let signal = rollout(params, &inputs, &config);
+        let per_rule = rules.per_rule(&signal, Eval::Exact);
+        let (_, r) = per_rule.iter().find(|(n, _)| n == "time_headway").unwrap();
+        (*r, signal.column(col::TIME_HEADWAY_SLACK))
+    };
+    // Every knot a whole step down from the last: ramped in at the jerk
+    // bound, clamped at the envelope's floor (`Optimizer::headway_params`).
+    let mut hardest = HOLD;
+    hardest[..4].fill((-rollout::MAX_PARAM_FRACTION).atanh());
+    let (braking, _) = robustness(&hardest);
+    assert!(
+        braking > -1e-9,
+        "braking at the envelope broke it: {braking}"
+    );
+    let (paced, _) = robustness(&constant_accel(-config.limits.pace_decel_mps2, 0.0));
+    assert!(paced < -0.1, "braking at the pace kept it: {paced}");
+    let (holding, slack) = robustness(&HOLD);
+    assert!(holding < paced, "holding the speed: {holding}");
+    assert!(slack.last().unwrap() < &slack[0]);
+}
+
+/// While the headway is out of reach, a comfortable plan may brake as hard
+/// as the envelope allows (`braking_need_mps2`); in reach, the need is what
+/// it was.
+#[test]
+fn a_time_headway_out_of_reach_lets_a_plan_brake_at_the_envelope() {
+    let config = with_time_headway(1.5);
+    let floor = -config.limits.plan_accel_envelope().0;
+    let at = |ahead_s: f64| {
+        let centre = config.limits.ego_rear_axle_to_centre_m;
+        let scenario = Scenario {
+            lead_station_m: centre + ahead_s * 11.0 - 2.25,
+            lead_speed_mps: 11.0,
+            ..Scenario::at(11.0)
+        };
+        let inputs = moving_lead(&scenario, &config);
+        let mut free = config.clone();
+        free.limits.time_headway_s = None;
+        (
+            braking_need_mps2(&inputs, &config),
+            braking_need_mps2(&inputs, &free),
+        )
+    };
+    let (short, _) = at(0.9);
+    assert!(short >= floor, "{short} for {floor}");
+    let (kept, free) = at(3.0);
+    assert_eq!(kept, free);
+    assert!(kept < floor);
 }

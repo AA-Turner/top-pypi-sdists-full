@@ -7,9 +7,9 @@ from collections.abc import Collection, Mapping
 from probe.foundation.compat.compat import StrEnum
 from typing import Any
 
+from probe.foundation.agent_command import SIGN_IN_HINT
 from probe.generated.api_paths import ME
 from .... import errors
-from ....session_marker import SIGN_IN_HINT
 from probe.sdk.delivery.status_fields import StatusField
 
 #: What `probe outbox drain` says once Probe refused that key: only the key itself can still send them.

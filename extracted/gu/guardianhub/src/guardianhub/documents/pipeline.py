@@ -16,9 +16,10 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Awaitable, Callable, Dict, List, Optional, Sequence
+from typing import Awaitable, Callable, Collection, Dict, Iterator, List, Optional, Sequence
 
 from guardianhub.documents.chunking import chunk_document
+from guardianhub.documents.labels import BY_HAND, rule_labels, with_labels
 from guardianhub.documents.models import (
     CrawlReport, DocumentRecord, DocumentStatus, IndexReport, IndexStatus, IndexVersion, utcnow,
 )
@@ -64,11 +65,39 @@ def _url_facets(cfg: CorpusConfig, url: str) -> Dict[str, List[str]]:
     return out
 
 
-def _merge_facets(doc: DocumentRecord, cfg: CorpusConfig) -> None:
+def _merge_facets(doc: DocumentRecord, cfg: CorpusConfig, by_hand: Optional[Dict[str, str]] = None) -> None:
+    """`by_hand`: the labels a person chose for this document before it was read again."""
     for name, values in _url_facets(cfg, doc.url).items():
         doc.facets[name] = sorted(set(doc.facets.get(name, [])) | set(values))
     if "language" in cfg.facet_names() and doc.language not in ("", "und"):
         doc.facets["language"] = sorted(set(doc.facets.get("language", [])) | {doc.language.split("-")[0]})
+    if by_hand:
+        doc.attributes[BY_HAND] = dict(by_hand)
+    doc.facets = with_labels(doc.facets, rule_labels(cfg.facets, source_id=doc.source_id, url=doc.url, title=doc.title,
+                                                     by_hand=doc.attributes.get(BY_HAND)))
+
+
+RELABEL_BATCH = 50
+
+
+async def relabel_documents(rt: DocumentRuntime, corpus_name: str, source_id: Optional[str] = None, *,
+                            removed: Sequence[str] = ()) -> int:
+    """Give the stored documents and their passages the labels of the corpus's present rules, without reading or
+    embedding anything again. `removed`: facets the corpus no longer labels, taken off. Returns how many changed."""
+    cfg = await rt.corpus(corpus_name)
+    if not removed and not any(f.rules for f in cfg.facets):
+        return 0
+    gone: Dict[str, List[str]] = {name: [] for name in removed}
+    changed: Dict[str, Dict[str, List[str]]] = {}
+    for d in await rt.store.labelled_documents(cfg.name, source_id):
+        facets = with_labels(d["facets"], {**gone, **rule_labels(
+            cfg.facets, source_id=d["source_id"], url=d["url"], title=d["title"], by_hand=d["by_hand"])})
+        if facets != d["facets"]:
+            changed[d["doc_id"]] = facets
+    ids = list(changed)
+    for i in range(0, len(ids), RELABEL_BATCH):      # each batch is whole by itself, and no row is held for long
+        await rt.store.set_facets(cfg.name, {d: changed[d] for d in ids[i:i + RELABEL_BATCH]})
+    return len(changed)
 
 
 async def ensure_live_version(rt: DocumentRuntime, corpus_name: str) -> IndexVersion:
@@ -154,7 +183,7 @@ async def crawl_source(rt: DocumentRuntime, corpus_name: str, source_id: str, ru
                         unchanged.append(prior["doc_id"])
                         report.unchanged += 1
                     else:
-                        _merge_facets(doc, cfg)
+                        _merge_facets(doc, cfg, (prior or {}).get("by_hand"))
                         if doc.content_type != "text/html":
                             report.documents_found += 1
                         dup = await rt.store.find_near_duplicate(cfg.name, doc.simhash, exclude_doc_id=doc.doc_id)
@@ -179,6 +208,20 @@ async def crawl_source(rt: DocumentRuntime, corpus_name: str, source_id: str, ru
     return report
 
 
+def embedding_groups(texts: Sequence[str], max_passages: int, max_chars: int) -> Iterator[Sequence[str]]:
+    """Consecutive passages for one embedding request each. Passages differ tenfold in length, and on a CPU the time
+    grows with the text: 32 table passages of 4,300 characters took about 5 minutes against a limit of 3, so every
+    retry failed and the document was never searchable (2 Jan 2027). A passage over the limit goes alone."""
+    start = chars = 0
+    for i, text in enumerate(texts):
+        if i > start and (i - start >= max(1, max_passages) or (max_chars and chars + len(text) > max_chars)):
+            yield texts[start:i]
+            start, chars = i, 0
+        chars += len(text)
+    if start < len(texts):
+        yield texts[start:]
+
+
 async def index_documents(rt: DocumentRuntime, corpus_name: str, doc_ids: Sequence[str], version: int, *,
                           heartbeat: Optional[Heartbeat] = None) -> IndexReport:
     cfg = await rt.corpus(corpus_name)
@@ -189,39 +232,49 @@ async def index_documents(rt: DocumentRuntime, corpus_name: str, doc_ids: Sequen
             report.skipped += 1
             continue
         try:
-            chunks = chunk_document(doc, cfg.chunking)
+            chunks = chunk_document(doc, cfg.chunking, cfg.embedding.max_input_tokens)
             if not chunks:
                 await rt.store.mark_indexed(cfg.name, version, doc_id, 0)   # nothing to index: not pending again
                 report.skipped += 1
                 continue
             embeddings = []
-            bs = max(1, cfg.embedding.batch_size)
-            for i in range(0, len(chunks), bs):
-                embeddings.extend(await rt.embedder.embed_passages([c.embed_text for c in chunks[i:i + bs]]))
+            for group in embedding_groups([c.embed_text for c in chunks], cfg.embedding.batch_size,
+                                          cfg.embedding.batch_chars):
+                embeddings.extend(await rt.embedder.embed_passages(group))
+            if any(f.rules for f in cfg.facets):     # the rules may have changed while this document was embedded
+                now = await rt.store.load_document(cfg.name, doc_id)
+                for c in chunks if now else ():
+                    c.facets = dict(now.facets)
             report.chunks += await rt.store.replace_document_chunks(cfg.name, version, doc_id, chunks, embeddings)
             report.documents += 1
         except Exception as e:
             logger.exception("index %s/%s failed", cfg.name, doc_id)
-            report.failed.append(f"{doc_id}: {e}"[:300])
+            report.failed.append(f"{doc_id}: {str(e) or type(e).__name__}"[:300])     # a timeout has no text
+            report.failed_ids.append(doc_id)
         if heartbeat:
             heartbeat({"indexed": report.documents, "chunks": report.chunks})
     return report
 
 
 async def index_pending(rt: DocumentRuntime, corpus_name: str, version: int, *, source_id: Optional[str] = None,
-                        limit: Optional[int] = None, batch: int = 16,
+                        limit: Optional[int] = None, batch: int = 16, skip: Collection[str] = (),
                         heartbeat: Optional[Heartbeat] = None) -> IndexReport:
     """Index every document `version` lacks or holds at an older content hash (optionally one source, at most
-    `limit`). Safe to repeat: a document indexed once is not pending again until its content changes."""
+    `limit`), except the document ids in `skip`. Safe to repeat: a document indexed once is not pending again until
+    its content changes."""
     cfg = await rt.corpus(corpus_name)
     total = IndexReport(corpus=cfg.name, version=version)
-    pending = await rt.store.unindexed_document_ids(cfg.name, version, source_id, limit)
+    skip = set(skip)
+    pending = [d for d in await rt.store.unindexed_document_ids(cfg.name, version, source_id,
+                                                                limit + len(skip) if limit else None)
+               if d not in skip][:limit or None]
     for i in range(0, len(pending), max(1, batch)):
         r = await index_documents(rt, cfg.name, pending[i:i + batch], version, heartbeat=heartbeat)
         total.documents += r.documents
         total.chunks += r.chunks
         total.skipped += r.skipped
         total.failed.extend(r.failed)
+        total.failed_ids.extend(r.failed_ids)
     return total
 
 

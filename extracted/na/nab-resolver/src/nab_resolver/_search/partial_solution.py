@@ -28,7 +28,7 @@ from collections import defaultdict
 from collections.abc import Mapping
 from enum import Enum, auto
 from itertools import islice
-from typing import TYPE_CHECKING, Any, Final, Generic, TypeVar, cast, overload
+from typing import TYPE_CHECKING, Final, Generic, TypeVar, cast, overload
 from weakref import ref
 
 from .._compat import override
@@ -38,13 +38,23 @@ from ..root import ROOT
 from ..types import PackageType, RangeFactory, RangeProtocol, VersionType
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, ItemsView, Iterable, Iterator, Sequence
+    from collections.abc import (
+        Callable,
+        Hashable,
+        ItemsView,
+        Iterable,
+        Iterator,
+        Sequence,
+    )
     from collections.abc import Set as AbstractSet
     from typing import Literal, TypeAlias
 
     from ..types import Incompatibility, Term
 
-    _RangeOp: TypeAlias = Callable[[RangeProtocol[Any], RangeProtocol[Any]], Any]
+    _RangeOperation: TypeAlias = Callable[
+        [RangeProtocol[VersionType], RangeProtocol[VersionType]],
+        RangeProtocol[VersionType],
+    ]
 
 
 __all__ = [
@@ -70,11 +80,11 @@ class _SnapshotState(Enum):
 _UNSET: Final[Literal[_SnapshotState.UNSET]] = _SnapshotState.UNSET
 _ABSENT: Final[Literal[_SnapshotState.ABSENT]] = _SnapshotState.ABSENT
 
-_ValueType = TypeVar("_ValueType")
-_DefaultType = TypeVar("_DefaultType")
+_SnapshotValue = TypeVar("_SnapshotValue")
+_Fallback = TypeVar("_Fallback")
 
 
-class _Snapshot(Mapping[PackageType, _ValueType]):
+class _Snapshot(Mapping[PackageType, _SnapshotValue]):
     """A read-only view of one of the solution's maps, pinned to one moment.
 
     Reads fall through to the live map, so nothing is copied up front.
@@ -84,11 +94,11 @@ class _Snapshot(Mapping[PackageType, _ValueType]):
 
     __slots__ = ("__weakref__", "_live", "_shadow", "_size", "_start")
 
-    def __init__(self, live: dict[PackageType, _ValueType]) -> None:
-        self._live: dict[PackageType, _ValueType] = live
+    def __init__(self, live: dict[PackageType, _SnapshotValue]) -> None:
+        self._live: dict[PackageType, _SnapshotValue] = live
         self._size = len(live)
         self._shadow: dict[
-            PackageType, _ValueType | Literal[_SnapshotState.ABSENT]
+            PackageType, _SnapshotValue | Literal[_SnapshotState.ABSENT]
         ] = {}
         self._start = 0
 
@@ -116,7 +126,7 @@ class _Snapshot(Mapping[PackageType, _ValueType]):
         self._size -= self._start
         self._start = 0
 
-    def _frozen_map(self) -> dict[PackageType, _ValueType]:
+    def _frozen_map(self) -> dict[PackageType, _SnapshotValue]:
         """Copy the original entries in insertion order."""
         frozen = self._live.copy()
         for package, value in self._shadow.items():
@@ -127,7 +137,7 @@ class _Snapshot(Mapping[PackageType, _ValueType]):
         return frozen
 
     @override
-    def __getitem__(self, package: PackageType) -> _ValueType:
+    def __getitem__(self, package: PackageType) -> _SnapshotValue:
         frozen = self._shadow.get(package, _UNSET)
         if frozen is _UNSET:
             return self._live[package]
@@ -135,36 +145,39 @@ class _Snapshot(Mapping[PackageType, _ValueType]):
             raise KeyError(package)
         return frozen
 
-    # ``object`` rather than ``PackageType``: narrowing the key would not
-    # substitute for ``Mapping.get``.
+    # A mapping accepts lookups by any key, including keys of another type.
     @overload
-    def get(self, package: object, /) -> _ValueType | None: ...
+    def get(self, package: object, /) -> _SnapshotValue | None: ...
     @overload
     def get(
-        self, package: object, /, default: _ValueType | _DefaultType
-    ) -> _ValueType | _DefaultType: ...
+        self, package: object, /, default: _SnapshotValue | _Fallback
+    ) -> _SnapshotValue | _Fallback: ...
     @override
     def get(
-        self, package: Any, /, default: _ValueType | _DefaultType | None = None
-    ) -> _ValueType | _DefaultType | None:
+        self, package: object, /, default: _SnapshotValue | _Fallback | None = None
+    ) -> _SnapshotValue | _Fallback | None:
         """Return the package's value as of the snapshot, else ``default``.
 
-        Defined rather than inherited: ``Mapping.get`` routes every read
-        through ``__getitem__``, and every miss through a raised ``KeyError``.
+        A missing package is common during lookahead. The inherited
+        ``Mapping.get`` raises and catches ``KeyError`` on each miss.
         """
-        frozen = self._shadow.get(package, _UNSET)
+        # Some Mapping stubs accept any lookup key, while dict.get asks for
+        # the package type. Both dictionaries only read this key.
+        key = cast("PackageType", package)
+        frozen = self._shadow.get(key, _UNSET)
         if frozen is _UNSET:
-            return self._live.get(package, default)
+            return self._live.get(key, default)
         if frozen is _ABSENT:
             return default
         return frozen
 
     @override
     def __contains__(self, package: object) -> bool:
-        frozen = self._shadow.get(cast("PackageType", package), _UNSET)
-        if frozen is _UNSET:
-            return package in self._live
-        return frozen is not _ABSENT
+        if package in self._shadow:
+            # A decision for version zero still counts as present.
+            return self.get(package, _ABSENT) is not _ABSENT
+
+        return package in self._live
 
     @override
     def __iter__(self) -> Iterator[PackageType]:
@@ -174,7 +187,7 @@ class _Snapshot(Mapping[PackageType, _ValueType]):
         return iter(tuple(islice(self._live, self._start, self._size)))
 
     @override
-    def items(self) -> ItemsView[PackageType, _ValueType]:
+    def items(self) -> ItemsView[PackageType, _SnapshotValue]:
         """Keep the entries stable while an iterator is suspended between decisions."""
         return self._frozen_map().items()
 
@@ -184,9 +197,9 @@ class _Snapshot(Mapping[PackageType, _ValueType]):
 
 
 def _take_snapshot(
-    live: dict[PackageType, _ValueType],
-    holders: list[ref[_Snapshot[PackageType, _ValueType]]],
-) -> _Snapshot[PackageType, _ValueType]:
+    live: dict[PackageType, _SnapshotValue],
+    holders: list[ref[_Snapshot[PackageType, _SnapshotValue]]],
+) -> _Snapshot[PackageType, _SnapshotValue]:
     """Snapshot ``live`` and hold a weak reference to it in ``holders``.
 
     Entries whose snapshot the caller has since released are dropped on the way.
@@ -198,7 +211,7 @@ def _take_snapshot(
 
 
 def _detach_snapshots(
-    holders: list[ref[_Snapshot[PackageType, _ValueType]]],
+    holders: list[ref[_Snapshot[PackageType, _SnapshotValue]]],
 ) -> None:
     """Detach every outstanding snapshot from the map it reads through."""
     for holder in holders:
@@ -375,7 +388,7 @@ class PartialSolution(Generic[PackageType, VersionType]):
         # identity.  A key is only sound while both its operands are alive, so
         # the list beside the memo holds them and the two clear together.
         self._range_ops: dict[
-            tuple[int, int, _RangeOp], RangeProtocol[VersionType]
+            tuple[int, int, _RangeOperation[VersionType]], RangeProtocol[VersionType]
         ] = {}
         self._range_op_operands: list[RangeProtocol[VersionType]] = []
 
@@ -415,7 +428,7 @@ class PartialSolution(Generic[PackageType, VersionType]):
 
     def _combine(
         self,
-        op: _RangeOp,
+        op: _RangeOperation[VersionType],
         left: RangeProtocol[VersionType],
         right: RangeProtocol[VersionType],
     ) -> RangeProtocol[VersionType]:
@@ -461,7 +474,7 @@ class PartialSolution(Generic[PackageType, VersionType]):
             return cached
 
         # Backtracking invalidates the cache but retains the surviving trail prefix.
-        entries = self.assignments_by_package.get(package)
+        entries = self.assignments_for(package)
         if not entries:
             return default
 
@@ -502,6 +515,15 @@ class PartialSolution(Generic[PackageType, VersionType]):
         if effective.is_empty:
             self._contradiction_epoch += 1
         return effective
+
+    def decide_root(
+        self, version: Hashable
+    ) -> tuple[PackageType, RangeProtocol[VersionType]]:
+        """Open level one with the virtual root and return its clause inputs."""
+        # Only the root can use a key and version outside the provider's
+        # domain. It stays decided and both kinds of snapshot omit it.
+        root = cast("PackageType", ROOT)
+        return root, self.decide(root, cast("VersionType", version))
 
     def decide(
         self, package: PackageType, version: VersionType

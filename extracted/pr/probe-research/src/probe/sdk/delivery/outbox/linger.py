@@ -16,6 +16,9 @@ from probe.sdk.delivery.status_fields import StatusField
 #: lock is not held, so `finish()` never waits on it.
 _LINGER_SECONDS = 30.0
 _LINGER_POLL_SECONDS = 0.5
+#: While someone waits for a write of this outbox (a want marker), it looks this often: an import waits once a run, and
+#: a last write just missed by a look cost each wait 0.3 s.
+_WAITED_POLL_SECONDS = 0.05
 #: Test-only override of _LINGER_SECONDS (seconds; at least one look is always
 #: taken). Nothing in production sets it.
 LINGER_ENV = "PROBE_OUTBOX_LINGER_S"
@@ -70,7 +73,7 @@ def _linger(journal, *, waiting: bool) -> LingerEnd | None:
 
     looks = _linger_polls()
     while looks > 0:
-        time.sleep(_LINGER_POLL_SECONDS)
+        was_cut_short = _sleep_unless_waited_on(journal)
         fresh = Journal.read_status(str(journal.dir), credential_queues=False) or {}
         if _work_arrived(journal, fresh):
             return LingerEnd.WORK
@@ -78,9 +81,18 @@ def _linger(journal, *, waiting: bool) -> LingerEnd | None:
             return LingerEnd.WAITING
         if _stop_path(journal).exists() or journal.paused:
             return LingerEnd.ASKED
-        if not _is_close_announced(journal):
+        if not was_cut_short and not _is_close_announced(journal):
             looks -= 1
     return None
+
+
+def _sleep_unless_waited_on(journal) -> bool:
+    """Sleep `_LINGER_POLL_SECONDS`, cut short (True) once someone waits for a write of this outbox."""
+    for _ in range(round(_LINGER_POLL_SECONDS / _WAITED_POLL_SECONDS)):
+        time.sleep(_WAITED_POLL_SECONDS)
+        if _is_close_announced(journal):
+            return True
+    return False
 
 
 def _is_close_announced(journal) -> bool:

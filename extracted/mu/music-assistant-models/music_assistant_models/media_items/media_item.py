@@ -14,6 +14,7 @@ from music_assistant_models.access import PlaylistAccess
 from music_assistant_models.enums import (
     AlbumType,
     ArtistType,
+    CollectionType,
     ExternalID,
     ImageType,
     MediaType,
@@ -534,13 +535,14 @@ class CollectionItemSerializationStrategy(SerializationStrategy):
 
 @dataclass(kw_only=True)
 class MediaCollection[M](MediaItem):
-    """Model for a Collection of MediaItems."""
+    """Model for a Collection of MediaItems, which may hold other collections."""
 
     __hash__ = _MediaItemBase.__hash__
     __eq__ = _MediaItemBase.__eq__
 
     items: UniqueListItems[M] = field(default_factory=UniqueListItems)
     metadata: MediaCollectionMetadata = field(default_factory=MediaCollectionMetadata)
+    collection_type: CollectionType = CollectionType.COLLECTION
     media_type: MediaType = MediaType.COLLECTION
 
     class Config:
@@ -707,6 +709,8 @@ class RecommendationFolder(BrowseFolder):
     supports_provider_filter: bool = False
     # whether this row's items endpoint can leave out fully played items
     supports_hide_played: bool = False
+    # whether this row's items endpoint can add the next audiobook of collections
+    supports_include_next_in_collection: bool = False
 
     @property
     def _translation_group(self) -> str:

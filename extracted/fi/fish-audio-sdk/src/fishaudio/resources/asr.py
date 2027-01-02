@@ -3,7 +3,6 @@
 from collections.abc import AsyncIterable, Iterable, Mapping, Sequence
 from typing import Any, Optional, Union
 
-import httpx
 from httpx_ws import aconnect_ws, connect_ws
 from pydantic import TypeAdapter
 
@@ -15,10 +14,11 @@ from fishaudio.core import (
     RequestOptionsLike,
     WebSocketOptions,
 )
+from fishaudio.core._ws_utils import SyncSession
 from fishaudio.core.client_wrapper import _handshake_headers, _MappedConnect
 from fishaudio.core.models import json_object
 from fishaudio.core.request_options import as_request_options
-from fishaudio.core.websocket_options import httpx_ws_kwargs
+from fishaudio.core.websocket_options import httpx_ws_kwargs, warn_if_queue_size_set
 from fishaudio.types import (
     ASRContext,
     ASRDiarizationMode,
@@ -36,7 +36,6 @@ from fishaudio.types.shared import (
     DEPRECATED_ASR_MODELS,
     _set_response_headers,
     warn_if_deprecated_model,
-    warn_if_no_asr_model,
 )
 
 from .asr_realtime import REALTIME_PATH, ASRRealtimeStream, AsyncASRRealtimeStream
@@ -68,23 +67,6 @@ def _asr_field(name: str, value: Any) -> Any:
             raise TypeError("a file must be opened in binary mode ('rb')")
         return bytes(content)
     return value
-
-
-def _sent_model(
-    model: Optional[str],
-    options: Optional[RequestOptions],
-    client_headers: httpx.Headers,
-) -> Optional[str]:
-    """Return the model header the request sends, as httpx will merge it.
-
-    The method argument wins, then a model header in request_options, then a
-    model header on the httpx client itself. Each one is skipped only when it
-    is absent (None), so an empty value is sent as it is.
-    """
-    requested = _requested_model(model, options)
-    if requested is not None:
-        return requested
-    return client_headers.get("model")
 
 
 def _transcribe_options(
@@ -262,14 +244,11 @@ class ASRClient:
                 ``model`` header and takes precedence over one in request_options.
                 When the outgoing request carries no ``model`` header (from
                 this argument, request_options, or headers set on a custom
-                httpx client), it runs on the API's default model, transcribe-1.
-                transcribe-1 is deprecated and will be retired on December 31,
-                2026; after that date, the requests it serves, including those
-                with no ``model`` header, are served by transcribe-2-pro.
-                A request that carries no model, or an empty one, emits a
-                FutureWarning; pass a model (this argument or a ``model``
-                header) to silence it. A model that only an httpx request
-                hook adds is not seen, so such a request still gets it.
+                httpx client), it runs on the API's default model, which the
+                API can change. Models differ in price and in what the text
+                contains, such as speaker markers, so pass a model to choose
+                it yourself. transcribe-1 has been retired: a request that
+                specifies it may be served and billed as another model.
                 "transcribe-1" given as
                 ``model``, or as a ``model`` header in request_options when
                 ``model`` is not given, emits a FutureWarning; one set only
@@ -309,7 +288,6 @@ class ASRClient:
         options = as_request_options(request_options)
         requested = _requested_model(model, options)
         warn_if_deprecated_model(requested, DEPRECATED_ASR_MODELS)
-        warn_if_no_asr_model(_sent_model(model, options, self._client.client.headers))
 
         # Build request payload
         payload = {
@@ -511,6 +489,7 @@ class ASRClient:
                     self._client.url(REALTIME_PATH),
                     client=client,
                     headers=headers,
+                    session_class=SyncSession,
                     **ws_kwargs,
                 ),
                 upgrade_error_base=False,
@@ -597,14 +576,11 @@ class AsyncASRClient:
                 ``model`` header and takes precedence over one in request_options.
                 When the outgoing request carries no ``model`` header (from
                 this argument, request_options, or headers set on a custom
-                httpx client), it runs on the API's default model, transcribe-1.
-                transcribe-1 is deprecated and will be retired on December 31,
-                2026; after that date, the requests it serves, including those
-                with no ``model`` header, are served by transcribe-2-pro.
-                A request that carries no model, or an empty one, emits a
-                FutureWarning; pass a model (this argument or a ``model``
-                header) to silence it. A model that only an httpx request
-                hook adds is not seen, so such a request still gets it.
+                httpx client), it runs on the API's default model, which the
+                API can change. Models differ in price and in what the text
+                contains, such as speaker markers, so pass a model to choose
+                it yourself. transcribe-1 has been retired: a request that
+                specifies it may be served and billed as another model.
                 "transcribe-1" given as
                 ``model``, or as a ``model`` header in request_options when
                 ``model`` is not given, emits a FutureWarning; one set only
@@ -644,7 +620,6 @@ class AsyncASRClient:
         options = as_request_options(request_options)
         requested = _requested_model(model, options)
         warn_if_deprecated_model(requested, DEPRECATED_ASR_MODELS)
-        warn_if_no_asr_model(_sent_model(model, options, self._client.client.headers))
 
         # Build request payload
         payload = {
@@ -836,6 +811,7 @@ class AsyncASRClient:
                         ...  # reply, then await stream.agent_speaking(False)
             ```
         """
+        warn_if_queue_size_set(ws_options)
         ws_kwargs = httpx_ws_kwargs(ws_options)
         headers = _handshake_headers(self._client, model, ws_options)
         client = self._client.client

@@ -255,12 +255,12 @@ CAPTURE_REASON_FIXES = {
     "not started": "type /probe on to restart it",
     "not installed": INSTALL_HINT,
     "not paired": INSTALL_HINT,
-    "killswitch": "turn transcripts back on: probe capture on",
+    "killswitch": INSTALL_HINT,
     "disabled path": "see probe doctor",
     "no session file": "see probe doctor",
     "interpreter too old": REPAIR_HINT,
     "halted": "see probe doctor",
-    "turned off": "turn transcripts back on: probe capture on",
+    "turned off": INSTALL_HINT,
     "awaiting install": INSTALL_HINT,
     "not recording": "the Probe service is retrying; see probe doctor",
     "Probe is off": "turn Probe on: /probe on",
@@ -366,9 +366,7 @@ def message(
     title = _get_line_title(state)
     fields = [words, title or NOTE_NOTHING_FILED]
     reason = _capture_reason(state) if tracking else ""
-    if reason == _CHOSEN_OFF_REASON:
-        fields.append(NOTE_TRANSCRIPTS_OFF)
-    elif reason:
+    if reason:
         words, fix = get_capture_words(state)
         fields.append(f"{NOTE_TRANSCRIPT_NOT_RECORDED}: {words}; fix: {fix}")
     return STATUS_DIVIDER.join(fields)

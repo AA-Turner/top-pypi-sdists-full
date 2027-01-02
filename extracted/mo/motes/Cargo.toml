@@ -3,7 +3,7 @@ members = ["crates/motes", "crates/motes-fixtures", "crates/motes-host", "crates
 resolver = "3"
 
 [workspace.package]
-version = "8.0.3"
+version = "8.0.5"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -14,7 +14,7 @@ authors = ["Joseph Mearman <joseph@mearman.co.uk>"]
 
 [workspace.dependencies]
 # The one place the engine crate's version is written for dependants, so the release stamp has a single line to update and a published crate never depends on a version its registry lacks.
-motes = { path = "crates/motes", version = "8.0.3" }
+motes = { path = "crates/motes", version = "8.0.5" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

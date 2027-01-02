@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: taskuary
-Version: 0.5.1.67
+Version: 0.5.1.69
 Summary: Taskuary is a local-first AI work partner that groups email, chats and tickets into tasks. Delegate work to agents and review their drafts on your computer.
 License-Expression: AGPL-3.0-only
 Project-URL: Homepage, https://taskuary.com/
@@ -39,7 +39,7 @@ Requires-Dist: tzdata; sys_platform == "win32"
 Requires-Dist: pyte>=0.8
 Requires-Dist: imageio-ffmpeg>=0.4
 Provides-Extra: mssql
-Requires-Dist: pyodbc>=4; extra == "mssql"
+Requires-Dist: pyodbc>=5.3; extra == "mssql"
 Provides-Extra: sftp
 Requires-Dist: paramiko>=2.11; extra == "sftp"
 Provides-Extra: db
@@ -64,7 +64,7 @@ Provides-Extra: build
 Requires-Dist: pyinstaller>=6; extra == "build"
 Provides-Extra: bundle
 Requires-Dist: boto3>=1.28; extra == "bundle"
-Requires-Dist: pyodbc>=4; extra == "bundle"
+Requires-Dist: pyodbc>=5.3; extra == "bundle"
 Requires-Dist: sqlalchemy>=2; extra == "bundle"
 Requires-Dist: psycopg2-binary; extra == "bundle"
 Requires-Dist: pymysql; extra == "bundle"
@@ -89,7 +89,7 @@ Dynamic: license-file
 # Taskuary
 
 [![CI](https://github.com/ldbumble/taskuary/actions/workflows/ci.yml/badge.svg)](https://github.com/ldbumble/taskuary/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/taskuary.svg?cacheSeconds=300&release=0.5.1.67&asof=0.5.1.67)](https://pypi.org/project/taskuary/)
+[![PyPI](https://img.shields.io/pypi/v/taskuary.svg?cacheSeconds=300&release=0.5.1.69&asof=0.5.1.69)](https://pypi.org/project/taskuary/)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776ab.svg)](https://github.com/ldbumble/taskuary)
 [![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg)](https://github.com/ldbumble/taskuary/blob/master/LICENSE)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ldbumble/taskuary/badge)](https://scorecard.dev/viewer/?uri=github.com/ldbumble/taskuary)
@@ -108,6 +108,8 @@ The demo opens on **Forecast 2026 Agent Trends and Opportunities**. Read the res
 The case studies use public sources and scripted agent sessions. You don’t need an account or an AI key.
 
 To try a simulated approval, open the [sample inbox](https://taskuary.com/demo/?sample=operations) or the [guided request](https://taskuary.com/demo/?demo=guided).
+
+Press **Ctrl+K** to search. Use **↑** and **↓** to move through filters and results. The list scrolls to keep your selection in view.
 
 <details>
 <summary>Run the demo on your computer</summary>
@@ -209,7 +211,7 @@ On a GitHub or GitLab repository you connect, a coding agent can push, comment a
 
 [Development setup](https://github.com/ldbumble/taskuary/blob/master/CONTRIBUTING.md) · [Good first issues](https://github.com/ldbumble/taskuary/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) · [Code of conduct](https://github.com/ldbumble/taskuary/blob/master/CODE_OF_CONDUCT.md)
 
-Current version **v0.5.1.67**. Check the [release notes](https://github.com/ldbumble/taskuary/releases) before upgrading. Breaking changes are possible until 1.0.
+Current version **v0.5.1.69**. Check the [release notes](https://github.com/ldbumble/taskuary/releases) before upgrading. Breaking changes are possible until 1.0.
 
 <details>
 <summary>Daily PyPI installs</summary>

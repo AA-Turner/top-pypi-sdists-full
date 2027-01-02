@@ -124,6 +124,48 @@ def with_unfinished_steps(step_reports: Any, plan_steps: Any, status: Any, error
                        "data": {"status": "NOT_FINISHED", "performed": False, "reason": reason}} for sid in missing]
 
 
+def left_unfinished(step_reports: Any) -> tuple:
+    """
+    (the reports, why the work is not finished or None).
+
+    A step says that its work is not finished with `unfinished: "<why>"` in its data: a client did not answer, a
+    hold could not be confirmed. Any agent may; the SDK reads it once, here. Such a step is not attained, whatever
+    its `attained` says: an unanswered GST return counted as done and its mission closed as COMPLETED.
+    """
+    reports, why = [], []
+    for r in step_reports or []:
+        data = r.get("data") if isinstance(r, dict) else getattr(r, "data", None)
+        said = data.get("unfinished") if isinstance(data, dict) else None
+        if isinstance(said, str) and said.strip():
+            r = {**(r if isinstance(r, dict) else r.model_dump()), "attained": False}
+            why.append(str(said).strip().rstrip("."))
+        reports.append(r)
+    return reports, ("; ".join(dict.fromkeys(why))[:400] or None)
+
+
+def outcome_status(attained: List[bool], nothing_changed: bool = False, unfinished: Optional[str] = None) -> str:
+    """A mission's own final status, from whether each step was attained. Open work is not a failure: part of it is
+    ready, or nobody answered yet. `nothing_changed`: every step passed, and the fault it was asked to repair is as
+    it was."""
+    if all(attained):
+        return "PARTIAL" if nothing_changed else "COMPLETED"
+    return "PARTIAL" if unfinished or any(attained) else "FAILED"
+
+
+def closing(result: Any) -> tuple:
+    """(ledger status, note) of a mission that ran to its end, from its result. Partly done work closes as PARTIAL:
+    it used to close as COMPLETED with a note, and only readers that looked at the note knew."""
+    result = result or {}
+    status = str(result.get("status") or "COMPLETED").upper()
+    if status == "PARTIAL":
+        return status, (f"Not finished: {result['unfinished']}" if result.get("unfinished")
+                        else "Partial success: not every plan step attained its objective")
+    if status == "HALTED":
+        by = "the planner" if result.get("halted_by") == "planner" else "tactical audit"
+        return "FAILED", f"Halted by {by}: {result.get('reason', '')}"
+    return status, None
+
+
 async def dispatch_temporal_step(step: SovereignStep, mission_board: Dict[str, Any], request: MissionRequest, *,
                                  default_timeout_seconds: int = 300, default_retry_attempts: int = 3,
                                  heartbeat_seconds: Optional[int] = 60,

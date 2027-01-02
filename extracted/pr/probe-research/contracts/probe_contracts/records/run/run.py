@@ -76,6 +76,8 @@ class Run(Record):
         default_factory=dict,
         validation_alias=AliasChoices("summary_metrics", "summary"),
     )
+    # Page metadata is private. The pins service filters placements before returning them.
+    view_layout: Annotated[dict | None, FieldFacts("Page layout", ValueType.BLOCK)] = None
     metadata: Annotated[dict, PUBLIC_OPEN_FIELD] = Field(default_factory=dict)
     created_at: Annotated[datetime, FieldFacts("Created", ValueType.TIME, is_public=True)]
     started_at: Annotated[datetime | None, FieldFacts("Started", ValueType.TIME, is_public=True)] = None
@@ -117,6 +119,9 @@ class Run(Record):
     silence_reason: Annotated[SilenceReason | None, FieldFacts("Why it went quiet", ValueType.CHOICE, is_public=True)] = None
     #: When and where, as far as it is known: for the team only, beside the reason.
     silence_facts: Annotated[SilenceFacts | None, FieldFacts("When and where it went quiet", ValueType.BLOCK)] = None
+    #: When it last became Live, set by the database (0813); unset while it waits again. A project's row follows the live
+    #: run that went live first.
+    went_live_at: Annotated[datetime | None, FieldFacts("Went live", ValueType.TIME)] = None
     attached_at: Annotated[datetime | None, FieldFacts("Script connected", ValueType.TIME)] = None
     liveness_mode: Annotated[str | None, FieldFacts("Watched by", ValueType.CHOICE)] = None
     write_epoch: Annotated[int, FieldFacts("Attempt", ValueType.NUMBER)] = 0

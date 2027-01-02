@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: casparser_isin
-Version: 2026.6.9
+Version: 2027.1.1
 Summary: ISIN database for casparser
 Project-URL: Homepage, https://github.com/codereverser/casparser-isin
 Author-email: Sandeep Somasekharan <codereverser@gmail.com>
@@ -105,4 +105,6 @@ database can be updated via the cli tool
 casparser-isin --update
 ```
 
-- casparser-isin will try to use the file provided by `CASPARSER_ISIN_DB` environment variable; if present, and the file exists
+- To keep the database outside the installed package (e.g. when it is read-only), set the
+`CASPARSER_ISIN_DB` environment variable to a file path. If the file does not exist, it is created
+from the bundled database; `casparser-isin --update` then updates that file.

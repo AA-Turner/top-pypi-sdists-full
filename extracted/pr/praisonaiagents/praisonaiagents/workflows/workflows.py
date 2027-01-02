@@ -254,30 +254,49 @@ def _step_agents(
     return [a for child in children or [] for a in _step_agents(child, seen, include_composed=include_composed)]
 
 
-class _LoopTurns:
-    """The turns that loop items add to the agents of a Session.
+def _current_branch_agent(agent: Any) -> Optional[Any]:
+    """Return this branch's existing clone of ``agent``, ``agent`` if uncloned, or None if not forked yet."""
+    clones = _BRANCH_AGENTS.get()
+    if not clones or id(agent) not in clones:
+        return agent
+    return clones[id(agent)]
 
-    Each item of a loop runs on a private history, so that it is not sent the
-    other items' text. A Session saves its agents' history, so theirs is put
-    back afterwards, in item order.
+
+class _LoopTurns:
+    """The turns that loop items or parallel branches add to the agents of a Session.
+
+    Each item of a loop or parallel branch runs on a private history, so that
+    it is not sent the other items' or branches' text. A Session saves its
+    agents' history, so theirs is put back afterwards, in deterministic order.
     """
 
     def __init__(self, agents):
         self.agents = list({id(a): a for a in agents
                             if getattr(a, "_owner_session_id", None) is not None}.values())
-        # The enclosing branch's clone, when this loop runs inside one.
-        self._known = {id(a): {id(m) for m in _branch_agent(a).chat_history} for a in self.agents}
+        # The enclosing branch's clone (if already forked), or the agent itself.
+        self._known = {
+            id(a): {id(m) for m in (_current_branch_agent(a) or a).chat_history}
+            for a in self.agents
+        }
 
     def of_item(self) -> list:
         """The current item's new messages; call this before its private history is left."""
-        return [(a, [m for m in _branch_agent(a).chat_history if id(m) not in self._known[id(a)]])
-                for a in self.agents]
+        turns = []
+        for a in self.agents:
+            target = _current_branch_agent(a)
+            if target is None:
+                continue
+            messages = [m for m in target.chat_history if id(m) not in self._known[id(a)]]
+            if messages:
+                turns.append((a, messages))
+        return turns
 
     @staticmethod
     def keep(items) -> None:
         for turns in items:
             for agent, messages in turns:
-                _branch_agent(agent)._append_to_chat_history(*messages)
+                if messages:
+                    _branch_agent(agent)._append_to_chat_history(*messages)
 
 
 def _enter_branch(shared_agents) -> "contextvars.Token":
@@ -2971,14 +2990,23 @@ class AgentFlow:
         # Run the synchronous version in a thread pool
         # Use copy_context_to_callable to propagate contextvars (needed for trace emission)
         from ..agent.chat_mixin import _stop_scope
+        from ..agent.tool_execution import abandoned_stop
         from ..trace.context_events import copy_context_to_callable
         loop = asyncio.get_event_loop()
-        # The thread outlives a cancelled await; the stop scope tells it to end.
-        with _stop_scope():
-            return await loop.run_in_executor(
+        # The thread outlives a cancelled await; signal stop only when the await
+        # is abandoned so normal completion does not cancel detached background work.
+        abandoned = abandoned_stop()
+        with _stop_scope(abandoned):
+            fut = loop.run_in_executor(
                 None,
-                copy_context_to_callable(lambda: self.run(input, llm, verbose))
+                copy_context_to_callable(lambda: self.run(input, llm, verbose)),
             )
+            try:
+                return await fut
+            except BaseException:
+                if not fut.done() or fut.cancelled():
+                    abandoned.set()
+                raise
     
     async def arun(
         self,
@@ -4670,22 +4698,26 @@ CONCISE SUMMARY:"""
         parallel_failed = False
         contained_stop = False  # partial_ok kept a branch with no output from halting
 
-        # Branch threads cannot be killed: the stop scope (set on exit) makes any
-        # agent turn still running after timeout/fail_fast/caller exit stop at
-        # its next cancel check instead of running on unseen (Issue #6266).
+        # Branch threads cannot be killed: the stop scope makes any agent turn
+        # or step still running after timeout/fail_fast/caller abort stop at its
+        # next cancel check instead of running on unseen (Issue #6266).
         from ..agent.chat_mixin import _stop_scope
+        from ..agent.tool_execution import abandoned_stop
 
         # Agents used by more than one branch must not share chat_history.
         per_branch = [{id(a): a for a in _step_agents(s)} for s in parallel_step.steps]
         uses = collections.Counter(k for b in per_branch for k in b)
         shared_agents = [a for b in per_branch for k, a in b.items() if uses[k] > 1]
+        branch_turns = _LoopTurns(shared_agents)
+        collected_turns: List[Optional[list]] = [None] * len(parallel_step.steps)
 
         failed_before = self._has_failed(all_variables)
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=effective_workers)
-        abandon_scope = _stop_scope()
+        abandoned = abandoned_stop()
+        abandon_scope = _stop_scope(abandoned)
         abandon_scope.__enter__()
+        future_to_idx = {}
         try:
-            future_to_idx = {}
             for idx, step in enumerate(parallel_step.steps):
                 # Wrap execution to propagate context and set branch_id for parallel tracking
                 # Each branch writes into its OWN deep copy: concurrent writes to
@@ -4708,6 +4740,7 @@ CONCISE SUMMARY:"""
                             position=_branch_prompt_position(step, 1 if _has_value(opt_prev) else 0),
                         )
                     finally:
+                        collected_turns[idx] = branch_turns.of_item()
                         _BRANCH_AGENTS.reset(token)
                         emitter.clear_branch()
 
@@ -4827,9 +4860,18 @@ CONCISE SUMMARY:"""
         finally:
             # Do not block the caller on branches that cannot be interrupted.
             # shutdown(wait=True) (the `with` default) is what held the fail_fast
-            # raise until the slowest sibling finished.
+            # raise until the slowest sibling finished. Only signal stop when
+            # branches are still running (timeout, fail_fast, or abort) so a
+            # normal completion does not cancel detached background work.
+            if any(not f.done() for f in future_to_idx):
+                abandoned.set()
             abandon_scope.__exit__(None, None, None)
             executor.shutdown(wait=False)
+            branch_turns.keep(
+                collected_turns[idx]
+                for idx in range(len(parallel_step.steps))
+                if (idx in succeeded or idx in failed) and collected_turns[idx]
+            )
 
         # Rebuild results/outputs/branch_deltas in declaration order so
         # parallel_outputs[idx] alignment and fail_all ordering are preserved
@@ -5708,6 +5750,14 @@ CONCISE SUMMARY:"""
                 recipe_path = None
             if not recipe_path:
                 from pathlib import Path
+                base_dir = getattr(self, "_base_dir", None)
+                if base_dir is not None and not Path(recipe_name).is_absolute():
+                    from ..tools.path_safety import resolve_within_root
+                    contained = resolve_within_root(recipe_name, str(base_dir))
+                    if contained is not None and Path(contained).exists():
+                        recipe_path = Path(contained)
+            if not recipe_path:
+                from pathlib import Path
                 if Path(recipe_name).exists():
                     recipe_path = Path(recipe_name)
                 else:
@@ -5726,11 +5776,15 @@ CONCISE SUMMARY:"""
             from pathlib import Path
             recipe_path = Path(recipe_path)
             
-            for yaml_name in ["agents.yaml", "workflow.yaml", "TEMPLATE.yaml"]:
-                yaml_path = recipe_path / yaml_name
-                if yaml_path.exists():
-                    recipe_yaml = yaml_path
-                    break
+            if recipe_path.is_file() and recipe_path.suffix.lower() in (".yaml", ".yml"):
+                recipe_yaml = recipe_path
+                recipe_path = recipe_path.parent
+            else:
+                for yaml_name in ["agents.yaml", "workflow.yaml", "TEMPLATE.yaml"]:
+                    yaml_path = recipe_path / yaml_name
+                    if yaml_path.exists():
+                        recipe_yaml = yaml_path
+                        break
             
             if not recipe_yaml:
                 return _fail(f"No workflow YAML found in {recipe_path}")
@@ -5790,6 +5844,7 @@ CONCISE SUMMARY:"""
             # Match parse_file's decoding policy, but read only once: the cache
             # namespace must describe the same snapshot that the parser saw.
             recipe_content = read_text(recipe_yaml)
+            parser._source_path = str(recipe_yaml)
             included_workflow = parser.parse_string(recipe_content)
             host_setup = getattr(self, "_host_setup", None)
             if host_setup is not None:

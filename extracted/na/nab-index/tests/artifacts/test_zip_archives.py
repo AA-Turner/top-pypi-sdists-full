@@ -12,8 +12,7 @@ import pytest
 
 from nab_index.archive.extract import extract_sdist_archive
 from nab_index.archive.sdist import read_sdist_metadata
-
-from ..archives import build_zip
+from nab_test_support.archives import build_zip
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -51,7 +50,7 @@ def test_zip_extraction_returns_the_source_root(
 
 def test_tar_only_extraction_refuses_zip_bytes(tmp_path: Path) -> None:
     data = build_zip([("pkg-1/setup.py", b"setup")])
-    with pytest.raises(ValueError, match="unreadable sdist archive|tar data filter"):
+    with pytest.raises(ValueError, match=r"unreadable sdist archive|tar data filter"):
         extract_sdist_archive(data, tmp_path, allow_zip=False)
 
     assert list(tmp_path.iterdir()) == []

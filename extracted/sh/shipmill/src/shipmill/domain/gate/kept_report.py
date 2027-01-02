@@ -41,6 +41,8 @@ class KeptPull:
     fork: bool = False
     # #3235: shown text, never compared and never written to the kept report: the open items' list has it
     title: str | None = field(default=None, compare=False)
+    # #3992: the goals its plan names as the last full read gave them; None: not read, or it changed since
+    serves: tuple[str, ...] | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,10 +79,12 @@ class KeptGoals:
 
 @dataclass(frozen=True, slots=True)
 class IssueReadings:
-    """The gate's newest triage read: the open issues' rows"""
+    """The gate's newest triage read: the open issues' rows, and whether it read with --trusted-only, where each
+    outsider's is UNTRUSTED (D-16)"""
 
     at: dt.datetime
     issues: tuple[TriageRow, ...]
+    trusted_only: bool = False
 
 
 @dataclass(frozen=True, slots=True)

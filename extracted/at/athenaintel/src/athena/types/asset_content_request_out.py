@@ -22,6 +22,11 @@ class AssetContentRequestOut(UniversalBaseModel):
     The content of the asset
     """
 
+    page_count: typing.Optional[int] = pydantic.Field(default=None)
+    """
+    How many pages a Document lays out to, counted from the version this content is of (an agent's own suggestion, where the content is that). Never an estimate: null for other types, and when Athena has no count.
+    """
+
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2
     else:

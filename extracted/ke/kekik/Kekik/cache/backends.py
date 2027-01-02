@@ -35,6 +35,7 @@ class _MemoryStore:
 
     def __init__(self, ttl: int | None = None, max_size: int = 10000):
         self._ttl                         = ttl
+        self.off                          = ttl is not None and ttl <= 0  # hiçbir değer saklanmaz
         self._max_size                    = max_size
         self._data     : dict[str, Any]   = {}
         self._times    : dict[str, float] = {}
@@ -52,12 +53,17 @@ class _MemoryStore:
 
         timestamp = self._times.get(key)
 
-        return timestamp is not None and (time.time() - timestamp > self._ttl)
+        return timestamp is not None and (time.time() - timestamp >= self._ttl)
 
     def _remove(self, key: str) -> None:
         """Key'i cache'ten sil."""
         self._data.pop(key, None)
         self._times.pop(key, None)
+
+    def clear(self) -> None:
+        """Bütün kayıtları sil."""
+        self._data.clear()
+        self._times.clear()
 
     def _read(self, key: str) -> Any:
         if self._is_expired(key):
@@ -71,6 +77,9 @@ class _MemoryStore:
         return value
 
     def _write(self, key: str, value: Any) -> None:
+        if self.off:
+            return
+
         self._data.pop(key, None)
         if self._data and len(self._data) >= self._max_size:
             self._remove(next(iter(self._data)))
@@ -104,7 +113,7 @@ class MemoryCache(_MemoryStore, ItemAccess, BaseCache):
         self._lock = threading.RLock()
 
         # Cleanup thread
-        if ttl:
+        if ttl and not self.off:
             self._start_cleanup_thread(min(ttl, 3600))
 
     def _start_cleanup_thread(self, interval: int) -> None:
@@ -120,6 +129,10 @@ class MemoryCache(_MemoryStore, ItemAccess, BaseCache):
     def _cleanup_expired(self) -> None:
         with self._lock:
             self._drop_expired()
+
+    def clear(self) -> None:
+        with self._lock:
+            super().clear()
 
     def get(self, key: str) -> Any:
         with self._lock:
@@ -141,12 +154,12 @@ class AsyncMemoryCache(_MemoryStore, BaseCache):
 
     def __init__(self, ttl: int | None = None, max_size: int = 10000):
         super().__init__(ttl, max_size)
-        self.futures       : dict[str, dict]     = {}
-        self._cleanup_task : asyncio.Task | None = None
+        self.futures       : dict[str, asyncio.Task] = {}  # süren hesaplar
+        self._cleanup_task : asyncio.Task | None     = None
 
     def _ensure_cleanup(self) -> None:
         """Cleanup task'in çalıştığından emin ol."""
-        if self._cleanup_task is None and self._ttl:
+        if self._cleanup_task is None and self._ttl and not self.off:
             try:
                 loop               = asyncio.get_running_loop()
                 self._cleanup_task = loop.create_task(self._cleanup_loop())
@@ -160,9 +173,10 @@ class AsyncMemoryCache(_MemoryStore, BaseCache):
             await asyncio.sleep(interval)
             self._drop_expired()
 
-    def _remove(self, key: str) -> None:
-        super()._remove(key)
-        self.futures.pop(key, None)
+    def clear(self) -> None:
+        """Süren hesap da unutulur: bekleyenine yanıt verir, sonucu saklanmaz."""
+        super().clear()
+        self.futures.clear()
 
     async def get(self, key: str) -> Any:
         self._ensure_cleanup()

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: docx-scalpel
-Version: 0.17.0
+Version: 0.17.1
 Summary: Edit, compare and redline Word .docx files from Python: anchor-addressed DOCX editing for LLM agents, tracked changes, DOCX to HTML and markdown — a thin client over Docxodus.
 Project-URL: Homepage, https://github.com/JSv4/Docxodus
 Project-URL: Repository, https://github.com/JSv4/Docxodus

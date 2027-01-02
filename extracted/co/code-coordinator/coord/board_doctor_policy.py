@@ -240,6 +240,8 @@ _log = logging.getLogger(__name__)
 
 from coord import queue_diagnose
 from coord.board_doctor import (
+    ACTION_PREREQUISITE_LOOP_GUARDED,
+    ACTION_PREREQUISITE_UNVERIFIED,
     ALERT_SKIPPED,
     CAUSE_AFTER_PREREQS_LANDED,
     CAUSE_BASELINE_RED,
@@ -5020,6 +5022,154 @@ def base_workflow_cancelled_only_rerun(
         return False
 
 
+#: #4561 (quadraui#4103/PR#4161): the base-branch CI live verdict
+#: :func:`current_base_ci_verdict` reports, one per distinct
+#: push-triggered workflow walk. ``"green"`` — every latest run read a
+#: genuine green conclusion; the repo's persisted baseline-red streak is
+#: stale and must not suppress a row this sweep. ``"red"`` — at least one
+#: latest run's OWN jobs carry a real failure
+#: (`coord.merge_queue.base_branch_run_jobs_are_red`, never the
+#: cancelled-only false positive :func:`base_workflow_cancelled_only_rerun`
+#: already owns); *red_job_names* names the jobs that failed, so a caller
+#: can tell whether a SPECIFIC row's own failing checks are actually
+#: explained by this base failure rather than assuming any red base
+#: explains every red row. ``"unknown"`` — no usable config/CI store, no
+#: live runs, or a probe exception: the live read is inconclusive and
+#: must never be treated as ``"green"`` (a gate that cannot fail is no
+#: gate at all).
+BASE_CI_VERDICT_GREEN = "green"
+BASE_CI_VERDICT_RED = "red"
+BASE_CI_VERDICT_UNKNOWN = "unknown"
+
+
+def current_base_ci_verdict(
+    repo_name: str, config: Any,
+) -> tuple[str, frozenset[str], str | None]:
+    """Is *repo_name*'s default branch CURRENTLY green, red, or unreadable
+    right now (#4561) — never the PERSISTED ``baseline_red_streaks``
+    counter, which only remembers a PAST confirmed-red verdict and is
+    exactly the judgement #4561 found staying suppressed for 8+ hours
+    after the base had already recovered.
+
+    Unlike :func:`base_workflow_cancelled_only_rerun`'s tie-in to the
+    EXACT commit a streak's own local evidence names (`test_base_sha`),
+    this asks a simpler question that needs no such match: a streak
+    computed from stale evidence can never re-confirm itself against a
+    base that has since moved on, so "is the base green RIGHT NOW" is
+    answered against whatever the default branch's live CI reports today,
+    regardless of which commit the persisted streak was about.
+
+    Walks every distinct workflow's own latest push-triggered run on the
+    branch and returns:
+
+    * :data:`BASE_CI_VERDICT_GREEN` only when EVERY workflow has at least
+      one COMPLETED run and that run's latest completed attempt read
+      ``conclusion in (None, "success")`` — a cancelled-only run (#4510's
+      own shape) does NOT qualify as green here; that reading is
+      :func:`base_workflow_cancelled_only_rerun`'s to make (and act on,
+      via its own bounded rerun), never duplicated here as a second,
+      independent "is this actually red" opinion (#2096: one question,
+      one answer) that could disagree with it. A run still queued or
+      in progress (``status != "completed"``) is never read as green by
+      virtue of its missing ``conclusion`` alone (#4561 blocking review):
+      for each workflow this picks the latest COMPLETED run, not simply
+      the latest run by timestamp, so a base whose newest push is still
+      running but whose last finished attempt was red keeps reading red
+      here rather than masking it behind the in-flight run's ``None``
+      conclusion. A workflow with no completed run at all — only
+      queued/in-progress ones — has no evidence to read at all, so the
+      whole call reads :data:`BASE_CI_VERDICT_UNKNOWN` rather than
+      silently skipping that workflow and calling the rest green.
+    * :data:`BASE_CI_VERDICT_RED`, with the failing job names, the moment
+      any latest-completed run's own jobs read genuinely red
+      (`coord.merge_queue.base_branch_run_jobs_are_red`).
+    * :data:`BASE_CI_VERDICT_UNKNOWN` (empty name set) for everything
+      else: no ``github``-configured repo, no CI store wiring, no live
+      runs returned, a workflow with no completed run yet, unreadable
+      job data, or any exception — never silently promoted to
+      ``"green"``, which would relax a suppression on evidence that was
+      never actually read.
+
+    The third element is the base branch's current head SHA when this
+    could read one (``None`` otherwise) — carried through purely so a
+    caller escalating a still-red suppression can name the exact commit
+    it believes is red, without a second `gh` round trip for the same
+    answer.
+
+    Never raises: the same best-effort contract every other live-probe
+    classifier in this module holds.
+    """
+    try:
+        from coord import github_ops  # noqa: PLC0415
+        from coord.ci_store import build_ci_store  # noqa: PLC0415
+        from coord.merge_queue import base_branch_run_jobs_are_red  # noqa: PLC0415
+
+        repo_cfg = config.repo(repo_name) if config is not None else None
+        if repo_cfg is None or not getattr(repo_cfg, "github", None):
+            return BASE_CI_VERDICT_UNKNOWN, frozenset(), None
+
+        default_branch = getattr(repo_cfg, "default_branch", None) or "main"
+        base_head_sha = github_ops.get_branch_sha(repo_cfg.github, default_branch)
+        ci_cfg = config.ci_store
+        ci_store = build_ci_store(
+            ci_cfg.type or "github", host=ci_cfg.host, token_env=ci_cfg.token_env,
+        )
+        list_runs = getattr(ci_store, "list_runs_for_branch", None)
+        list_jobs = getattr(ci_store, "list_jobs_for_run", None)
+        if list_runs is None or list_jobs is None:
+            return BASE_CI_VERDICT_UNKNOWN, frozenset(), base_head_sha
+        runs = list_runs(repo_cfg.github, default_branch, event="push", limit=20) or []
+        if not runs:
+            return BASE_CI_VERDICT_UNKNOWN, frozenset(), base_head_sha
+
+        # #4561: pick the latest COMPLETED run per workflow — never the
+        # latest run by timestamp alone, which lets a still-running push
+        # (``conclusion is None`` because it hasn't finished, not because
+        # it passed) mask an older, genuinely red completed run. A
+        # workflow whose runs are ALL unfinished has no completed
+        # evidence at all; `unresolved_workflows` tracks those so the
+        # caller reads UNKNOWN instead of "green" for a workflow that was
+        # simply never actually read.
+        latest_by_workflow: dict[str, Any] = {}
+        unresolved_workflows: set[str] = set()
+        for run in runs:
+            if getattr(run, "status", None) != "completed":
+                unresolved_workflows.add(run.name)
+                continue
+            existing = latest_by_workflow.get(run.name)
+            if existing is None or (run.created_at or 0.0) > (existing.created_at or 0.0):
+                latest_by_workflow[run.name] = run
+        unresolved_workflows -= latest_by_workflow.keys()
+        if unresolved_workflows:
+            return BASE_CI_VERDICT_UNKNOWN, frozenset(), base_head_sha
+
+        all_green = True
+        red_job_names: set[str] = set()
+        for run in latest_by_workflow.values():
+            if run.conclusion in (None, "success"):
+                continue
+            all_green = False
+            jobs = list_jobs(repo_cfg.github, run.run_id) or []
+            if not jobs:
+                # Unreadable job data for a non-green run — "can't tell"
+                # must never read as a confirmed red NAME, the same
+                # false-negative-safe posture `base_branch_run_jobs_are_red`
+                # itself documents for an empty job list.
+                continue
+            if base_branch_run_jobs_are_red(jobs):
+                red_job_names.update(
+                    j.name for j in jobs
+                    if j.conclusion not in (None, "success", "cancelled", "skipped", "neutral")
+                )
+        if red_job_names:
+            return BASE_CI_VERDICT_RED, frozenset(red_job_names), base_head_sha
+        if all_green:
+            return BASE_CI_VERDICT_GREEN, frozenset(), base_head_sha
+        return BASE_CI_VERDICT_UNKNOWN, frozenset(), base_head_sha
+    except Exception:  # noqa: BLE001 — best-effort; see docstring
+        return BASE_CI_VERDICT_UNKNOWN, frozenset(), None
+
+
 #: #4291: wires :func:`_ci_red_infra_rerun_bypass` into `coord.board_doctor.
 #: sweep`'s ``convergence_bypass`` hook, keyed by cause the same way
 #: :data:`AUTO_DISPATCHERS` is. Without this, a `CAUSE_CI_RED`/
@@ -6830,6 +6980,43 @@ def _most_recent_leg_aid(repo_name: str, issue_number: int) -> str | None:
     return str(matches[-1]["assignment_id"]) if matches else None
 
 
+def _cited_prerequisite_unverified_detail(queue: str, key: str) -> str:
+    """The most recent #4562 :data:`ACTION_PREREQUISITE_UNVERIFIED`/
+    :data:`ACTION_PREREQUISITE_LOOP_GUARDED` decision's own evidence detail
+    for *queue*/*key*, or ``""`` when there is none — the latter (#4562
+    review) names the row's own attempt-cap state when a CONFIRMED
+    citation was never acted on a second time, which an operator needs to
+    see just as much as an unconfirmed one.
+
+    Reuses the SAME durable decision log :func:`_attempted_actions_suffix`/
+    :func:`_stuck_since_text` already read (`coord.state.
+    board_doctor_decisions`) rather than a second, live re-check from
+    inside the alert formatter itself — `coord.board_doctor.
+    run_prerequisite_recheck_sweep` already paid for the `gh`/decision-doc
+    read this round; an escalation that cannot even read ITS OWN history
+    must not re-pay for it, and must never block the alert on it. Fails
+    open to ``""`` the same way, never raising.
+    """
+    from coord import state  # noqa: PLC0415
+
+    try:
+        entries = state.board_doctor_decisions()
+    except Exception:  # noqa: BLE001 — see docstring
+        return ""
+    matching = [
+        e for e in entries
+        if e.get("queue") == queue
+        and e.get("key") == key
+        and e.get("action") in (ACTION_PREREQUISITE_UNVERIFIED, ACTION_PREREQUISITE_LOOP_GUARDED)
+    ]
+    if not matching:
+        return ""
+    evidence = matching[-1].get("evidence")
+    if isinstance(evidence, (list, tuple)) and evidence:
+        return str(evidence[0])
+    return ""
+
+
 def _alert_resolution(row: StuckRow, repo_name: str, issue_number: int) -> tuple[str, str]:
     """``(reason_suffix, proposed_command)`` for *row*'s cause (#3761's C4).
 
@@ -6898,6 +7085,18 @@ def _alert_resolution(row: StuckRow, repo_name: str, issue_number: int) -> tuple
                 "fresh row"
             ),
         }[row.cause]
+        if row.cause == queue_diagnose.CAUSE_PREMISE_REFUSAL:
+            # #4562: when the cited-prerequisite recheck sweep evaluated
+            # this row but could not confirm it, name the SPECIFIC
+            # prerequisite it could not verify instead of only the generic
+            # "once the missing prerequisite it named is confirmed" text
+            # above — the whole point of recording that decision.
+            unverified_detail = _cited_prerequisite_unverified_detail(row.queue, row.key)
+            if unverified_detail:
+                action = (
+                    f"{action} — the doctor's own recheck could not yet "
+                    f"confirm it: {unverified_detail}"
+                )
         return (
             f" — this row is parked terminal, not stuck; no fix-it leg or "
             f"relaunch can resolve it — {action}; re-read its own evidence "

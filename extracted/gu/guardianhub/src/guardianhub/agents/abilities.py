@@ -33,10 +33,10 @@ BIND = "yantram.policy.bind"                    # the plugin's gateway method
 BIND_TRIES, BIND_WAIT_S = 4, 3.0
 NOT_ALLOWED = "NOT_ALLOWED"
 READING = frozenset({"read_client_data", "read_systems", "search_library"})     # changes nothing, sends nothing out
-_DECLARED: Dict[str, List[str]] = {}            # steps that are plain activities, without @ashtadhyayi_tool
+_DECLARED: Dict[str, List[str]] = {"send_signals": []}      # steps that are plain activities, without @ashtadhyayi_tool
 _LATE: set = set()                              # steps that ask with before_change, once they know there is something to do
 _SANDBOXED: set = set()                         # steps whose commands run in the OpenClaw sandbox and nowhere else
-_JUDGED: set = set()                            # steps that need no ability, or only ones that read, and still do something
+_JUDGED: set = {"send_signals"}                 # steps that need no ability, or only ones that read, and still do something
 # The steps that carry out the platform's locked gates: is this person registered, and what they answered themselves. No
 # rule switches a locked gate off, so none decides over these. Named here, not by the agent: no agent exempts itself. A
 # model that calls the same tool through OpenClaw is still held to the mission's rules.
@@ -160,6 +160,13 @@ async def of_mission(without_rules: bool = False) -> Optional[Dict[str, Any]]:
     return None
 
 
+async def _kept(found: Dict[str, Any], **fields: Any) -> None:
+    """_record, and on the mission itself, where Studio and the chat read it."""
+    from guardianhub.agents import policy_records
+    _record(mission=found["mission"], **fields)
+    await policy_records.keep(found["tenant"], found["mission"], str(fields["step"]), [fields])
+
+
 def _record(**fields: Any) -> None:
     """The same line the OpenClaw plugin writes. Never the tool's input: it can hold personal data."""
     logger.info(f"[tool-policy] {json.dumps({k: v for k, v in fields.items() if v is not None})}")
@@ -199,7 +206,7 @@ async def check_step(tool: str, meta: Dict[str, Any], step_id: str, step: Option
         return None
     policy = found["policy"]
     if policy.get("mode") not in MODES:             # tool-registry could not read the rules it holds
-        _record(where="step", mission=found["mission"], tool=tool, step=step_id, decision="not_checked", why="rules unreadable")
+        await _kept(found, where="step", tool=tool, step=step_id, decision="not_checked", why="rules unreadable")
         return None
     sandboxed = tool in _SANDBOXED
     d = decide(policy, needs_of(tool, meta), tools_of(policy, _agent()).get(tool), sandboxed)
@@ -209,9 +216,9 @@ async def check_step(tool: str, meta: Dict[str, Any], step_id: str, step: Option
     if enforce and d["decision"] == "ask" and step:
         needs = [n for n in needs_of(tool, meta) or [] if d["level"] == "tool" or _value(policy, n, sandboxed) == "ask"]
         return await _approved_or_asked(found, tool, meta, step, needs, d["level"], what=what)
-    _record(where="step", mission=found["mission"], purpose=found["purpose"], tool=tool, step=step_id,
-            mode=policy.get("mode"), rule=d["decision"], abilities=[d["ability"]] if d["ability"] else [],
-            level=d["level"], decision="refused" if enforce else "would_refuse")
+    await _kept(found, where="step", purpose=found["purpose"], tool=tool, step=step_id,
+                mode=policy.get("mode"), rule=d["decision"], abilities=[d["ability"]] if d["ability"] else [],
+                level=d["level"], decision="refused" if enforce else "would_refuse")
     if not enforce:
         return None
     why = (f"no rule covers the tool {tool}" if d["decision"] == "undeclared"
@@ -240,13 +247,16 @@ async def _approved_or_asked(found: Dict[str, Any], tool: str, meta: Dict[str, A
     says = {"where": "step", "mission": mission, "purpose": found["purpose"], "tool": tool, "step": step_id, "mode": "enforce",
             "rule": "ask", "abilities": needs, "level": level}
 
-    def no(why: str, status: str = NOT_ALLOWED, **data: Any) -> Dict[str, Any]:
-        _record(**says, decision="waits" if status != NOT_ALLOWED else "refused")
+    async def no(why: str, status: str = NOT_ALLOWED, **data: Any) -> Dict[str, Any]:
+        if status == NOT_ALLOWED:
+            await _kept(found, **{k: v for k, v in says.items() if k != "mission"}, decision="refused")
+        else:
+            _record(**says, decision="waits")
         return {"attained": False, "step_id": step_id, "status": status, "error": f"Not allowed: {why}" if status == NOT_ALLOWED else why,
                 "data": {"status": status, "reason": why, "ability": needs[0] if needs else None, "level": level, **data}}
     always, gate = bool(gate), gate or agent_gates.for_abilities(needs)
     if not gate:
-        return no(f"{' and '.join(needs) or tool} needs a person's approval, and this agent has no gate for it")
+        return await no(f"{' and '.join(needs) or tool} needs a person's approval, and this agent has no gate for it")
     try:
         ledger = MissionLedgerClient(found["tenant"])
         row = await ledger.find_step(mission, change_gate.RECORD + step_id)
@@ -268,10 +278,10 @@ async def _approved_or_asked(found: Dict[str, Any], tool: str, meta: Dict[str, A
                 _record(**says, decision="approved")
                 return None
     except Exception as e:
-        return no(f"the approval could not be checked ({type(e).__name__})")
+        return await no(f"the approval could not be checked ({type(e).__name__})")
     if stands == "rejected":
-        return no(f"rejected by {record['rejected_by']}" if record.get("rejected_by") else "nobody approved it in time")
-    return no("it waits for a person's approval", change_gate.NEEDS_APPROVAL,
+        return await no(f"rejected by {record['rejected_by']}" if record.get("rejected_by") else "nobody approved it in time")
+    return await no("it waits for a person's approval", change_gate.NEEDS_APPROVAL,
               request=change_gate.request_of(tool, step, needs, level, meta, used_before=stands == "used", gate=gate, what=what))
 
 

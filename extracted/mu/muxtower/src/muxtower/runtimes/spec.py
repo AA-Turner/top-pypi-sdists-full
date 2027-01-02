@@ -10,7 +10,7 @@ import logging
 import re
 import time
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import Enum
@@ -37,6 +37,7 @@ from muxtower.runtimes.concierge_config import (
 from muxtower.runtimes.errors import Errors, ErrorsConfig
 from muxtower.runtimes.faint import is_faint
 from muxtower.runtimes.ghost import GhostConfig, faint_at, ghost_only
+from muxtower.runtimes.goes_on import GoesOnSaid, Lines
 from muxtower.runtimes.icons import Icon, read_icon, read_marks
 from muxtower.runtimes.interaction import Interaction, InteractionConfig
 from muxtower.runtimes.kinds import ATOMIC, MERGE_ORDERED_KEYED, MERGE_SET, MERGE_TABLE
@@ -44,6 +45,7 @@ from muxtower.runtimes.layout import Layout, LayoutConfig
 from muxtower.runtimes.models import APPROVABLE_STATES, DIALOG, PANEL, AgentState, Option, Queue
 from muxtower.runtimes.patterns import DOTALL, MULTILINE, ScreenPattern
 from muxtower.runtimes.resets import reset_time, usable_formats
+from muxtower.runtimes.running import may_ask
 from muxtower.runtimes.side_pane import ANSI as ANSI
 from muxtower.runtimes.side_pane import without_side_pane
 from muxtower.sessions.transcript_formats import TRANSCRIPT_FORMATS
@@ -366,8 +368,13 @@ class BackgroundTasksConfig(BaseModel):
     Nothing is told while the box does not show: there the conversation's words could be taken for the bar's."""
 
     lines: Annotated[list[str], ATOMIC]
+    # The same read more loosely, for one question alone: whether a helper of its agent's may still run, before a line
+    # of muxtower's is typed there (`Runtime.helpers_may_run`). Also what a narrow pane cut: a wrong yes costs the
+    # owner a tap, a wrong no types where a helper may ask at any moment. Only on a line that opens with `bar`.
+    loose: Annotated[list[str], ATOMIC] = Field(default_factory=list)
+    bar: str = "^"
 
-    @field_validator("lines")
+    @field_validator("lines", "loose")
     @classmethod
     def anchored_task_patterns(cls, patterns: list[str]) -> list[str]:
         return [_anchored(p) for p in patterns]
@@ -720,6 +727,10 @@ class RuntimeConfig(BaseModel):
 
     # A message sent while one of its dialogs shows waits until it closes (typed in, it would answer it).
     hold_dialog_input: Annotated[StrictBool, SHIPPED] = True
+    # muxtower may type its line that resumes a session into its pane once a usage limit is over: as one paste, as a
+    # question may open at that moment. True only where it is known, and kept beside it in the file, which keys its
+    # questions take, and that a paste is none of them; the line has none of those that would still count.
+    resume_after_limit: Annotated[StrictBool, SHIPPED] = False
     # Its own command that retitles the conversation (Claude Code: `/rename <name>`): typed in, idle, when
     # the owner renames a session in muxtower (`sessions/titles.py`). None: it has no such command.
     rename_command: Annotated[str | None, SHIPPED] = None
@@ -1083,6 +1094,8 @@ class Runtime:
         self.queued_box_empty = one("send_queued.box_empty", queued.box_empty) if queued else None
         bg = config.background_tasks
         self.background_task_patterns = each("background_tasks.lines", bg.lines) if bg else []
+        self.helper_patterns = each("background_tasks.loose", bg.loose) if bg else []
+        self.bar_mark = each("background_tasks.bar", [bg.bar]) if bg else []
         submit = config.submit
         self.submit_box = maybe("submit.box", submit.box, MULTILINE) if submit else None
         self._two_boxes_logged = False
@@ -1104,7 +1117,9 @@ class Runtime:
         self.layout = Layout(config.name, config.layout) if config.layout else None
         self.layout_patterns = self.layout.patterns() if self.layout else []  # for what walks the patterns
         self.errors = Errors(config.name, config.errors)
-        self.error_patterns = [*self.errors.patterns.values(), *self.errors.resets.values()]
+        lines = self.errors.goes_on
+        waits = [p for p in (lines.pattern, lines.at) if p is not None] if lines else []
+        self.error_patterns = [*self.errors.patterns.values(), *self.errors.resets.values(), *waits]
         self.interaction = Interaction(config.name, config.interaction)
         # Kept here too, so whatever walks a runtime's patterns (their timing test) finds them.
         self.interaction_patterns = [*self.interaction.hints, *self.interaction.not_footer, *self.interaction.chrome]
@@ -1167,6 +1182,19 @@ class Runtime:
         the chat is drawn. Every reader of a whole screen starts with it."""
         edge = self.config.side_pane_edge
         return without_side_pane(screen, edge, width) if edge else (screen, width)
+
+    @property
+    def reads_goes_on(self) -> bool:
+        """Whether its agent says on its screen that it waits for its usage limit and goes on by itself."""
+        return self.errors.goes_on is not None
+
+    def goes_on(self, screen: str, since: datetime, width: int | None = None) -> GoesOnSaid:
+        """What a plain capture says of that, under the input box. `since` (aware): when its turn failed."""
+        lines = self.chat_of(screen, width)[0].rstrip().splitlines()
+        span = self._box_span(lines) if self.errors.goes_on else None
+        if self.errors.goes_on is None or not isinstance(span, tuple):
+            return GoesOnSaid(Lines.UNKNOWN)
+        return self.errors.goes_on.read(lines[span[1] + 1 :], since)
 
     def _plain_box(self, lines: list[str]) -> list[str]:
         """For the patterns that know the input box as it is mostly drawn (`Layout.plain`)."""
@@ -2051,24 +2079,44 @@ class Runtime:
     def background_tasks_of(self, screen: str) -> list[str]:
         """What its status bar says still runs in the background (`BackgroundTasksConfig`), as "1 shell"; none when a
         pattern ran out of time, as half a list would be a wrong one."""
-        if not self.background_task_patterns:
+        return (self._told_under_box(screen, self.background_task_patterns) or [])[:MOST_BACKGROUND_TASKS]
+
+    def helpers_may_run(self, screen: str) -> bool:
+        """Whether an agent its agent started may still run, which can ask for a permission at any moment: by its status
+        bar, one whose kind is cut or not known included. Also where the bar cannot be read. Shells, monitors and timers
+        are none. False for a runtime that names no such bar."""
+        for patterns, marks in ((self.background_task_patterns, []), (self.helper_patterns, self.bar_mark)):
+            told = self._told_under_box(screen, patterns, marks)
+            if told is None or may_ask(told):
+                return True
+        return False
+
+    def _told_under_box(self, screen: str, patterns: Sequence[Any], marks: Sequence[Any] = ()) -> list[str] | None:
+        """Each thing `patterns` find in the lines under its box, once; with `marks` only in those that one of them
+        finds. None: the box is not seen, or one ran out of time."""
+        if not patterns:
             return []
         lines = self.chat_of(screen)[0].rstrip().splitlines()
         span = self._box_span(lines)
         if not isinstance(span, tuple):
-            return []
+            return None
         told: list[str] = []
         for line in lines[span[1] + 1 :]:
-            for pattern in self.background_task_patterns:
+            marked = [mark.search(line) for mark in marks]
+            if TIMED_OUT in marked:
+                return None
+            if marks and not any(marked):
+                continue
+            for pattern in patterns:
                 rest = line
                 while rest and (found := pattern.search(rest)) is not None:
                     if found is TIMED_OUT:
-                        return []
+                        return None
                     text = " ".join((found.group(1) if found.re.groups else found.group()).split())
                     if text and text not in told:
                         told.append(text)
                     rest = rest[max(found.end(), 1) :]
-        return told[:MOST_BACKGROUND_TASKS]
+        return told
 
     def _hint(self, style: re.Match[str], typed: str) -> bool:
         """A rule with a named 'faint' group checks the attributes of its span. Another
@@ -2153,6 +2201,16 @@ class Runtime:
         """Whether a first message with pictures can wait for its input box: its layout tells when that box is empty,
         and its messages are typed there (not given to a server of its own, `[server]`)."""
         return self.layout is not None and self.layout.typed is not None and self.config.server is None
+
+    @property
+    def tells_empty(self) -> bool:
+        """Whether its input box can be told empty for certain (`composer_empty`)."""
+        return self.layout is not None and self.reads_box
+
+    @property
+    def resumes_in_pane(self) -> bool:
+        """Whether muxtower's line may be typed there after a usage limit (`sessions/limit_resume.py`)."""
+        return self.tells_empty and self.config.resume_after_limit
 
     def composer_empty(self, ansi: str, cursor: tuple[int, int] | None = None) -> bool:
         """Its input box shows for certain and holds nothing. False where no layout tells (`[layout]`)."""

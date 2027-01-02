@@ -21,7 +21,7 @@ import polars as pl
 
 from herbie.v2._errors import DataNotFoundError
 from herbie.v2._inventory import Search
-from herbie.v2._sources import DirectorySource
+from herbie.v2._sources import BucketSource, DirectorySource
 
 if TYPE_CHECKING:
     import xarray as xr
@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from herbie.v2._base import HerbieModel
     from herbie.v2._collection import HerbieCollection
     from herbie.v2._contents import Contents
+    from herbie.v2._plot import Plots
 
 Fields = Search | pl.DataFrame
 """What can choose fields: a search, or rows of an inventory."""
@@ -46,6 +47,7 @@ class Inventory(pl.DataFrame):
         few.download()
         few.write_grib("few.grib2")
         ds = few.xarray()
+        few.plot()
 
     Only the rows matter. Their order does not: fields are always in the order
     of the files. Methods that make another kind of table, such as
@@ -116,6 +118,19 @@ class Inventory(pl.DataFrame):
         The same as ``H.xarray(table)``, and with the same options.
         """
         return self._owner("xarray").xarray(self, **options)
+
+    def plot(self, **options: Any) -> Plots:  # ty: ignore[incompatible-property-override]
+        """
+        Draw a map for each field in this table, downloading them if needed.
+
+        The same as ``H.plot(table)``, and with the same options::
+
+            H.inventory("TMP").filter(pl.col("level") == "500 mb").plot(places=True)
+
+        This takes the place of ``DataFrame.plot`` of Polars. For a chart of the table
+        itself, use ``pl.DataFrame(table).plot``.
+        """
+        return self._owner("plot").plot(self, **options)
 
     # ── Polars methods that keep the files ─────────────────────────────────
     # They have no docstring here, so that editors show the one of Polars.
@@ -213,6 +228,8 @@ def is_about(model: HerbieModel) -> pl.Expr:
         if isinstance(source, DirectorySource):
             # Each field is a file in this folder.
             rows |= pl.col("source").str.starts_with(source.url.rstrip("/") + "/")
+        elif isinstance(source, BucketSource):
+            rows |= pl.col("source").str.starts_with(source.url)
         else:
             files.append(source.url)
     return rows | pl.col("source").is_in(files)

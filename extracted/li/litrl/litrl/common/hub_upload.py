@@ -172,7 +172,8 @@ class RunUploader:
         if len(videos) == 0:
             msg = f"No video of epoch {best_epoch} in {self.run.mp4_dir}"
             raise FileNotFoundError(msg)
-        # A validation that plays several pairings records one video each; the first by name stands for the run.
+        # A validation records several videos, one a pairing or one a game next to the epoch's own;
+        # the first by name stands for the run.
         video = videos[0]
         gif = self.staging_dir.joinpath(RUN_GIF)
         fps = iio.immeta(video, plugin="FFMPEG")["fps"]

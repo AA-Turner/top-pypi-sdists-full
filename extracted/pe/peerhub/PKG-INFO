@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: peerhub
-Version: 0.47.29
+Version: 0.47.32
 Summary: Local transactional coordination for collaborating AI peers
 License-Expression: MIT
 Project-URL: Homepage, https://github.com/greatgc-flow/peerhub

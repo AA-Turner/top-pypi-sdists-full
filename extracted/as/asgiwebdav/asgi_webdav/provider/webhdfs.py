@@ -13,6 +13,7 @@ from asgi_webdav.constants import (
     DEFAULT_PROVIDER_MAX_DEPTH,
     DAVDepth,
     DAVPath,
+    DAVPathImpl,
     DAVResponseBodyGenerator,
     DAVResponseBodyStream,
     DAVResponseContentRange,
@@ -88,11 +89,12 @@ class WebHDFSProvider(DAVProvider):
 
     def _get_url_path(self, path: DAVPath, user_name: str | None) -> DAVPath:
         """Prepend the requested path with the home directory (if needed)."""
-        if self.home_dir and user_name:
-            return DAVPath(quote(f"/user/{user_name}")).add_child(
+        home_username = self.resolve_home_username(user_name)
+        if home_username is not None:
+            return DAVPathImpl(quote(f"/user/{home_username}")).add_child(
                 quote(str(path), safe="/")
             )
-        return DAVPath(quote(str(path), safe="/"))
+        return DAVPathImpl(quote(str(path), safe="/"))
 
     async def _get_dav_property_d1_infinity(
         self,
@@ -118,7 +120,15 @@ class WebHDFSProvider(DAVProvider):
             return
 
         for file_status in data["FileStatuses"]["FileStatus"]:
-            sub_path = url_path.add_child(file_status.get("pathSuffix"))
+            try:
+                sub_path = url_path.add_child(file_status.get("pathSuffix"))
+            except ValueError as e:
+                logger.warning(
+                    "skip invalid pathSuffix: %s, %s",
+                    file_status.get("pathSuffix"),
+                    e,
+                )
+                continue
 
             dav_properties[sub_path] = await self._create_dav_property_obj(
                 request, sub_path, file_status, policy=policy
@@ -430,6 +440,11 @@ class WebHDFSProvider(DAVProvider):
             if isinstance(error, _httpx2.HTTPStatusError):
                 return error.response.status_code, None
             return 500, None
+
+    async def check_tree_permission(self, request: DAVRequest) -> bool:
+        # Tree permission preflight is not implemented for WebHDFS yet.
+        # Fail closed for restricted accounts to avoid permission bypass.
+        return request.user.is_unrestricted or self.home_dir
 
     async def _do_delete(self, request: DAVRequest) -> int:
         parent_exists, file_exists, is_collection = await self._precheck_source(request)

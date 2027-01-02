@@ -40,6 +40,7 @@ from .context import tree_root
 
 CLAUDE = "claude"
 STARTS_PER_HOUR = 3
+FAILED_STARTS = 2  # starts of a role in a row that never ran a hook, then no more (LIFE-7)
 ROLE_VAR = "CABILDO_ROLE"
 
 
@@ -312,6 +313,13 @@ class Supervisor:
                     self._log(
                         f"roles keep: {project}/{s.role} started {len(recent)} times in an hour; "
                         "no more starts until one is an hour old"
+                    )
+                continue
+            if lifetime_store.failed_starts_of(conn, s.role, s.cwd) >= FAILED_STARTS:
+                if self._hourly.due(f"failed {project}/{s.role}", now):
+                    self._log(
+                        f"roles keep: {project}/{s.role} not started: {FAILED_STARTS} starts in "
+                        f"{s.cwd} ended with no hook (a Claude dialog?). Open it there by hand once"
                     )
                 continue
             self._starts[key] = [*recent, now]

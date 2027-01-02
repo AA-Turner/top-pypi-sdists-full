@@ -6,6 +6,7 @@ from contextlib import contextmanager
 
 from psycopg.types.json import Jsonb
 
+from cosmosforge.core.internal_analysis import MODEL_CHECKS
 from cosmosforge.core.k8s.capacity_wait import CapacityWait
 from cosmosforge.core.providers import deepseek as ds, health
 from cosmosforge.server.queue.postgres_connections import connect
@@ -156,7 +157,7 @@ def park_if_full(db, row):
     settings = row["settings"]
     if settings.get("model") not in ds.FLASH_MODELS:
         return False
-    if row["kind"] != "rollout" and not set(settings.get("checks", ())) & {"rubrics", "trace-audit", "tbs-analyze"}:
+    if row["kind"] != "rollout" and not set(settings.get("checks", ())).intersection(MODEL_CHECKS):
         return False
     data = policies(db)
     if data["deepseek"]["state"] == "healthy":

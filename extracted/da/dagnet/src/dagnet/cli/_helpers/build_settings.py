@@ -4,7 +4,7 @@ import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
-from dagnet._native import effective_config_vars, project_limits
+from dagnet._native import effective_config_vars, named_jobs, project_limits
 from dagnet.artifacts.exceptions import ArtifactError
 from dagnet.artifacts.main.config_fingerprint import config_fingerprint
 from dagnet.cli.constants import CHECK, DAG, PLAN
@@ -17,6 +17,17 @@ def require_dependencies(root: Path) -> None:
         raise ArtifactError("Missing uv.lock. Run `uv lock` in the project directory.")
 
 
+def override_jobs(*, args: SimpleNamespace, active: dict, members: dict) -> set[str]:
+    """Load jobs named by a scope without selecting them or inheriting their settings."""
+    scoped: set[str] = set()
+    for values in [*args.job_resources.values(), getattr(args, "resources", [])]:
+        for value in values:
+            if selector := value.partition("@")[2]:
+                _, names = named_jobs(selector, set(active), members)
+                scoped.update(names)
+    return scoped
+
+
 def build_settings(args: SimpleNamespace) -> SimpleNamespace:
     job: dict = args.job_config
     settings: dict = job.get("settings", {}) if job and args.job_settings else {}
@@ -26,18 +37,16 @@ def build_settings(args: SimpleNamespace) -> SimpleNamespace:
         args.no_audits = False
         args.concurrency = 1
         args.fail_fast = False
-        args.no_cache = True
+        args.reuse = False
     else:
         require_dependencies(args.project.parent)
+        args.reuse = getattr(args, "reuse", False)
         args.config_fingerprint = config_fingerprint(
             config=args.config, target=args.target, root=args.project.parent
         )
     if args.command not in (CHECK, DAG, PLAN):
         args.fail_fast = getattr(args, "fail_fast", False) or settings.get(
             "fail_fast", False
-        )
-        args.no_cache = getattr(args, "no_cache", False) or settings.get(
-            "no_cache", False
         )
         args.concurrency = args.concurrency or settings.get(
             "concurrency",

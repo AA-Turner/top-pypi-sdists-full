@@ -78,6 +78,7 @@ class _Blank:
 
 _BLANK = _Blank()
 _NO_COLUMN = object()
+_TOTAL = object()  # a grand-total selector in the show-values-as transform
 
 
 def _pivot_cell_value(cell: Any) -> Any:
@@ -147,13 +148,23 @@ class PivotValue:
 
     ``name`` is the caption shown in the pivot (default: ``"Sum of Field"``).
     ``number_format`` is an Excel format string applied to the rendered cells
-    and to the data field.
+    and to the data field. ``show_values_as`` is Excel's *Show Values As*
+    calculation (``"normal"`` by default): ``"percent_of_total"``,
+    ``"percent_of_row"``, ``"percent_of_col"``, ``"index"``, or, against a
+    base field, ``"difference"``, ``"percent"`` (of the base item),
+    ``"percent_diff"`` and ``"running_total"``. For the base modes,
+    ``base_field`` names a row or column field (default: the row field) and
+    ``base_item`` is ``"previous"`` (default), ``"next"`` or an item index
+    (0-based, in display order) of that field.
     """
 
     field: str
     function: str = "sum"
     name: str | None = None
     number_format: str | None = None
+    show_values_as: str = "normal"
+    base_field: str | int | None = None
+    base_item: int | str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.field, str) or not self.field:
@@ -167,6 +178,23 @@ class PivotValue:
         for name, value in (("name", self.name), ("number_format", self.number_format)):
             if value is not None and (not isinstance(value, str) or not value):
                 raise ValueError(f"pivot value {name} must be a non-empty string or None")
+        show = _normalize_show_values_as(self.show_values_as)
+        object.__setattr__(self, "show_values_as", show)
+        base_field = self.base_field
+        if isinstance(base_field, bool):
+            raise TypeError("pivot value base_field must be a field name, an index or None")
+        if isinstance(base_field, int):
+            if base_field == -1:
+                base_field = None
+            elif base_field < 0:
+                raise ValueError("pivot value base_field index must not be negative")
+        elif base_field is not None and (not isinstance(base_field, str) or not base_field):
+            raise ValueError("pivot value base_field must be a non-empty string, an index or None")
+        object.__setattr__(self, "base_field", base_field)
+        base_item = _normalize_base_item(self.base_item)
+        if show in _SHOW_AS_NEEDS_BASE_ITEM and base_item is None:
+            base_item = "previous"
+        object.__setattr__(self, "base_item", base_item)
 
     @property
     def caption(self) -> str:
@@ -181,6 +209,183 @@ _SUBTOTAL_FUNCTIONS = {"count": "count", "average": "average", "min": "min", "ma
 #: Aggregations a loaded pivot may be edited to.
 SUPPORTED_PIVOT_FUNCTIONS = frozenset(_FUNCTIONS)
 
+# "Show values as" calculations: the user-facing name, its XLSX ``showDataAs``
+# token and its XLSB ``ShowDataAs`` code ([MS-XLSB] 2.5.134). Excel stores
+# percent modes as fractions (0.22 for 22%); the number format displays them.
+_XLSX_SHOW_VALUES_AS = {
+    "normal": "normal",
+    "difference": "difference",
+    "percent": "percent",
+    "percent_diff": "percentDiff",
+    "running_total": "runTotal",
+    "percent_of_row": "percentOfRow",
+    "percent_of_col": "percentOfCol",
+    "percent_of_total": "percentOfTotal",
+    "index": "index",
+    "percent_of_parent_row": "percentOfParentRow",
+    "percent_of_parent_col": "percentOfParentCol",
+    "percent_of_parent": "percentOfParent",
+    "percent_of_running_total": "percentOfRunningTotal",
+    "rank_ascending": "rankAsc",
+    "rank_descending": "rankDesc",
+}
+_XLSB_SHOW_VALUES_AS_CODES = {
+    "normal": 0,
+    "difference": 1,
+    "percent": 2,
+    "percent_diff": 3,
+    "running_total": 4,
+    "percent_of_row": 5,
+    "percent_of_col": 6,
+    "percent_of_total": 7,
+    "index": 8,
+    "percent_of_parent_row": 9,
+    "percent_of_parent_col": 10,
+    "percent_of_parent": 11,
+    "percent_of_running_total": 12,
+    "rank_ascending": 13,
+    "rank_descending": 14,
+}
+_SHOW_VALUES_AS_BY_XLSX_TOKEN = {token: name for name, token in _XLSX_SHOW_VALUES_AS.items()}
+_SHOW_VALUES_AS_BY_XLSB_CODE = {code: name for name, code in _XLSB_SHOW_VALUES_AS_CODES.items()}
+#: "Show values as" modes a pivot may be created or edited to. The
+#: percent-of-parent and rank modes are read but preserved untouched: the
+#: report cannot be recomputed for them here.
+SUPPORTED_SHOW_VALUES_AS = frozenset(
+    {
+        "normal",
+        "difference",
+        "percent",
+        "percent_diff",
+        "running_total",
+        "percent_of_row",
+        "percent_of_col",
+        "percent_of_total",
+        "index",
+    }
+)
+_SHOW_AS_NEEDS_BASE_FIELD = frozenset({"difference", "percent", "percent_diff", "running_total"})
+_SHOW_AS_NEEDS_BASE_ITEM = frozenset({"difference", "percent", "percent_diff"})
+_SHOW_AS_ALIASES: dict[str, str] = {}
+for _name in _XLSB_SHOW_VALUES_AS_CODES:
+    _SHOW_AS_ALIASES[_name] = _name
+    _SHOW_AS_ALIASES[_name.replace("_", "")] = _name
+for _token, _name in _SHOW_VALUES_AS_BY_XLSX_TOKEN.items():
+    _SHOW_AS_ALIASES[_token.casefold()] = _name
+_SHOW_AS_ALIASES.update(
+    {
+        "percent_of_grand_total": "percent_of_total",
+        "percentage_of_grand_total": "percent_of_total",
+        "percent_of_column_total": "percent_of_col",
+        "percentage_of_column_total": "percent_of_col",
+        "percent_of_row_total": "percent_of_row",
+        "percentage_of_row_total": "percent_of_row",
+        "difference_from": "difference",
+        "percent_difference_from": "percent_diff",
+        "percentage_difference_from": "percent_diff",
+        "running_total_in": "running_total",
+        "runtotal": "running_total",
+    }
+)
+# baseItem codes for the relative items ([MS-XLSB] 2.4.244 isxvi).
+_BASE_ITEM_PREVIOUS = 0x001000FC
+_BASE_ITEM_NEXT = 0x001000FD
+_BASE_ITEM_NONE = 0x00100000 + 0x100  # 1048832: "no base item", openpyxl's default
+
+
+def _normalize_show_values_as(value: Any, *, strict: bool = True) -> str:
+    if value is None:
+        return "normal"
+    if not isinstance(value, str):
+        raise TypeError("show_values_as must be a string")
+    key = value.strip().casefold().replace("-", "_").replace(" ", "_")
+    mapped = _SHOW_AS_ALIASES.get(key) or _SHOW_AS_ALIASES.get(key.replace("_", ""))
+    if mapped is not None:
+        if strict and mapped not in SUPPORTED_SHOW_VALUES_AS:
+            raise ValueError(f"show_values_as must be one of {sorted(SUPPORTED_SHOW_VALUES_AS)}, got {value!r}")
+        return mapped
+    if strict:
+        raise ValueError(f"show_values_as must be one of {sorted(SUPPORTED_SHOW_VALUES_AS)}, got {value!r}")
+    return key
+
+
+def _normalize_base_item(value: Any, *, strict: bool = True) -> Any:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise TypeError("base_item must be an int, 'previous', 'next' or None")
+    if isinstance(value, int):
+        if value == _BASE_ITEM_PREVIOUS:
+            return "previous"
+        if value == _BASE_ITEM_NEXT:
+            return "next"
+        if value == _BASE_ITEM_NONE or value == -1:
+            return None
+        if value < 0 and strict:
+            raise ValueError("base_item must not be negative")
+        return value
+    if isinstance(value, str):
+        key = value.strip().casefold()
+        if key in ("previous", "prev"):
+            return "previous"
+        if key == "next":
+            return "next"
+        if key.isdigit():
+            return int(key)
+        if strict:
+            raise ValueError(f"invalid base_item {value!r}; expected 'previous', 'next' or an item index")
+        return key
+    raise TypeError("base_item must be an int, 'previous', 'next' or None")
+
+
+def _base_item_code(value: Any) -> int:
+    item = _normalize_base_item(value, strict=False)
+    if item is None:
+        return 0
+    if item == "previous":
+        return _BASE_ITEM_PREVIOUS
+    if item == "next":
+        return _BASE_ITEM_NEXT
+    return int(item)
+
+
+def _base_item_from_code(code: int) -> Any:
+    if code == _BASE_ITEM_PREVIOUS:
+        return "previous"
+    if code == _BASE_ITEM_NEXT:
+        return "next"
+    if code >= 0x00100000:
+        return None
+    return int(code)
+
+
+def _base_field_index(entry: Any, column_names: Any, default_index: int) -> int:
+    base_field = getattr(entry, "base_field", None)
+    if base_field is None:
+        return default_index
+    if isinstance(base_field, bool):
+        return default_index
+    if isinstance(base_field, int):
+        return base_field
+    for index, name in enumerate(column_names or ()):
+        if str(name).casefold() == str(base_field).casefold():
+            return index
+    return default_index
+
+
+def _show_as_parts(entry: Any, column_names: Any, default_base_index: int) -> tuple[str, int, int]:
+    """``(name, baseField index, baseItem code)`` as Excel writes them for one data field."""
+    name = _normalize_show_values_as(getattr(entry, "show_values_as", None), strict=False)
+    if name not in _SHOW_AS_NEEDS_BASE_FIELD:
+        return name, 0, 0
+    base_field = _base_field_index(entry, column_names, default_base_index)
+    if name in _SHOW_AS_NEEDS_BASE_ITEM:
+        raw_item = getattr(entry, "base_item", None)
+        base_item = _BASE_ITEM_PREVIOUS if raw_item is None else _base_item_code(raw_item)
+    else:
+        base_item = 0
+    return name, base_field, base_item
+
 
 @dataclass(slots=True)
 class LoadedPivotField:
@@ -189,13 +394,30 @@ class LoadedPivotField:
     ``field`` is the source column name, ``function`` the aggregation
     (``sum``, ``count``, ``average``, ``min`` or ``max`` when editable),
     ``name`` the caption or None for the derived ``Sum of Field`` caption.
+    ``show_values_as`` is the *Show Values As* calculation (``"normal"``,
+    ``"percent_of_total"`` and so on) with its ``base_field`` (a row or
+    column field name, or its source index) and ``base_item`` (``"previous"``,
+    ``"next"`` or an item index) as read from the file.
     """
 
     field: str
     function: str = "sum"
     name: str | None = None
     number_format: str | None = None
+    show_values_as: str = "normal"
+    base_field: str | int | None = None
+    base_item: int | str | None = None
     _num_fmt_id: int | None = _dc_field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        # Lenient: a mode this build cannot recompute is read through (and
+        # flagged unsupported by the reader) instead of breaking the load.
+        if isinstance(self.show_values_as, str):
+            self.show_values_as = _normalize_show_values_as(self.show_values_as, strict=False)
+        try:
+            self.base_item = _normalize_base_item(self.base_item, strict=False)
+        except TypeError:
+            pass
 
     @property
     def caption(self) -> str:
@@ -303,6 +525,13 @@ class LoadedPivotTable:
                     getattr(item, "name", None),
                     getattr(item, "number_format", None),
                     getattr(item, "_num_fmt_id", None),
+                    _normalize_show_values_as(getattr(item, "show_values_as", None), strict=False)
+                    if isinstance(getattr(item, "show_values_as", None), str)
+                    else getattr(item, "show_values_as", None),
+                    getattr(item, "base_field", None),
+                    _normalize_base_item(getattr(item, "base_item", None), strict=False)
+                    if not isinstance(getattr(item, "base_item", None), bool)
+                    else getattr(item, "base_item", None),
                 )
                 for item in self.data_fields
             ),
@@ -455,6 +684,13 @@ class PivotTable:
         object.__setattr__(self, "columns", columns)
         object.__setattr__(self, "filters", filters)
         object.__setattr__(self, "values", _values(self.values))
+        axis_fields = {field.casefold() for field in rows + columns}
+        for spec in cast("tuple[PivotValue, ...]", self.values):
+            if isinstance(spec.base_field, str) and spec.base_field.casefold() not in axis_fields:
+                raise ValueError(
+                    f"pivot base field {spec.base_field!r} must be the row or column field "
+                    f"({', '.join(rows + columns)})"
+                )
 
         source = self.source
         if isinstance(source, ExcelTable):
@@ -642,6 +878,12 @@ class PivotFeeder:
         self._col_seen: dict[object, int] = {}
         self._filter_seen: dict[int, dict[object, int]] = {}
         self._value_stats: dict[int, _Stats] = {}
+        self._show_bases: list[int | None] = []
+        self._running_row_keys: list[Any] = []
+        self._running_col_keys: list[Any] = []
+        self._running_positions: dict[Any, int] = {}
+        self._running_col_positions: dict[Any, int] = {}
+        self._running_prefixes: dict[tuple[Any, ...], list[float | None]] = {}
 
     def feed(self, row_idx: int, row: Sequence[Any]) -> None:
         if self._names is None:
@@ -670,6 +912,25 @@ class PivotFeeder:
         self._col_index = find(self.pivot.columns[0]) if self.pivot.columns else None
         self._filter_indices = [find(field) for field in self.pivot.filters]
         self._value_indices = [find(spec.field) for spec in self.pivot.value_specs]
+        axis_indexes = {self._row_index} | ({self._col_index} if self._col_index is not None else set())
+        self._show_bases = []
+        for spec in self.pivot.value_specs:
+            if spec.show_values_as not in _SHOW_AS_NEEDS_BASE_FIELD and spec.base_field is None:
+                self._show_bases.append(None)
+                continue
+            if spec.base_field is None:
+                base_index = self._row_index
+            elif isinstance(spec.base_field, int):
+                base_index = spec.base_field
+                if not 0 <= base_index < len(names):
+                    raise ValueError(f"pivot base field index {base_index} is not a column of {self.table.display_name!r}")
+            else:
+                base_index = find(spec.base_field)
+            if base_index not in axis_indexes:
+                raise ValueError(
+                    f"pivot base field {spec.base_field!r} must be the row or column field of the pivot"
+                )
+            self._show_bases.append(base_index)
         stat_fields = set(self._value_indices)
         if self._track_all_fields:
             axes = {self._row_index, self._col_index, *self._filter_indices}
@@ -720,6 +981,11 @@ class PivotFeeder:
             )
         row_display = sorted(self._row_seen, key=_sort_key)
         col_display = sorted(self._col_seen, key=_sort_key) if self._col_index is not None else []
+        self._running_row_keys = row_display
+        self._running_col_keys = col_display
+        self._running_positions = {key: position for position, key in enumerate(row_display)}
+        self._running_col_positions = {key: position for position, key in enumerate(col_display)}
+        self._running_prefixes = {}
         return PivotRender(
             plan=self.plan,
             cells=self._render_cells(row_display, col_display),
@@ -764,6 +1030,136 @@ class PivotFeeder:
             return 1
         return 2 if len(self.pivot.value_specs) == 1 else 3
 
+    def _metric_at(self, spec_index: int, row_sel: Any, col_sel: Any) -> _Metric | None:
+        if row_sel is _TOTAL and (col_sel is _TOTAL or col_sel is _NO_COLUMN):
+            return self._grand[spec_index]
+        if row_sel is _TOTAL:
+            totals = self._col_totals.get(col_sel)
+            return totals[spec_index] if totals else None
+        if col_sel is _TOTAL or col_sel is _NO_COLUMN:
+            totals = self._row_totals.get(row_sel)
+            return totals[spec_index] if totals else None
+        metrics = self._groups.get((row_sel, col_sel))
+        return metrics[spec_index] if metrics else None
+
+    def _base_num(self, spec_index: int, row_sel: Any, col_sel: Any) -> float | None:
+        metric = self._metric_at(spec_index, row_sel, col_sel)
+        if metric is None:
+            return None
+        value = metric.result(self.pivot.value_specs[spec_index].function)
+        return None if value is None else float(value)  # type: ignore[arg-type]
+
+    @staticmethod
+    def _neighbour(display: list[Any], selector: Any, base_item: Any) -> Any:
+        if selector is _TOTAL or selector is _NO_COLUMN:
+            return None
+        try:
+            position = display.index(selector)
+        except ValueError:
+            return None
+        if base_item == "previous":
+            position -= 1
+        elif base_item == "next":
+            position += 1
+        elif isinstance(base_item, int) and not isinstance(base_item, bool):
+            position = base_item
+        else:
+            return None
+        return display[position] if 0 <= position < len(display) else None
+
+    def _show_result(self, spec_index: int, metric: _Metric, row_sel: Any, col_sel: Any) -> Any:
+        """One rendered value, with its *Show Values As* transform applied."""
+        spec = self.pivot.value_specs[spec_index]
+        show = spec.show_values_as
+        base_raw = metric.result(spec.function)
+        if show == "normal" or base_raw is None:
+            return base_raw
+        base = float(base_raw)  # type: ignore[arg-type]
+
+        def out(value: float) -> Any:
+            return int(value) if float(value).is_integer() else value
+
+        grand = self._base_num(spec_index, _TOTAL, _TOTAL)
+        row_total = self._base_num(spec_index, row_sel, _TOTAL)
+        col_total = self._base_num(spec_index, _TOTAL, col_sel)
+        if show == "percent_of_total":
+            return out(base / grand) if grand else None
+        if show == "percent_of_row":
+            return out(base / row_total) if row_total else None
+        if show == "percent_of_col":
+            return out(base / col_total) if col_total else None
+        if show == "index":
+            return out(base * grand / (row_total * col_total)) if grand and row_total and col_total else None
+        base_index = self._show_bases[spec_index] if spec_index < len(self._show_bases) else None
+        if show == "running_total":
+            total = self._running_total(spec_index, row_sel, col_sel, base_index)
+            return out(total) if total is not None else None
+        # difference / percent / percent_diff against a base item.
+        base_value = self._base_item_value(spec_index, spec, row_sel, col_sel, base_index)
+        if base_value is None:
+            return None
+        if show == "difference":
+            return out(base - base_value)
+        if base_value == 0:
+            return None
+        if show == "percent":
+            return out(base / base_value)
+        return out((base - base_value) / base_value)
+
+    def _running_total(self, spec_index: int, row_sel: Any, col_sel: Any, base_index: int | None) -> float | None:
+        """Cumulative sum along the base field, in display order.
+
+        Prefix sums are built once per (spec, line) and shared by every cell
+        on that line, so a running total stays linear in the display size.
+        """
+        if base_index == self._row_index:
+            keys, positions, stop, cache_key = (
+                self._running_row_keys,
+                self._running_positions,
+                row_sel,
+                (spec_index, True, col_sel),
+            )
+
+            def fetch(key: Any) -> float | None:
+                return self._base_num(spec_index, key, col_sel)
+
+        else:
+            keys, positions, stop, cache_key = (
+                self._running_col_keys,
+                self._running_col_positions,
+                col_sel,
+                (spec_index, False, row_sel),
+            )
+
+            def fetch(key: Any) -> float | None:
+                return self._base_num(spec_index, row_sel, key)
+
+        prefix = self._running_prefixes.get(cache_key)
+        if prefix is None:
+            prefix = []
+            total = 0.0
+            seen = False
+            for key in keys:
+                value = fetch(key)
+                if value is not None:
+                    total += value
+                    seen = True
+                prefix.append(total if seen else None)
+            self._running_prefixes[cache_key] = prefix
+        if stop is _TOTAL or stop is _NO_COLUMN or stop not in positions:
+            return prefix[-1] if prefix else None
+        return prefix[positions[stop]]
+
+    def _base_item_value(self, spec_index: int, spec: Any, row_sel: Any, col_sel: Any, base_index: int | None) -> float | None:
+        """The aggregated value at the base item of ``spec`` for one cell."""
+        if base_index == self._row_index:
+            other = self._neighbour(self._running_row_keys, row_sel, spec.base_item)
+            return self._base_num(spec_index, other, col_sel) if other is not None else None
+        if base_index is not None and base_index == self._col_index:
+            other = self._neighbour(self._running_col_keys, col_sel, spec.base_item)
+            return self._base_num(spec_index, row_sel, other) if other is not None else None
+        return None
+
     def _render_cells(self, row_display: list[Any], col_display: list[Any]) -> list[tuple[int, int, object]]:
         cells: list[tuple[int, int, object]] = []
 
@@ -806,11 +1202,11 @@ class PivotFeeder:
             row = start_row + 1 + offset
             put(row, start_col, _label(key))
             for index, metric in enumerate(self._row_totals[key]):
-                put(row, start_col + 1 + index, metric.result(specs[index].function), formats[index])
+                put(row, start_col + 1 + index, self._show_result(index, metric, key, _NO_COLUMN), formats[index])
         grand_row = start_row + 1 + len(row_display)
         put(grand_row, start_col, "Grand Total")
         for index, metric in enumerate(self._grand):
-            put(grand_row, start_col + 1 + index, metric.result(specs[index].function), formats[index])
+            put(grand_row, start_col + 1 + index, self._show_result(index, metric, _TOTAL, _TOTAL), formats[index])
 
     def _render_one_value(
         self,
@@ -835,18 +1231,28 @@ class PivotFeeder:
             for column, col_key in enumerate(col_display):
                 metrics = self._groups.get((key, col_key))
                 if metrics is not None:
-                    put(row, start_col + 1 + column, metrics[0].result(specs[0].function), formats[0])
-            put(row, start_col + 1 + columns, self._row_totals[key][0].result(specs[0].function), formats[0])
+                    put(row, start_col + 1 + column, self._show_result(0, metrics[0], key, col_key), formats[0])
+            put(
+                row,
+                start_col + 1 + columns,
+                self._show_result(0, self._row_totals[key][0], key, _TOTAL),
+                formats[0],
+            )
         grand_row = start_row + 2 + len(row_display)
         put(grand_row, start_col, "Grand Total")
         for column, col_key in enumerate(col_display):
             put(
                 grand_row,
                 start_col + 1 + column,
-                self._col_totals[col_key][0].result(specs[0].function),
+                self._show_result(0, self._col_totals[col_key][0], _TOTAL, col_key),
                 formats[0],
             )
-        put(grand_row, start_col + 1 + columns, self._grand[0].result(specs[0].function), formats[0])
+        put(
+            grand_row,
+            start_col + 1 + columns,
+            self._show_result(0, self._grand[0], _TOTAL, _TOTAL),
+            formats[0],
+        )
 
     def _render_multi_value(
         self,
@@ -881,11 +1287,11 @@ class PivotFeeder:
                     put(
                         row,
                         start_col + 1 + column * count + index,
-                        metric.result(specs[index].function),
+                        self._show_result(index, metric, key, col_key),
                         formats[index],
                     )
             for index, metric in enumerate(self._row_totals[key]):
-                put(row, total_start + index, metric.result(specs[index].function), formats[index])
+                put(row, total_start + index, self._show_result(index, metric, key, _TOTAL), formats[index])
         grand_row = start_row + 3 + len(row_display)
         put(grand_row, start_col, "Grand Total")
         for column, col_key in enumerate(col_display):
@@ -893,11 +1299,11 @@ class PivotFeeder:
                 put(
                     grand_row,
                     start_col + 1 + column * count + index,
-                    metric.result(specs[index].function),
+                    self._show_result(index, metric, _TOTAL, col_key),
                     formats[index],
                 )
         for index, metric in enumerate(self._grand):
-            put(grand_row, total_start + index, metric.result(specs[index].function), formats[index])
+            put(grand_row, total_start + index, self._show_result(index, metric, _TOTAL, _TOTAL), formats[index])
 
     def _render_ref(self, row_display: list[Any], col_display: list[Any]) -> str:
         start_col = self.plan.start_col
@@ -1245,8 +1651,11 @@ def pivot_table_xml(render: PivotRender, data_field_format_ids: list[int | None]
         if data_field_format_ids[index] is not None:
             numfmt = f' numFmtId="{data_field_format_ids[index]}"'
         subtotal = "" if spec.function == "sum" else f' subtotal="{_SUBTOTALS[spec.function]}"'
+        show_name, base_field, base_item = _show_as_parts(spec, render.column_names, row_field)
+        show_attr = f' showDataAs="{_XLSX_SHOW_VALUES_AS[show_name]}"' if show_name != "normal" else ""
         data_fields_xml.append(
-            f'<dataField name="{_attr(spec.caption)}" fld="{column}"{subtotal} baseField="0" baseItem="0"{numfmt}/>'
+            f'<dataField name="{_attr(spec.caption)}" fld="{column}"{subtotal}{show_attr} '
+            f'baseField="{base_field}" baseItem="{base_item}"{numfmt}/>'
         )
 
     page_attrs = ""

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: twifork
-Version: 2.5.0
+Version: 2.5.3
 Summary: A maintained fork of twikit — Twitter/X API scraper for Python, no API key required.
 Home-page: https://github.com/PawiX25/twifork
 Author: PawiX25
@@ -27,7 +27,9 @@ Provides-Extra: impersonate
 Requires-Dist: curl_cffi<0.8,>=0.7; extra == "impersonate"
 Provides-Extra: spaces
 Requires-Dist: aiortc; extra == "spaces"
-Requires-Dist: websockets; extra == "spaces"
+Requires-Dist: websockets>=15.0; extra == "spaces"
+Requires-Dist: python-socks[asyncio]; extra == "spaces"
+Requires-Dist: cryptography<51; python_version < "3.11" and extra == "spaces"
 Dynamic: author
 Dynamic: classifier
 Dynamic: description
@@ -109,6 +111,8 @@ Issues that stem from X-side restrictions (account suspension, Cloudflare/IP blo
 Some X endpoints reject the default `httpx` TLS fingerprint with a `403` (HTML) response even when the request is valid. Installing the optional `curl_cffi` backend and passing `impersonate=` routes requests through a real browser TLS fingerprint, which avoids those 403s:
 
 ```python
+from twikit import Client
+
 client = Client('en-US', impersonate='chrome124')
 ```
 
@@ -148,6 +152,8 @@ async def main():
 asyncio.run(main())
 ```
 
+The snippets below go inside `main()`, after the cookies are loaded.
+
 **Post a tweet with media attached.**
 
 ```python
@@ -174,7 +180,7 @@ await client.send_dm('123456789', 'Hello')          # send a DM
 await client.get_trends('trending')                 # trending topics
 ```
 
-More examples (upstream, still apply): https://github.com/d60/twikit/tree/main/examples
+More examples: https://github.com/PawiX25/twifork/tree/main/examples
 
 ## Features
 
@@ -184,16 +190,19 @@ More examples (upstream, still apply): https://github.com/d60/twikit/tree/main/e
 - Tweets, search, timelines, trends, users, DMs, media, bookmarks, and more.
 - **X Spaces** — read, search, create, publish, moderate and end audio
   Spaces, HLS stream urls, chat history and live chat. No extra packages for
-  the core flow (`pip install twifork[spaces]` adds WebRTC voice + live chat
-  WebSocket). See `examples/spaces.py`:
+  the core flow (`pip install twifork[spaces]` adds WebRTC voice). See `examples/spaces.py`; inside an `async` function, with the
+  `client` from above:
 
   ```python
   space = await client.spaces.get_space('1DXGydznBYWKM')
   stream = await client.spaces.get_stream(space.media_key)   # HLS url
-  chat = await client.spaces.chat(space)                     # history
   created = await client.spaces.create_space(title='hi')     # go live
+  chat = await client.spaces.chat(created['broadcast']['id'])
+  await chat.react('💜')
   await client.spaces.end_space(created['broadcast']['id'])
   ```
+
+  See the [Spaces guide](docs/spaces.rst).
 
 ## Documentation
 
@@ -203,7 +212,7 @@ Spaces guide: [docs/spaces.rst](docs/spaces.rst)
 
 ## Community
 
-[![Discord](https://img.shields.io/badge/Discord-%235865F2.svg?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/nCrByrr8cX)
+[![GitHub Discussions](https://img.shields.io/badge/GitHub%20Discussions-181717.svg?style=for-the-badge&logo=github&logoColor=white)](https://github.com/PawiX25/twifork/discussions)
 
 ## Contributing
 

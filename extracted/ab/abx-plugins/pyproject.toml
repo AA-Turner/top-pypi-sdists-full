@@ -1,6 +1,6 @@
 [project]
 name = "abx-plugins"
-version = "1.14.586"
+version = "1.14.607"
 description = "ArchiveBox-compatible plugin suite (hooks, configs, binaries manifests)"
 authors = [{name = "Nick Sweeting"}, {name = "ArchiveBox"}]
 requires-python = ">=3.12,<3.15"
@@ -20,7 +20,7 @@ classifiers = [
 ]
 dependencies = [
     "abxbus==2.5.117",
-    "abxpkg==1.13.263",
+    "abxpkg==1.13.269",
     "certifi>=2026.10.19",
     "dnspython>=2.6",
     "imagesize>=2.0.0",
@@ -60,8 +60,12 @@ dev = [
 typecheck = [
     # The host imports these adapters after Django setup. Standalone discovery
     # and hook execution do not require the API or telemetry packages.
+    # Match the host’s search and folder revisions and the isolated Kiwix script.
+    "django-abx-search @ https://github.com/ArchiveBox/django-abx-search/archive/57cb90c574fb12d3d4c5e3f9960813e283633c45.tar.gz",
     "django-ninja>=1.7.3",
     "django-signal-webhooks>=0.3.0",
+    "django-smart-folders @ https://github.com/ArchiveBox/django-smart-folders/archive/8f3f9f6896250eda8539ccf2f1d49e76d980904d.tar.gz",
+    "lxml==6.2.1",
     "opentelemetry-api==1.46.2",
     "sentry-sdk==3.1.0",
     "yt-dlp==2026.12.12",
@@ -114,7 +118,7 @@ timeout_method = "thread"
 
 [tool.uv]
 exclude-newer = "5 days"
-exclude-newer-package = { abxpkg = "2100-01-01T00:00:00Z", abxbus = "1 second", abx-plugins = "2100-01-01T00:00:00Z" }
+exclude-newer-package = { abxpkg = "2100-01-01T00:00:00Z", abxbus = "1 second", abx-plugins = "2100-01-01T00:00:00Z", django-rules-engine = "1 second", django-record-picker = "1 second" }
 
 [tool.pyright]
 include = [
@@ -136,6 +140,7 @@ pythonPlatform = "Linux"
 # The optional host adapter is shipped here but exercised in ArchiveBox's suite.
 executionEnvironments = [
     { root = "abx_plugins/plugins/opencode/archivebox", reportMissingImports = false },
+    { root = "abx_plugins/plugins/peers/archivebox/host_cases.py", reportMissingImports = false },
     { root = "abx_plugins/plugins/chrome/app", reportMissingImports = false },
     { root = "abx_plugins/plugins/sentry/app.py", reportMissingImports = false },
     { root = "abx_plugins/plugins/opencode/app.py", reportMissingImports = false },
@@ -145,7 +150,7 @@ executionEnvironments = [
 ]
 
 [[tool.ty.overrides]]
-include = ["abx_plugins/plugins/opencode/archivebox/**", "abx_plugins/plugins/base/django.py", "abx_plugins/plugins/chrome/app/**", "abx_plugins/plugins/sentry/app.py", "abx_plugins/plugins/opencode/app.py", "abx_plugins/plugins/twocaptcha/app/**"]
+include = ["abx_plugins/plugins/opencode/archivebox/**", "abx_plugins/plugins/peers/archivebox/host_cases.py", "abx_plugins/plugins/base/django.py", "abx_plugins/plugins/chrome/app/**", "abx_plugins/plugins/sentry/app.py", "abx_plugins/plugins/opencode/app.py", "abx_plugins/plugins/twocaptcha/app/**"]
 rules = { import-not-found = "ignore" }
 
 [tool.codespell]

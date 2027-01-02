@@ -25,9 +25,10 @@ from muxtower.nodes.hub import Node, Nodes
 from muxtower.nodes.link import NodeLink
 from muxtower.nodes.protocol import MAX_FRAME_BYTES, supports
 from muxtower.runtimes.box import BoxState
-from muxtower.runtimes.models import AgentState, Queue, RuntimeInfo
+from muxtower.runtimes.models import APPROVABLE_STATES, AgentState, Queue, RuntimeInfo
 from muxtower.sessions.images import ImageFile, typed
 from muxtower.sessions.launch_prefs import remember_pick
+from muxtower.sessions.limit_resume import RESUME_SECONDS, Resumed
 from muxtower.sessions.models import (
     Capabilities,
     Conversation,
@@ -40,6 +41,7 @@ from muxtower.sessions.models import (
 )
 from muxtower.sessions.names import NameSeen
 from muxtower.sessions.ports import HeldNotSent, PaneInputSource, SessionSource
+from muxtower.sessions.request_ids import RequestChanged, told_id
 from muxtower.sessions.thoughts import Thinking
 from muxtower.terminal.models import ImageInput, Resize, Screen, Sender, SendInput
 from muxtower.tokens.models import SessionUsage
@@ -54,6 +56,8 @@ FRAME_ROOM = 64 * 1024  # of a frame, for what goes around a request
 CARRIES_SECONDS = 30.0  # a node reads its transcripts' first lines (cached after the first time)
 OFFLINE = Capabilities(screen=False, conversation=False, keys=[], resize=False, terminate=False, rename=False)
 
+# What a node from before `ConflictCode.REQUEST_CHANGED` says when the request named is gone, or none waits.
+NOT_WAITING = ("already answered where it runs", "nothing to approve", "nothing to answer", "nothing is waiting")
 NO_SIDE_CHAT = {"side_chat": None, "side_chat_cost_note": None}
 
 
@@ -129,6 +133,11 @@ class NodeSource(PaneInputSource):
 
     def view(self, node: Node, session: Session) -> Session:
         update: dict[str, object] = {"id": hub_id(node.record.name, session), "node": node.record.name}
+        update["continues"] = None  # the hub's own word, worked out here
+        if (asked := session.pending) and asked.request_id is None and asked.state in APPROVABLE_STATES:
+            # Compat for a node from before 0.1.425, whose permissions have no id: made of what it told, so that an
+            # answer from a list gone old is refused here. The node takes no notice of it.
+            update["pending"] = asked.model_copy(update={"request_id": told_id(asked)})
         if not node.online:
             update.update(offline=True, capabilities=OFFLINE, needs_attention=False)
             update.update(can_auto_approve=False, queue=Queue.NONE, background_tasks=[])
@@ -146,6 +155,11 @@ class NodeSource(PaneInputSource):
         ):
             caps = view.capabilities.model_copy(update={"linked_files": False})
             view = view.model_copy(update={"capabilities": caps})
+        if view.capabilities.resumes_limit and (
+            node.link is None or not supports(node.link.protocol_version, "resume_after_limit")
+        ):
+            caps = view.capabilities.model_copy(update={"resumes_limit": False})
+            view = view.model_copy(update={"capabilities": caps})
         if view.capabilities.side_chat and (node.link is None or not supports(node.link.protocol_version, "side_chat")):
             return view.model_copy(update={"capabilities": view.capabilities.model_copy(update=NO_SIDE_CHAT)})
         return view
@@ -158,6 +172,12 @@ class NodeSource(PaneInputSource):
     def owns(self, session_id: str) -> bool:
         return self._resolve(session_id) is not None
 
+    def away(self, session_id: str) -> bool:
+        """Whether it is of a computer whose link is down, or whose list has not come over it yet: that it is not listed
+        says nothing then."""
+        name, _, its_own = session_id.partition(SEPARATOR)
+        return bool(its_own) and not self.nodes.reporting().get(name, True)
+
     def views(self) -> list[Session]:
         nodes = list(self.nodes.all().values())
         out = []
@@ -167,6 +187,10 @@ class NodeSource(PaneInputSource):
                 if session.node is None and found is not None and found[0] is node and found[1] is session:
                     out.append(self.view(node, session))
         return out
+
+    def kept_lists(self) -> dict[str | None, frozenset[str]]:
+        """`Nodes.kept_lists`, by the ids used here: also of one that another copy hides."""
+        return {name: frozenset(hub_id(name, s) for s in kept) for name, kept in self.nodes.kept_lists().items()}
 
     def get(self, session_id: str) -> Session:
         return self.view(*self._require(session_id))
@@ -271,7 +295,7 @@ class NodeSource(PaneInputSource):
         self, session_id: str, option: str | None, answers: list[list[str]] | None = None, expected: str | None = None,
         typed: list[str | None] | None = None,
     ) -> tuple[AgentState, str]:  # fmt: skip
-        """`expected` goes to its node, which answers only that request (a node before it ignores it)."""
+        """`expected` goes to its node, which answers only that request (before 0.1.425, only a question's)."""
         return self._approve(session_id, option, answers, expected, typed, restricted=False)
 
     def restricted_approve(
@@ -304,14 +328,23 @@ class NodeSource(PaneInputSource):
         if typed is not None:  # only where the node said `free_text`: one before it would drop these words
             params["typed"] = typed
         method = "restricted_approve" if restricted else "approve"
-        result = ApprovalResult.model_validate(self._call(session_id, method, params))
+        result = self._answered(session_id, method, params)
         return result.state, result.option or ""
 
     def deny(self, session_id: str, expected: str | None = None, *, by_owner: bool = False) -> AgentState:
         params: dict[str, Any] = {"owner": True} if by_owner else {}
         if expected is not None:
             params["expected"] = expected
-        return ApprovalResult.model_validate(self._call(session_id, "deny", params or None)).state
+        return self._answered(session_id, "deny", params or None).state
+
+    def _answered(self, session_id: str, method: str, params: dict[str, Any] | None) -> ApprovalResult:
+        try:
+            return ApprovalResult.model_validate(self._call(session_id, method, params))
+        except Conflict as exc:
+            named = params is not None and "expected" in params
+            if named and exc.response.code is None and str(exc).startswith(NOT_WAITING):
+                raise RequestChanged() from exc  # in an older node's words
+            raise
 
     def send_input(
         self, session_id: str, body: SendInput, sender: Sender = Sender.OWNER, *, restricted: bool = False
@@ -359,6 +392,14 @@ class NodeSource(PaneInputSource):
             params["box_unseen_ok"] = True
         said = self._call(session_id, "fresh_start", params)
         return FreshStartMessage.model_validate(said).message
+
+    def resume_after_limit(
+        self, session_id: str, since: datetime, *, check_only: bool, though_running: bool = False
+    ) -> Resumed:
+        """Looked at, or typed, by its node (protocol 17); an older one is asked nothing: 409."""
+        params = {"since": since.isoformat(), "check_only": check_only, "though_running": though_running}
+        timeout = CALL_SECONDS if check_only else RESUME_SECONDS
+        return Resumed.read(self._call(session_id, "resume_after_limit", params, timeout), check_only)
 
     def session_usage(self, session_id: str, zone: str | None) -> SessionUsage:
         """Its token usage, read on its node (protocol 7); a node older than that reads none (404)."""

@@ -323,8 +323,11 @@ class DeliveryNoticesMixin:
     def _count_drop_cause(self, cause: DropCause, run_ref: object, call: Any = None) -> None:
         """One write dropped before the outbox, by cause and run (alerts 12-07 T3), on this thread's count and on
         the call that made it (``call``: its `CallWrites`, default the enclosing block)."""
-        from .sender.call_writes import WriteOutcome, count_call_write
+        from .sender.call_writes import WriteOutcome, count_call_write, get_call_writes
 
+        call = call if call is not None else get_call_writes()
+        if call is not None:
+            call.drop_cause = str(cause)
         count_call_write(WriteOutcome.DROPPED, call)
         _thread_drops.count = get_thread_drop_count() + 1
         self.__dict__.setdefault("_dropped_by_cause", Counter())[str(cause)] += 1

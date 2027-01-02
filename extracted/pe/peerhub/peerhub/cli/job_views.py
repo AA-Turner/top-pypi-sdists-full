@@ -7,7 +7,7 @@ import re
 import sqlite3
 from collections.abc import Callable
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, TYPE_CHECKING, cast
 
@@ -20,6 +20,8 @@ from peerhub._reply_completeness import (
     reply_diagnosis,
     unresolved_lifecycle_evidence_sql,
 )
+from peerhub.cli.ask_hold import worker_exit_advice
+from peerhub.cli.recovery import UNKNOWN_ID_CALLER_NOTE
 from peerhub.cli.store_select import report_missing_store
 from peerhub.cli.support import error_line
 from peerhub.core.load_limits import MINE
@@ -31,7 +33,7 @@ from peerhub.core.text import clean_text, one_line_cause, strip_terminal_control
 
 if TYPE_CHECKING:
     from peerhub.cli.arguments import Subparsers
-    from peerhub.extensions.run_worker import RunStatus
+    from peerhub.cli.run_scope import ResultRun
 
 
 def register_show_parser(subparsers: Subparsers) -> None:
@@ -49,7 +51,10 @@ def register_result_parser(subparsers: Subparsers) -> None:
     result = subparsers.add_parser(
         "result", help="Read a verified ask result",
         description="Read a verified ask result. By default, a verified result shows its locator, prompt ID, "
-                    "usage and a short preview of the first nonblank reply line.",
+                    "usage and a short preview of the first nonblank reply line. Held asks looked up by prompt ID "
+                    "or STREAM@POSITION show delivery certainty and any recorded failure. To look up your prompt "
+                    "IDs after a restart, keep one "
+                    "PEERHUB_OWNER value unique to you as a lead.",
     )
     result.add_argument("record_id", metavar="ID", help="Prompt ID, reply ID, STREAM@POSITION or run ID")
     result.add_argument("--full", action="store_true", help="Include the full verified reply")
@@ -63,45 +68,103 @@ class _RunHold:
 
 
 @dataclass(frozen=True)
+class _DeliveryFailure:
+    certainty: str = "unknown"
+    reason: str | None = None
+    error: str | None = None
+    next_action: str | None = None
+
+    def print_text(self) -> None:
+        print(f"Delivery certainty: {self.certainty.replace('_', ' ')}.")
+        print(f"Reason: {self.reason}" if self.reason else "No reason recorded.")
+        print(f"Error: {self.error}" if self.error else "No error text recorded.")
+        if self.next_action:
+            print(self.next_action)
+
+
+@dataclass(frozen=True)
 class _Target:
     prompt_id: str
     reply_id: str | None = None
-    delivery_seq: int | None = None
+    delivery_id: str | None = None
     run_hold: _RunHold | None = None
 
 
 _BRIDGE_RECEIPT = re.compile(r"bridge:([1-9][0-9]{0,18})")
-RunLookup = Callable[[str], "RunStatus | None"]
+_SQLITE_MAX_INTEGER = (1 << 63) - 1
+_PROMPT_GENERATION = (
+    "json_extract(CASE WHEN json_valid(p.metadata_json) THEN p.metadata_json END,'$.workspace_generation')=?"
+)
+RunLookup = Callable[[str], "ResultRun | None"]
 
 
-def _run_target(conn: sqlite3.Connection, run_id: str, lookup: RunLookup) -> _Target | _RunHold | None:
-    # The scoped E1 reader owns the run relation; follow only its settled bridge receipt locator.
-    run = lookup(run_id)
-    if run is None:
+def _run_target(
+    conn: sqlite3.Connection, run_id: str, generation: str, lookup: RunLookup,
+) -> _Target | _RunHold | None:
+    from peerhub.extensions.bridge_ledger import delivery_request_key, invocation_turn
+    from peerhub.extensions.run_launcher import request_key
+
+    result = lookup(run_id)
+    if result is None:
         return None
+    run = result.status
     hold = _RunHold(run_id, run.stream, run.state)
-    receipt = _BRIDGE_RECEIPT.fullmatch(run.receipt_ref or "") if run.state in ("completed", "held") else None
-    if receipt is None or int(receipt[1]) > (1 << 63) - 1:
+    receipt = (_BRIDGE_RECEIPT.fullmatch(run.receipt_ref)
+               if run.state in ("completed", "held") and isinstance(run.receipt_ref, str) else None)
+    invocation_id = run.invocation_id
+    if (receipt is None or int(receipt[1]) > _SQLITE_MAX_INTEGER
+            or type(invocation_id) is not int or not 0 < invocation_id <= _SQLITE_MAX_INTEGER):
         return hold
-    seq = int(receipt[1])
-    row = conn.execute("SELECT record_id FROM bridge_deliveries WHERE seq=? AND stream_id=?",
-                       (seq, run.stream)).fetchone()
-    return _Target(row[0], None, seq, hold) if row else hold
+    turn = invocation_turn(conn, invocation_id)
+    if (turn is None or turn.seq != int(receipt[1])
+            or delivery_request_key(conn, turn.delivery_id) != request_key(run_id)):
+        return hold
+    row = conn.execute(
+        "SELECT d.peer_id, p.targets_json, p.body_json FROM bridge_invocations i "
+        "JOIN bridge_deliveries d ON d.delivery_id=i.delivery_id AND d.stream_id=i.stream_id AND d.peer_id=i.peer_id "
+        "JOIN records p ON p.record_id=d.record_id AND p.stream_id=d.stream_id "
+        "WHERE i.rowid=? AND d.delivery_id=? AND d.seq=? AND d.stream_id=? AND p.kind='prompt' AND "
+        + _PROMPT_GENERATION,
+        (invocation_id, turn.delivery_id, turn.seq, run.stream, generation),
+    ).fetchone()
+    if row is None or not _matches_run_intent(result, row):
+        return hold
+    return _Target(turn.record_id, delivery_id=turn.delivery_id, run_hold=hold)
 
 
-def _result_target(conn: sqlite3.Connection, identifier: str, lookup: RunLookup) -> _Target | _RunHold | None:
+def _matches_run_intent(run: ResultRun, prompt: sqlite3.Row) -> bool:
+    from peerhub.extensions.run_launcher import ask_intent
+    from peerhub.extensions.run_worker import ask_digest
+
+    if not isinstance(run.ask_json, str):
+        return False
+    try:
+        intent = ask_intent(run.ask_json)
+        if intent is None or (run.ask_digest is not None and ask_digest(run.ask_json) != run.ask_digest):
+            return False
+        peer, text = intent["peer"], intent["prompt"]
+        normalized = text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+        return (peer == prompt["peer_id"] and json.loads(prompt["targets_json"]) == [peer]
+                and json.loads(prompt["body_json"]) in (text, normalized))
+    except (TypeError, ValueError, RecursionError):
+        return False
+
+
+def _result_target(
+    conn: sqlite3.Connection, identifier: str, generation: str, lookup: RunLookup,
+) -> _Target | _RunHold | None:
     projection = "SELECT record_id, kind, reply_to FROM records WHERE "
     row = conn.execute(projection + "record_id=?", (identifier,)).fetchone()
     if row is None:
         stream, _, position = identifier.rpartition("@")
         if stream and 0 < len(position) <= 19 and position.isascii() and position.isdecimal():
             seq = int(position)
-            if 0 < seq <= (1 << 63) - 1:
+            if 0 < seq <= _SQLITE_MAX_INTEGER:
                 row = conn.execute(projection + "stream_id=? AND position=?", (stream, seq)).fetchone()
             if row is None:
                 return None
     if row is None:
-        return _run_target(conn, identifier, lookup)
+        return _run_target(conn, identifier, generation, lookup)
     if row["kind"] == "prompt":
         return _Target(row["record_id"])
     if row["kind"] == "response" and row["reply_to"]:
@@ -174,7 +237,7 @@ def _verified_response(
     if conn.execute("SELECT count(*) FROM sqlite_master WHERE type='table' "
                     "AND name IN ('records','bridge_deliveries','bridge_evidence')").fetchone()[0] != 3:
         return None, None
-    target = _result_target(conn, record_id, lookup or (lambda _: None)) if aliases else _Target(record_id)
+    target = _result_target(conn, record_id, generation, lookup or (lambda _: None)) if aliases else _Target(record_id)
     if not isinstance(target, _Target):
         return None, target
     proof = linked_reply_proof_sql("d", "r")
@@ -189,6 +252,7 @@ def _verified_response(
             "p.stream_id AS prompt_stream, p.position AS prompt_position, "
             f"{verified} AS verified, "
             + (_reply_diagnosis_fields(include_finding=True) if aliases else "")
+            + ("m.seq AS invocation_marker, " if aliases else "")
             + invocation_process_fields("d.delivery_id")
         )
     )
@@ -206,11 +270,11 @@ def _verified_response(
         + "FROM records p JOIN bridge_deliveries d ON " + delivery_join
         + ("LEFT " if aliases or held_prompt else "") + "JOIN records r ON r.record_id=d.response_record_id "
         + invocation_marker_join("d.delivery_id")
-        + "WHERE p.record_id=? AND p.kind='prompt' AND (? IS NULL OR r.record_id=?) AND (? IS NULL OR d.seq=?) "
-        "AND json_extract(CASE WHEN json_valid(p.metadata_json) THEN p.metadata_json END,'$.workspace_generation')=? "
+        + "WHERE p.record_id=? AND p.kind='prompt' AND (? IS NULL OR r.record_id=?) AND (? IS NULL OR d.delivery_id=?) "
+        "AND " + _PROMPT_GENERATION + " "
         + eligibility
         + "ORDER BY d.seq DESC, d.delivery_id DESC LIMIT 1",
-        (target.prompt_id, target.reply_id, target.reply_id, target.delivery_seq, target.delivery_seq, generation),
+        (target.prompt_id, target.reply_id, target.reply_id, target.delivery_id, target.delivery_id, generation),
     ).fetchone()
     # Only the prompt side of an unverified exchange is held; a claimed reply ID stays unknown.
     if row is not None and not row["verified"] and not ((aliases or held_prompt) and target.reply_id is None):
@@ -218,10 +282,12 @@ def _verified_response(
     return row, target.run_hold
 
 
-def _unavailable(reason: str, aliases: bool, json_output: bool) -> int:
+def _unavailable(reason: str, aliases: bool, json_output: bool, record_id: str) -> int:
     if json_output or not aliases:  # `show ask` always answers in JSON; `result` text mode leaves stdout empty
         print(json.dumps({"reason": reason, "records_returned": 0}))
     missing = "no prompt, reply, STREAM@POSITION or run matches this ID" if aliases else "no ask matches this prompt ID"
+    if not aliases or re.fullmatch(r"rec-[0-9a-f]{12}", record_id) or "@" in record_id:
+        missing = f"{missing}. {UNKNOWN_ID_CALLER_NOTE}"
     error_line(reason, "workspace generation changed during the read" if reason == "scope_changed" else missing)
     return 1
 
@@ -279,9 +345,57 @@ def _print_workspace_comparison(comparison: dict[str, Any] | None) -> None:
     print(f"Workspace comparison found {count} changed {noun}{suffix}. Inspect the workspace.")
 
 
+def _ask_certainty(conn: sqlite3.Connection, stream: str, prompt: str) -> str:
+    from peerhub.extensions.bridge_control import MAY_HAVE_STARTED, NOT_STARTED, STARTED, TERMINAL
+    from peerhub.extensions.bridge_ledger import BridgeLedger
+    from peerhub.extensions.delivery_reads import invocation_marker_join
+
+    tables = conn.execute("SELECT count(*) FROM sqlite_master WHERE type='table' "
+                          "AND name IN ('bridge_invocations','bridge_invocation_resolutions')").fetchone()[0]
+    attempts = conn.execute("SELECT d.delivery_id, d.certainty, m.seq FROM bridge_deliveries d "
+                            + invocation_marker_join("d.delivery_id")
+                            + "WHERE d.stream_id=? AND d.record_id=?", (stream, prompt))
+    certainty = NOT_STARTED
+    for delivery, stored, marker in attempts:
+        if stored in (STARTED, TERMINAL):
+            return STARTED
+        if stored != NOT_STARTED or (
+            BridgeLedger.open_invocation(conn, delivery) is not None if tables == 2 else marker is not None
+        ):
+            certainty = MAY_HAVE_STARTED
+    return certainty
+
+
+def _delivery_failure(conn: sqlite3.Connection, row: sqlite3.Row, db: Path) -> _DeliveryFailure:
+    from peerhub.cli.recovery_render import get_guidance, render_guidance_hint
+    from peerhub.extensions.ask import read_delivery_failure
+    from peerhub.extensions.bridge_control import NOT_STARTED, STARTED
+    from peerhub.extensions.recovery_classification import select_guidance_code
+
+    # Other attempts can only make certainty more conservative. Read cause text only
+    # from the selected caller's delivery, bounded by its latest invocation marker.
+    stored = _ask_certainty(conn, row["prompt_stream"], row["prompt_id"])
+    certainty = {NOT_STARTED: "not_started", STARTED: "started"}.get(stored, "unknown")
+    reason, error, provider_limit = read_delivery_failure(conn, row["delivery_id"], row["invocation_marker"])
+    if reason in ("cancelled_before_invoke", "request_superseded"):
+        return _DeliveryFailure(certainty, reason)
+    advice = worker_exit_advice(reason, provider_limit)
+    if advice:
+        return _DeliveryFailure(certainty, reason, error, " ".join(advice))
+    action = None
+    if reason or error:
+        code = select_guidance_code(status="failed_not_started" if stored == NOT_STARTED else None,
+                                    certainty=stored, reason=reason, detail_error=error)
+        if code != "ask_unexpected_failure" and (entry := get_guidance(code, db_path=db, stream_id=row["prompt_stream"])):
+            action = strip_terminal_controls(render_guidance_hint(entry))
+        if provider_limit:
+            action = f"Check provider quota before new work. {action or ''}".rstrip()
+    return _DeliveryFailure(certainty, reason, error, action)
+
+
 def _read_verified(
     args: argparse.Namespace, *, aliases: bool,
-) -> tuple[int, sqlite3.Row | _RunHold | None, dict[str, Any] | None, dict[str, Any] | None]:
+) -> tuple[int, sqlite3.Row | _RunHold | None, dict[str, Any] | None, dict[str, Any] | None, _DeliveryFailure | None]:
     db = Path(args.db).resolve()
     source = getattr(args, "db_source", None)
 
@@ -290,9 +404,9 @@ def _read_verified(
                                     selected=source in ("explicit", "env"), source=source)
 
     if missing_store():
-        return 5, None, None, None
+        return 5, None, None, None, None
 
-    from peerhub.cli.run_scope import lookup_scoped_run, run_scope
+    from peerhub.cli.run_scope import lookup_result_run, run_scope
     from peerhub.extensions.ask import open_ask_snapshot
     from peerhub.extensions.caller import caller_facts, caller_relation, detect_caller
     from peerhub.extensions.delivery_reads import running_workspace_generation
@@ -302,12 +416,13 @@ def _read_verified(
     scope = run_scope(reader, lineage) if aliases else None
     meter = None
     comparison = None
+    failure = None
     with storage_errors():
         try:
             conn = open_ask_snapshot(db)
         except sqlite3.OperationalError:
             if missing_store():
-                return 5, None, None, None
+                return 5, None, None, None, None
             raise
         with closing(conn):
             conn.execute("BEGIN")
@@ -316,12 +431,14 @@ def _read_verified(
                 raise SchemaVersionError(future_schema_message(version, SUPPORTED_SCHEMA_VERSION))
             row, hold = _verified_response(
                 conn, args.record_id, lineage, aliases=aliases,
-                lookup=lambda run_id: lookup_scoped_run(db, scope, run_id),
+                lookup=lambda run_id: lookup_result_run(db, scope, run_id),
             ) if lineage else (None, None)
             if row is None and not aliases and lineage:
                 row, _ = _verified_response(conn, args.record_id, lineage, aliases=False, held_prompt=True)
             if row is not None and caller_relation(reader, caller_facts(row["caller_detail"]) or {})[0] != MINE:
                 row = None
+            if aliases and hold is None and row is not None and not row["verified"]:
+                failure = _delivery_failure(conn, row, db)
             if aliases and row is not None and row["verified"]:
                 from peerhub.extensions.ask_budgets import read_phase_usage
 
@@ -329,14 +446,14 @@ def _read_verified(
             if aliases and row is not None and lineage is not None:
                 comparison = _workspace_comparison(conn, row["delivery_id"], lineage)
     if running_workspace_generation(db) != lineage:
-        return _unavailable("scope_changed", aliases, aliases and args.json), None, None, None
+        return _unavailable("scope_changed", aliases, aliases and args.json, args.record_id), None, None, None, None
     if row is None and hold is None:
-        return _unavailable("unknown_id", aliases, aliases and args.json), None, None, None
-    return 0, row if row is not None else hold, meter, comparison
+        return _unavailable("unknown_id", aliases, aliases and args.json, args.record_id), None, None, None, None
+    return 0, row if row is not None else hold, meter, comparison, failure
 
 
 def run_show(args: argparse.Namespace) -> int:
-    code, row, _, _ = _read_verified(args, aliases=False)
+    code, row, _, _, _ = _read_verified(args, aliases=False)
     if row is None or isinstance(row, _RunHold):
         return code
     if not row["verified"]:
@@ -370,7 +487,7 @@ def read_result(
 ) -> tuple[int, sqlite3.Row | None, dict[str, Any] | None, dict[str, Any]]:
     """The delivered reply with complete proof that `result ID` prints, its usage and evidence. Without one the row is
     None: the answer (unknown or held) is printed and the exit code is not 0."""
-    code, row, meter, comparison = _read_verified(args, aliases=True)
+    code, row, meter, comparison, failure = _read_verified(args, aliases=True)
     if row is None or isinstance(row, _RunHold):
         return code if row is None else _print_run_hold(args, row), None, None, {}
     evidence = {"workspace_comparison": comparison} if comparison is not None else {}
@@ -381,10 +498,13 @@ def read_result(
                                          finding=finding)
         if args.json:
             print(json.dumps({"prompt_id": row["prompt_id"], "locator": locator, "status": "held",
-                              "verification": "unverified", "reply_issue": issue, **evidence}))
+                              "verification": "unverified", "reply_issue": issue, **evidence,
+                              **(asdict(failure) if failure else {})}))
         else:
             print(f"held unverified {one_line_cause(locator)}")
             print(message)
+            if failure:
+                failure.print_text()
             _print_workspace_comparison(comparison)
         return 3, None, None, {}
     return 0, row, meter, evidence

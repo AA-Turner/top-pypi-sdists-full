@@ -7,33 +7,33 @@ import py_lean_pq as lpq
 import pytest
 
 WORDS_LEN = 1 << 16
+# The log_inv_rate of the proofs here.
+LOG_INV_RATE = 2
 
 COMMITMENTS = {
-    1: bytes.fromhex(
-        "8ef755bb2e6a02a3dc65013b7588359d188752d2a3544619ebf65a0e3b8a3134f2b4bfa4b44751d4"
-        "073fcdbea74eb845932446d08277f67808023d1fec75c11f"
-    ),
-    2: bytes.fromhex(
-        "a7aa20bb59d24b4c116f2cb42c6233d2bf91ac0ce49932b8a7f929c15ab424ac974465764aa57116"
-        "c16d436431a78fe22d79db0430af129d036fc7d6671eaa1d"
-    ),
+    1: bytes.fromhex("ecdcd3480e10308e55fc236bb1ee062c154da7b7f67ec513844035b7c5c6be2e2d8222a36a22789b"),
+    2: bytes.fromhex("74238ad694a475af5b9872d97779b565501bdf69e2c944518bd894e4a6600056eb276416714ce495"),
 }
 VALUES = {
     1: bytes.fromhex("0019894023964876000d628cda7e47f100802d6ed580eaaa"),
     2: bytes.fromhex("02d532bf6ba0c98e015825711195464303a11f9f6b027d42"),
 }
 OPENING_PROOFS = {
-    1: (233792, "396cc3cd69766df29ca0f1d3649383c458a24d2352c6753c4fee85aaf2d97185"),
-    2: (225248, "6032e197f0ac0c906615fbfb6174dc6b5dfb40e0b2ff24692f420eff09c54ad3"),
+    1: (252576, "0046edeff473815597d1a2d9d76fd7fc2a92856c11f27a92501bbf4287e1df73"),
+    2: (257424, "7acb38dec1e2b8a45fcf743c6922cf96a06bf6d19827f80be563fcac5ac474fe"),
 }
-S12 = bytes.fromhex("17b3d23d42577e94ab46fbd369b404ffc31fda215775c03e65c45c32746903f376ac311c5bb731ca")
-S21 = bytes.fromhex("14aa0b7bae2757529b918bb1283ac41be61bd922cdce8180be2e9b98e46e366b969ea2c754e3deab")
-S1 = bytes.fromhex("d82410967bb75a5b90e89c2269cc0daca649bdccaa5f4c14cb976ddb065902220513383ba6f78ad1")
-S2 = bytes.fromhex("d8f0af620fd835a86c409867f75245be0d71b14e1cd8602869280733f716b31e03ccd68a5df6ee41")
-S11 = bytes.fromhex("353ed062e5e24d31a6b3e2817bdd4042c458ce6c23dc0d7a2f6f5cdd9053c58a1035f00b0b3fa877")
+S12 = bytes.fromhex("dfaa7275922e5c1652ba7ec791b13e6a8491e09177a1189f4767c3b91e762df777e1d9477df048f0")
+S21 = bytes.fromhex("0113167a288664e2031ddee260645ff5e02a926c592a7e5f04ebb47a1a0056eb0fb6ebd657e347b4")
+S1 = bytes.fromhex("0a60b6c51e6d179fb09bc5cd74df9ef77c58c65cf12457ea925a98a03c1319766c55a49610facd3d")
+S2 = bytes.fromhex("048fa3caaf0b097070e60fb339669ce850db70d2b16ee68395793770fc626e22abdcfa1167f71c45")
+S11 = bytes.fromhex("02128962c53fcd755d0279186abd4addd9c7e3874abdaa2355aa8580a2bdd5a82e7d41f3461db520")
 
 MALFORMED = "malformed leanPCS claim: the bytes are not a version 1 claim on 2\\^16 to 2\\^32 words"
 REJECTED = "does not prove the given claims"
+
+
+def claim_count(count):
+    return f"a leanPCS statement takes 1 to {lpq.LEANPCS_MAX_CLAIMS_PER_STATEMENT} claims, got {count}"
 
 
 def words(seed):
@@ -125,22 +125,22 @@ def test_rejects_malformed_claims(opening_proofs):
         with pytest.raises(lpq.LeanPqError, match=MALFORMED):
             lpq.leanpcs_statement([claim])
         with pytest.raises(lpq.LeanPqError, match=MALFORMED):
-            lpq.aggregate(leanpcs_opening_proofs=[(claim, o1)])
+            lpq.aggregate(leanpcs_opening_proofs=[(claim, o1)], log_inv_rate=LOG_INV_RATE)
 
 
 def test_counts_the_claims_of_a_statement(opening_proofs):
     c1 = opening_proofs[1][0]
-    for count in (0, 17):
-        with pytest.raises(lpq.LeanPqError, match=f"a leanPCS statement takes 1 to 16 claims, got {count}"):
+    for count in (0, lpq.LEANPCS_MAX_CLAIMS_PER_STATEMENT + 1):
+        with pytest.raises(lpq.LeanPqError, match=claim_count(count)):
             lpq.leanpcs_statement([c1] * count)
-    assert len(lpq.leanpcs_statement([c1] * 16)) == 40
+    assert len(lpq.leanpcs_statement([c1] * lpq.LEANPCS_MAX_CLAIMS_PER_STATEMENT)) == 40
 
 
 def test_aggregates_opening_proofs(opening_proofs):
     first, second = opening_proofs[1], opening_proofs[2]
     (c1, o1), (c2, o2) = first, second
 
-    leaf = lpq.aggregate(leanpcs_opening_proofs=[first, second])
+    leaf = lpq.aggregate(leanpcs_opening_proofs=[first, second], log_inv_rate=LOG_INV_RATE)
     assert leaf.leanpcs_statements == [S12]
     assert leaf.xmss_claims == []
     assert leaf.sphincs_claims == []
@@ -157,24 +157,25 @@ def test_aggregates_opening_proofs(opening_proofs):
     message = b"\x44" * 40
     key = lpq.XmssSecretKey.from_seed_pruned(b"\x0a" * 32, 4)
     claim = (key.public_key, message)
-    mixed = lpq.aggregate([leaf], [(*claim, key.sign(message, 0))], leanpcs_opening_proofs=[first])
-    assert mixed.leanpcs_statements == [S12, S1]
+    mixed = lpq.aggregate([leaf], [(*claim, key.sign(message, 0))], leanpcs_opening_proofs=[first], log_inv_rate=LOG_INV_RATE)
+    assert mixed.leanpcs_statements == [S1, S12]
     assert mixed.xmss_claims == [claim]
-    received = lpq.Aggregate.from_bytes(mixed.to_bytes(), [claim], [], [S1, S12])
-    assert received.leanpcs_statements == [S12, S1]
+    received = lpq.Aggregate.from_bytes(mixed.to_bytes(), [claim], [], [S12, S1])
+    assert received.leanpcs_statements == [S1, S12]
 
-    kept = lpq.aggregate([mixed], leanpcs_statements=[S1, S1])
+    kept = lpq.aggregate([mixed], leanpcs_statements=[S1, S1], log_inv_rate=LOG_INV_RATE)
     assert kept.leanpcs_statements == [S1]
     assert kept.xmss_claims == []
     assert lpq.Aggregate.from_bytes(kept.to_bytes(), leanpcs_statements=[S1]).leanpcs_statements == [S1]
     with pytest.raises(lpq.LeanPqError, match="not covered by the inputs"):
-        lpq.aggregate([leaf], leanpcs_statements=[S1])
+        lpq.aggregate([leaf], leanpcs_statements=[S1], log_inv_rate=LOG_INV_RATE)
 
     with pytest.raises(lpq.LeanPqError, match="leanPCS opening proof 2 does not verify"):
-        lpq.aggregate(leanpcs_opening_proofs=[first, second, (c1, flip_last(o1))])
+        lpq.aggregate(leanpcs_opening_proofs=[first, second, (c1, flip_last(o1))], log_inv_rate=LOG_INV_RATE)
 
 
 def test_refuses_more_opening_proofs_than_a_statement_takes(opening_proofs):
     first = opening_proofs[1]
-    with pytest.raises(lpq.LeanPqError, match="a leanPCS statement takes 1 to 16 claims, got 17"):
-        lpq.aggregate(leanpcs_opening_proofs=[first] * 17)
+    count = lpq.LEANPCS_MAX_CLAIMS_PER_STATEMENT + 1
+    with pytest.raises(lpq.LeanPqError, match=claim_count(count)):
+        lpq.aggregate(leanpcs_opening_proofs=[first] * count, log_inv_rate=LOG_INV_RATE)

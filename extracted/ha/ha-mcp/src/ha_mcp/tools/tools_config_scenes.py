@@ -15,12 +15,11 @@ from pydantic import Field
 from ha_mcp._vendor.fastmcp.exceptions import ToolError
 from ha_mcp._vendor.fastmcp.tools import tool
 
+from ..client.exceptions import SceneIdNotAnEntityError
+from ..client.rest.scenes import SceneResolution, SceneStorageConfigNotFoundError
 from ..client.rest_client import (
     HomeAssistantCommandError,
     HomeAssistantError,
-    SceneIdNotAnEntityError,
-    SceneResolution,
-    SceneStorageConfigNotFoundError,
 )
 from ..errors import ErrorCode, create_error_response
 from ..strict_bps import BestPracticeKeyParam
@@ -48,7 +47,9 @@ from .config_write_helpers import (
     config_reload_waiter,
     fetch_entity_category,
     merge_validation_meta,
+    read_back_hash,
     refuse_write_by_bare_id_of_another_key,
+    requested_category,
 )
 from .core_refusals import raise_entity_refusal
 from .entity_registration import (
@@ -68,14 +69,14 @@ from .helpers import (
 from .reference_validator import validate_config_references as ref_check
 from .scene_capture import merge_captures, read_captures, report_devices
 from .scene_checks import (
-    category_problems,
     entity_form_create_problems,
     not_one_scene_warnings,
+    prune_scene_metadata,
     raise_bare_id_of_another_key,
     raise_problems,
     raise_scene_id_refusal,
     raise_scene_not_storage_error,
-    scene_body_problems,
+    scene_input_problems,
 )
 from .scene_discovery import discover_scenes
 from .scene_entity_resolution import SceneEntityResolutionMixin
@@ -278,7 +279,7 @@ class ConfigSceneTools(SceneEntityResolutionMixin):
         return response
 
     async def _get_scene_config_internal(
-        self, scene_id: str, *, _resolved: bool = False
+        self, scene_id: str
     ) -> tuple[dict[str, Any], str, str | None]:
         """Fetch scene config without logging or category injection.
 
@@ -292,12 +293,8 @@ class ConfigSceneTools(SceneEntityResolutionMixin):
         than defaulting to the (unresolved) caller slug, which for a renamed
         scene would target the wrong storage key. This is a structural
         invariant, not a live path: ``get_scene_config`` always sets the key.
-
-        ``_resolved=True`` forwards to ``get_scene_config`` that ``scene_id`` is
-        already a resolved storage key, so the redundant registry lookup is
-        skipped (e.g. the python_transform re-fetch, which already resolved).
         """
-        envelope = await self._client.get_scene_config(scene_id, _resolved=_resolved)
+        envelope = await self._client.get_scene_config(scene_id)
         actual_config = envelope.get("config", envelope)
         resolved_id = envelope.get("scene_id")
         config_hash_value = compute_config_hash(actual_config)
@@ -381,11 +378,7 @@ class ConfigSceneTools(SceneEntityResolutionMixin):
 
         config_dict = cast(dict[str, Any], parsed_config)
 
-        # Extract category before sending to HA REST API (rejects unknown keys).
-        # Parameter takes precedence over config dict value.
-        config_category = config_dict.pop("category", None)
-        effective_category = category if category is not None else config_category
-        return config_dict, effective_category
+        return config_dict, requested_category(category, config_dict)
 
     @tool(
         name="ha_config_set_scene",
@@ -496,6 +489,7 @@ class ConfigSceneTools(SceneEntityResolutionMixin):
                 description=(
                     "Category ID to assign to this scene. Use ha_config_get_category(scope='scene') "
                     "to list available categories, or ha_config_set_category() to create one."
+                    " '' or ' ' clears it."
                 ),
                 default=None,
             ),
@@ -770,7 +764,7 @@ class ConfigSceneTools(SceneEntityResolutionMixin):
             return
         if wait:
             await verify_entity_registered(self._client, entity_id, result)
-        if category:
+        if category is not None:
             await apply_entity_category(
                 self._client, entity_id, category, "scene", result
             )
@@ -831,13 +825,17 @@ class ConfigSceneTools(SceneEntityResolutionMixin):
                 )
             )
 
+        category = requested_category(category, transformed_config)
         raise_problems(
-            await scene_body_problems(
-                self._client, transformed_config, original_id, "python_transform"
+            await scene_input_problems(
+                self._client,
+                transformed_config,
+                original_id,
+                "python_transform",
+                category,
             )
-            + await category_problems(self._client, category)
         )
-        self._prune_scene_metadata(transformed_config, resolved_id)
+        prune_scene_metadata(transformed_config, resolved_id)
 
         # ``resolved_id`` is the storage key (write target); ``scene_id``
         # stays the caller id so a missing ``name`` defaults caller-facing
@@ -849,9 +847,8 @@ class ConfigSceneTools(SceneEntityResolutionMixin):
 
         # Re-fetch to get authoritative hash (HA may normalise after save).
         # ``resolved_id`` is already the storage key, so skip the re-resolve.
-        _, new_config_hash, _ = await self._get_scene_config_internal(
-            resolved_id, _resolved=True
-        )
+        read = self._client.get_scene_config(resolved_id, _resolved=True)
+        new_config_hash = await read_back_hash(read, result, "the saved scene")
 
         await self._finish_scene_write(result, resolved_id, wait, category, activate)
 
@@ -905,36 +902,6 @@ class ConfigSceneTools(SceneEntityResolutionMixin):
                 del result["warnings"]
         activate = await self._reloaded_for(result, reloaded, activate)
         return result, storage_key, activate
-
-    @staticmethod
-    def _prune_scene_metadata(
-        transformed_config: dict[str, Any], resolved_id: str | None
-    ) -> None:
-        """Drop orphan ``metadata`` keys whose entity was removed by the transform."""
-        # Issue #1168 R3 blocker 5: prune orphan ``metadata`` keys
-        # whose entity was deleted by the transform (e.g. a list
-        # comprehension that filters ``entities`` doesn't touch
-        # ``metadata`` and HA keeps the orphan entries on disk).
-        # Full-replace via ``config=`` clears metadata cleanly; the
-        # transform path needs to mirror that contract.
-        metadata = transformed_config.get("metadata")
-        entities = transformed_config.get("entities")
-        # A missing or non-dict ``entities`` is left for Core to refuse.
-        if isinstance(metadata, dict) and isinstance(entities, dict):
-            pruned_keys = sorted(k for k in metadata if k not in entities)
-            if pruned_keys:
-                # Issue #1168 R5 blocker 12: a buggy transform that
-                # accidentally drops entities used to silently
-                # rewrite metadata. Surface the prune so a stray
-                # ``del entities[k]`` doesn't lose the friendly_name
-                # without trace.
-                logger.info(
-                    f"python_transform pruned {len(pruned_keys)} orphan "
-                    f"metadata key(s) from scene {resolved_id}: {pruned_keys}"
-                )
-            transformed_config["metadata"] = {
-                k: v for k, v in metadata.items() if k in entities
-            }
 
     async def _run_scene_config_replace(
         self,
@@ -1017,10 +984,14 @@ class ConfigSceneTools(SceneEntityResolutionMixin):
                 )
         # These input refusals (entity-form create, missing hash, body,
         # category, captures) come in one response.
-        problems += await scene_body_problems(
-            self._client, config_dict, resolved_id, "set"
+        problems += await scene_input_problems(
+            self._client,
+            config_dict,
+            resolved_id,
+            "set",
+            effective_category,
+            captures=bool(capture_entities or capture_devices),
         )
-        problems += await category_problems(self._client, effective_category)
         captured, by_device = await read_captures(
             self._client, capture_entities or [], capture_devices or [], problems
         )

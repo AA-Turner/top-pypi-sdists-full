@@ -49,6 +49,10 @@ _XDIST_SOURCES = {
         "51f0d11f85b73c4a784587349dacc49692913b759c989cf7109287d792fe3013",
         _PROVIDER_3_6,
     ),
+    "3.9.0": (
+        "05cd0f2ad93bf540f219cd02b79eeb700268a4bb9763e9aed400499015022bb8",
+        _PROVIDER_3_6,
+    ),
 }
 
 
@@ -332,7 +336,7 @@ def install(config):
     if (
         pytest.__version__.split(".", 1)[0] not in {"7", "8", "9"}
         or sys.implementation.name != "cpython"
-        or not (3, 10) <= sys.version_info[:2] <= (3, 14)
+        or not (3, 10) <= sys.version_info[:2] <= (3, 15)
         or sysconfig.get_config_var("Py_GIL_DISABLED")
     ):
         scheduler.reason = (

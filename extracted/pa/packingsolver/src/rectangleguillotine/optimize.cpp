@@ -296,6 +296,7 @@ void optimize_dual_feasible_functions(
     rectangle::DualFeasibleFunctionsParameters dff_parameters;
     dff_parameters.verbosity_level = 0;
     dff_parameters.timer = parameters.timer;
+    dff_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
     dff_parameters.new_solution_callback
         = [&algorithm_formatter](
                 const rectangle::Output& dff_output)
@@ -1262,30 +1263,6 @@ void optimize_column_generation(
                     instance, pricing_function, cg_parameters, lower_bound));
 }
 
-/**
- * Prove the instance infeasible if an item type doesn't fit in any bin type:
- * with every objective but 'Knapsack', every item must be packed.
- *
- * Only uses 'Instance::fits_some_bin', which is a cheap necessary condition.
- */
-void optimize_item_types_fit(
-        const Instance& instance,
-        AlgorithmFormatter& algorithm_formatter)
-{
-    if (instance.objective() == Objective::Knapsack)
-        return;
-    for (ItemTypeId item_type_id = 0;
-            item_type_id < instance.number_of_item_types();
-            ++item_type_id) {
-        if (instance.item_type(item_type_id).copies == 0)
-            continue;
-        if (!instance.fits_some_bin(item_type_id)) {
-            algorithm_formatter.update_is_proven_infeasible("item fit");
-            return;
-        }
-    }
-}
-
 }
 
 packingsolver::rectangleguillotine::Output packingsolver::rectangleguillotine::optimize(
@@ -1294,14 +1271,13 @@ packingsolver::rectangleguillotine::Output packingsolver::rectangleguillotine::o
 {
     Output output(instance);
     AlgorithmFormatter algorithm_formatter(instance, parameters, output);
+    MemoryMonitor memory_monitor(
+            parameters.memory_limit_megabytes,
+            parameters.timer,
+            output.maximum_memory_megabytes,
+            algorithm_formatter.end_boolean());
     algorithm_formatter.start();
     algorithm_formatter.print_header();
-
-    optimize_item_types_fit(instance, algorithm_formatter);
-    if (output.is_proven_infeasible) {
-        algorithm_formatter.end();
-        return output;
-    }
 
     // Instance reduction (see 'Reduction'): applied once, upfront,
     // wrapping the whole dispatch logic below uniformly for every
@@ -1316,6 +1292,7 @@ packingsolver::rectangleguillotine::Output packingsolver::rectangleguillotine::o
     if (parameters.reduction_parameters.reduce) {
         ReductionParameters reduction_parameters = parameters.reduction_parameters;
         reduction_parameters.timer = parameters.timer;
+        reduction_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
         reduction_parameters.linear_programming_solver_name = parameters.linear_programming_solver_name;
         reduction_parameters.optimization_mode = parameters.optimization_mode;
         Reduction reduction(instance, reduction_parameters);
@@ -1375,6 +1352,9 @@ packingsolver::rectangleguillotine::Output packingsolver::rectangleguillotine::o
         OptimizeParameters reduced_parameters = parameters;
         reduced_parameters.verbosity_level = 0;
         reduced_parameters.reduction_parameters.reduce = false;
+        // Monitored by this call, which stops it through the end boolean.
+        reduced_parameters.memory_limit_megabytes = 0;
+        reduced_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
         // Forward every solution/bound the recursive solve finds to the
         // original 'algorithm_formatter' as soon as it is found, rather
         // than only once at the very end - lets an anytime run on the
@@ -1391,7 +1371,6 @@ packingsolver::rectangleguillotine::Output packingsolver::rectangleguillotine::o
         // anything that doesn't improve on what is already recorded.
         report_reduced_output(reduced_output);
         algorithm_formatter.add_algorithm_output("Reduction", reduced_output);
-        algorithm_formatter.update_maximum_memory(reduced_output.maximum_memory_megabytes);
 
         // The blocks generated for the instance, if any, are generated when
         // the reduced instance needs them (see 'BlocksCache::
@@ -1447,7 +1426,6 @@ packingsolver::rectangleguillotine::Output packingsolver::rectangleguillotine::o
                 {
                     Output equivalent_output = packingsolver::rectangleguillotine::optimize(equivalent_instance, equivalent_parameters);
                     algorithm_formatter.add_algorithm_output("EquivalentObjective", equivalent_output);
-                    algorithm_formatter.update_maximum_memory(equivalent_output.maximum_memory_megabytes);
                     return equivalent_output;
                 })) {
         algorithm_formatter.end();

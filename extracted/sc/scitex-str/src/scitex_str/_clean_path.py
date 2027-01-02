@@ -3,13 +3,11 @@
 # Timestamp: "2025-02-14 22:07:13 (ywatanabe)"
 # File: ./src/scitex/str/_clean_path.py
 
-THIS_FILE = "/home/ywatanabe/proj/scitex_repo/src/scitex/str/_clean_path.py"
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # Time-stamp: "2025-02-14 22:07:13 (ywatanabe)"
 # File: ./scitex_repo/src/scitex/str/_clean_path.py
 
-THIS_FILE = "/home/ywatanabe/proj/scitex_repo/src/scitex/str/_clean_path.py"
 
 """
 Functionality:
@@ -33,8 +31,8 @@ def clean_path(path_string: str) -> str:
 
     Example
     -------
-    >>> clean('/home/user/./folder/../file.txt')
-    '/home/user/file.txt'
+    >>> clean('/data/sample/./folder/../file.txt')
+    '/data/sample/file.txt'
     >>> clean('path/./to//file.txt')
     'path/to/file.txt'
 

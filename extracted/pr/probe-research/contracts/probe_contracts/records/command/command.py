@@ -177,11 +177,19 @@ class RunCapabilities(BaseModel):
     #: Not an ask: this process still has to look for the run's output files. A writer that dies with it set, and no word
     #: from its machine since, leaves files nobody can name (`held_outputs.MACHINE_STOPPED`).
     has_unswept_outputs: bool = False
+    #: Not an ask: whether this process only writes samples for the job. One that does joins and ends by itself, so its end
+    #: says nothing of the job's (`app/runs/lifecycle/DESIGN.md` "What a launcher can vouch for"). None: an older SDK, which does not say.
+    is_producer: bool | None = None
 
     @field_validator("has_unswept_outputs", mode="before")
     @classmethod
     def _keep_a_flag(cls, value: Any) -> bool:
         return value is True
+
+    @field_validator("is_producer", mode="before")
+    @classmethod
+    def _keep_an_answer(cls, value: Any) -> bool | None:
+        return value if isinstance(value, bool) else None
 
     @field_validator("kinds", mode="before")
     @classmethod

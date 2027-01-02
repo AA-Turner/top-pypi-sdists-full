@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import inspect
+import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from enum import Enum
+from enum import Enum, auto
 from functools import cache
 from types import FunctionType
 from typing import (
@@ -14,6 +15,7 @@ from typing import (
     Final,
     Generic,
     Literal,
+    Never,
     NoReturn,
     Self,
     TypeAlias,
@@ -23,7 +25,7 @@ from typing import (
     overload,
 )
 
-from typing_extensions import TypeVar, assert_never
+from typing_extensions import TypeVar, assert_never, deprecated
 
 from xdsl import ir
 from xdsl.traits import OpTrait
@@ -54,11 +56,10 @@ from .constraints import (  # noqa: TID251
 )
 
 if TYPE_CHECKING:
+    from xdsl.dialects.builtin import I32, DenseArrayBase
     from xdsl.irdl.declarative_assembly_format import CustomDirective
     from xdsl.parser import Parser
     from xdsl.printer import Printer
-
-# pyright: reportMissingParameterType=false, reportUnknownParameterType=false
 
 
 #   ___                       _   _
@@ -131,7 +132,7 @@ class IRDLOperation(ir.Operation):
         for prop_name, prop_def in op_def.properties.items():
             if (
                 prop_name not in self.properties
-                and not isinstance(prop_def, OptionalDef)
+                and not isinstance(prop_def, OptPropertyDef)
                 and prop_def.default_value is not None
             ):
                 self.properties[prop_name] = prop_def.default_value
@@ -140,7 +141,7 @@ class IRDLOperation(ir.Operation):
         for attr_name, attr_def in op_def.attributes.items():
             if (
                 attr_name not in self.attributes
-                and not isinstance(attr_def, OptionalDef)
+                and not isinstance(attr_def, OptAttributeDef)
                 and attr_def.default_value is not None
             ):
                 self.attributes[attr_name] = attr_def.default_value
@@ -203,77 +204,130 @@ class IRDLOption(ABC):
 @dataclass
 class AttrSizedSegments(IRDLOption, ABC):
     """
-    Expect an attribute on the operation that contains the segment sizes of the
-    operand, result, region, or successor lists.
+    Store the segment sizes of the operand, result, region, or successor lists
+    in a property on the operation.
+
+    This option requires at least two variadic fields of the same kind and cannot be
+    combined with `SameVariadicSize` for that kind.
+    Optional fields count as variadic.
+
     For instance, the list `[a, b, c, d]` with segment sizes `[1, 3]` will result
     in the `[a], [b, c, d]` lists.
-    The attribute must be a dense array of `i32`, its lenght must be equal to the
-    number of segments (e.g. the number of operand definitions), and its sum must
-    be equal to the number of elements in the list (e.g. the number of operands).
+    The property is a `DenseArraybase[I32]` with one entry per segment (e.g. per
+    operand definition).
+    Its sum must equal the number of elements in the list.
     """
 
     attribute_name: ClassVar[str]
-    as_property: bool = False
-    """Name of the attribute containing the segment sizes."""
+    """Name of the property containing the segment sizes."""
 
+    as_property: bool
+    """Deprecated. False stores segment sizes in the attribute dictionary."""
+
+    _DEPRECATION_MESSAGE = (
+        "The 'as_property' argument is deprecated. "
+        "Omit it to store segment sizes as properties."
+    )
+
+    @overload
+    def __init__(self) -> None: ...
+
+    @overload
+    @deprecated(_DEPRECATION_MESSAGE)
+    def __init__(self, as_property: bool) -> None: ...
+
+    def __init__(self, as_property: bool | None = None):
+        if as_property is None:
+            self.as_property = True
+            return
+        warnings.warn(self._DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=2)
+        self.as_property = as_property
+
+    def __repr__(self) -> str:
+        # Omit the default value as the argument itself is deprecated
+        args = "" if self.as_property else "as_property=False"
+        return f"{type(self).__name__}({args})"
+
+    @deprecated("Please compute container directly.")
     def container(self, op: ir.Operation) -> dict[str, ir.Attribute]:
         if self.as_property:
             return op.properties
         else:
             return op.attributes
 
+    def sizes_attr(self, op: ir.Operation) -> ir.Attribute:
+        """
+        Optimistically get the sizes stored on the operation, assuming it's present.
+        If it's not present, raises `VerifyException`.
+        """
 
-@dataclass
+        as_property = self.as_property
+        container = op.properties if as_property else op.attributes
+
+        try:
+            attribute = container[self.attribute_name]
+        except KeyError:
+            # Attribute is missing
+            container_name = "property" if self.as_property else "attribute"
+            raise VerifyException(
+                f"Expected {self.attribute_name} {container_name} in {op.name} operation."
+            )
+
+        return attribute
+
+    def sizes(self, op: ir.Operation) -> Sequence[int]:
+        """
+        Optimistically get the sizes stored on the operation, assuming it's present and
+        a `DenseArrayBase[I32]`.
+        If it's not present, raises `VerifyException`, and does not check that the
+        attribute returned is of the correct type.
+        """
+        return cast("DenseArrayBase[I32]", self.sizes_attr(op)).get_values()
+
+
 class AttrSizedOperandSegments(AttrSizedSegments):
     """
-    Expect an attribute on the operation that contains the sizes of the operand
-    definitions.
+    Store the operand segment sizes in the `operandSegmentSizes` property.
     See `AttrSizedSegments` for more information.
     """
 
     attribute_name = "operandSegmentSizes"
-    """Name of the attribute containing the variadic operand sizes."""
 
 
-@dataclass
 class AttrSizedResultSegments(AttrSizedSegments):
     """
-    Expect an attribute on the operation that contains the sizes of the result
-    definitions.
+    Store the result segment sizes in the `resultSegmentSizes` property.
     See `AttrSizedSegments` for more information.
     """
 
     attribute_name = "resultSegmentSizes"
-    """Name of the attribute containing the variadic result sizes."""
 
 
-@dataclass
 class AttrSizedRegionSegments(AttrSizedSegments):
     """
-    Expect an attribute on the operation that contains the sizes of the region
-    definitions.
+    Store the region segment sizes in the `regionSegmentSizes` property.
     See `AttrSizedSegments` for more information.
     """
 
     attribute_name = "regionSegmentSizes"
-    """Name of the attribute containing the variadic region sizes."""
 
 
-@dataclass
 class AttrSizedSuccessorSegments(AttrSizedSegments):
     """
-    Expect an attribute on the operation that contains the sizes of the successor
-    definitions.
+    Store the successor segment sizes in the `successorSegmentSizes` property.
     See `AttrSizedSegments` for more information.
     """
 
     attribute_name = "successorSegmentSizes"
-    """Name of the attribute containing the variadic successor sizes."""
 
 
 class SameVariadicSize(IRDLOption):
     """
-    All variadic definitions should have the same size.
+    All variadic fields of the same kind must have the same size.
+
+    This option requires at least two variadic fields of the same kind and cannot be
+    combined with `AttrSizedSegments` for that kind.
+    Optional fields count as variadic.
     """
 
 
@@ -311,69 +365,40 @@ class ParsePropInAttrDict(IRDLOption):
     """
 
 
-@dataclass(frozen=True)
-class OperandOrResultDef(ABC):
-    """An operand or a result definition. Should not be used directly."""
+class Variadicity(Enum):
+    """The number of elements a field can hold."""
+
+    SINGLE = auto()
+    OPTIONAL = auto()
+    VARIADIC = auto()
 
 
 @dataclass(frozen=True)
-class VariadicDef(OperandOrResultDef):
-    """A variadic operand or result definition. Should not be used directly."""
-
-
-@dataclass(frozen=True)
-class OptionalDef(VariadicDef):
-    """An optional operand or result definition. Should not be used directly."""
-
-
-@dataclass(frozen=True)
-class OperandDef(OperandOrResultDef):
+class OperandDef:
     """An IRDL operand definition."""
 
     constr: RangeConstraint
     """The operand constraint."""
 
+    variadicity: Variadicity = Variadicity.SINGLE
+
 
 Operand: TypeAlias = ir.SSAValue
-
-
-@dataclass(frozen=True)
-class VarOperandDef(OperandDef, VariadicDef):
-    """An IRDL variadic operand definition."""
-
-
 VarOperand = ir.SSAValues[ir.SSAValue[ir.AttributeCovT]]
-
-
-@dataclass(frozen=True)
-class OptOperandDef(VarOperandDef, OptionalDef):
-    """An IRDL optional operand definition."""
-
-
 OptOperand: TypeAlias = ir.SSAValue | None
 
 
 @dataclass(frozen=True)
-class ResultDef(OperandOrResultDef):
+class ResultDef:
     """An IRDL result definition."""
 
     constr: RangeConstraint
     """The result constraint."""
 
-
-@dataclass(frozen=True)
-class VarResultDef(ResultDef, VariadicDef):
-    """An IRDL variadic result definition."""
+    variadicity: Variadicity = Variadicity.SINGLE
 
 
 VarOpResult = ir.SSAValues[ir.OpResult[ir.AttributeCovT]]
-
-
-@dataclass(frozen=True)
-class OptResultDef(VarResultDef, OptionalDef):
-    """An IRDL optional result definition."""
-
-
 OptOpResult: TypeAlias = ir.OpResult[ir.AttributeInvT] | None
 
 
@@ -384,35 +409,12 @@ class RegionDef:
     """
 
     entry_args: RangeConstraint = field(default_factory=AnyRange)
-
-
-@dataclass(frozen=True)
-class VarRegionDef(RegionDef, VariadicDef):
-    """An IRDL variadic region definition."""
-
-
-@dataclass(frozen=True)
-class OptRegionDef(RegionDef, OptionalDef):
-    """An IRDL optional region definition."""
+    single_block: bool = False
+    variadicity: Variadicity = Variadicity.SINGLE
 
 
 VarRegion: TypeAlias = tuple[ir.Region, ...]
 OptRegion: TypeAlias = ir.Region | None
-
-
-@dataclass(frozen=True)
-class SingleBlockRegionDef(RegionDef):
-    """An IRDL region definition that expects exactly one block."""
-
-
-@dataclass(frozen=True)
-class VarSingleBlockRegionDef(RegionDef, VariadicDef):
-    """An IRDL variadic region definition that expects exactly one block."""
-
-
-@dataclass(frozen=True)
-class OptSingleBlockRegionDef(RegionDef, OptionalDef):
-    """An IRDL optional region definition that expects exactly one block."""
 
 
 @dataclass(frozen=True)
@@ -434,7 +436,7 @@ class AttributeDef(AttrOrPropDef):
 
 
 @dataclass(frozen=True)
-class OptAttributeDef(AttributeDef, OptionalDef):
+class OptAttributeDef(AttributeDef):
     """An IRDL attribute definition for an optional attribute."""
 
 
@@ -444,7 +446,7 @@ class PropertyDef(AttrOrPropDef):
 
 
 @dataclass(frozen=True)
-class OptPropertyDef(PropertyDef, OptionalDef):
+class OptPropertyDef(PropertyDef):
     """An IRDL property definition for an optional property."""
 
 
@@ -452,20 +454,12 @@ class OptPropertyDef(PropertyDef, OptionalDef):
 class SuccessorDef:
     """An IRDL successor definition."""
 
-
-@dataclass(frozen=True)
-class VarSuccessorDef(SuccessorDef, VariadicDef):
-    """An IRDL variadic successor definition."""
-
-
-@dataclass(frozen=True)
-class OptSuccessorDef(SuccessorDef, OptionalDef):
-    """An IRDL optional successor definition."""
+    variadicity: Variadicity = Variadicity.SINGLE
 
 
 Successor: TypeAlias = ir.Block
 OptSuccessor: TypeAlias = ir.Block | None
-VarSuccessor: TypeAlias = list[ir.Block]
+VarSuccessor: TypeAlias = tuple[ir.Block, ...]
 
 
 def result_def(
@@ -498,7 +492,7 @@ def var_result_def(
     """
     return cast(
         VarOpResult[ir.AttributeInvT],
-        VarResultDef(range_constr_coercion(constraint)),
+        ResultDef(range_constr_coercion(constraint), Variadicity.VARIADIC),
     )
 
 
@@ -515,7 +509,8 @@ def opt_result_def(
     Defines an optional result of an operation.
     """
     return cast(
-        OptOpResult[ir.AttributeInvT], OptResultDef(range_constr_coercion(constraint))
+        OptOpResult[ir.AttributeInvT],
+        ResultDef(range_constr_coercion(constraint), Variadicity.OPTIONAL),
     )
 
 
@@ -677,7 +672,9 @@ def var_operand_def(
     """
     Defines a variadic operand of an operation.
     """
-    return cast(VarOperand, VarOperandDef(range_constr_coercion(constraint)))
+    return cast(
+        VarOperand, OperandDef(range_constr_coercion(constraint), Variadicity.VARIADIC)
+    )
 
 
 def opt_operand_def(
@@ -690,7 +687,9 @@ def opt_operand_def(
     """
     Defines an optional operand of an operation.
     """
-    return cast(OptOperand, OptOperandDef(range_constr_coercion(constraint)))
+    return cast(
+        OptOperand, OperandDef(range_constr_coercion(constraint), Variadicity.OPTIONAL)
+    )
 
 
 def region_def(
@@ -704,11 +703,11 @@ def region_def(
     """
     Defines a region of an operation.
     """
-    cls = RegionDef if single_block is None else SingleBlockRegionDef
-
     return cast(
         ir.Region,
-        cls(range_constr_coercion(entry_args)),
+        RegionDef(
+            range_constr_coercion(entry_args), single_block=single_block is not None
+        ),
     )
 
 
@@ -723,10 +722,13 @@ def var_region_def(
     """
     Defines a variadic region of an operation.
     """
-    cls = VarRegionDef if single_block is None else VarSingleBlockRegionDef
     return cast(
         VarRegion,
-        cls(range_constr_coercion(entry_args)),
+        RegionDef(
+            range_constr_coercion(entry_args),
+            single_block=single_block is not None,
+            variadicity=Variadicity.VARIADIC,
+        ),
     )
 
 
@@ -741,10 +743,13 @@ def opt_region_def(
     """
     Defines an optional region of an operation.
     """
-    cls = OptRegionDef if single_block is None else OptSingleBlockRegionDef
     return cast(
         OptRegion,
-        cls(range_constr_coercion(entry_args)),
+        RegionDef(
+            range_constr_coercion(entry_args),
+            single_block=single_block is not None,
+            variadicity=Variadicity.OPTIONAL,
+        ),
     )
 
 
@@ -769,7 +774,7 @@ def var_successor_def(
     """
     Defines a variadic successor of an operation.
     """
-    return cast(VarSuccessor, VarSuccessorDef())
+    return cast(VarSuccessor, SuccessorDef(Variadicity.VARIADIC))
 
 
 def opt_successor_def(
@@ -781,7 +786,7 @@ def opt_successor_def(
     """
     Defines an optional successor of an operation.
     """
-    return cast(OptSuccessor, OptSuccessorDef())
+    return cast(OptSuccessor, SuccessorDef(Variadicity.OPTIONAL))
 
 
 # traits
@@ -952,33 +957,6 @@ class OpDef:
                             "All values in irdl_options should inherit IRDLOption"
                         )
                     op_def.options.extend(value)
-                    for option in value:
-                        if isinstance(option, AttrSizedSegments):
-                            defs = (
-                                op_def.properties
-                                if option.as_property
-                                else op_def.attributes
-                            )
-                            def_name = "property" if option.as_property else "attribute"
-                            if option.attribute_name in defs:
-                                raise PyRDLOpDefinitionError(
-                                    f"pyrdl operation definition '{pyrdl_def.__name__}' "
-                                    f"has a '{option.attribute_name}' {def_name}, which "
-                                    "is incompatible with the "
-                                    f"{option} option."
-                                )
-                            from xdsl.dialects.builtin import DenseArrayBase
-
-                            if option.as_property:
-                                prop_def = PropertyDef(
-                                    irdl_to_attr_constraint(DenseArrayBase)
-                                )
-                                op_def.properties[option.attribute_name] = prop_def
-                            else:
-                                attr_def = AttributeDef(
-                                    irdl_to_attr_constraint(DenseArrayBase)
-                                )
-                                op_def.attributes[option.attribute_name] = attr_def
                     continue
 
                 if field_name == "traits":
@@ -1061,6 +1039,26 @@ class OpDef:
                         pass
 
                 raise wrong_field_exception(field_name)
+
+        for option in op_def.options:
+            if isinstance(option, AttrSizedSegments):
+                defs = op_def.properties if option.as_property else op_def.attributes
+                def_name = "property" if option.as_property else "attribute"
+                if option.attribute_name in defs:
+                    raise PyRDLOpDefinitionError(
+                        f"pyrdl operation definition '{pyrdl_def.__name__}' "
+                        f"has a '{option.attribute_name}' {def_name}, which "
+                        "is incompatible with the "
+                        f"{option} option."
+                    )
+                from xdsl.dialects.builtin import DenseArrayBase
+
+                if option.as_property:
+                    prop_def = PropertyDef(irdl_to_attr_constraint(DenseArrayBase))
+                    op_def.properties[option.attribute_name] = prop_def
+                else:
+                    attr_def = AttributeDef(irdl_to_attr_constraint(DenseArrayBase))
+                    op_def.attributes[option.attribute_name] = attr_def
 
         if traits_defs:
             if len(traits_defs) == 1:
@@ -1256,8 +1254,15 @@ def get_same_variadic_size_option(
 
 def get_multiple_variadic_options(
     construct: VarIRConstruct,
-) -> list[type[IRDLOption]]:
-    return [get_same_variadic_size_option(construct), get_attr_size_option(construct)]
+) -> tuple[type[SameVariadicSize], type[AttrSizedSegments]]:
+    return get_same_variadic_size_option(construct), get_attr_size_option(construct)
+
+
+@cache
+def _sizes_constr() -> AttrConstraint[DenseArrayBase[I32]]:
+    from xdsl.dialects.builtin import DenseArrayBase, i32
+
+    return DenseArrayBase.constr(i32)
 
 
 def verify_variadic_attr_size(
@@ -1267,28 +1272,19 @@ def verify_variadic_attr_size(
     option: AttrSizedSegments,
 ):
     """
-    Verify the number of 'construct' is valid, obtaining sizes from an attribute.
+    Verify the segment sizes stored in an attribute or property.
     """
-    # Circular import because DenseArrayBase is defined using IRDL
-    from xdsl.dialects.builtin import DenseArrayBase, i32
+    attribute = option.sizes_attr(op)
 
-    container = option.container(op)
-    container_name = "property" if option.as_property else "attribute"
-
-    # Check that the attribute is present
-    if option.attribute_name not in container:
-        raise VerifyException(
-            f"Expected {option.attribute_name} {container_name} in {op.name} operation."
-        )
-    attribute = container[option.attribute_name]
-    if not isinstance(attribute, DenseArrayBase) or attribute.elt_type != i32:  # pyright: ignore[reportUnknownMemberType]
+    if not _sizes_constr().verifies(attribute):
+        container_name = "property" if option.as_property else "attribute"
         raise VerifyException(
             f"{option.attribute_name} {container_name} is expected "
             "to be a DenseArrayBase of i32."
         )
 
-    defs = get_construct_defs(op_def, construct)
     def_sizes = attribute.get_values()
+    defs = get_construct_defs(op_def, construct)
 
     if len(def_sizes) != len(defs):
         raise VerifyException(
@@ -1299,21 +1295,24 @@ def verify_variadic_attr_size(
     segment_size = 0
     for l, (name, d) in zip(def_sizes, defs, strict=True):
         if l < 0:
+            container_name = "property" if option.as_property else "attribute"
             raise VerifyException(
-                f"'{option.attribute_name}' attribute cannot have negative elements"
+                f"expected a non-negative size for {name} in {container_name} "
+                f"'{option.attribute_name}', but got {l}"
             )
-        if isinstance(d, OptionalDef) and l not in (0, 1):
+        if d.variadicity is Variadicity.OPTIONAL and l not in (0, 1):
             raise VerifyException(f"expected 0 or 1 values for {name}, but got {l}")
-        if not isinstance(d, VariadicDef) and l != 1:
+        if d.variadicity is Variadicity.SINGLE and l != 1:
             raise VerifyException(f"expected 1 value for {name}, but got {l}")
         segment_size += l
 
     constructs = get_op_constructs(op, construct)
     construct_count = len(constructs)
     if segment_size != construct_count:
+        container_name = "property" if option.as_property else "attribute"
         raise VerifyException(
             f"{get_construct_name(construct)} count ({construct_count}) does not match "
-            f"with the total size ({segment_size}) specified in attribute "
+            f"the total size ({segment_size}) specified in {container_name} "
             f"'{option.attribute_name}'"
         )
 
@@ -1325,8 +1324,10 @@ def verify_variadic_same_size(
     Verify the number of 'construct' is valid, assuming all variadics have the same size.
     """
     defs = get_construct_defs(op_def, construct)
-    variadic_defs = tuple(d for _, d in defs if isinstance(d, VariadicDef))
-    has_optional = any(isinstance(d, OptionalDef) for d in variadic_defs)
+    if length == len(defs):
+        return
+    variadic_defs = tuple(d for _, d in defs if d.variadicity is not Variadicity.SINGLE)
+    has_optional = any(d.variadicity is Variadicity.OPTIONAL for d in variadic_defs)
 
     # If there are no variadics arguments,
     # we just check that we have the right number of arguments
@@ -1386,39 +1387,41 @@ def irdl_op_verify_regions(
     idx = 0
     for region_def_name, region_def in op_def.regions:
         regions: ir.Region | tuple[ir.Region, ...] | None = getattr(op, region_def_name)
-        block_counts: list[int] = []
-        entry_arg_types_list: list[Sequence[ir.Attribute] | None] = []
-        if isinstance(regions, tuple):
-            for region in regions:
-                block_counts.append(len(region.blocks))
-                entry_block = region.first_block
-                entry_arg_types_list.append(entry_block and entry_block.arg_types)
-        elif isinstance(regions, ir.Region):
-            block_counts.append(len(regions.blocks))
-            entry_block = regions.first_block
-            entry_arg_types_list.append(entry_block and entry_block.arg_types)
+        if regions is None:
+            continue
 
-        if isinstance(
-            region_def,
-            SingleBlockRegionDef | VarSingleBlockRegionDef | OptSingleBlockRegionDef,
-        ):
-            for i, block_count in enumerate(block_counts):
-                if block_count != 1:
-                    idx_msg = f"[{i}]" if isinstance(regions, tuple) else ""
+        if isinstance(regions, tuple):
+            region_tuple = regions
+            is_tuple = True
+        else:
+            region_tuple = (regions,)
+            is_tuple = False
+
+        if region_def.single_block:
+            for i, region in enumerate(region_tuple):
+                if (
+                    region.first_block is None
+                    or region.first_block is not region.last_block
+                ):
+                    idx_msg = f"[{i}]" if is_tuple else ""
                     raise VerifyException(
                         f"Region '{region_def_name}{idx_msg}' at position {idx + i} expected a single block, but got "
-                        f"{block_count} blocks"
+                        f"{len(region.blocks)} blocks"
                     )
-        for i, entry_arg_types in enumerate(entry_arg_types_list):
-            if entry_arg_types is not None:
+
+        for i, region in enumerate(region_tuple):
+            if (entry_block := region.first_block) is not None:
                 try:
-                    region_def.entry_args.verify(entry_arg_types, constraint_context)
+                    region_def.entry_args.verify(
+                        entry_block.arg_types, constraint_context
+                    )
                 except VerifyException as e:
-                    idx_msg = f"[{i}]" if isinstance(regions, tuple) else ""
+                    idx_msg = f"[{i}]" if is_tuple else ""
                     raise VerifyException(
                         f"Region '{region_def_name}{idx_msg}' at position {idx + i} entry arguments do not verify:\n{e}"
                     ) from e
-        idx += len(block_counts)
+
+        idx += len(region_tuple)
 
 
 def irdl_op_verify_arg_list(
@@ -1516,7 +1519,7 @@ def irdl_build_arg_list(
 
     for arg_idx, ((arg_name, arg_def), arg) in enumerate(zip(arg_defs, args)):
         if arg is None:
-            if not isinstance(arg_def, OptionalDef):
+            if arg_def.variadicity is not Variadicity.OPTIONAL:
                 raise ValueError(
                     error_prefix
                     + f"passed None to a non-optional {construct} {arg_idx} '{arg_name}'"
@@ -1525,14 +1528,14 @@ def irdl_build_arg_list(
         elif isinstance(arg, Sequence):
             arg = cast(Sequence[_T], arg)
 
-            if not isinstance(arg_def, VariadicDef) and len(arg) != 1:
+            if arg_def.variadicity is Variadicity.SINGLE and len(arg) != 1:
                 raise ValueError(
                     error_prefix
                     + f"passed Sequence to non-variadic {construct} {arg_idx} '{arg_name}'"
                 )
 
             # Check we have at most one argument for optional defintions.
-            if isinstance(arg_def, OptionalDef) and len(arg) > 1:
+            if arg_def.variadicity is Variadicity.OPTIONAL and len(arg) > 1:
                 raise ValueError(
                     error_prefix + f"optional {construct} {arg_idx} '{arg_name}' "
                     "expects a list of size at most 1 or None, but "
@@ -1660,7 +1663,7 @@ def irdl_op_init(
             continue
         built_attributes[attr_name] = attr
 
-    # Take care of variadic operand and result segment sizes.
+    # Record or check segment sizes.
     for option in op_def.options:
         match option:
             case AttrSizedSegments():
@@ -1712,7 +1715,7 @@ def irdl_op_init(
                     for (size, def_) in zip(
                         sizes, get_construct_defs(op_def, construct)
                     )
-                    if isinstance(def_[1], VariadicDef)
+                    if def_[1].variadicity is not Variadicity.SINGLE
                 ]
                 if any(size != variadic_sizes[0] for size in variadic_sizes[1:]):
                     raise ValueError(
@@ -1743,11 +1746,6 @@ class BaseAccessor(ABC):
 
     construct: VarIRConstruct
     """The construct type we are accessing."""
-    idx: int
-    """
-    Index of this accessor.
-    i.e. the number of accessors of this construct type appearing before this one.
-    """
 
     @abstractmethod
     def index(
@@ -1756,11 +1754,13 @@ class BaseAccessor(ABC):
         """Index the sequence of all operands/results/etc., returning the correct elements/slice."""
         ...
 
-    def __get__(self, obj: ir.Operation, objtype=None) -> Any:
+    def __get__(
+        self, obj: ir.Operation, objtype: type[ir.Operation] | None = None
+    ) -> Any:
         args = get_op_constructs(obj, self.construct)
         return self.index(args)
 
-    def __set__(self, instance, value) -> NoReturn:
+    def __set__(self, instance: ir.Operation, value: Never) -> NoReturn:
         """
         Writing to a named Operation construct is unsupported.
         It is recommended to create a new operation instead."""
@@ -1770,26 +1770,17 @@ class BaseAccessor(ABC):
 
 
 @dataclass(frozen=True)
-class BeforeVariadicSingleAccessor(BaseAccessor):
+class FixedAccessor(BaseAccessor):
+    """Access a construct at a fixed offset from the start or end of the sequence."""
+
+    idx: int
     """
-    Access a non-variadic construct which appears before any variadic arguments.
+    The construct/def index, negative for constructs after the variadic group.
+    Used for when the index is the same for both the construct and the def.
     """
 
     def index(self, args: Sequence[_Construct]) -> _Construct:
         return args[self.idx]
-
-
-@dataclass(frozen=True)
-class AfterVariadicSingleAccessor(BaseAccessor):
-    """
-    Access a non-variadic construct which appears after any variadic arguments.
-    """
-
-    num_defs: int
-    """Number of accessors for this construct type."""
-
-    def index(self, args: Sequence[_Construct]) -> _Construct:
-        return args[-self.num_defs + self.idx]
 
 
 @dataclass(frozen=True)
@@ -1802,12 +1793,14 @@ class SameOptionalAccessor(BaseAccessor):
     In this case either all variadics contain 1 element or no elements.
     """
 
+    def_index: int
+    """The number of field definitions of this construct type before this one."""
     num_defs: int
     """Number of accessors for this construct type."""
 
     def index(self, args: Sequence[_Construct]) -> _Construct | None:
         if len(args) == self.num_defs:
-            return args[self.idx]
+            return args[self.def_index]
         return None
 
 
@@ -1817,15 +1810,19 @@ class UniqueVariadicAccessor(BaseAccessor):
     Access a variadic construct in the case where it is the only variadic.
     """
 
-    num_defs: int
-    """Number of accessors for this construct type."""
+    arg_start: int
+    """The number of constructs before the variadic group."""
+    arg_stop: int | None
+    """A negative offset from the end, or None when there are no trailing constructs."""
 
     def index(self, args: Sequence[_Construct]) -> Sequence[_Construct]:
-        return args[self.idx : self.idx + len(args) - self.num_defs + 1]
+        return args[self.arg_start : self.arg_stop]
 
 
 @dataclass(frozen=True)
 class SameVariadicBaseAccessor(BaseAccessor, ABC):
+    def_index: int
+    """The number of field definitions of this construct type before this one."""
     num_defs: int
     """Number of accessors for this construct type."""
     num_variadics: int
@@ -1846,7 +1843,7 @@ class SameVariadicAccessor(SameVariadicBaseAccessor):
 
     def index(self, args: Sequence[_Construct]) -> Sequence[_Construct]:
         variadic_diff = (len(args) - self.num_defs) // self.num_variadics
-        start = self.idx + self.variadics_encountered * variadic_diff
+        start = self.def_index + self.variadics_encountered * variadic_diff
         end = start + 1 + variadic_diff
         return args[start:end]
 
@@ -1859,15 +1856,13 @@ class SameVariadicSingleAccessor(SameVariadicBaseAccessor):
 
     def index(self, args: Sequence[_Construct]) -> _Construct:
         variadic_diff = (len(args) - self.num_defs) // self.num_variadics
-        start = self.idx + self.variadics_encountered * variadic_diff
+        start = self.def_index + self.variadics_encountered * variadic_diff
         return args[start]
 
 
 @dataclass(frozen=True)
 class BaseAttrAccessor(ABC):
-    """
-    Base class for accessors in the case where there is a "segment size" attribute.
-    """
+    """Base class for accessors that use stored segment sizes."""
 
     construct: VarIRConstruct
     """The construct type we are accessing."""
@@ -1877,24 +1872,21 @@ class BaseAttrAccessor(ABC):
     i.e. the number of accessors of this construct type appearing before this one.
     """
     option: AttrSizedSegments
-    """
-    The option used to declare variadic sizes are obtained from an attribute.
-    """
+    """The option that specifies where the segment sizes are stored."""
 
     @abstractmethod
-    def index(self, values: tuple[int, ...], args: Sequence[Any]) -> Any:
+    def index(self, values: Sequence[int], args: Sequence[Any]) -> Any:
         """
         Index the sequence of all operands/results/etc., returning the correct elements/slice.
-        The `values` argument contains the integer values of the "segment size" attribute.
+        The `values` argument contains one size per segment.
         """
         ...
 
-    def __get__(self, obj: ir.Operation, objtype=None):
-        attr = self.option.container(obj)[self.option.attribute_name]
+    def __get__(self, obj: ir.Operation, objtype: type[IRDLOperation] | None = None):
         args = get_op_constructs(obj, self.construct)
-        return self.index(attr.get_values(), args)  # pyright: ignore[reportUnknownMemberType,reportAttributeAccessIssue,reportUnknownArgumentType]
+        return self.index(self.option.sizes(obj), args)
 
-    def __set__(self, instance, value) -> NoReturn:
+    def __set__(self, instance: ir.Operation, value: Never) -> NoReturn:
         """
         Writing to a named Operation construct is unsupported.
         It is recommended to create a new operation instead."""
@@ -1905,32 +1897,26 @@ class BaseAttrAccessor(ABC):
 
 @dataclass(frozen=True)
 class SingleAttrAccessor(BaseAttrAccessor):
-    """
-    Access a non-variadic construct when there is a "segment size" attribute.
-    """
+    """Access a non-variadic construct using stored segment sizes."""
 
-    def index(self, values: tuple[int, ...], args: Sequence[Any]) -> Any:
+    def index(self, values: Sequence[int], args: Sequence[Any]) -> Any:
         return args[sum(values[: self.idx])]
 
 
 @dataclass(frozen=True)
 class VariadicAttrAccessor(BaseAttrAccessor):
-    """
-    Access a variadic construct when there is a "segment size" attribute.
-    """
+    """Access a variadic construct using stored segment sizes."""
 
-    def index(self, values: tuple[int, ...], args: Sequence[Any]) -> Any:
+    def index(self, values: Sequence[int], args: Sequence[Any]) -> Any:
         start = sum(values[: self.idx])
         return args[start : start + values[self.idx]]
 
 
 @dataclass(frozen=True)
 class OptionalAttrAccessor(BaseAttrAccessor):
-    """
-    Access an optional construct when there is a "segment size" attribute.
-    """
+    """Access an optional construct using stored segment sizes."""
 
-    def index(self, values: tuple[int, ...], args: Sequence[Any]) -> Any:
+    def index(self, values: Sequence[int], args: Sequence[Any]) -> Any:
         if values[self.idx]:
             return args[sum(values[: self.idx])]
         return None
@@ -1941,16 +1927,39 @@ def irdl_op_arg_definition(
 ) -> None:
     defs = get_construct_defs(op_def, construct)
 
-    if any(
-        isinstance(o, get_same_variadic_size_option(construct)) for o in op_def.options
-    ):
-        num_variadics = sum(isinstance(d, VariadicDef) for _, d in defs)
+    if op_def.options:
+        option_types = get_multiple_variadic_options(construct)
+        options = tuple(o for o in op_def.options if isinstance(o, option_types))
+    else:
+        options = ()
+
+    if not defs and not options:
+        return
+
+    num_variadics = sum(d.variadicity is not Variadicity.SINGLE for _, d in defs)
+
+    if num_variadics < 2 and options:
+        raise PyRDLOpDefinitionError(
+            f"{type(options[0]).__name__} requires at least two variadic "
+            f"{get_construct_name(construct)}s, but operation {op_def.name} "
+            f"defines {num_variadics}."
+        )
+    if num_variadics >= 2 and len(options) != 1:
+        same_size, attr_sized = get_multiple_variadic_options(construct)
+        raise PyRDLOpDefinitionError(
+            f"Operation {op_def.name} defines {num_variadics} variadic "
+            f"{get_construct_name(construct)}s and must specify exactly one of "
+            f"{same_size.__name__} or {attr_sized.__name__}."
+        )
+
+    option = options[0] if options else None
+    if isinstance(option, SameVariadicSize):
         variadics_encountered = 0
         num_defs = len(defs)
 
         for arg_idx, (arg_name, arg_def) in enumerate(defs):
-            if isinstance(arg_def, VariadicDef):
-                if isinstance(arg_def, OptionalDef):
+            if arg_def.variadicity is not Variadicity.SINGLE:
+                if arg_def.variadicity is Variadicity.OPTIONAL:
                     new_attrs[arg_name] = SameOptionalAccessor(
                         construct, arg_idx, num_defs
                     )
@@ -1968,20 +1977,11 @@ def irdl_op_arg_definition(
                     construct, arg_idx, num_defs, num_variadics, variadics_encountered
                 )
         return
-    if (
-        option := next(
-            (
-                o
-                for o in op_def.options
-                if isinstance(o, get_attr_size_option(construct))
-            ),
-            None,
-        )
-    ) is not None:
+    if isinstance(option, AttrSizedSegments):
         for arg_idx, (arg_name, arg_def) in enumerate(defs):
-            if isinstance(arg_def, OptionalDef):
+            if arg_def.variadicity is Variadicity.OPTIONAL:
                 new_attrs[arg_name] = OptionalAttrAccessor(construct, arg_idx, option)
-            elif isinstance(arg_def, VariadicDef):
+            elif arg_def.variadicity is Variadicity.VARIADIC:
                 new_attrs[arg_name] = VariadicAttrAccessor(construct, arg_idx, option)
             else:
                 new_attrs[arg_name] = SingleAttrAccessor(construct, arg_idx, option)
@@ -1992,32 +1992,21 @@ def irdl_op_arg_definition(
 
     for arg_idx, (arg_name, arg_def) in enumerate(defs):
         if before_variadic:
-            if isinstance(arg_def, VariadicDef):
+            if arg_def.variadicity is not Variadicity.SINGLE:
                 before_variadic = False
-                if isinstance(arg_def, OptionalDef):
+                if arg_def.variadicity is Variadicity.OPTIONAL:
                     new_attrs[arg_name] = SameOptionalAccessor(
                         construct, arg_idx, num_defs
                     )
                 else:
+                    num_trailing = num_defs - arg_idx - 1
                     new_attrs[arg_name] = UniqueVariadicAccessor(
-                        construct, arg_idx, num_defs
+                        construct, arg_idx, -num_trailing if num_trailing else None
                     )
             else:
-                new_attrs[arg_name] = BeforeVariadicSingleAccessor(construct, arg_idx)
+                new_attrs[arg_name] = FixedAccessor(construct, arg_idx)
         else:
-            if isinstance(arg_def, VariadicDef):
-                # We've hit a second variadic
-                variadics_option = get_multiple_variadic_options(construct)
-                names = list(option.__name__ for option in variadics_option)
-                names, last_name = names[:-1], names[-1]
-                raise PyRDLOpDefinitionError(
-                    f"Operation {op_def.name} defines more than two variadic "
-                    f"{get_construct_name(construct)}s, but do not define any of "
-                    f"{', '.join(names)} or {last_name} PyRDL options."
-                )
-            new_attrs[arg_name] = AfterVariadicSingleAccessor(
-                construct, arg_idx, num_defs
-            )
+            new_attrs[arg_name] = FixedAccessor(construct, arg_idx - num_defs)
 
 
 @dataclass(frozen=True)
@@ -2027,10 +2016,10 @@ class OptionalAttributeAccessor:
     attribute_name: str
     default_value: ir.Attribute | None
 
-    def __get__(self, obj: IRDLOperation, objtype=None):
+    def __get__(self, obj: IRDLOperation, objtype: type[IRDLOperation] | None = None):
         return obj.attributes.get(self.attribute_name, self.default_value)
 
-    def __set__(self, obj: IRDLOperation, value):
+    def __set__(self, obj: IRDLOperation, value: ir.Attribute | None):
         if value is None:
             obj.attributes.pop(self.attribute_name, None)
         else:
@@ -2043,10 +2032,10 @@ class AttributeAccessor:
 
     attribute_name: str
 
-    def __get__(self, obj: IRDLOperation, objtype=None):
+    def __get__(self, obj: IRDLOperation, objtype: type[IRDLOperation] | None = None):
         return obj.attributes[self.attribute_name]
 
-    def __set__(self, obj: IRDLOperation, value):
+    def __set__(self, obj: IRDLOperation, value: ir.Attribute):
         obj.attributes[self.attribute_name] = value
 
 
@@ -2057,10 +2046,10 @@ class OptionalPropertyAccessor:
     property_name: str
     default_value: ir.Attribute | None
 
-    def __get__(self, obj: IRDLOperation, objtype=None):
+    def __get__(self, obj: IRDLOperation, objtype: type[IRDLOperation] | None = None):
         return obj.properties.get(self.property_name, self.default_value)
 
-    def __set__(self, obj: IRDLOperation, value):
+    def __set__(self, obj: IRDLOperation, value: ir.Attribute | None):
         if value is None:
             obj.properties.pop(self.property_name, None)
         else:
@@ -2073,10 +2062,10 @@ class PropertyAccessor:
 
     property_name: str
 
-    def __get__(self, obj: IRDLOperation, objtype=None):
+    def __get__(self, obj: IRDLOperation, objtype: type[IRDLOperation] | None = None):
         return obj.properties[self.property_name]
 
-    def __set__(self, obj: IRDLOperation, value):
+    def __set__(self, obj: IRDLOperation, value: ir.Attribute):
         obj.properties[self.property_name] = value
 
 

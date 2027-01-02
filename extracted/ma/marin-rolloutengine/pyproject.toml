@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "marin-rolloutengine"
-version = "0.2.590.dev53147639098"
+version = "0.2.594.dev53300372845"
 description = "Task execution and exact-token rollout records"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "pydantic>=2",
-    "marin-taskcompendium==0.2.590.dev53147639098",
-    "marin-shellbox==0.2.590.dev53147639098",
+    "marin-taskcompendium==0.2.594.dev53300372845",
+    "marin-shellbox==0.2.594.dev53300372845",
     "openai>=1.59.9",
     "jinja2>=3.1",
     "pyyaml>=6",

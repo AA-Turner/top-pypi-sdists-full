@@ -49,6 +49,7 @@ def _extract_tables(
     ocr_dpi: int = 300,
     ocr_engine: str = "auto",
     numeric: bool = False,
+    pages=None,
 ) -> Dict[int, List["pd.DataFrame"]]:
     """
     Extract tables from PDF as pandas DataFrames.
@@ -84,6 +85,7 @@ def _extract_tables(
             commas, ``-``/``−``/``△``/``▲`` negatives, ``%`` dropped
             unscaled). Other cells stay strings. Default False: values as
             printed.
+        pages: 0-based page numbers to read, as in the result; None reads all.
 
     Returns:
         Dict mapping 0-based page numbers to lists of DataFrames.
@@ -110,7 +112,8 @@ def _extract_tables(
 
     try:
         with pdfplumber.open(lpath) as pdf:
-            for page_num, page in enumerate(pdf.pages):
+            for page_num in _chosen_pages(pages, len(pdf.pages)):
+                page = pdf.pages[page_num]
                 if reader is not None:
                     layer = page.extract_text() or ""
                     if len("".join(layer.split())) < _OCR_MIN_TEXT_CHARS:
@@ -170,6 +173,15 @@ def _extract_tables(
     except Exception as e:
         logger.error(f"Error extracting tables: {e}")
         raise
+
+
+def _chosen_pages(pages, count):
+    if pages is None:
+        return range(count)
+    chosen = sorted(set(pages))
+    if chosen and not 0 <= chosen[0] <= chosen[-1] < count:
+        raise IndexError(f"The PDF has {count} page(s); a chosen page is not among them.")
+    return chosen
 
 
 def _number_parser():
@@ -268,7 +280,9 @@ def _extract_images(
         save_as_jpg: If True, convert all images to JPG format (default: True)
 
     Returns:
-        List of dicts containing image metadata and paths
+        List of dicts containing image metadata and paths. ``page`` counts from 1;
+        ``bboxes`` holds (x0, y0, x1, y1) in points from the top left of the page
+        for each place where the image is shown, none if it is not shown.
     """
     if not FITZ_AVAILABLE:
         raise ImportError(
@@ -293,6 +307,7 @@ def _extract_images(
                 image_info = {
                     "page": page_num + 1,
                     "index": img_index,
+                    "bboxes": [tuple(box) for box in page.get_image_rects(xref)],
                     "width": base_image["width"],
                     "height": base_image["height"],
                     "colorspace": base_image["colorspace"],

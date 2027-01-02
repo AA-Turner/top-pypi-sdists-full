@@ -4,6 +4,8 @@ from pathlib import Path
 import pytest
 
 from semble.index.file_walker import walk_files
+from semble.index.files import get_extensions
+from semble.types import ContentType
 
 
 def _touch(path: Path, content: str = "x = 1\n") -> None:
@@ -103,6 +105,14 @@ def test_walk_files_filtering(
     root = Path(".") if relative_root else tmp_path
     found = {p.relative_to(root).as_posix() for p in walk_files(root, [".py"])}
     assert found == expected
+
+
+def test_walk_files_includes_scripts_by_shebang(tmp_path: Path) -> None:
+    """A file without an extension is walked if its shebang names a language of the requested content."""
+    _touch(tmp_path / "bin/backup", "#!/bin/sh\nrsync -a /srv/data backup-host:/srv/data\n")
+    _touch(tmp_path / "bin/notes", "not a script\n")
+    assert [p.name for p in walk_files(tmp_path, get_extensions([ContentType.CODE]))] == ["backup"]
+    assert list(walk_files(tmp_path, get_extensions([ContentType.DOCS]))) == []
 
 
 def test_walk_files_prunes_ignored_dirs(tmp_path: Path) -> None:
@@ -211,6 +221,20 @@ def test_walk_files_honours_git_info_exclude(tmp_path: Path, layout: str) -> Non
     found = {p.relative_to(root).as_posix() for p in walk_files(root, [".py"])}
     expected = {"src/a.py"} if layout != "no_git" else {"src/a.py", "worktrees/copy/src/a.py"}
     assert found == expected
+
+
+@pytest.mark.parametrize("search_root", ["app", "app/src"])
+def test_walk_files_stops_at_nested_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, search_root: str) -> None:
+    """Searching inside a nested repo honours its own ignore rules but not the workspace's."""
+    _touch(tmp_path / ".gitignore", "app/\n")
+    app = tmp_path / "app"
+    _touch(app / ".gitignore", "ignored.py\n")
+    (app / ".git").mkdir()
+    _touch(app / "src" / "auth.py")
+    _touch(app / "src" / "ignored.py")
+    monkeypatch.chdir(tmp_path)
+
+    assert list(walk_files(tmp_path / search_root, [".py"])) == [app / "src" / "auth.py"]
 
 
 @pytest.mark.parametrize(

@@ -33,6 +33,11 @@ from skylos.deadcode.string_references import (
 )
 from skylos.deadcode.framework_liveness import find_framework_entrypoint_targets
 from skylos.deadcode.external_protocols import find_external_protocol_callbacks
+from skylos.deadcode.ipython_protocol import (
+    ipython_callbacks,
+    mark_hook_bindings,
+    mark_protocol_parameters,
+)
 from skylos.deadcode.robot_framework_liveness import find_robot_framework_targets
 from skylos.deadcode.unittest_liveness import find_unittest_entrypoint_targets
 from skylos.deadcode.django_signal_liveness import find_django_signal_targets
@@ -113,6 +118,7 @@ class LivenessRescue:
 class LivenessReport:
     rescued: list[LivenessRescue] = field(default_factory=list)
     entrypoint_hints: dict[tuple[str, int, str], str] = field(default_factory=dict)
+    ipython_hooks: list = field(default_factory=list, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
         rescued_items: list[dict[str, Any]] = []
@@ -140,6 +146,7 @@ def apply_dead_code_liveness(
     *,
     exclude_folders: Iterable[str] | None = None,
     module_names: dict[str, str] | None = None,
+    module_root: Path | None = None,
     django_converter_classes: frozenset[tuple[str, str]] | None = None,
     progress_callback=None,
 ) -> LivenessReport:
@@ -157,6 +164,13 @@ def apply_dead_code_liveness(
     )
     start_phase(progress_callback, "property and protocol liveness")
     classify_property_descriptors(definitions, parsed_files, module_names)
+    report.ipython_hooks, exported_hooks = ipython_callbacks(
+        definitions, parsed_files, root
+    )
+    for hook in exported_hooks:
+        if hook.method.references <= 0:
+            _mark(hook.method, "ipython_export", report)
+    mark_protocol_parameters(definitions, exported_hooks, reason="ipython_export")
     docs_text = _read_public_docs(root)
 
     classes: dict[str, Any] = {}
@@ -180,7 +194,9 @@ def apply_dead_code_liveness(
     _rescue_protocol_overrides(classes, class_methods, report)
     for target in find_class_protocol_members(definitions, parsed_files):
         _mark(target, "protocol_override", report)
-    for target, reason in find_model_members(definitions, parsed_files, root):
+    for target, reason in find_model_members(
+        definitions, parsed_files, module_root or root
+    ):
         _mark(target, reason, report)
     _rescue_registration_methods(classes, class_methods, report)
     start_phase(progress_callback, "framework entry points")
@@ -252,7 +268,7 @@ def apply_dead_code_liveness(
         _mark(target, reason, report)
     _rescue_documented_public_methods(classes, class_methods, docs_text, report)
     _rescue_unique_external_attr_calls(
-        definitions, classes, class_methods, parsed_files, report
+        definitions, classes, class_methods, parsed_files, report, root=root
     )
     record_finite_dispatch_references(definitions, parsed_files)
     for target in find_exec_namespace_targets(
@@ -263,20 +279,30 @@ def apply_dead_code_liveness(
 
 
 @releases_python_ast_cache
-def apply_external_protocol_liveness(definitions, project_root, files, report) -> None:
-    """Activate external callbacks only after ordinary deadness has settled."""
+def apply_external_protocol_liveness(definitions, project_root, files, report) -> set[int]:
+    """Activate external callbacks and return the identities reached from them."""
     if os.getenv("SKYLOS_DEAD_CODE_LIVENESS", "1").lower() in _DISABLE_VALUES:
-        return
+        return set()
     root = Path(project_root).resolve()
     parsed = parse_python_files(_python_files(root, files))
     callbacks = find_external_protocol_callbacks(definitions, parsed, root)
+    hooks = report.ipython_hooks
+    callbacks.extend((hook.method, caller) for hook, caller in hooks)
     dynamic_calls = set()
     for target, caller, dynamic in mixin_callbacks(definitions, root):
         callbacks.append((target, caller))
         if dynamic:
             dynamic_calls.add((id(target), id(caller)))
     if not callbacks:
-        return
+        return set()
+    seen_callbacks: set[tuple[int, int]] = set()
+    unique_callbacks = []
+    for target, caller in callbacks:
+        pair = (id(target), id(caller))
+        if pair not in seen_callbacks:
+            seen_callbacks.add(pair)
+            unique_callbacks.append((target, caller))
+    callbacks = unique_callbacks
     nodes = {
         id(defn): defn
         for defn in definitions.values()
@@ -318,7 +344,7 @@ def apply_external_protocol_liveness(definitions, project_root, files, report) -
         if caller is None or id(caller) in survivors
     }
     if not seeds:
-        return
+        return set()
     proven = {
         id(target)
         for target, caller in callbacks
@@ -399,6 +425,10 @@ def apply_external_protocol_liveness(definitions, project_root, files, report) -
         proven.update(seeds)
         for target in new_plugins:
             _mark(target, "literal_plugin_registry", report)
+    mark_hook_bindings(definitions, hooks, reached, survivors)
+    rescued_external = {
+        item.name for item in report.rescued if item.reason == "external_protocol"
+    }
     for target, caller in callbacks:
         if id(target) in reached and (
             caller is None or id(caller) in survivors or id(caller) in reached
@@ -406,10 +436,8 @@ def apply_external_protocol_liveness(definitions, project_root, files, report) -
             if (id(target), id(caller)) in dynamic_calls:
                 target.heuristic_refs["dynamic_pattern"] = 1.0
             target.heuristic_refs["dead_code_liveness:external_protocol"] = 1.0
-            if not any(
-                item.name == target.name and item.reason == "external_protocol"
-                for item in report.rescued
-            ):
+            if target.name not in rescued_external:
+                rescued_external.add(target.name)
                 report.rescued.append(
                     LivenessRescue(
                         target.name,
@@ -418,6 +446,7 @@ def apply_external_protocol_liveness(definitions, project_root, files, report) -
                         target.line,
                     )
                 )
+    return reached
 
 
 def _mark(defn: Any, reason: str, report: LivenessReport) -> None:
@@ -427,7 +456,14 @@ def _mark(defn: Any, reason: str, report: LivenessReport) -> None:
     if refs is not None:
         refs[f"dead_code_liveness:{reason}"] = 1.0
         if reason.startswith(
-            ("flask_web_", "django_web_", "ros_launch_", "celery_", "robot_")
+            (
+                "flask_web_",
+                "django_web_",
+                "ros_launch_",
+                "celery_",
+                "gunicorn_",
+                "robot_",
+            )
         ):
             refs["framework_root"] = 1.0
         if reason in {"unittest_discovery", "pytest_hook"}:
@@ -482,6 +518,10 @@ def _is_support_file(defn: Any) -> bool:
     return False
 
 
+_LIVENESS_SKIP_DIRS = frozenset({".git", ".venv", "venv", "__pycache__"})
+_MAX_DOC_WALK_ENTRIES = 50_000
+
+
 def _python_files(root: Path, files: Iterable[str | Path] | None) -> list[Path]:
     if files is not None:
         explicit_files: list[Path] = []
@@ -496,12 +536,14 @@ def _python_files(root: Path, files: Iterable[str | Path] | None) -> list[Path]:
 
 
 def _walk_liveness_files(root: Path):
-    ignored = {".git", ".venv", "venv", "__pycache__"}
+    ignored = _LIVENESS_SKIP_DIRS
     if ignored.intersection(root.parts):
         return
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = [name for name in dirnames if name not in ignored]
         base = Path(dirpath)
+        dirnames[:] = [
+            name for name in dirnames if name not in ignored and not (base / name).is_symlink()
+        ]
         for filename in filenames:
             yield base / filename
 
@@ -511,11 +553,13 @@ def _read_public_docs(root: Path) -> str:
         return ""
     parts: list[str] = []
     seen_bytes = 0
-    for path in _walk_liveness_files(root):
+    for walked, path in enumerate(_walk_liveness_files(root)):
+        if walked >= _MAX_DOC_WALK_ENTRIES:
+            break
         if path.suffix.lower() not in DOC_EXTS and path.stem.upper() not in DOC_NAMES:
             continue
         try:
-            if not path.is_file():
+            if path.is_symlink() or not path.is_file():
                 continue
             size = path.stat().st_size
         except OSError:
@@ -551,11 +595,21 @@ def _rescue_optional_import_fallbacks(
     for ref, _ref_file in refs:
         referenced_simples.add(str(ref).rsplit(".", 1)[-1])
 
+    resolved_paths: dict[str, str] = {}
+
+    def _resolved_file(raw) -> str:
+        text = str(raw)
+        cached = resolved_paths.get(text)
+        if cached is None:
+            cached = str(Path(text).resolve())
+            resolved_paths[text] = cached
+        return cached
+
     conditional_by_file: dict[tuple[str, str], bool] = {}
     for imp in conditional_imports:
         simple = getattr(imp, "simple_name", "")
         if simple:
-            conditional_by_file[(str(Path(imp.filename).resolve()), simple)] = True
+            conditional_by_file[(_resolved_file(imp.filename), simple)] = True
 
     for defn in definitions.values():
         if getattr(defn, "type", None) not in {"class", "function"}:
@@ -563,7 +617,7 @@ def _rescue_optional_import_fallbacks(
         simple = getattr(defn, "simple_name", "")
         if simple not in referenced_simples:
             continue
-        key = (str(Path(defn.filename).resolve()), simple)
+        key = (_resolved_file(defn.filename), simple)
         if key in conditional_by_file:
             _mark(defn, "optional_import_fallback", report)
 
@@ -825,12 +879,22 @@ def _is_regex_word_identifier(value: str) -> bool:
     return re.fullmatch(r"[^\W\d]\w*", value) is not None
 
 
+def _is_provider_method_candidate(method: Any) -> bool:
+    if _is_support_file(method):
+        return False
+    name = getattr(method, "simple_name", "")
+    # Python mangles ``__name`` per class, so a subclass call cannot reach it.
+    return bool(name) and not name.startswith("__")
+
+
 def _rescue_unique_external_attr_calls(
     definitions,
     classes: dict[str, Any],
     class_methods: dict[str, list[Any]],
     parsed_files: list[ParsedPythonFile],
     report: LivenessReport,
+    *,
+    root: Path,
 ) -> None:
     if not class_methods:
         return
@@ -839,15 +903,13 @@ def _rescue_unique_external_attr_calls(
         if not _owner_live(classes, owner):
             continue
         candidates.extend(
-            method
-            for method in methods
-            if not _is_support_file(method)
-            and _is_public_name(getattr(method, "simple_name", ""))
+            method for method in methods if _is_provider_method_candidate(method)
         )
     for method, caller, execution_evidence in find_provider_method_targets(
         definitions,
         parsed_files,
         candidates,
+        root=root,
         proxy_names=FRAMEWORK_PROXY_NAMES,
         common_proxy_methods=COMMON_UNTYPED_ATTR_CALLS,
     ):

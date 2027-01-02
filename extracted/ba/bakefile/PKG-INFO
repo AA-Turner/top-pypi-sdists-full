@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: bakefile
-Version: 0.0.161
+Version: 0.0.165
 Summary: An OOP task runner. Write tasks once, reuse everywhere. Like a Makefile, but reusable and in Python.
 Keywords: automation,build-tool,cli,makefile,task-runner
 Author: Wisaroot Lertthaweedech

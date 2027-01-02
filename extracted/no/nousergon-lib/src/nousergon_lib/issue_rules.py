@@ -1,4 +1,7 @@
-"""What an agent may publish and where an issue may start."""
+"""What an agent may publish and where an issue may start.
+
+Agents cannot start level 5 issues. At levels 3 and 4, split or give a reason on a Not split because: line.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +12,8 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal, cast
+
+from nousergon_lib import issue_level
 
 
 class Stopped(Exception):
@@ -22,7 +27,7 @@ class Stopped(Exception):
 def _gitleaks(text: str, *, publication: bool) -> list[str]:
     # stdin keeps the text out of the command line and off disk.
     command = ["gitleaks", "stdin", "--no-banner", "--log-level", "error", "--redact", "--exit-code", "2",
-               "--report-format", "json", "--report-path", "-"]
+               "--ignore-gitleaks-allow", "--report-format", "json", "--report-path", "-"]
     env = os.environ.copy()
     env.pop("GITLEAKS_CONFIG", None)
     if publication:
@@ -82,6 +87,16 @@ def check_start(repository: str, body: str, labels: Sequence[str], *, has_parent
     """Return whether the paths under Files belong to this repository."""
     if not has_parent and "ad-hoc" not in labels:
         raise Stopped("refused", "track_missing")
+    count = issue_level.demands(body)
+    level = issue_level.level_for_count(count)
+    if level == 5:
+        raise Stopped("refused", "too_large", level=level, demands=count,
+                      needs="Split it. If it truly can't be split, build it yourself and open a "
+                            "pull request for review.")
+    if level >= 3 and issue_level.whole_reason(body) is None:
+        raise Stopped("refused", "too_large", level=level, demands=count,
+                      needs="Split it: each piece works and can be merged on its own. What depends on another piece "
+                            "waits as a comment 'Then: ...' on that piece. Or add a line 'Not split because: ...'.")
     lines = [line.strip() for line in body.splitlines()]
     reason = False
     for line in lines:

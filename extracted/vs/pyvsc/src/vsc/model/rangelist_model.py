@@ -46,22 +46,17 @@ class RangelistModel(object):
     def add_range(self, low, high):
         self.range_l.append([low, high])
 
-    # Merge any overlapping ranges        
+    # Merge any overlapping ranges. Adjacent ranges are kept separate.
     def compact(self):
         self.range_l.sort(key=lambda e : e[0])
         
         i=0
         while i < len(self.range_l)-1:
-            if self.range_l[i][0] >= self.range_l[i+1][0]:
-                # Entire range subsumed
-                self.range_l.pop(i)
-            elif self.range_l[i][1] >= self.range_l[i+1][1]:
-                # Upper just overlaps
-                self.range_l[i][1] = self.range_l[i+1][0]
+            if self.range_l[i+1][0] <= self.range_l[i][1]:
+                self.range_l[i][1] = max(self.range_l[i][1], self.range_l[i+1][1])
                 self.range_l.pop(i+1)
             else:
                 i += 1
-        pass
     
     def intersect(self, other):
         """

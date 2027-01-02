@@ -655,6 +655,26 @@ class Engine:
                 and workspace_podman._read_pin(self.executable, 4) == b"\x7fELF",
                 "The local packaged Podman executable could not be verified.",
             )
+            # The packaged binary initializes its default runtime directory
+            # and checks the pre-exec marker even during --version, so look at
+            # the directory before anything runs.
+            runtime_dir = _store_path(self.environment.get("XDG_RUNTIME_DIR", ""), {})
+            try:
+                with workspace_podman._path_fd(
+                    runtime_dir + "/libpod", os.geteuid(), directory=True
+                ) as (_, info):
+                    _require(
+                        info.st_uid == os.geteuid()
+                        and stat.S_IMODE(info.st_mode) == 0o1700,
+                        "The default Podman runtime directory is not initialized privately.",
+                    )
+            except FileNotFoundError:
+                raise Refused(
+                    "The local Podman store is not initialized. Run 'podman info' on the host before retrying."
+                ) from None
+            # Before the store: another release reads its settings differently,
+            # and would be refused below without saying that the release is why.
+            self._verify_version(stack)
             self.environment, static_dir, self.config_fd, settings = _engine_config(
                 stack, self.environment
             )
@@ -698,19 +718,6 @@ class Engine:
                 and workspace_podman._read_pin(self.alive, 65) == boot,
                 "The Podman runtime is not verified for this boot. Run 'podman info' on the host before retrying.",
             )
-            # The packaged binary initializes its default runtime directory
-            # and checks the pre-exec marker even during --version.
-            with workspace_podman._path_fd(
-                self.environment["XDG_RUNTIME_DIR"] + "/libpod",
-                os.geteuid(),
-                directory=True,
-            ) as (_, info):
-                _require(
-                    info.st_uid == os.geteuid()
-                    and stat.S_IMODE(info.st_mode) == 0o1700,
-                    "The default Podman runtime directory is not initialized privately.",
-                )
-            self._verify_version(stack)
             # Use explicit checked roots and the preserved driver options on
             # the very first runtime-opening command, not just during rm.
             self.flags = (
@@ -757,10 +764,19 @@ class Engine:
             stdin=_sealed_config(stack, b""),
         )
         self.executable.recheck()
-        _require(
-            code == 0 and raw == f"podman version {_PROFILE}\n".encode("ascii"),
-            "Guarded disposal requires the verified Podman 6.2.0 executable.",
-        )
+        if code != 0 or raw != f"podman version {_PROFILE}\n".encode("ascii"):
+            # Name what is installed only when it is a plain release number.
+            installed = code == 0 and re.fullmatch(
+                rb"podman version ([0-9]{1,4}(?:\.[0-9]{1,4}){2})\n", raw
+            )
+            raise Refused(
+                "Guarded disposal requires the verified Podman 6.2.0 executable."
+                + (
+                    f" This computer has Podman {installed[1].decode('ascii')}."
+                    if installed
+                    else ""
+                )
+            )
 
     def _check_binding(self):
         self._check_preexec()

@@ -7,6 +7,8 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any
 
+from probe.generated.timeline_event_kinds import TimelineEventExitVia
+
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ..launch import preempt as _preempt
 
@@ -196,19 +198,15 @@ class ClosingMixin:
             close_summary = _one_summary(summary_metrics, summary)
             if preempted is not None:
                 close_summary = _with_finish_accounting(close_summary, preempted.facts())
-                if preempted.exit_code is not None:
-                    # The exit code as the crash email reads it: negative means died on that signal (DESIGN.md).
-                    from ... import fluent
+                from ...fluent.at_exit import write_signal_event
 
-                    fluent._write_exit_event(
-                        self, -preempted.signum, "signal", status, extra=preempted.facts()
-                    )
+                write_signal_event(self, preempted, status)
             elif exit_code:
                 from ... import fluent
 
                 stopped = status == "canceled" and exit_code < 0
                 fluent._write_exit_event(
-                    self, exit_code, "exit_code", status,
+                    self, exit_code, TimelineEventExitVia.EXIT_CODE, status,
                     extra={"reason": _preempt.STOPPED_REASON} if stopped else None,
                 )
             if getattr(self, "_closed_status", None) is None and preempted is None:
@@ -469,7 +467,7 @@ class ClosingMixin:
             try:
                 from ... import fluent
 
-                fluent._write_exit_event(self, exit_code, "SystemExit", status)
+                fluent._write_exit_event(self, exit_code, TimelineEventExitVia.SYSTEM_EXIT, status)
             except BaseException:  # noqa: BLE001 -- evidence is best effort
                 pass
         if cause is not None:

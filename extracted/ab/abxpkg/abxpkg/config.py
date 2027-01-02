@@ -146,7 +146,11 @@ def binary_request_cache_key(
     if isinstance(raw_name, (str, os.PathLike)) and os.path.isabs(
         os.path.expanduser(os.fspath(raw_name)),
     ):
-        payload["name"] = _canonical_request_path(raw_name)
+        # A symlink to the directory is another spelling of the same install.
+        # The final component is the launcher: following that link would make
+        # distinct virtualenvs sharing an interpreter overwrite each other.
+        parent, launcher = os.path.split(os.path.expanduser(os.fspath(raw_name)))
+        payload["name"] = os.path.join(os.path.realpath(parent), launcher)
     for field in _BINARY_REQUEST_PATH_FIELDS:
         payload[field] = _canonical_request_path(payload[field])
     min_release_age = payload["min_release_age"]
@@ -845,6 +849,7 @@ def _cached_records(
     install_roots: dict[str, str] | None = None,
     *,
     require_executable: bool = True,
+    request_key: str | None = None,
     base_env: Mapping[str, str] | None = None,
 ):
     requested_path = os.path.expanduser(os.fspath(binary_name))
@@ -882,11 +887,26 @@ def _cached_records(
                 record_name = (
                     record.get("bin_name") if isinstance(record, dict) else None
                 )
+                projections = (
+                    record.get("request_exec_projections")
+                    if isinstance(record, dict)
+                    else None
+                )
+                # A declared name can differ from its pinned launcher. Only
+                # the exact request key can prove that association. Keep the
+                # basename check for reuse of a named install by path.
                 record_name_matches = record_name == binary_name or (
                     requested_abspath is not None
                     and isinstance(record_name, str)
-                    and os.path.basename(record_name)
-                    == os.path.basename(requested_path)
+                    and (
+                        os.path.basename(record_name)
+                        == os.path.basename(requested_path)
+                        or (
+                            request_key is not None
+                            and isinstance(projections, dict)
+                            and isinstance(projections.get(request_key), dict)
+                        )
+                    )
                     and isinstance(record_abspath, str)
                     and os.path.abspath(os.path.expanduser(record_abspath))
                     == requested_abspath
@@ -895,6 +915,9 @@ def _cached_records(
                     isinstance(record, dict)
                     and record.get("provider_name") == provider_name
                     and record_name_matches
+                    # Install-only records cannot answer a request lookup. Skip
+                    # their filesystem walks, keeping validation for every hit.
+                    and (request_key is None or projections)
                     and isinstance(record_abspath, str)
                     and os.path.isabs(record_abspath)
                     and (not require_executable or os.access(record_abspath, os.X_OK))
@@ -967,7 +990,7 @@ def _validated_cached_plan(
     environment_only = exec_plan.get("abspath") is None
     realpaths: dict[str, str] = {}
     if (
-        exec_plan.get("version") != (7 if environment_only else 8)
+        exec_plan.get("version") != (9 if environment_only else 10)
         or (
             not environment_only
             and not (exec_plan.get("egid") == os.getgid() == os.getegid())
@@ -1142,6 +1165,7 @@ def _load_cached_request_projection(
             str(request["name"]),
             install_roots,
             require_executable=False,
+            request_key=request_key,
             base_env=current_env,
         ):
             raw_projections = record.get("request_exec_projections")
@@ -1257,10 +1281,36 @@ def save_derived_cache(
 ) -> None:
     values = load_dotenv_values(dotenv_path)
     if cache:
+        # Every cold script reads the whole provider file. Distinct script
+        # paths and PATHs can survive fingerprint checks for months and made
+        # even a Python startup read 100 MB. Bound plans across interpreters,
+        # keeping each one's newest entries and all installed binary metadata.
+        records = dict(sorted(cache.items()))
+        groups = {
+            key: plans
+            for key, record in records.items()
+            if isinstance(record, dict)
+            and isinstance(plans := record.get("script_exec_plans"), dict)
+            and plans
+        }
+        total = sum(map(len, groups.values()))
+        limit = 1024
+        if total > limit:
+            # Leave room for subsequent cold starts. Even a provider with
+            # thousands of one-script interpreters must fit the same budget.
+            remaining = limit
+            for key, plans in sorted(groups.items(), key=lambda item: -len(item[1])):
+                keep = min(remaining, max(1, len(plans) * (limit // 2) // total))
+                remaining -= keep
+                record = cast(dict[str, object], records[key])
+                records[key] = {
+                    **record,
+                    "script_exec_plans": dict(list(plans.items())[len(plans) - keep :]),
+                }
         # Keep provider lookup order deterministic, but preserve insertion
         # order inside script_exec_plans for eviction across processes.
         values[DERIVED_CACHE_KEY] = json.dumps(
-            dict(sorted(cache.items())),
+            records,
             separators=(",", ":"),
         )
     else:

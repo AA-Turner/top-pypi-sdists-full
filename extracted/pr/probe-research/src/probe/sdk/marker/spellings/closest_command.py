@@ -86,8 +86,8 @@ _COMMAND_WORDS = {
     'artifact versions': (1, 1),
     'ask': (0, 1),
     'backfill': (0, 1),
-    'capture off': (0, 0),
-    'capture on': (0, 0),
+    'capture off': None,
+    'capture on': None,
     'capy disconnect': None,
     'capy sync': None,
     'chart layout': None,
@@ -356,6 +356,7 @@ _COMMAND_WORDS = {
     'session export': (1, 1),
     'session initialize': None,
     'session keep-secrets': (0, None),
+    'session messages': (0, 0),
     'session owed': None,
     'session project clear': (0, 0),
     'session project set': (1, 1),
@@ -453,7 +454,7 @@ _VERBS_ALIKE = (
 #: What takes something away: offered only to who typed that word, never for one near it (`code fetch`, `code detach`).
 _REMOVAL_WORDS = REMOVAL_VERBS | {"del", "cancel", "clear", "detach", "disconnect", "revoke", "stop", "uninstall"}
 #: Never offered as the answer to a mistake: what moves the switch or records less.
-_NEVER_CLOSEST = RESEARCHER_SWITCH | RECORDS_LESS_COMMANDS | {"capture on", "session control", "session default"}
+_NEVER_CLOSEST = RESEARCHER_SWITCH | RECORDS_LESS_COMMANDS | {"capture off", "capture on", "session control", "session default"}
 #: Never carried over to another command's name.
 YES_FLAGS = frozenset({"--yes", "-y"})
 #: What may stand before a command's name.

@@ -1,10 +1,10 @@
 Metadata-Version: 2.5
 Name: basstler-git
-Version: 7.33.3
+Version: 7.38.4
 Summary: Git commands and branches, for basstler.
 Project-URL: Source, https://github.com/KAOS-public/basstler
 Project-URL: Bug Tracker, https://github.com/KAOS-public/basstler/issues
 Author-email: Abdelrhman Bassiouny <bido.bassuny@gmail.com>
 License-Expression: Apache-2.0
 Requires-Python: >=3.12
-Requires-Dist: basstler-core==7.33.3
+Requires-Dist: basstler-core==7.38.4

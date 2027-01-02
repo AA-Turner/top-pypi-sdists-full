@@ -12,7 +12,8 @@ sessions have their Claude Code process there: `processes.py`), `usage` (what it
 `plan_usage` (the plans its CLIs are signed into, `subscriptions/`: `PlanReports`, whole each time; its
 per-account fields and `logins` came later, as additions an older hub ignores) and `security` (its security
 incidents, `security/`: a list of `IncidentSummary`, whole each time; the hub tells the owner) and `offers`
-(every way it answers, `offers/`: `Offers`, whole, on every link and when they change); a peer ignores
+(every way it answers, `offers/`: `Offers`, whole, on every link and when they change) and `wrote_to` (one of
+its sessions typed at once into another of its own: {"from", "to"}, nothing of the text); a peer ignores
 events it does not know. The hub tells it `plan_usage` too (`PlanUsageSetting`: whether to read them
 at all; a node whose hub never said reads none, so an older hub is never sent what it cannot keep), and
 `plan_approval` (which choice of a plan Approve picks, `approval/plans.py`).
@@ -68,6 +69,7 @@ METHOD_SINCE = {
     "restricted_approve": 13, "restricted_input": 13,
     "linked_file": 14,
     "owner_wrote": 16,
+    "resume_after_limit": 17,
 }  # fmt: skip
 # What a node's agent gives `create_trigger` and `change_trigger` for a timer: a hub from before drops the fields
 # unsaid and would make a trigger for outside events, so the node refuses them itself (`nodes/client.py`).
@@ -79,8 +81,12 @@ TIMER_ACTIONS = frozenset({"nothing_new", "done"})
 # (`triggers/routes.py` leaves them out for an older node).
 PLACES_SINCE = 16
 PLACE_ARGS = frozenset({"new_session", "only_push"})  # `fresh` and `to` it refuses itself
-PROTOCOL = 16
-assert PROTOCOL == max(*METHOD_SINCE.values(), TIMERS_SINCE, PLACES_SINCE)
+# Triggers set off by what sessions do: an older node cannot read how they stand, and tells of no `wrote_to`.
+EVENTS_SINCE = 18
+# What a node's agent gives `create_trigger` for one of those: a hub from before would make a plain trigger of it.
+EVENT_ARGS = frozenset({"when_session", "on"})
+PROTOCOL = 18
+assert PROTOCOL == max(*METHOD_SINCE.values(), TIMERS_SINCE, PLACES_SINCE, EVENTS_SINCE)
 OLDEST = 1  # the oldest it still speaks
 MAX_FRAME_BYTES = 16 * 1024 * 1024
 CLOSE_REVOKED = 4401  # the hub no longer knows this node: it should stop trying
@@ -96,7 +102,7 @@ METHODS = frozenset({
     "send_if_no_dialog", "account_logins", "start_account_login", "account_login_screen", "account_login_input",
     "resolve_unsent", "interrupt", "session_usage", "fresh_start", "side_chat", "send_held_input",
     "box_state", "list_folders", "thinking", "restricted_approve", "restricted_input",
-    "linked_file", "owner_wrote",
+    "linked_file", "owner_wrote", "resume_after_limit",
 })  # fmt: skip
 
 
@@ -117,6 +123,9 @@ def supports(version: int, method: str) -> bool:
 # of at most 700 KB; read only. An older node's sessions have no `Capabilities.linked_files`.
 # owner_wrote: the owner just handed a Todo item to one of its sessions: their words (`sessions/owner_words.py`), by the
 # node's own clock. An older node is not told: it keeps no such time.
+# resume_after_limit: whether one of its sessions can be resumed after its usage limit (`check_only`), or that it be.
+# The node looks, and types its own line, no word of which comes from the hub (`sessions/limit_resume.py`). An older
+# node's sessions have no `Capabilities.resumes_limit`.
 # claude_conversation: a Remote Control session's conversation there, before it is continued in a terminal
 # (`continuing/place.py`); read only.
 

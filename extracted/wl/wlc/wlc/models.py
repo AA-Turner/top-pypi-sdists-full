@@ -9,7 +9,7 @@ from __future__ import annotations
 from contextlib import suppress
 from dataclasses import dataclass
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, BinaryIO, ClassVar, TextIO, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, ClassVar, TextIO
 from urllib.parse import urlencode
 
 from . import tasks
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     import builtins
     from collections.abc import Iterator
 
-    from .client import JSONDict, QueryValue, RequestFiles, RequestParams, Weblate
+    from .client import QueryValue, RequestFiles, RequestParams, Weblate
 
 
 # Match the maximum category nesting depth enforced by Weblate.
@@ -205,10 +205,7 @@ class Project(RepoObjectMixin, LazyObject):
 
     def statistics(self) -> Statistics:
         """Return statistics for the project."""
-        data = cast(
-            "JSONDict", self.weblate.get(self._get_stored_url("statistics_url"))
-        )
-        return Statistics(weblate=self.weblate, **data)
+        return self._get_model(self._get_stored_url("statistics_url"), Statistics)
 
     def languages(self) -> builtins.list[LanguageStats]:
         """Return language statistics for the project."""
@@ -241,6 +238,11 @@ class Project(RepoObjectMixin, LazyObject):
         return self.slug
 
 
+def _category_depth_error() -> WeblateException:
+    msg = f"Server returned category hierarchy deeper than {_MAX_CATEGORY_DEPTH} levels"
+    return WeblateException(msg)
+
+
 class Category(LazyObject):
     """Category object returned by the Weblate API."""
 
@@ -256,6 +258,17 @@ class Category(LazyObject):
     OPTIONALS: ClassVar[set[str]] = {"id", "statistics_url"}
     MAPPINGS: ClassVar[dict[str, type[LazyObject]]] = {"project": Project}
 
+    def _load_params(self, **kwargs: object) -> None:
+        # Check inline parents before LazyObject recursively constructs them.
+        parent = kwargs.get("category")
+        depth = 1
+        while isinstance(parent, dict):
+            if depth >= _MAX_CATEGORY_DEPTH:
+                raise _category_depth_error()
+            depth += 1
+            parent = parent.get("category")
+        super()._load_params(**kwargs)
+
     def full_slug(self) -> str:
         """Return the category slug including the project and parent categories."""
         current = self
@@ -267,11 +280,7 @@ class Category(LazyObject):
                 msg = "Server returned cyclic category hierarchy"
                 raise WeblateException(msg)
             if len(seen) >= _MAX_CATEGORY_DEPTH:
-                msg = (
-                    "Server returned category hierarchy deeper than "
-                    f"{_MAX_CATEGORY_DEPTH} levels"
-                )
-                raise WeblateException(msg)
+                raise _category_depth_error()
             seen.add(parent_url)
             slugs.insert(1, parent.slug)
             current = parent
@@ -488,10 +497,9 @@ class Translation(RepoObjectMixin, LazyObject):
 
     def statistics(self) -> TranslationStatistics:
         """Return statistics for translation."""
-        data = cast(
-            "JSONDict", self.weblate.get(self._get_stored_url("statistics_url"))
+        return self._get_model(
+            self._get_stored_url("statistics_url"), TranslationStatistics
         )
-        return TranslationStatistics(weblate=self.weblate, **data)
 
     def changes(self) -> Iterator[Change]:
         """List changes in the translation."""
@@ -511,7 +519,7 @@ class Translation(RepoObjectMixin, LazyObject):
         *,
         overwrite: bool | None = None,
         # pylint: disable-next=redefined-builtin
-        format: str | None = None,  # ruff: ignore[builtin-argument-shadowing]
+        format: str | None = None,  # ruff: ignore[builtin-parameter-shadowing]
         **kwargs: object,
     ) -> dict[str, Any]:
         """Upload a translation file to server."""

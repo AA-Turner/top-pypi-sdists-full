@@ -18,22 +18,21 @@ file:
     - characteristic_statement:
       - keyword: DETERMINISTIC
     - function_definition:
-      - transaction_statement:
+      - compound_statement:
         - keyword: BEGIN
-        - statement:
-          - return_statement:
-            - keyword: RETURN
-            - expression:
-              - bracketed:
-                - start_bracket: (
-                - expression:
-                  - column_reference:
-                    - naked_identifier: var1
-                  - binary_operator: +
-                  - numeric_literal: '1'
-                - end_bracket: )
-- statement_terminator: ;
-- statement:
-  - transaction_statement:
-    - keyword: END
+        - statement_list:
+          - statement:
+            - return_statement:
+              - keyword: RETURN
+              - expression:
+                - bracketed:
+                  - start_bracket: (
+                  - expression:
+                    - column_reference:
+                      - naked_identifier: var1
+                    - binary_operator: +
+                    - numeric_literal: '1'
+                  - end_bracket: )
+          - statement_terminator: ;
+        - keyword: END
 - statement_terminator: '~'

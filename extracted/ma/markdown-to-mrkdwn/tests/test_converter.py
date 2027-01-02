@@ -114,6 +114,37 @@ class TestSlackMarkdownConverter(unittest.TestCase):
             "<http://example.com|link>",
         )
 
+    def test_link_text_starts_at_its_own_bracket(self):
+        url = "https://example.com"
+        cases = [
+            (f"As shown in [1], see [the docs]({url}).", f"As shown in [1], see <{url}|the docs>."),
+            (f"[WIP] Update [README]({url})", f"[WIP] Update <{url}|README>"),
+            (f"array[0] is described [here]({url})", f"array[0] is described <{url}|here>"),
+            (f"[a] and [b]({url}) and [c]({url})", f"[a] and <{url}|b> and <{url}|c>"),
+            (f"[[google]({url})]", f"[<{url}|google>]"),
+            (f"[ [a]({url})", f"[ <{url}|a>"),
+            (f"[a]b [c]({url})", f"[a]b <{url}|c>"),
+            (f"[a [b] [c]({url})", f"[a [b] <{url}|c>"),
+            (f"[a [*b*]({url}/__c__)", f"[a <{url}/__c__|_b_>"),
+            (f"[a [`b[`]({url})", f"[a <{url}|`b[`>"),
+            (f"[a [![b]({url}/c.png)]({url})", f"[a <{url}|b>"),
+            (f"[a []({url})", f"[a []({url})"),  # no link text: kept, like [](url)
+            # Brackets that are closed inside the link text belong to it, as before
+            (f"[[1]]({url})", f"<{url}|[1]>"),
+            (f"[a [b [c]] d]({url})", f"<{url}|a [b [c]] d>"),
+            (f"[a \\[ b]({url})", f"<{url}|a \\[ b>"),
+            (f"[1] [a \\[ b]({url})", f"[1] <{url}|a \\[ b>"),
+            (f"[a]b]({url})", f"<{url}|a]b>"),
+        ]
+        for markdown, expected in cases:
+            with self.subTest(markdown=markdown):
+                self.assertEqual(self.converter.convert(markdown), expected)
+                self.assertEqual(self.converter.convert(f"- {markdown}"), f"• {expected}")
+                self.assertEqual(self.converter.convert(f"## {markdown}"), f"*{expected}*")
+                self.assertEqual(
+                    self.converter.convert(f"| h |\n|---|\n| {markdown} |"), f"*h*\n{expected}"
+                )
+
     def test_link_urls_are_kept(self):
         for url in (
             "https://en.wikipedia.org/wiki/Foo_(bar)",
@@ -296,6 +327,33 @@ class TestSlackMarkdownConverter(unittest.TestCase):
     def test_convert_blockquote(self):
         self.assertEqual(self.converter.convert("> quote"), "> quote")
 
+    def test_convert_linked_images(self):
+        link, image = "https://example.com/a_(b)", "https://example.com/__i__.png"
+        cases = {
+            f"[![Build]({image})]({link})": f"<{link}|Build>",
+            f"[![]({image})]({link})": f"<{link}>",
+            f'[![Build]({image} "Title")]({link} "Title")': f"<{link}|Build>",
+            f"[![A]({image})]({link}) [![B]({image})]({link})": f"<{link}|A> <{link}|B>",
+            f"[![A]({image}) ![B]({image})]({link})": f"<{link}|A B>",
+            f"[![[CI] Build]({image})]({link})": f"<{link}|[CI] Build>",
+            f"[![Node >= 18]({image})]({link})": f"<{link}|Node &gt;= 18>",
+            f"[![`>=18`]({image})]({link})": f"<{link}|`&gt;=18`>",
+            f"[![[CI] Build]({image})]({link}) [docs]({link})": f"<{link}|[CI] Build> <{link}|docs>",
+            f"[![a*]({image})]({link}) (*b*)": f"<{link}|a*> (_b_)",
+            f"[![icon]({image}) Docs]({link})": f"<{link}|icon Docs>",
+            f"[Docs ![icon]({image})]({link})": f"<{link}|Docs icon>",
+            f"[![]({image}) Docs]({link})": f"<{link}|Docs>",
+            f"[![a*]({image}) `x` *b*]({link})": f"<{link}|a* `x` _b_>",
+            f"[1] [![icon]({image}) Docs]({link})": f"[1] <{link}|icon Docs>",
+            f"`[![Build]({image})]({link})`": f"`[![Build]({image})]({link})`",
+            f"- [![Build]({image})]({link})": f"• <{link}|Build>",
+            f"| a |\n|---|\n| [![Build]({image})]({link}) |": f"*a*\n<{link}|Build>",
+            f"![Build]({image}) [docs]({link})": f"<{image}> <{link}|docs>",
+        }
+        for markdown, expected in cases.items():
+            with self.subTest(markdown=markdown):
+                self.assertEqual(self.converter.convert(markdown), expected)
+
     def test_convert_images(self):
         self.assertEqual(
             self.converter.convert("![alt text](http://example.com/image.png)"),
@@ -304,6 +362,19 @@ class TestSlackMarkdownConverter(unittest.TestCase):
 
     def test_convert_horizontal_rule(self):
         self.assertEqual(self.converter.convert("---"), "──────────")
+
+    def test_convert_horizontal_rule_variants(self):
+        rules = ["-----", "- - -", "* * *", "_ _ _", "______", "**********", "-\t-\t- ", "   ---"]
+        for rule in rules:
+            with self.subTest(rule=rule):
+                self.assertEqual(self.converter.convert(f"a\n\n{rule}\n\nb"), "a\n\n──────────\n\nb")
+        # Too short, mixed characters, other text, indented 4 spaces
+        cases = {"--": "--", "- -": "• -", "-*-": "-*-", "- - x": "• - x", "    ---": "    ---"}
+        for markdown, expected in cases.items():
+            with self.subTest(markdown=markdown):
+                self.assertEqual(self.converter.convert(f"a\n\n{markdown}"), f"a\n\n{expected}")
+        code = "```\n-----\n- - -\n```"
+        self.assertEqual(self.converter.convert(code), code)
 
     def test_empty_string(self):
         self.assertEqual(self.converter.convert(""), "")
@@ -609,6 +680,26 @@ _italic_ | <https://example.com|link>
 <https://example.com/image.png> | *_bold italic_*"""
         self.assertEqual(self.converter.convert(markdown), expected)
         
+    def test_convert_table_with_inline_formatting_header_cells(self):
+        cases = [
+            ("**Name**", "*Name*"),
+            ("__Name__", "*Name*"),
+            ("**Name** (new)", "*Name (new)*"),
+            ("*Name*", "*_Name_*"),
+            ("***Name***", "*_Name_*"),
+            ("**a *b* c**", "*a _b_ c*"),
+            ("~~Name~~", "*~Name~*"),
+            ("[Docs](https://example.com)", "*<https://example.com|Docs>*"),
+            ("**[Docs](https://example.com/__a__)**", "*<https://example.com/__a__|Docs>*"),
+            ("`**kwargs`", "*`**kwargs`*"),
+            ("2 * 3", "*2 * 3*"),
+            ("", ""),
+        ]
+        for header, expected in cases:
+            with self.subTest(header=header):
+                markdown = f"| {header} | B |\n|---|---|\n| 1 | 2 |"
+                self.assertEqual(self.converter.convert(markdown).split("\n"), [f"{expected} | *B*", "1 | 2"])
+
     def test_escaped_pipes_do_not_split_table_cells(self):
         separator = "|---|---|\n"
         cases = [
@@ -629,6 +720,21 @@ _italic_ | <https://example.com|link>
             self.converter.convert("| a \\| b | c |\n" + separator + "| 1 | 2 |"),
             "*a | b* | *c*\n1 | 2",
         )
+
+    def test_blank_line_ends_table(self):
+        table = "| A | B |\n|---|---|\n| 1 | 2 |"
+        converted = "*A* | *B*\n1 | 2"
+        cases = [
+            (f"{table}\n\n{table}", f"{converted}\n\n{converted}"),
+            (f"{table}\n\n\n{table}", f"{converted}\n\n\n{converted}"),
+            (f"{table}  \n \n{table}", f"{converted}\n\n{converted}"),
+            (f"{table}\n\n**text**", f"{converted}\n\n*text*"),
+            (f"| A | B |\n|---|---|\n\n{table}", f"*A* | *B*\n\n{converted}"),
+            ("| A |\n\n|---|\n| 1 |", "| A |\n\n|---|\n| 1 |"),
+        ]
+        for markdown, expected in cases:
+            with self.subTest(markdown=markdown):
+                self.assertEqual(self.converter.convert(markdown), expected)
 
     def test_error_handling(self):
         """Test that the converter returns the original markdown when an exception occurs."""
@@ -1224,6 +1330,7 @@ Code block with table:
         expected = """Table outside:
 *Header 1* | *Header 2*
 Value 1 | Value 2
+
 Code block with table:
 ```
 | col1 | col2 |

@@ -1,4 +1,5 @@
 import sys
+from collections.abc import Callable
 from typing import TYPE_CHECKING, TypeAlias
 from pathlib import Path
 from enum import Enum
@@ -14,6 +15,10 @@ from ..app import app, app_state
 from ..pluggable import PluggableCommand
 from ...core.plugin import discover_plugins, load_plugin, PluginNotFoundError
 from ...core.plugin import ProviderPlugin, ProviderError
+from ...core.corporate_events import stored_events
+from ...core.plugin.events import (CorporateEventsPlugin, StoredEvents, load_events_plugin,
+                                   store_events)
+from ...core.plugin.symbols import NamedSymbol, SymbolSearchPlugin, list_symbols_of
 from ...core.provider_string import is_provider_string, parse_provider_string
 from ...lib.timeframe import in_seconds
 from ...core.data_converter import DataConverter, SupportedFormats as InputFormats
@@ -50,6 +55,18 @@ def _list_provider_names() -> list[str]:
                 names.append(name)
         except Exception:  # noqa
             pass
+    return sorted(names)
+
+
+def _list_event_plugin_names() -> list[str]:
+    """Return the sorted names of all installed plugins that know corporate events."""
+    names = []
+    for name in discover_plugins():
+        try:
+            load_events_plugin(name)
+        except Exception:  # noqa
+            continue
+        names.append(name)
     return sorted(names)
 
 
@@ -305,14 +322,14 @@ def download(
             config = ensure_config(config_cls,
                                    app_state.config_dir / 'plugins' / f'{provider_name}.toml')
 
-        def _fetch_symbols(sym: str | None) -> "tuple[ProviderPlugin, list[str], Path | None]":
+        def _fetch_symbols(sym: str | None) -> "tuple[ProviderPlugin, list[NamedSymbol], Path | None]":
             """Construct the provider for ``sym`` and, when it is a selector-only
             value (the provider leaves ``self.symbol`` as ``None``), fetch its
             symbol list for the TUI. Shown behind a spinner.
 
             :return: ``(provider_instance, symbol_list, tui_ohlcv_dir)``.
             """
-            slist: list[str] = []
+            slist: list[NamedSymbol] = []
             tdir: Path | None = None
             with Progress(SpinnerColumn(), TextColumn("{task.description}"),
                           transient=True) as fetch_progress:
@@ -325,11 +342,14 @@ def download(
                     inst = provider_class(symbol=sym, timeframe=timeframe,
                                           ohlcv_dir=app_state.data_dir, config=config)
                 if inst.symbol is None and sys.stdin.isatty():
-                    slist = inst.get_list_of_symbols()
+                    if issubclass(provider_class, SymbolSearchPlugin):
+                        slist = provider_class.list_symbols(config)
+                    else:
+                        slist = [NamedSymbol(name) for name in inst.get_list_of_symbols()]
                     tdir = app_state.data_dir
             return inst, slist, tdir
 
-        def _browse_symbols(inst: "ProviderPlugin", slist: list[str], tdir: Path,
+        def _browse_symbols(inst: "ProviderPlugin", slist: list[NamedSymbol], tdir: Path,
                             *, selector: str | None, can_go_back: bool) -> bool:
             """Launch the symbol browser TUI for ``inst``.
 
@@ -346,6 +366,7 @@ def download(
             browser = SymbolBrowser(
                 inst,
                 slist,
+                search=_symbol_search(provider_class, config),
                 ohlcv_dir=tdir,
                 provider_string_prefix=prefix,
                 default_timeframe=timeframe,
@@ -588,8 +609,8 @@ def convert_to(
 @app_data.command()
 def convert_from(
         file_path: Path = Argument(..., help="Path to CSV/JSON/TXT file to convert"),
-        provider: str = Option(None, '--provider', '-p',
-                               help="Data provider, can be any name"),
+        provider: str | None = Option(None, '--provider', '-p',
+                                      help="Data provider, can be any name"),
         symbol: str | None = Option(None, '--symbol', '-s', show_default=False,
                                     help="Symbol (default: from file name)"),
         tz: str = Option('UTC', '--timezone', '-tz', help="Timezone"),
@@ -634,6 +655,9 @@ def convert_from(
     if fmt not in {f.value for f in InputFormats}:
         raise ValueError(f"Unsupported file format: {file_path}")
 
+    toml_path = with_data_extension(file_path, '.toml')
+    toml_existed = toml_path.exists()
+
     # Use the enhanced DataConverter for automatic conversion
     converter = DataConverter()
 
@@ -656,9 +680,15 @@ def convert_from(
         secho(f"Error: {e}", err=True, fg=colors.RED)
         raise Exit(1)
 
-    secho(f'Data file converted successfully to "{file_path}".')
-    secho(f'A configuration file was automatically generated for you at "{file_path.with_suffix(".toml")}". '
-          f'Please check it and adjust it to match your needs.')
+    secho(f'Data file converted successfully to "{with_data_extension(file_path, ".ohlcv")}".')
+    if toml_existed:
+        secho(f'The existing configuration file "{toml_path}" was kept.')
+    elif toml_path.exists():
+        secho(f'A configuration file was automatically generated for you at "{toml_path}". '
+              f'Please check it and adjust it to match your needs.')
+    else:
+        # The converter does not fail when only the TOML cannot be written
+        secho(f'The configuration file "{toml_path}" could not be created.', fg=colors.YELLOW, err=True)
 
 
 @app_data.command()
@@ -795,6 +825,219 @@ _SYMBOL_MAP_HEADER = """\
 #   "NASDAQ:AAPL" = "capitalcom:AAPL"
 #   "NASDAQ:AAPL:60" = "capitalcom:AAPL"
 """
+
+
+def _symbol_search(plugin: type, config: object) -> Callable[[str], list[NamedSymbol]] | None:
+    """
+    The search of a plugin for the terminal screens.
+
+    :param plugin: The plugin
+    :param config: The plugin's configuration
+    :return: Called with the typed text, None when the plugin has no search
+    """
+    if not issubclass(plugin, SymbolSearchPlugin):
+        return None
+    search = plugin.search_symbols
+    return lambda text: search(text, config)
+
+
+def _choose_event_plugin() -> str | None:
+    """
+    Let the user choose one of the installed plugins that know corporate events.
+
+    :return: The plugin's name, None when the user quit. The only one is not asked about.
+    :raises ValueError: If no such plugin is installed
+    """
+    from ..utils.provider_picker import ProviderChoice, ProviderPicker
+
+    names = _list_event_plugin_names()
+    if not names:
+        raise ValueError("No installed plugin knows corporate events.")
+    if len(names) == 1:
+        return names[0]
+    return ProviderPicker([ProviderChoice(name, load_events_plugin(name).plugin_name)
+                           for name in names]).run()
+
+
+def _known_stocks(provider: str) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """
+    The stocks of a plugin the workdir has events or bars of.
+
+    :param provider: The plugin's name
+    :return: What there is of each symbol, as text, and the tickers its events are stored under
+    """
+    from ...core.download_info import read_download_provider
+
+    known: dict[str, str] = {}
+    tickers: dict[str, list[str]] = {}
+    for stored in stored_events(app_state.events_dir):
+        for source in stored.sources.values():
+            if source.provider != provider or stored.ticker in tickers.get(source.symbol, ()):
+                continue
+            tickers.setdefault(source.symbol, []).append(stored.ticker)
+            known[source.symbol] = (f"{', '.join(tickers[source.symbol])}, events of "
+                                    f"{source.updated.astimezone():%Y-%m-%d}")
+    for path in app_state.data_dir.glob('*.toml'):
+        origin = read_download_provider(path)
+        if origin is None:
+            continue
+        try:
+            parsed = parse_provider_string(origin)
+        except ValueError:
+            continue
+        if parsed.provider.lower() == provider:
+            known.setdefault(parsed.symbol, "bars only, no events yet")
+    return dict(sorted(known.items())), tickers
+
+
+def _plugin_config(provider: str, plugin: type) -> object:
+    """
+    :param provider: The plugin's name
+    :param plugin: The plugin
+    :return: The plugin's configuration, None when it has none
+    """
+    from ...core.config import ensure_config
+
+    config_cls: type | None = getattr(plugin, 'Config', None)
+    if config_cls is None:
+        return None
+    return ensure_config(config_cls, app_state.config_dir / 'plugins' / f'{provider}.toml')
+
+
+def _download_events(provider: str, plugin: type[CorporateEventsPlugin], symbol: str,
+                     tickers: list[str]) -> StoredEvents:
+    """
+    Download and store the events of one stock, with a spinner.
+
+    :param provider: The plugin's name
+    :param plugin: The plugin
+    :param symbol: The plugin's own symbol
+    :param tickers: The symbols scripts ask for the stock by; empty leaves it to
+        symbol_map.toml, then to the plugin
+    :return: The events and the written files
+    """
+    from ...core.symbol_map import SymbolMap
+
+    config = _plugin_config(provider, plugin)
+    tickers = tickers or SymbolMap.load(app_state.config_dir).symbols_of(provider, symbol)
+    with Progress(SpinnerColumn(), TextColumn("{task.description}"), transient=True) as progress:
+        progress.add_task(description="Downloading corporate events...", total=None)
+        return store_events(provider, symbol, config, app_state.events_dir, tickers)
+
+
+def _stocks_to_pick(provider: str, plugin: type[CorporateEventsPlugin], config: object,
+                    known: dict[str, str]) -> tuple[list[NamedSymbol], str | None]:
+    """
+    Every stock of a plugin, those the workdir already has first.
+
+    :param provider: The plugin's name
+    :param plugin: The plugin
+    :param config: The plugin's configuration
+    :param known: What there is of each known symbol, as text
+    :return: The stocks, and why the plugin's own list is missing from them if it is
+    """
+    error = None
+    listed: list[NamedSymbol] = []
+    with Progress(SpinnerColumn(), TextColumn("{task.description}"), transient=True) as progress:
+        progress.add_task(description=f"Fetching the stocks of {plugin.plugin_name or provider}...",
+                          total=None)
+        try:
+            listed = list_symbols_of(plugin, config)
+        except ProviderError as e:
+            error = f"The list of stocks is missing: {e}"
+    names = dict(listed)
+    stocks = [NamedSymbol(symbol, f"{names.get(symbol, '')}  [{state}]".lstrip())
+              for symbol, state in known.items()]
+    return stocks + [stock for stock in listed if stock.id not in known], error
+
+
+def _browse_events(provider: str | None, ticker: str | None) -> StoredEvents | None:
+    """
+    Let the user choose the plugin and the stock, and download its events.
+
+    A failed download returns to the stocks with the error shown.
+
+    :param provider: The plugin's name, None to choose it
+    :param ticker: The symbol scripts ask for the stock by
+    :return: The events and the written files, None when the user quit
+    """
+    from ..utils.stock_picker import StockPicker
+
+    chosen = provider
+    while True:
+        if chosen is None and (chosen := _choose_event_plugin()) is None:
+            return None
+        plugin = load_events_plugin(chosen)
+        known, tickers = _known_stocks(chosen)
+        config = _plugin_config(chosen, plugin)
+        stocks, error = _stocks_to_pick(chosen, plugin, config, known)
+        picker = StockPicker(stocks, plugin_name=plugin.plugin_name or chosen,
+                             search=_symbol_search(plugin, config))
+        picker.error = error
+        while (symbol := picker.run()) is not None:
+            try:
+                # A refresh goes to the files the stock already has
+                return _download_events(chosen, plugin, symbol,
+                                        [ticker] if ticker else tickers.get(symbol, []))
+            except (ProviderError, ValueError) as e:
+                picker.error = str(e)
+        if provider is not None or len(_list_event_plugin_names()) == 1:
+            return None
+        chosen = None
+
+
+@app_data.command()
+def events(
+        stock: str | None = Argument(None, metavar="[PROVIDER:SYMBOL]", show_default=False,
+                                     help="The stock in the syntax of a provider string (e.g. "
+                                          "'yahoo:AAPL'). Omit it, or only the symbol, in a "
+                                          "terminal to choose interactively"),
+        ticker: str | None = Option(None, '--ticker', '-t', show_default=False,
+                                    help="The symbol scripts ask for the stock by, e.g. 'NASDAQ:AAPL'. "
+                                         "Omitted, symbol_map.toml decides, then the plugin"),
+):
+    """
+    Download the dividends, splits and earnings of a stock
+
+    They are what request.dividends(), request.splits() and request.earnings() answer with.
+    They are stored in <workdir>/data/events, one file per stock; running the command again
+    refreshes them. Which of the three a provider knows depends on its plugin.
+
+    Without a symbol a list of stocks opens in a terminal, which can be searched by symbol
+    and by company.
+    """
+    try:
+        symbol = None
+        provider = stock.lower() if stock else None
+        if stock is not None and is_provider_string(stock):
+            parsed = parse_provider_string(stock)
+            provider, symbol = parsed.provider.lower(), parsed.symbol
+        elif not sys.stdin.isatty():
+            raise ValueError("The stock is required in non-interactive mode, e.g. "
+                             "`pyne data events yahoo:AAPL`.")
+        try:
+            plugin = load_events_plugin(provider) if provider is not None else None
+        except (PluginNotFoundError, ValueError) as e:
+            names = ', '.join(_list_event_plugin_names()) or '(none)'
+            raise ValueError(f"{str(e).splitlines()[0]} Plugins with corporate events: {names}")
+        if provider is not None and plugin is not None and symbol is not None:
+            stored = _download_events(provider, plugin, symbol, [ticker] if ticker else [])
+        else:
+            stored = _browse_events(provider, ticker)
+            if stored is None:
+                return
+    except ProviderError as e:
+        secho(f"Error: {e}", err=True, fg=colors.RED)
+        raise Exit(1)
+    except (ImportError, ValueError) as e:
+        secho(f"Error: {e}", err=True, fg=colors.RED)
+        raise Exit(2)
+
+    for kind, rows in stored.events.events.items():
+        span = f"{rows[0].date} .. {rows[-1].date}" if rows else ''
+        secho(f"{kind:<10}{len(rows):>5}  {span}".rstrip())
+    for name, path in stored.paths.items():
+        secho(f"{name} -> {path}", fg=colors.GREEN)
 
 
 @app_data.command(name="map")

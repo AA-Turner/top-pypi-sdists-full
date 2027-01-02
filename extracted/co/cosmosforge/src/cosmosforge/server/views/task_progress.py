@@ -7,6 +7,7 @@ from itertools import islice
 from pathlib import Path
 from stat import S_ISREG
 
+from cosmosforge.core.internal_analysis import MODEL_CHECKS
 from cosmosforge.server import store
 
 BUILD_STAGES = {
@@ -66,9 +67,11 @@ def _directories(path, limit):
 
 
 def _candidates(root):
-    bases = [root, root / "oracle-nop", root / "rubrics", root / "tbs-analyze", root / "trace-audit"]
-    for check in ("oracle-nop", "rubrics", "tbs-analyze", "trace-audit"):
-        bases.extend(_directories(root / "retries" / check, 4))
+    bases = [root]
+    for check in ("oracle-nop", *MODEL_CHECKS):
+        bases.append(root / check)
+        for retry in _directories(root / "retries" / check, 4):
+            bases.extend((retry, retry / check))
     for base in bases:
         yield from _build_logs(base / "build")
         for role in ("agent", "verifier"):

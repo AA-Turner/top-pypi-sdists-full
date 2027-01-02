@@ -7,13 +7,14 @@ from itertools import pairwise
 import os
 from pathlib import Path
 import re
+import stat
 import tomllib
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, RootModel
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, NonNegativeInt, RootModel
 
-from sarj_standards.libs.adoption import manifest, packagemanager
+from sarj_standards.libs.adoption import manifest, packagemanager, transaction
 from sarj_standards.libs.adoption.configs import (
     LEGACY_ESLINT_CONFIG_NAMES,
     OXLINT_CONFIG_NAMES,
@@ -239,6 +240,12 @@ class OxlintSelection(NamedTuple):
     unowned_count: int
 
 
+class SuppressionPruneResult(NamedTuple):
+    ledger: Path
+    changed: bool
+    removed: NonNegativeInt
+
+
 @dataclass(frozen=True, slots=True)
 class OxlintRequest:
     rules: frozenset[str] | None = None
@@ -394,6 +401,25 @@ def command_files(command: Command) -> frozenset[Path]:
     return frozenset((command.cwd / value).resolve() for value in command.argv[boundary + 1 :])
 
 
+def with_command_files(command: Command, files: Iterable[Path]) -> Command:
+    boundary = max((index for index, value in enumerate(command.argv) if value == "--"), default=None)
+    if boundary is None:
+        msg = "Oxlint command has no file operand separator"
+        raise ValueError(msg)
+    cwd = command.cwd.resolve()
+    return replace(
+        command,
+        argv=(*command.argv[: boundary + 1], *sorted(_operand(path.resolve(), cwd) for path in files)),
+    )
+
+
+def suppression_key(path: Path, cwd: Path) -> str:
+    resolved_path, resolved_cwd = path.resolve(), cwd.resolve()
+    if resolved_path.is_relative_to(resolved_cwd):
+        return resolved_path.relative_to(resolved_cwd).as_posix()
+    return Path(os.path.relpath(resolved_path, resolved_cwd)).as_posix()
+
+
 def local_binary(name: str, cwd: Path, root: Path) -> Path | None:
     repository = root.resolve()
     if (nearest := _nearest_binary(name, cwd.resolve(), repository)) is not None:
@@ -427,7 +453,11 @@ def oxlint_environment(cwd: Path, root: Path) -> OxlintEnvironment:
     binary = local_binary("tsgolint", cwd, root)
     if binary is None:
         raise FileNotFoundError(missing_binary_message("tsgolint", cwd, root))
-    return {"OXLINT_TSGOLINT_PATH": str(binary), "SARJ_TYPE_AWARE": "1"}
+    return {
+        "NODE_COMPILE_CACHE": str(binary.parents[1] / ".cache" / "sarj-oxlint"),
+        "OXLINT_TSGOLINT_PATH": str(binary),
+        "SARJ_TYPE_AWARE": "1",
+    }
 
 
 @contextmanager
@@ -524,6 +554,180 @@ def run_oxlint(
     )
 
 
+def prune_suppressions(
+    command: Command,
+    *,
+    root: Path,
+    runner: ProcessExecutor,
+    environment: Mapping[str, str],
+    preserve_unselected: bool = False,
+) -> SuppressionPruneResult:
+    repository = root.resolve()
+    ledger = command.cwd / OXLINT_SUPPRESSIONS
+    transaction.validate_targets(repository, (ledger,))
+    if not ledger.is_file():
+        return SuppressionPruneResult(ledger, changed=False, removed=0)
+    original_bytes = ledger.read_bytes()
+    original_mode = stat.S_IMODE(ledger.stat(follow_symlinks=False).st_mode)
+    before = _parse_suppressions(original_bytes)
+    if not before:
+        return SuppressionPruneResult(ledger, changed=False, removed=0)
+    allowed_keys = (
+        frozenset(suppression_key(path, command.cwd) for path in command_files(command))
+        if preserve_unselected
+        else None
+    )
+    variables = {**environment, **oxlint_environment(command.cwd, repository)}
+    try:
+        _run_prune_with_retry(
+            command,
+            root=repository,
+            ledger=ledger,
+            original=original_bytes,
+            mode=original_mode,
+            runner=runner,
+            variables=variables,
+        )
+        return _validate_pruned_suppressions(
+            repository,
+            ledger,
+            before=before,
+            original=original_bytes,
+            mode=original_mode,
+            allowed_keys=allowed_keys,
+        )
+    except BaseException:
+        _restore_suppressions(repository, ledger, original_bytes, original_mode)
+        raise
+
+
+def _run_prune_with_retry(
+    command: Command,
+    *,
+    root: Path,
+    ledger: Path,
+    original: bytes,
+    mode: int,
+    runner: ProcessExecutor,
+    variables: Mapping[str, str],
+) -> None:
+    issues = _run_prune_once(command, root=root, runner=runner, variables=variables)
+    if _lost_process_issues(issues):
+        _restore_suppressions(root, ledger, original, mode)
+        issues = _run_prune_once(command, root=root, runner=runner, variables=variables)
+    if issues:
+        msg = "; ".join(issue.message for issue in issues)
+        raise ValueError(msg)
+
+
+def _run_prune_once(
+    command: Command,
+    *,
+    root: Path,
+    runner: ProcessExecutor,
+    variables: Mapping[str, str],
+) -> tuple[ExecutionIssue, ...]:
+    selected = command_files(command)
+    request = OxlintRequest()
+    with selected_config(command, request) as configured:
+        output = runner.run(
+            ProcessRequest(
+                with_options(configured.argv, "-f", "json", "--type-aware", "--type-check", "--prune-suppressions"),
+                command.cwd,
+                variables,
+            )
+        )
+        result = read_oxlint(output, root=root, cwd=command.cwd, selected=False)
+        issues = result.issues
+        if (
+            not issues
+            and (tsconfig := next((item for item in result.diagnostics if item.rule_id == TSCONFIG_ERROR), None))
+            is not None
+        ):
+            issues = (
+                ExecutionIssue("oxlint", "configuration-failure", f"{tsconfig.location.path}: {tsconfig.message}"),
+            )
+        if not issues and result.file_count != len(selected):
+            coverage = _coverage_exclusions(
+                command,
+                configured,
+                request,
+                result.file_count,
+                root=root,
+                runner=runner,
+                variables=variables,
+            )
+            issues = coverage.issues
+        return issues
+
+
+def _validate_pruned_suppressions(
+    repository: Path,
+    ledger: Path,
+    *,
+    before: Mapping[str, Mapping[str, int]],
+    original: bytes,
+    mode: int,
+    allowed_keys: frozenset[str] | None,
+) -> SuppressionPruneResult:
+    transaction.validate_targets(repository, (ledger,))
+    if not ledger.is_file():
+        msg = f"oxlint --prune-suppressions removed {OXLINT_SUPPRESSIONS}"
+        raise ValueError(msg)
+    after_bytes = ledger.read_bytes()
+    after = _parse_suppressions(after_bytes)
+    if not _is_suppression_reduction_or_equal(before, after):
+        msg = "oxlint --prune-suppressions added or increased suppressions"
+        raise ValueError(msg)
+    if allowed_keys is not None and not _preserves_unselected_suppressions(before, after, allowed_keys):
+        msg = "oxlint --prune-suppressions changed suppressions for unselected files"
+        raise ValueError(msg)
+    if after == before:
+        _restore_suppressions(repository, ledger, original, mode)
+        return SuppressionPruneResult(ledger, changed=False, removed=0)
+    transaction.atomic_write_bytes(repository, ledger, after_bytes, mode=mode)
+    return SuppressionPruneResult(ledger, changed=True, removed=_suppression_count(before) - _suppression_count(after))
+
+
+def _is_suppression_reduction_or_equal(
+    before: Mapping[str, Mapping[str, int]], after: Mapping[str, Mapping[str, int]]
+) -> bool:
+    for file_key, rules in after.items():
+        if (previous := before.get(file_key)) is None:
+            return False
+        for rule_id, count in rules.items():
+            old_count = previous.get(rule_id)
+            if old_count is None or count > old_count:
+                return False
+    return True
+
+
+def _preserves_unselected_suppressions(
+    before: Mapping[str, Mapping[str, int]],
+    after: Mapping[str, Mapping[str, int]],
+    allowed_keys: frozenset[str],
+) -> bool:
+    return all(after.get(file_key) == rules for file_key, rules in before.items() if file_key not in allowed_keys)
+
+
+def _suppression_count(entries: Mapping[str, Mapping[str, int]]) -> NonNegativeInt:
+    return sum(count for rules in entries.values() for count in rules.values())
+
+
+def _restore_suppressions(repository: Path, ledger: Path, original: bytes, mode: int) -> None:
+    if is_link_like(ledger):
+        transaction.validate_targets(repository, (ledger.parent / ".suppression-restore-check",))
+        ledger.unlink()
+    if (
+        ledger.is_file()
+        and not is_link_like(ledger)
+        and stat.S_IMODE(ledger.stat(follow_symlinks=False).st_mode) == mode
+        and ledger.read_bytes() == original
+    ):
+        return
+    transaction.atomic_write_bytes(repository, ledger, original, mode=mode)
+
+
 def _excluded_scope(excluded: frozenset[Path], root: Path) -> tuple[RuleExecution, ...]:
     if not excluded:
         return ()
@@ -607,7 +811,11 @@ def coverage_issue(output: ProcessOutput, *, root: Path, cwd: Path, selected: fr
 
 
 def lost_a_process(report: ToolReport) -> bool:
-    return any(issue.kind in {KILLED, _TYPE_SERVER_LOST} for issue in report.issues)
+    return _lost_process_issues(report.issues)
+
+
+def _lost_process_issues(issues: Sequence[ExecutionIssue]) -> bool:
+    return any(issue.kind in {KILLED, _TYPE_SERVER_LOST} for issue in issues)
 
 
 def read_oxlint(output: ProcessOutput, *, root: Path, cwd: Path, selected: bool) -> OxlintResult:
@@ -672,7 +880,11 @@ def read_suppressions(cwd: Path) -> dict[str, dict[str, int]]:
     path = cwd / OXLINT_SUPPRESSIONS
     if not path.is_file():
         return {}
-    ledger = _Suppressions.model_validate_json(path.read_bytes())
+    return _parse_suppressions(path.read_bytes())
+
+
+def _parse_suppressions(raw: bytes) -> dict[str, dict[str, int]]:
+    ledger = _Suppressions.model_validate_json(raw)
     return {file: {rule: entry.count for rule, entry in rules.items()} for file, rules in ledger.root.items()}
 
 
@@ -691,7 +903,7 @@ def required_suppressions(command: Command, *, root: Path) -> tuple[Diagnostic, 
             tags=REQUIRED_TAGS,
         )
         for path in sorted(command_files(command))
-        for rule, count in sorted(entries.get(path.relative_to(command.cwd.resolve()).as_posix(), {}).items())
+        for rule, count in sorted(entries.get(suppression_key(path, command.cwd), {}).items())
         if canonical_rule_id(rule) in _REQUIRED_IDS
     )
 

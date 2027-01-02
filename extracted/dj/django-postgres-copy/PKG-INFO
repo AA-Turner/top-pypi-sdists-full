@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: django-postgres-copy
-Version: 2.10.1
+Version: 3.0.0
 Summary: Quickly import and export delimited data with Django support for PostgreSQL's COPY command
 Author-email: Ben Welsh <b@palewi.re>
 License-Expression: MIT
@@ -41,6 +41,14 @@ from myapp.models import MyModel
 
 MyModel.objects.from_csv("./data.csv")
 MyModel.objects.to_csv("./export.csv")
+
+# Add new rows and update existing ones
+MyModel.objects.from_csv(
+    "./data.csv",
+    update_conflicts=True,
+    unique_fields=["email"],
+    update_fields=["name"],
+)
 ```
 
 Install it with a database driver, either psycopg 3 or psycopg 2.

@@ -1,13 +1,14 @@
 """What the plugin of a Gem works with: its words, its list, and the whole KT."""
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
 from kohakuterrarium.builtins.plugins.gems.specs import BOOK_TOOL
+from kohakuterrarium.core.incoming.readers import who_reads
 from kohakuterrarium.core.incoming.startup_output import output_turn
 from kohakuterrarium.errors import InvalidRequestError
 from kohakuterrarium.looks.made import MadeLooks, looks_folder
@@ -15,6 +16,7 @@ from kohakuterrarium.modules.tool.base import ToolContext
 from kohakuterrarium.stickers import shelf, without_marks
 from kohakuterrarium.studio._runtime import as_engine
 from kohakuterrarium.modules.plugin.creature import ELSEWHERE, MemoryNote
+from kohakuterrarium.studio.chat.record import MINE
 from kohakuterrarium.studio.gems.book.hand import BookHand
 from kohakuterrarium.studio.gems.book.store import UserBook
 from kohakuterrarium.studio.gems.host.screens import has_browser, has_computer
@@ -196,6 +198,11 @@ class Desk:
             return str(Path(reach.folder) / ".gems" / self._gem.id)
         return own
 
+    def open_places(self) -> list[str]:
+        """The chat places where others read what it writes."""
+        places = self.places.door.record.places
+        return [one.address for one in places if one.kind != MINE]
+
     def _is_chat(self, address: str) -> bool:
         return self.places.door.find(address) is not None
 
@@ -212,6 +219,8 @@ class Desk:
             outcome = here or await self._manage.call(
                 caller, name, args, book=self, worker=self._gem.settings.worker
             )
+        if name == "kt_look" and self.agent and (readers := who_reads(self.agent)):
+            outcome = replace(outcome, text=f"{outcome.text}\n\n{readers}")
         if outcome.room:
             state, room = self._gem.state, outcome.room
             answered(state, room["room"], room["held_for"])

@@ -4178,7 +4178,7 @@ class LinkedinPostData(BaseModel):
     comments: int = Field(description="Number of comments on the post.")
     created_utc: float = Field(
         alias="createdUtc",
-        description="When the post behind the link you asked for was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. For a repost this is when it was reposted, also where author names the author of the original post. Populated whenever the provider has data for the entity.",
+        description="When the post behind the link you asked for was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. For a link to a repost without added text, this is either when it was reposted or when the original post was published, depending on the source. Populated whenever the provider has data for the entity.",
     )
     image: str | None = Field(
         default=None,

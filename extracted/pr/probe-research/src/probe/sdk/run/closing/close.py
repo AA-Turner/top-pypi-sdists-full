@@ -520,14 +520,12 @@ class CloseMixin:
         whose = {"session_id": self.session_id, "undelivered_session": self.session_id}
         close_summary = _with_finish_accounting(summary, {**accounting, **whose})
         preempted = _preempt.ending()
-        if self._is_finish_for_sigterm and preempted is not None and preempted.exit_code is not None:
+        if self._is_finish_for_sigterm and preempted is not None:
             # The exit event `finish()` queued sits behind that same data: sent
             # directly too (the same row, so a queued copy landing is harmless).
-            from ... import fluent
+            from ...fluent.at_exit import write_signal_event
 
-            fluent._write_exit_event(
-                self, -preempted.signum, "signal", status, extra=preempted.facts(), direct=True
-            )
+            write_signal_event(self, preempted, status, is_direct=True)
         self._terminal_in_flight = status
         try:  # `probe outbox pause` holds every write here: the spill must not send them around it
             is_paused = bool(undelivered) and self._client.journal.paused

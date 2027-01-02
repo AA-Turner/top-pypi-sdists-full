@@ -22,7 +22,7 @@ OUTPUTS_FEATURE = "run_outputs"
 OBSERVATIONS_FEATURE = OUTPUTS_FEATURE
 BATCH_ROWS = 2000
 #: The spools `collect` read, for `discard` to remove -- and only those.
-_consumed: dict[str, list[Path]] = {}
+_consumed: dict[Path, tuple[list[Path], bool]] = {}
 
 
 def _server_takes(client: Any, feature: str) -> bool | None:
@@ -69,17 +69,21 @@ def send(client: Any, run_id: str, rows: list[dict], coverage: dict) -> bool:
     """Journal the read list as non-blocking ops. False when it was not sent:
     an unreachable server keeps the spools for recovery; a server that does
     not take reads drops them, since nothing will ever accept them."""
+    # The separate collect/send calls can straddle a HOME change. Never
+    # delete a folder we did not collect, or guess between two with this id.
+    folder = run_folder(run_id)
+    collected = [path for path in tuple(_consumed) if path.name == folder]
     takes = _server_takes_reads(client)
-    if takes is False:
-        discard(run_id)
-    if not takes:
-        _consumed.pop(run_id, None)
-        return False
-    if _server_takes(client, OBSERVATIONS_FEATURE) is not True:
-        rows = [_without_observation(row) for row in rows]
-    _journal_rows(client, run_id, "inputs", rows, coverage)
-    discard(run_id)
-    return True
+    if takes:
+        if _server_takes(client, OBSERVATIONS_FEATURE) is not True:
+            rows = [_without_observation(row) for row in rows]
+        _journal_rows(client, run_id, "inputs", rows, coverage)
+    if len(collected) == 1:
+        if takes is None:
+            _consumed.pop(collected[0], None)
+        else:
+            discard(run_id, directory=collected[0])
+    return bool(takes)
 
 
 def send_outputs(client: Any, run_id: str, rows: list[dict], coverage: dict) -> bool:
@@ -97,6 +101,7 @@ def _deliver(
     run_id: str,
     got: Collected,
     *,
+    directory: Path,
     reads: bool,
     writes: bool,
     observations: bool = False,
@@ -115,22 +120,23 @@ def _deliver(
     if sent_writes:
         _journal_rows(client, run_id, "outputs", got.outputs, got.outputs_coverage)
     if keep_late and observations:
-        _keep_late(run_id, [x for x in got.late if ("p" in x and sent_reads) or ("w" in x and sent_writes)])
-    discard(run_id)
+        late = [x for x in got.late if ("p" in x and sent_reads) or ("w" in x and sent_writes)]
+        _keep_late(run_id, directory, late)
+    discard(run_id, directory=directory)
 
 
 #: A close's leftovers for a later process: ``late.<host>.<pid>.json``.
 _LATE_PREFIX = "late."
 
 
-def _keep_late(run_id: str, late: list[dict]) -> None:
+def _keep_late(run_id: str, directory: Path, late: list[dict]) -> None:
     """Keep what the close ran out of TIME to hash, beside the run's
     ``owner.json`` (which says which server and credential it is for), for
     the next process on this host to hash and re-send (`_resend_late`). Not
     what the budget cut: that was the run's to spend."""
     if not late:
         return
-    path = run_dir(run_id) / f"{_LATE_PREFIX}{_host()}.{os.getpid()}.json"
+    path = directory / f"{_LATE_PREFIX}{_host()}.{os.getpid()}.json"
     tmp = path.with_name(path.name + ".tmp")
     with internal(), contextlib.suppress(OSError):
         tmp.write_text(json.dumps({"run_id": run_id, "rows": late[: 2 * MAX_PATHS]}), encoding="utf-8")
@@ -141,20 +147,21 @@ def _late_files(directory: Path) -> list[Path]:
     return sorted(directory.glob(f"{_LATE_PREFIX}{_host()}.*.json"))
 
 
-def discard(run_id: str) -> None:
+def discard(run_id: str, *, directory: Path | None = None) -> None:
     """Delete the spools this process read (or may read) for ``run_id`` -- never
     a live process's -- and the run's folder once no spool is left in it and no
     live process has marked it."""
-    spools = _consumed.pop(run_id, None)
-    if spools is None:
-        spools = _collectable_spools(run_id)
-    directory = run_dir(run_id)
+    directory = directory or run_dir(run_id)
+    consumed = _consumed.pop(directory, None)
+    spools, has_unbound_fork = consumed if consumed is not None else (_collectable_spools(directory), False)
     with internal():
         for spool in spools:
             for path in (spool, _sidecar(spool)):
                 with contextlib.suppress(OSError):
                     path.unlink()
         _drop_markers(directory)
+        if has_unbound_fork:
+            return  # Leave owner.json for the child. The next sweep clears an empty folder.
         if (
             not any(directory.glob("*.jsonl"))
             and not _late_files(directory)
@@ -164,31 +171,34 @@ def discard(run_id: str) -> None:
 
 
 def finalize(
-    client: Any, run_id: str, *, wait_s: float = FINISH_WAIT_S, ignore: Any = None
+    client: Any, run_id: str, *, wait_s: float = FINISH_WAIT_S, ignore: Any = None, directory: Path | None = None
 ) -> None:
     """Collect and send ``run_id``'s reads and writes. Never raises (but lets
     a Ctrl-C through): these lists are lineage evidence, never a reason to
     fail a run's close."""
     try:
+        state = _active.get(run_id)
+        directory = directory or (state.directory if state else run_dir(run_id))
         # Asked BEFORE hashing: against a server that cannot take a list,
         # hashing for it up to the run's budget would be work for nothing.
         # Unreachable, the spools stay for the next run on this machine to send.
         takes_reads = _server_takes(client, FEATURE)
-        takes_writes = _server_takes(client, OUTPUTS_FEATURE) if _writes_noted(run_id) else False
+        takes_writes = _server_takes(client, OUTPUTS_FEATURE) if _writes_noted(run_id, directory) else False
         if takes_reads is None or takes_writes is None:
             _stop(run_id)
             return
         if not takes_reads and not takes_writes:
             _stop(run_id)
-            discard(run_id)
+            discard(run_id, directory=directory)
             return
         got = collect_all(
-            run_id, wait_s=wait_s, ignore=ignore, reads=takes_reads, writes=takes_writes
+            run_id, wait_s=wait_s, ignore=ignore, reads=takes_reads, writes=takes_writes, directory=directory
         )
         _deliver(
             client,
             run_id,
             got,
+            directory=directory,
             reads=takes_reads,
             writes=takes_writes,
             observations=_server_takes(client, OBSERVATIONS_FEATURE) is True,
@@ -201,37 +211,37 @@ def finalize(
         # run `completed`, as if nobody had pressed Ctrl-C; `Run.finish()`
         # queues `canceled` for it instead (review of #2016).
         _stop(run_id)
-        _consumed.pop(run_id, None)
+        if directory is not None:
+            _consumed.pop(directory, None)
         _diagnostics.warn(f"probe: read capture for run {run_id} left for later (interrupted)")
         raise
     except Exception as exc:  # noqa: BLE001
         _diagnostics.warn(f"probe: read capture for run {run_id} not sent: {exc}")
 
 
-def _read_owner(run_id: str) -> dict:
+def _read_owner(directory: Path) -> dict:
     try:
         with internal():
-            owner = json.loads((run_dir(run_id) / "owner.json").read_text())
+            owner = json.loads((directory / "owner.json").read_text())
     except (OSError, ValueError):
         return {}
     return owner if isinstance(owner, dict) else {}
 
 
-def _writes_noted(run_id: str, owner: dict | None = None) -> bool:
+def _writes_noted(run_id: str, directory: Path) -> bool:
     """Whether ``run_id``'s writes were noted: this process's own recorder
     says, else whoever started recording it (``owner.json``). An owner record
     that does not say predates write capture."""
     state = _active.get(run_id)
     if state is not None:
         return state.writes
-    owner = _read_owner(run_id) if owner is None else owner
-    return owner.get("writes") is True
+    return _read_owner(directory).get("writes") is True
 
 
 def abandon(run_id: str) -> None:
     """Stop recording ``run_id`` and leave its spools for recovery."""
-    _stop(run_id)
-    _consumed.pop(run_id, None)
+    state = _stop(run_id)
+    _consumed.pop(state.directory if state else run_dir(run_id), None)
 from probe.sdk.capture.lineage.rows import _without_observation  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.lineage.spool.reader import _collectable_spools, _sidecar  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.capture.lineage.spool.spool import MAX_PATHS, _drop_markers, _host, _live_elsewhere, internal, run_dir  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.capture.lineage.spool.spool import MAX_PATHS, _drop_markers, _host, _live_elsewhere, internal, run_dir, run_folder  # noqa: E402 -- pieces need each other; the front door loads this one first

@@ -11,21 +11,22 @@ from xdsl.interpreter import (
     impl,
     register_impls,
 )
-from xdsl.interpreters.riscv import RiscvFunctions
+from xdsl.interpreters.riscv import RiscvFunctions, riscv_impl
+from xdsl.interpreters.utils import ptr
+from xdsl.utils.comparisons import to_signed
 from xdsl.utils.exceptions import InterpretationError
 from xdsl.utils.hints import isa
 
 
 @register_impls
 class Rv32Functions(InterpreterFunctions):
-    @impl(rv32.SlliOp)
+    @riscv_impl(rv32.SlliOp)
     def run_shift_left_i(
         self,
         interpreter: Interpreter,
         op: rv32.SlliOp,
         args: tuple[Any, ...],
     ):
-        args = RiscvFunctions.get_reg_values(interpreter, op.operands, args)
         assert len(args) == 1
         assert isa(args[0], IntegerAttr)
         py_op_result = op.py_operation(
@@ -33,18 +34,76 @@ class Rv32Functions(InterpreterFunctions):
         )
         assert py_op_result is not None
         assert py_op_result.type.bitwidth == interpreter.index_bitwidth
-        results = (py_op_result,)
-        return RiscvFunctions.set_reg_values(interpreter, op.results, results)
+        return (py_op_result,)
 
-    @impl(rv32.LiOp)
+    @riscv_impl(rv32.LiOp)
     def run_li(
         self,
         interpreter: Interpreter,
         op: rv32.LiOp,
         args: tuple[Any, ...],
     ):
-        results = (RiscvFunctions.get_immediate_value(interpreter, op.immediate),)
-        return RiscvFunctions.set_reg_values(interpreter, op.results, results)
+        return (RiscvFunctions.get_immediate_value(interpreter, op.immediate),)
+
+    @riscv_impl(rv32.SltOp)
+    def run_slt(
+        self,
+        interpreter: Interpreter,
+        op: rv32.SltOp,
+        args: tuple[Any, ...],
+    ):
+        signed_lhs = to_signed(args[0].value.data, 32)
+        signed_rhs = to_signed(args[1].value.data, 32)
+        return (IntegerAttr(int(signed_lhs < signed_rhs), interpreter.index_bitwidth),)
+
+    @riscv_impl(rv32.AddOp)
+    def run_add(
+        self,
+        interpreter: Interpreter,
+        op: rv32.AddOp,
+        args: tuple[Any, ...],
+    ):
+        if isinstance(args[0], ptr.RawPtr):
+            results = (args[0] + args[1].value.data,)
+        else:
+            results = (
+                IntegerAttr(
+                    args[0].value.data + args[1].value.data,
+                    interpreter.index_bitwidth,
+                    truncate_bits=True,
+                ),
+            )
+        return results
+
+    @riscv_impl(rv32.SubOp)
+    def run_sub(
+        self,
+        interpreter: Interpreter,
+        op: rv32.SubOp,
+        args: tuple[Any, ...],
+    ):
+        return (
+            IntegerAttr(
+                args[0].value.data - args[1].value.data,
+                interpreter.index_bitwidth,
+                truncate_bits=True,
+            ),
+        )
+
+    @riscv_impl(rv32.SllOp)
+    def run_shift_left(
+        self,
+        interpreter: Interpreter,
+        op: rv32.SllOp,
+        args: tuple[Any, ...],
+    ):
+        return (
+            IntegerAttr(
+                args[0].value.data << args[1].value.data,
+                interpreter.index_bitwidth,
+                truncate_bits=True,
+            ),
+        )
 
     @impl(rv32.GetRegisterOp)
     def run_get_register(

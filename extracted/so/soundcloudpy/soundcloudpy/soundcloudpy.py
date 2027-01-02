@@ -358,7 +358,7 @@ class SoundcloudAsyncAPI:
     async def get_subscribe_feed(self, limit: int = 10) -> dict[str, Any]:
         """Get subscribe feed."""
         return await self.get(
-            f"{BASE_URL}/stream?offset=10&limit={limit}&promoted_playlist=true&client_id"
+            f"{BASE_URL}/stream?offset=0&limit={limit}&promoted_playlist=true&client_id"
             f"={self.client_id}&app_version={self.app_version}",
             headers=self.headers,
         )

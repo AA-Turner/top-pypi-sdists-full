@@ -157,7 +157,7 @@ class TaploParityTest(unittest.TestCase):
         self.assertIs(req.valid("k = 'not a req'\n"), False)
 
 
-class SotaSurfaceTest(unittest.TestCase):
+class SchemaSurfaceTest(unittest.TestCase):
     """The engine-0.3.22 surface: the unevaluated* annotation model,
     dynamic refs, contentSchema, and the TOML-native local formats."""
 
@@ -256,4 +256,4 @@ class BuiltInMetaschemaTest(unittest.TestCase):
         self.assertEqual(len(neg.validate("k = '123'\n")), 0)
 
     def test_engine_version(self):
-        self.assertEqual(teptris.engine_version(), "0.3.43")
+        self.assertEqual(teptris.engine_version(), "0.3.46")

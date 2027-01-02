@@ -890,9 +890,17 @@ _REFERENCE_LANGUAGE_FAMILIES = {
 
 
 def _reference_language_family(filename):
-    if not isinstance(filename, (str, Path)):
+    if isinstance(filename, Path):
+        return _REFERENCE_LANGUAGE_FAMILIES.get(filename.suffix.lower())
+    if not isinstance(filename, str):
         return None
-    return _REFERENCE_LANGUAGE_FAMILIES.get(Path(filename).suffix.lower())
+    if filename.endswith(("/", "\\")):
+        return _REFERENCE_LANGUAGE_FAMILIES.get(Path(filename).suffix.lower())
+    slash = max(filename.rfind("/"), filename.rfind("\\"))
+    dot = filename.rfind(".", slash + 1)
+    if dot <= slash + 1:
+        return None
+    return _REFERENCE_LANGUAGE_FAMILIES.get(filename[dot:].lower())
 
 
 _URLLIB_REQUEST_HANDLER_BASES = {
@@ -2194,19 +2202,49 @@ def _script_sibling_ref(ref: str, ref_file, module_names) -> str:
     importable by its own name even when that folder is a package too.
     """
     module = (module_names or {}).get(ref_file)
-    if not module or Path(str(ref_file)).name == "__init__.py":
+    if not module or os.path.basename(str(ref_file)) == "__init__.py":
         return ""
     package = module.rpartition(".")[0]
     return f"{package}.{ref}" if package else ""
 
 
+def _build_reexport_script_prefixes(
+    module_names: dict | None, bindings: dict
+) -> dict[object, str]:
+    if not module_names or not bindings:
+        return {}
+    binding_prefixes: set[str] = set()
+    for key in bindings:
+        dot = key.find(".")
+        while dot > 0:
+            binding_prefixes.add(key[:dot])
+            dot = key.find(".", dot + 1)
+    prefixes: dict[object, str] = {}
+    for file_key, module in module_names.items():
+        if not module or os.path.basename(str(file_key)) == "__init__.py":
+            continue
+        package = module.rpartition(".")[0]
+        if package and package in binding_prefixes:
+            prefixes[file_key] = f"{package}."
+    return prefixes
+
+
 def _resolve_reexported_import_bindings(
-    ref: str, ref_file, bindings: dict, aliases: dict, module_names=None
+    ref: str,
+    ref_file,
+    bindings: dict,
+    aliases: dict,
+    module_names=None,
+    script_prefixes: dict | None = None,
 ) -> list:
-    if ref in bindings:
-        return bindings[ref]
+    direct = bindings.get(ref)
+    if direct is not None:
+        return direct
     candidates = aliases.get(ref)
     if not candidates:
+        if script_prefixes is not None:
+            prefix = script_prefixes.get(ref_file)
+            return bindings.get(f"{prefix}{ref}", []) if prefix else []
         return bindings.get(_script_sibling_ref(ref, ref_file, module_names), [])
     importer = Path(str(ref_file))
     roots = [root for root in candidates if importer.is_relative_to(root)]
@@ -3557,11 +3595,16 @@ class Skylos:
 
             try:
                 rust_files = _fast_discover(str(p), ext_list, simple_excludes)
+                exclude_match = (
+                    exclusion_matcher(root, exclude_folders)
+                    if exclude_folders
+                    else None
+                )
                 all_files = [
-                    Path(f)
+                    fp
                     for f in rust_files
-                    if Path(f).suffix.lower() in exts
-                    and not should_exclude_path(Path(f), root, exclude_folders)
+                    if (fp := Path(f)).suffix.lower() in exts
+                    and (exclude_match is None or not exclude_match(fp))
                 ]
             except Exception:
                 all_files = discover_source_files(
@@ -5380,11 +5423,17 @@ class Skylos:
                 return
             from skylos.deadcode.reachability import analyze_python_reachability
 
+            liveness = getattr(self, "_dead_code_liveness_report", None)
             report = analyze_python_reachability(
                 self.defs,
                 files,
                 self._project_root,
                 module_names=module_names,
+                display_sites={
+                    hook.display_site
+                    for hook, _ in getattr(liveness, "ipython_hooks", ())
+                    if hook.display_site is not None
+                },
                 ignored_load_sites=getattr(
                     getattr(self, "_fastapi_liveness_report", None),
                     "registration_argument_sites",
@@ -5644,6 +5693,7 @@ class Skylos:
                     "excluded_folders"
                 ),
                 module_names=getattr(self, "_module_names_by_file", None),
+                module_root=getattr(self, "_module_root_path", None),
                 django_converter_classes=getattr(
                     self, "_global_django_path_converter_classes", None
                 ),
@@ -5660,6 +5710,25 @@ class Skylos:
             if os.getenv("SKYLOS_DEBUG"):
                 logger.error(traceback.format_exc())
 
+    def _restore_protocol_reads(self, reached: set[int]) -> None:
+        """Restore data reads removed before their protocol callback became live."""
+        killed = self._transitive_dead_kills
+        key_for_caller = self._transitive_dead_caller_key
+        for key in list(killed):
+            defn = self.defs.get(key)
+            if defn is None or defn.type != "variable" or defn.references:
+                continue
+            if not _is_python_source_file(defn.filename):
+                continue
+            counts = self._collect_explicit_called_by_counts(defn, key_for_caller)
+            readers = (
+                counts.keys()
+                if counts is not None
+                else self._resolved_callers_for_def(defn, key_for_caller)
+            )
+            if any(id(self.defs[reader]) in reached for reader in readers):
+                defn.references = killed.pop(key)
+
     def _apply_external_protocol_liveness(self, files):
         report = getattr(self, "_dead_code_liveness_report", None)
         if report is None:
@@ -5667,9 +5736,11 @@ class Skylos:
         try:
             from skylos.deadcode.liveness import apply_external_protocol_liveness
 
-            apply_external_protocol_liveness(
+            reached = apply_external_protocol_liveness(
                 self.defs, self._project_root, files, report
             )
+            if reached:
+                self._restore_protocol_reads(reached)
         except Exception:
             if os.getenv("SKYLOS_DEBUG"):
                 logger.error(traceback.format_exc())
@@ -5931,21 +6002,27 @@ class Skylos:
         for definition in php_definitions:
             if definition.type in {"function", "class"}:
                 php_spelled_targets[definition.name.casefold()].append(definition)
+        ruby_defs = [
+            definition
+            for definition in self.defs.values()
+            if _source_family(definition.filename) == "ruby"
+        ]
         ruby_inheritance = RubyInheritance(
-            [
-                definition
-                for definition in self.defs.values()
-                if _source_family(definition.filename) == "ruby"
-            ],
-            [ref for ref, ref_file in self.refs if _source_family(ref_file) == "ruby"],
+            ruby_defs,
+            [ref for ref, ref_file in self.refs if _source_family(ref_file) == "ruby"]
+            if ruby_defs
+            else [],
         )
+        java_defs = [
+            definition
+            for definition in self.defs.values()
+            if _source_family(definition.filename) == "jvm"
+        ]
         java_methods = JavaMethods(
-            [
-                definition
-                for definition in self.defs.values()
-                if _source_family(definition.filename) == "jvm"
-            ],
-            [ref for ref, _file in self.refs if ref.startswith(JAVA_CALL_PREFIX)],
+            java_defs,
+            [ref for ref, _file in self.refs if ref.startswith(JAVA_CALL_PREFIX)]
+            if java_defs
+            else [],
             same_name_groups,
         )
         for definition in php_inheritance.supplied_elsewhere(laravel_decides):
@@ -5955,6 +6032,13 @@ class Skylos:
 
         tick_every = int(os.getenv("SKYLOS_MARKREFS_TICK", str(MARKREFS_TICK_DEFAULT)))
         rust_project = getattr(self, "_rust_project", None)
+        dart_bound_files = getattr(self, "_dart_bound_files", ())
+        ref_file_str_cache: dict[object, str] = {}
+        ref_file_family_cache: dict[object, str | None] = {}
+        module_names_by_file = getattr(self, "_module_names_by_file", None)
+        reexport_script_prefixes = _build_reexport_script_prefixes(
+            module_names_by_file, reexported_import_bindings
+        )
 
         for ref, ref_file in counted_items(
             self.refs,
@@ -5963,11 +6047,18 @@ class Skylos:
             len(self.refs),
             interval=max(1, tick_every),
         ):
-            ref_family = _source_family(ref_file)
+            ref_file_str = ref_file_str_cache.get(ref_file)
+            if ref_file_str is None:
+                ref_file_str = str(ref_file)
+                ref_file_str_cache[ref_file] = ref_file_str
+                ref_file_family_cache[ref_file] = (
+                    _source_family(ref_file_str)
+                    if isinstance(ref_file, (str, Path))
+                    else None
+                )
+            ref_family = ref_file_family_cache[ref_file]
 
-            if ref_family == "dart" and str(ref_file) in getattr(
-                self, "_dart_bound_files", ()
-            ):
+            if ref_family == "dart" and ref_file_str in dart_bound_files:
                 # The project binder has resolved this file's references in
                 # its Dart library/import scope. Bare-name fallback would
                 # incorrectly credit private members in unrelated libraries.
@@ -5986,7 +6077,7 @@ class Skylos:
                         self.defs[original].references += 1
                 continue
 
-            if str(ref_file).endswith(_CSHARP_SOURCE_EXTS):
+            if ref_family != "python" and ref_file_str.endswith(_CSHARP_SOURCE_EXTS):
                 if csharp_references.mark(ref, ref_file):
                     continue
                 if ref.startswith("@type:"):
@@ -6132,23 +6223,25 @@ class Skylos:
                     ref_file,
                     reexported_import_bindings,
                     reexported_import_aliases,
-                    getattr(self, "_module_names_by_file", None),
+                    module_names_by_file,
+                    reexport_script_prefixes,
                 )
-                for binding in matched_reexports:
-                    if str(binding.filename) != str(ref_file):
-                        _credit_ref(binding, ref_file)
-                        original = import_obj_to_original.get(id(binding))
-                        if original and original in self.defs:
-                            _credit_ref(self.defs[original], ref_file)
-                            reexport_credited_originals.add(original)
+                if matched_reexports:
+                    for binding in matched_reexports:
+                        if str(binding.filename) != ref_file_str:
+                            _credit_ref(binding, ref_file)
+                            original = import_obj_to_original.get(id(binding))
+                            if original and original in self.defs:
+                                _credit_ref(self.defs[original], ref_file)
+                                reexport_credited_originals.add(original)
 
-            if str(ref_file).endswith(".java"):
+            if ref_family == "jvm" and ref_file_str.endswith(".java"):
                 # Calls arrive as ``~java.``, so this is a class or a variable.
                 same_name = simple_name_lookup.get(ref)
                 if same_name and all(d.type == "method" for d in same_name):
                     continue
 
-            file_key = f"{ref_file}:{ref}"
+            file_key = f"{ref_file_str}:{ref}"
             if (
                 reexport_credited_originals
                 and file_key not in self.defs
@@ -6737,31 +6830,33 @@ class Skylos:
                     elif method.simple_name.startswith("action_"):
                         method.references += 1
 
-        referenced_visitor_prefixes = tuple(
-            f"{name}."
+        referenced_class_names = {
+            name
             for name, definition in self.defs.items()
-            if definition.type == "class"
-            and definition.references > 0
+            if definition.type == "class" and definition.references > 0
             and name in verified_visitors
-        )
-        for definition in self.defs.values():
-            if definition.type not in ("method", "variable"):
-                continue
+        }
+        if referenced_class_names:
+            for definition in self.defs.values():
+                if definition.type not in ("method", "variable"):
+                    continue
 
-            if definition.references > 0:
-                continue
+                if definition.references > 0:
+                    continue
 
-            if not (
-                definition.simple_name.startswith("visit_")
-                or definition.simple_name.startswith("leave_")
-                or definition.simple_name.startswith("transform_")
-            ):
-                continue
+                if not (
+                    definition.simple_name.startswith("visit_")
+                    or definition.simple_name.startswith("leave_")
+                    or definition.simple_name.startswith("transform_")
+                ):
+                    continue
 
-            if referenced_visitor_prefixes and definition.name.startswith(
-                referenced_visitor_prefixes
-            ):
-                definition.references += 1
+                ancestor = definition.name
+                while "." in ancestor:
+                    ancestor = ancestor.rsplit(".", 1)[0]
+                    if ancestor in referenced_class_names:
+                        definition.references += 1
+                        break
 
         http_handler_metadata = {
             "protocol_version",
@@ -7136,6 +7231,7 @@ class Skylos:
         include_review_proofs=False,
         review_config=None,
         enable_dead_code=True,
+        include_bulk_context=True,
     ):
         from skylos.reporting.result_builder import build_analysis_result
 
@@ -7172,6 +7268,7 @@ class Skylos:
             include_review_proofs=include_review_proofs,
             review_config=review_config,
             enable_dead_code=enable_dead_code,
+            include_bulk_context=include_bulk_context,
         )
 
     @releases_python_ast_cache
@@ -7206,7 +7303,9 @@ class Skylos:
         changed_file_exclude_folders=None,
         config_exclude_folders=None,
         enable_dead_code=True,
-    ) -> str:
+        _return_dict=False,
+        _include_bulk_context=True,
+    ) -> str | dict:
         if not isinstance(path, (str, list, tuple)):
             raise TypeError(
                 f"path must be str, list, or tuple, got {type(path).__name__}"
@@ -7613,6 +7712,10 @@ class Skylos:
                     and not first_is_symlink
                 ):
                     try:
+                        from skylos.core.dependency_registry_coverage import (
+                            build_dependency_import_notes,
+                            dependency_registry_verification_check,
+                        )
                         from skylos.rules.ai_defect.manifest_dependency_hallucination import (
                             scan_manifest_dependency_hallucinations,
                         )
@@ -7620,11 +7723,42 @@ class Skylos:
                         manifest_findings = scan_manifest_dependency_hallucinations(
                             no_source_manifest_root,
                         )
+                        dep_notes = build_dependency_import_notes(
+                            manifest_findings=manifest_findings,
+                            project_ignore=project_ignore,
+                        )
+                        if dep_notes is not None:
+                            result["analysis_summary"]["dependency_imports"] = dep_notes
+                        reg_check = dependency_registry_verification_check(dep_notes)
+                        if (
+                            reg_check is not None
+                            and isinstance(self._ai_verification_checks, list)
+                        ):
+                            self._ai_verification_checks.append(reg_check)
                         for finding in manifest_findings:
                             if finding.get("rule_id") in project_ignore:
                                 continue
                             ai_defect_findings.append(finding)
-                    except Exception:
+                    except Exception as exc:
+                        if {"SKY-D222", "SKY-D225"} - project_ignore:
+                            result["analysis_errors"].append(
+                                _analysis_error_payload(
+                                    no_source_manifest_root,
+                                    exc,
+                                    kind="dependency_hallucination_scan_error",
+                                )
+                            )
+                            result["analysis_summary"]["analysis_error_count"] = len(
+                                result["analysis_errors"]
+                            )
+                            if isinstance(self._ai_verification_checks, list):
+                                from skylos.core.dependency_registry_coverage import (
+                                    dependency_registry_error_check,
+                                )
+
+                                self._ai_verification_checks.append(
+                                    dependency_registry_error_check()
+                                )
                         if os.getenv("SKYLOS_DEBUG"):
                             logger.error(
                                 "Manifest dependency scan failed", exc_info=True
@@ -7861,22 +7995,8 @@ class Skylos:
         self._module_names_by_file = modmap
 
         from skylos.analysis.implicit_refs import pattern_tracker
-        from skylos.analysis.implicit_refs import (
-            pattern_tracker as global_pattern_tracker,
-        )
 
-        global_pattern_tracker.known_refs.clear()
-        global_pattern_tracker.known_qualified_refs.clear()
-        global_pattern_tracker._compiled_patterns.clear()
-        global_pattern_tracker.f_string_patterns.clear()
-        global_pattern_tracker.coverage_hits.clear()
-        global_pattern_tracker.covered_files_lines.clear()
-        global_pattern_tracker._coverage_by_basename.clear()
-        global_pattern_tracker.traced_calls.clear()
-        global_pattern_tracker.traced_by_file.clear()
-        global_pattern_tracker._traced_by_basename.clear()
-        global_pattern_tracker.pattern_refs.clear()
-        global_pattern_tracker.reset_dynamic_refs()
+        pattern_tracker.reset()
         from skylos.rules.danger.danger_fs.path_flow import reset_containment_proofs
 
         reset_containment_proofs()
@@ -7893,7 +8013,7 @@ class Skylos:
             entrypoint_references = extract_entrypoint_references(project_root)
             for qname in entrypoint_qnames(entrypoint_references):
                 pyproject_entrypoint_qnames.add(qname)
-                global_pattern_tracker.known_qualified_refs.add(qname)
+                pattern_tracker.known_qualified_refs.add(qname)
             self._entrypoint_target_qnames = set()
             for module_name, attribute in entrypoint_references:
                 pyproject_entrypoint_modules.add(module_name)
@@ -7904,7 +8024,7 @@ class Skylos:
 
         coverage_path = project_root / ".coverage"
         if coverage_path.exists():
-            if global_pattern_tracker.load_coverage(str(coverage_path)):
+            if pattern_tracker.load_coverage(str(coverage_path)):
                 logger.info(
                     f"Loaded coverage data ({len(pattern_tracker.coverage_hits)} lines)"
                 )
@@ -8015,11 +8135,16 @@ class Skylos:
 
         try:
             start_phase(progress_callback, "file analysis", total=len(files))
+            raw_jobs = os.getenv("SKYLOS_JOBS", "0").strip()
+            try:
+                resolved_jobs = max(0, int(raw_jobs)) if raw_jobs else 0
+            except ValueError:
+                resolved_jobs = 0
             outs = run_proc_file_parallel(
                 files,
                 modmap,
                 extra_visitors=extra_visitors,
-                jobs=int(os.getenv("SKYLOS_JOBS", "0")),
+                jobs=resolved_jobs,
                 progress_callback=progress_callback,
                 custom_rules_data=custom_rules_data,
                 changed_files=changed_files,
@@ -8048,10 +8173,12 @@ class Skylos:
                     )
                 )
 
-            for file, out in counted_items(
-                zip(files, outs), progress_callback, "combining file results", len(files),
-                path_of=lambda item: item[0],
+            for idx, file in counted_items(
+                enumerate(files), progress_callback, "combining file results", len(files),
+                path_of=lambda item: item[1],
             ):
+                out = outs[idx]
+                outs[idx] = None
                 if isinstance(out, WorkerCrash):
                     timed_out = isinstance(out, WorkerTimeout)
                     analysis_errors.append(
@@ -8186,7 +8313,7 @@ class Skylos:
                     pattern_trackers[mod] = pattern_tracker_obj
                     # A process-pool worker returns its own tracker; serial
                     # analysis already wrote into the global one.
-                    global_pattern_tracker.merge(pattern_tracker_obj)
+                    pattern_tracker.merge(pattern_tracker_obj)
 
                 if file_inferred_types:
                     all_inferred_types.update(file_inferred_types)
@@ -8333,9 +8460,18 @@ class Skylos:
                             elif file_source_lines:
                                 src_lines = file_source_lines
                             else:
-                                src = Path(file).read_text(
-                                    encoding="utf-8", errors="ignore"
+                                src = read_project_text_no_symlink(
+                                    root,
+                                    Path(file),
+                                    max_bytes=MAX_SECRET_CONFIG_BYTES,
+                                    encoding="utf-8",
+                                    errors="ignore",
                                 )
+                                if src is None:
+                                    analysis_errors.append(
+                                        _secret_config_read_error_payload(Path(file))
+                                    )
+                                    continue
                                 src_lines = src.splitlines(True)
                             rel = str(Path(file).relative_to(root))
                             f_ignore = per_file_ignore_lines.get(str(file), set())
@@ -8403,6 +8539,7 @@ class Skylos:
                             )
                             check_diagnostics.append(_secret_analysis_failure(file, exc))
 
+            del outs
             if enable_secrets and _secrets_scan_ctx is not None:
                 start_phase(progress_callback, "configuration secrets")
                 scanned = set(secret_scanned_files)
@@ -8718,23 +8855,39 @@ class Skylos:
                             class_methods[class_name] = set()
                         class_methods[class_name].add(method_name)
 
-            for class_name, methods in class_methods.items():
-                if class_name in self._global_protocol_classes:
-                    continue
+            eligible_protocols = {
+                proto_name: proto_methods
+                for proto_name, proto_methods in self._global_protocol_method_names.items()
+                if proto_methods and len(proto_methods) >= 3
+            }
+            if eligible_protocols:
+                method_to_protocols = defaultdict(list)
+                for proto_name, proto_methods in eligible_protocols.items():
+                    for method_name in proto_methods:
+                        method_to_protocols[method_name].append(proto_name)
 
-                if class_name in self._global_protocol_implementers:
-                    continue
-
-                for protocol_methods in self._global_protocol_method_names.values():
-                    if not protocol_methods or len(protocol_methods) < 3:
+                for class_name, methods in class_methods.items():
+                    if class_name in self._global_protocol_classes:
                         continue
 
-                    matching = methods & protocol_methods
-                    match_ratio = len(matching) / len(protocol_methods)
+                    if class_name in self._global_protocol_implementers:
+                        continue
 
-                    if match_ratio >= 0.7 and len(matching) >= 3:
-                        self._duck_typed_implementers.add(class_name)
-                        break
+                    if len(methods) < 3:
+                        continue
+
+                    overlap_counts = Counter()
+                    for method_name in methods:
+                        for proto_name in method_to_protocols.get(method_name, ()):
+                            overlap_counts[proto_name] += 1
+
+                    for proto_name, match_count in overlap_counts.items():
+                        if match_count < 3:
+                            continue
+                        proto_len = len(eligible_protocols[proto_name])
+                        if (match_count / proto_len) >= 0.7:
+                            self._duck_typed_implementers.add(class_name)
+                            break
 
             class_names = {
                 (_reference_language_family(definition.filename), definition.name)
@@ -9079,6 +9232,9 @@ class Skylos:
                 progress_callback(0, 1, Path("PHASE: AI defect scan"))
 
             if enable_dependency_hallucinations:
+                dep_findings = None
+                manifest_findings = None
+                dep_py_file_count = 0
                 try:
                     from skylos.rules.ai_defect.dependency_hallucination import (
                         merge_repeated_dependency_findings,
@@ -9089,18 +9245,11 @@ class Skylos:
                     py_files = [
                         f for f in files if str(f).lower().endswith((".py", ".pyi", ".pyw"))
                     ]
+                    dep_py_file_count = len(py_files)
                     if py_files:
                         dep_findings = scan_python_dependency_hallucinations(
                             project_root, py_files
                         )
-                        unverified = getattr(dep_findings, "unverified_imports", {})
-                        if unverified:
-                            # Imports that could not be verified are a
-                            # summary note, never findings.
-                            self._dependency_import_notes = {
-                                "unverified_import_count": len(unverified),
-                                "unverified_imports": sorted(unverified)[:25],
-                            }
                         reported_dependencies = []
                         suppressed_before = len(all_suppressed)
                         _extend_unsuppressed_ai_defect_findings(
@@ -9119,7 +9268,26 @@ class Skylos:
                                 reported_dependencies, project_root
                             )
                         )
-                except Exception:
+                except Exception as exc:
+                    if dep_py_file_count and "SKY-D222" not in project_ignore:
+                        analysis_errors.append(
+                            _analysis_error_payload(
+                                project_root,
+                                exc,
+                                kind="dependency_hallucination_scan_error",
+                            )
+                        )
+                        if isinstance(self._ai_verification_checks, list):
+                            from skylos.core.dependency_registry_coverage import (
+                                dependency_registry_error_check,
+                            )
+
+                            self._ai_verification_checks.append(
+                                dependency_registry_error_check(
+                                    languages=("python",),
+                                    applicable_files=dep_py_file_count,
+                                )
+                            )
                     if os.getenv("SKYLOS_DEBUG"):
                         logger.error(traceback.format_exc())
 
@@ -9187,9 +9355,47 @@ class Skylos:
                         all_ai_defects=all_ai_defects,
                         all_suppressed=all_suppressed,
                     )
-                except Exception:
+                except Exception as exc:
+                    if {"SKY-D222", "SKY-D225"} - project_ignore:
+                        analysis_errors.append(
+                            _analysis_error_payload(
+                                project_root,
+                                exc,
+                                kind="dependency_hallucination_scan_error",
+                            )
+                        )
+                        if isinstance(self._ai_verification_checks, list):
+                            from skylos.core.dependency_registry_coverage import (
+                                dependency_registry_error_check,
+                            )
+
+                            self._ai_verification_checks.append(
+                                dependency_registry_error_check()
+                            )
                     if os.getenv("SKYLOS_DEBUG"):
                         logger.error(traceback.format_exc())
+
+                from skylos.core.dependency_registry_coverage import (
+                    build_dependency_import_notes,
+                    dependency_registry_verification_check,
+                )
+
+                dep_notes = build_dependency_import_notes(
+                    dep_findings=dep_findings,
+                    manifest_findings=manifest_findings,
+                    project_ignore=project_ignore,
+                )
+                if dep_notes is not None:
+                    self._dependency_import_notes = dep_notes
+                reg_check = dependency_registry_verification_check(
+                    dep_notes,
+                    applicable_files=dep_py_file_count,
+                )
+                if (
+                    reg_check is not None
+                    and isinstance(self._ai_verification_checks, list)
+                ):
+                    self._ai_verification_checks.append(reg_check)
 
             _ai_py_files = [
                 f for f in files if str(f).lower().endswith((".py", ".pyi", ".pyw"))
@@ -10786,6 +10992,7 @@ class Skylos:
             include_review_proofs=include_review_proofs,
             review_config=project_cfg,
             enable_dead_code=enable_dead_code,
+            include_bulk_context=_include_bulk_context,
         )
         result["analysis_summary"]["enum_member_analysis"] = enum_member_coverage
         result["analysis_summary"]["namespace_member_analysis"] = (
@@ -10866,6 +11073,8 @@ class Skylos:
             | normalize_rule_ids(required_config_rules),
         )
 
+        if _return_dict:
+            return result
         return json.dumps(result, indent=2)
 
 
@@ -11050,7 +11259,9 @@ def analyze(
     changed_file_exclude_folders=None,
     config_exclude_folders=None,
     enable_dead_code=True,
-) -> str:
+    _return_dict=False,
+    _include_bulk_context=True,
+) -> str | dict:
     return Skylos().analyze(
         path,
         thr=conf,
@@ -11080,6 +11291,8 @@ def analyze(
         changed_file_exclude_folders=changed_file_exclude_folders,
         config_exclude_folders=config_exclude_folders,
         enable_dead_code=enable_dead_code,
+        _return_dict=_return_dict,
+        _include_bulk_context=_include_bulk_context,
     )
 
 

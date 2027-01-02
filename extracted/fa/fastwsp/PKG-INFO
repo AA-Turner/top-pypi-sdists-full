@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fastwsp
-Version: 0.9.24
+Version: 0.9.25
 License-File: LICENSE
 License-File: NOTICE
 Summary: Weight-space programming without a training loop: small feed-forward networks written, read, grown, repaired and measured directly in their weights, in exact arithmetic. Python bindings to the Rust library.

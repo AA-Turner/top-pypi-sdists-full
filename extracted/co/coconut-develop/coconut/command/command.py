@@ -115,6 +115,8 @@ from coconut.util import (
     disabled_gc,
     discard_output,
     noop_ctx,
+    checksum,
+    retry_if_in_use,
     univ_open,
     get_ai_docs,
     get_source_encoding,
@@ -134,6 +136,7 @@ from coconut.util import (
     write_atomically,
     first_import_time,
     native_filename,
+    split_lines,
 )
 from coconut.command.util import (
     clean_pasted_code,
@@ -268,6 +271,7 @@ class Command(object):
     raise_errors = False  # whether to raise errors rather than showing them and exiting (as for compiling a module when it's imported)
     profile = False  # corresponds to --profile flag
     dest_to_source = {}  # maps compiled file paths to their Coconut source paths
+    watched_files = None  # with --watch, maps compiled file paths to what's known about what's in them (see note_compiled)
     dirs_missing_init = frozenset()  # the directories that --strict has already warned about not having an __init__
 
     prompt = Prompt()
@@ -699,10 +703,11 @@ class Command(object):
                     args.watch
                     or args.profile
                 )
+                self.watched_files = {} if args.watch else None
                 with self.running_jobs(exit_on_error=exit_on_error):
                     for kwargs in all_compile_path_kwargs:
                         filepaths += self.compile_path(**kwargs)
-                stale_paths = self.warn_stale_files(all_compile_path_kwargs)
+                stale_paths, _ = self.warn_stale_files(all_compile_path_kwargs)
 
                 # run type checking on compiled files
                 # (with --watch, files that don't compile get checked once they do)
@@ -880,7 +885,9 @@ class Command(object):
                 dest=processed_dest,
                 package=package,
                 run=True,
-                force=args.force,
+                # (so it's up to date by now, even with --force)
+                force=False,
+                already_compiled=True,
             ))
 
         # compile_path kwargs
@@ -973,8 +980,9 @@ class Command(object):
         return [destpath for destpath in destpaths if destpath is not None]
 
     def warn_stale_files(self, all_compile_path_kwargs, already_shown=()):
-        """Warn about what's still there from Coconut files that were deleted or renamed (other than what's in already_shown), which
-        can still be imported, in the directories that have just been compiled to, and return a set of all of it."""
+        """Delete (with --watch, if it's certain that nothing else is there; see delete_compiled_file) or warn about (other than what's
+        in already_shown) what's still there from Coconut files that were deleted or renamed, which can still be imported, in the
+        directories that have just been compiled to. Returns (the set of what's left, the list of what was deleted)."""
         source_dirs = OrderedDict()
         for kwargs in all_compile_path_kwargs:
             # (what's compiled in order to run it is in __coconut_cache__, where the import hook handles this)
@@ -984,6 +992,9 @@ class Command(object):
         stale_files = OrderedDict()
         for dest_dir in source_dirs:
             stale_files.update(stale_compiled_files_in(dest_dir, source_dirs[dest_dir]))
+        deleted = [path for path, source_path in stale_files.items() if self.delete_compiled_file(path, source_path)]
+        for path in deleted:
+            del stale_files[path]
         new_files = [(path, source_path) for path, source_path in stale_files.items() if path not in already_shown]
         if len(new_files) == 1:
             (path, source_path), = new_files
@@ -1000,7 +1011,73 @@ class Command(object):
                 ),
                 extra="if you deleted or renamed them, delete what they were compiled to too, since it can still be imported",
             )
-        return set(stale_files)
+        return set(stale_files), deleted
+
+    def note_compiled(self, destpath, codepath, compiled, recompile=None):
+        """With --watch, keep track of what's in a compiled file, and what it was compiled from, for delete_compiled_file. If it was
+        already there, so that it could have been edited since it was compiled, recompile is a function that compiles it again."""
+        if self.watched_files is not None:
+            codepath = os.path.abspath(codepath)
+            source_paths, old_checksum, recompiles = self.watched_files.get(fixpath(destpath), (frozenset(), None, {}))
+            compiled_checksum = checksum(compiled.encode(default_encoding))
+            if recompile is None:
+                recompiles = {}
+            elif compiled_checksum != old_checksum:
+                recompiles = {codepath: recompile}
+            # (it could be from any of the files that get compiled there, each of which gives something different, since it has its name)
+            elif recompiles:
+                recompiles = recompiles.copy()
+                recompiles[codepath] = recompile
+            # (the paths of everything that's been compiled there, the checksum of what's there, {path: recompile} if it was already there)
+            self.watched_files[fixpath(destpath)] = (source_paths | {codepath}, compiled_checksum, recompiles)
+
+    def compiles_to(self, recompile, compiled):
+        """Whether the given function, which compiles something, gives exactly the given compiled code (without showing anything)."""
+        old_quiet, logger.quiet = logger.quiet, True
+        try:
+            with logger.collect_warnings():
+                return recompile() == compiled
+        except Exception:
+            logger.log_exc()
+            return False
+        finally:
+            logger.quiet = old_quiet
+
+    def delete_compiled_file(self, path, source_path):
+        """With --watch, delete what the given Coconut file, which is gone, was compiled to, but only if it's certain that that's all that
+        would be lost: we have to have compiled it (or found that it was up to date, and that compiling the same source again gives
+        exactly what's in it), nothing can have changed it since then, and everything else that was compiled to the same path has to
+        be gone too. Returns whether it was deleted."""
+        if self.watched_files is None:
+            return False
+        source_paths, compiled_checksum, recompiles = self.watched_files.get(fixpath(path), (frozenset(), None, {}))
+        try:
+            if (
+                os.path.abspath(source_path) not in source_paths
+                or os.path.basename(path) == "__coconut__.py"
+                # (a broken link could be to something that's only gone for now)
+                or any(os.path.lexists(old_path) for old_path in source_paths)
+                or os.path.islink(path)
+            ):
+                return False
+            with univ_open(path, "r") as opened:
+                compiled = opened.read()
+            if gethash(compiled) is None or checksum(compiled.encode(default_encoding)) != compiled_checksum:
+                return False
+            # (someone who's moving to plain Python could have edited it before this started, and kept the line with its hash)
+            if recompiles:
+                if not any(self.compiles_to(recompile, compiled) for _, recompile in sorted(recompiles.items())):
+                    return False
+                self.watched_files[fixpath(path)] = (source_paths, compiled_checksum, {})
+                # (which could have taken long enough for any of the above to change)
+                return self.delete_compiled_file(path, source_path)
+            retry_if_in_use(lambda: os.remove(path))
+        except (OSError, IOError, ValueError):
+            logger.log_exc()
+            return False
+        del self.watched_files[fixpath(path)]
+        logger.show_tabulated("Deleted", showpath(path), "(since " + os.path.basename(source_path) + ", which it was compiled from, is gone).")
+        return True
 
     def coconut_files_in(self, source, exts=code_exts):
         """Get the paths of the Coconut files (or the ones with other exts) in the given file or folder (skipping hidden folders and
@@ -1022,8 +1099,8 @@ class Command(object):
         """Show what formatting the given code would change."""
         import difflib  # (here since most commands don't need it, and starting up should be fast)
         logger.print("".join(difflib.unified_diff(
-            code.splitlines(True),
-            formatted.splitlines(True),
+            split_lines(code, keep_newlines=True),
+            split_lines(formatted, keep_newlines=True),
             fromfile=shown_path,
             tofile=shown_path + " (formatted)",
         )).rstrip("\n"))
@@ -1232,8 +1309,9 @@ class Command(object):
             ln = contents.count(b"\n", 0, getattr(err, "start", 0)) + 1
         raise CoconutSyntaxError(message, ln=ln, filename=shown_path)
 
-    def compile(self, codepath, destpath=None, package=False, run=False, force=False, show_unchanged=True, handling_exceptions_kwargs={}, callback=None, in_package=True, source_dir=None):
-        """Compile a source Coconut file to a destination Python file (source_dir is the directory being compiled that it's in, if any)."""
+    def compile(self, codepath, destpath=None, package=False, run=False, force=False, show_unchanged=True, handling_exceptions_kwargs={}, callback=None, in_package=True, source_dir=None, already_compiled=False):
+        """Compile a source Coconut file to a destination Python file (source_dir is the directory being compiled that it's in, if any, and
+        already_compiled is for when this has just compiled it, and so has already shown it)."""
         code = self.read_source(codepath)
 
         # the package level is needed even when not writing (e.g. with --no-write)
@@ -1245,12 +1323,25 @@ class Command(object):
             if package is True and package_level == 0:
                 self.create_package(destdir)
 
-        foundhash = None if force else self.has_hash_of(destpath, code, package_level)
-        if foundhash:
-            if show_unchanged:
+        parse_kwargs = dict(
+            codepath=codepath,
+            destpath=destpath,
+        )
+        if package is True:
+            parse_method = "parse_package"
+            parse_kwargs["package_level"] = package_level
+        elif package is False:
+            parse_method = "parse_file"
+        else:
+            raise CoconutInternalException("invalid value for package", package)
+
+        unchanged_compiled = None if force else self.has_hash_of(destpath, code, package_level)
+        if unchanged_compiled:
+            self.note_compiled(destpath, codepath, unchanged_compiled, lambda: getattr(self.comp, parse_method)(code, use_cache=False, **parse_kwargs))
+            if show_unchanged and not already_compiled:
                 logger.show_tabulated("Left unchanged", showpath(destpath), "(pass --force to overwrite).")
-            if self.display:
-                logger.print(foundhash)
+            if self.display and not already_compiled:
+                logger.print(unchanged_compiled)
             if run:
                 self.execute_file(destpath)
             if callback is not None:
@@ -1277,6 +1368,7 @@ class Command(object):
                     logger.show_tabulated("Compiled", showpath(codepath), "without writing to file.")
                 else:
                     write_atomically(destpath, compiled)
+                    self.note_compiled(destpath, codepath, compiled)
                     self.remove_recorded_err(destpath)
                     logger.show_tabulated("Compiled to", showpath(destpath), ".")
                 if self.display:
@@ -1291,17 +1383,7 @@ class Command(object):
                 if callback is not None:
                     callback(destpath)
 
-            parse_kwargs = dict(
-                codepath=codepath,
-                destpath=destpath,
-                use_cache=self.use_cache,
-            )
-            if package is True:
-                self.submit_comp_job(codepath, inner_callback, syntax_err_callback, handling_exceptions_kwargs, "parse_package", code, package_level=package_level, **parse_kwargs)
-            elif package is False:
-                self.submit_comp_job(codepath, inner_callback, syntax_err_callback, handling_exceptions_kwargs, "parse_file", code, **parse_kwargs)
-            else:
-                raise CoconutInternalException("invalid value for package", package)
+            self.submit_comp_job(codepath, inner_callback, syntax_err_callback, handling_exceptions_kwargs, parse_method, code, use_cache=self.use_cache, **parse_kwargs)
 
     def get_package_level(self, codepath, in_package=True, source_dir=None):
         """Get the relative level to the base directory of the package (which there has to be one of if in_package).
@@ -1572,7 +1654,7 @@ class Command(object):
             sys.exit(self.exit_code)
 
     def has_hash_of(self, destpath, code, package_level):
-        """Determine if a file has the hash of the code."""
+        """Get the compiled code in a file if it has the hash of the code (or else False)."""
         if destpath is not None and os.path.isfile(destpath):
             with univ_open(destpath, "r") as opened:
                 compiled = opened.read()
@@ -1580,7 +1662,7 @@ class Command(object):
             if hashash is not None:
                 newhash = self.settings.genhash(code, package_level)
                 if hashash == newhash:
-                    return True
+                    return compiled
                 logger.log("old __coconut_hash__", hashash, "!= new __coconut_hash__", newhash)
         return False
 
@@ -1869,7 +1951,7 @@ class Command(object):
     def execute(self, compiled=None, path=None, use_eval=False, allow_show=True, filename=None, register_errors=False, source=None, source_path=None):
         """Execute compiled code.
 
-        If register_errors, an error in the code (that doesn't exit) still makes Coconut's exit code 1.
+        If register_errors, an error in the code (that doesn't exit), or that type checking finds in it, still makes Coconut's exit code 1.
         The Coconut source the code was compiled from (or the path to it), if given with a filename,
         lets tracebacks show the Coconut source that each line of the code came from."""
         self.check_runner(argv_source_path=path or "")
@@ -1907,7 +1989,7 @@ class Command(object):
                 ignore_compile_warnings=self.comp.compiled_code_runs_here(),
             )
 
-            self.run_type_checking(code=self.runner.was_run_code())
+            self.run_type_checking(code=self.runner.was_run_code(), register_errors=register_errors)
 
     def run_module(self, module, source=None):
         """Run the given module, whose source (see find_module_source) has been compiled, with python -m, passing it any --argv arguments."""
@@ -2048,9 +2130,10 @@ class Command(object):
         self.paths_with_pyright_errs = frozenset()
         self.pyright_keys = {}
 
-    def run_type_checking(self, paths=(), code=None, project_paths=None):
+    def run_type_checking(self, paths=(), code=None, project_paths=None, register_errors=False):
         """Run type-checking on the given paths / code. If the paths are only some of the ones in a project that's being checked,
-        project_paths should be all of them, so that they can import each other as they can when all of them are checked."""
+        project_paths should be all of them, so that they can import each other as they can when all of them are checked.
+        Errors in the paths, but only if register_errors for ones in the code, make Coconut's exit code 1."""
         if not self.type_checking:
             return
         # (here and below, these are only imported once they're needed, since most uses of Coconut don't do any type-checking)
@@ -2138,6 +2221,7 @@ class Command(object):
                 else:
                     if code is None:  # file
                         logger.printerr(line)
+                    if code is None or register_errors:
                         if any(infix in line or line.endswith(infix.rstrip()) for infix in mypy_err_infixes):
                             self.register_exit_code(errmsg="MyPy error")
                     if line not in self.mypy_errs:
@@ -2456,7 +2540,7 @@ class Command(object):
                 continue
             if source_path not in source_lines_cache:
                 try:
-                    source_lines_cache[source_path] = read_text(source_path).splitlines()
+                    source_lines_cache[source_path] = split_lines(read_text(source_path))
                 except IOError:
                     source_lines_cache[source_path] = []
             source_lines = source_lines_cache[source_path]
@@ -2491,7 +2575,7 @@ class Command(object):
         if compiled_path not in compiled_lines_cache:
             try:
                 with univ_open(compiled_path, "r") as compiled_file:
-                    compiled_lines_cache[compiled_path] = compiled_file.read().splitlines()
+                    compiled_lines_cache[compiled_path] = split_lines(compiled_file.read())
             except IOError:
                 compiled_lines_cache[compiled_path] = []
         compiled_lines = compiled_lines_cache[compiled_path]
@@ -2540,7 +2624,7 @@ class Command(object):
         key = ("source", source_path)
         if key not in compiled_lines_cache:
             try:
-                compiled_lines_cache[key] = read_text(source_path).splitlines()
+                compiled_lines_cache[key] = split_lines(read_text(source_path))
             except IOError:
                 compiled_lines_cache[key] = []
         return compiled_lines_cache[key]
@@ -2887,11 +2971,13 @@ class Command(object):
                 return
             while not compiled.empty():
                 to_check.append(compiled.get())
-            paths = sorted(set(path for path, _ in to_check))
+            # (what was compiled could have been deleted since then, as its source was)
+            paths = sorted(set(path for path, _ in to_check if path is not None and os.path.isfile(path)))
             project_paths.extend(path for path in paths if path not in project_paths)
             changed_paths.update(paths)
             with handling_type_checking_exceptions():
-                self.run_type_checking(paths, project_paths=[path for path in project_paths if os.path.isfile(path)])
+                if paths:
+                    self.run_type_checking(paths, project_paths=[path for path in project_paths if os.path.isfile(path)])
             # (only now, so that a file that's saved again while it's being checked doesn't change what its errors point to)
             for _, callback in to_check:
                 callback()
@@ -2924,10 +3010,14 @@ class Command(object):
                             type_check()
                         else:
                             time.sleep(watch_interval)
-                        # (editors can save a file by deleting it and then making it again)
-                        if removed_at[0] is not None and time.time() - removed_at[0] >= watch_removed_delay:
+                        # (editors can save a file by deleting it and then making it again, as can Git when it's checking something out)
+                        if removed_at[0] is not None and time.time() - removed_at[0] >= watch_removed_delay and not compiling:
                             removed_at[0] = None
-                            stale_paths = self.warn_stale_files(all_compile_path_kwargs, already_shown=stale_paths)
+                            # (if something that's gone comes back right as what it was compiled to is deleted, it gets compiled after that)
+                            with compile_lock:
+                                stale_paths, deleted = self.warn_stale_files(all_compile_path_kwargs, already_shown=stale_paths)
+                            # (what imports what was deleted could have errors now)
+                            changed_paths.update(deleted)
                 except KeyboardInterrupt:
                     interrupted[0] = True
                 finally:

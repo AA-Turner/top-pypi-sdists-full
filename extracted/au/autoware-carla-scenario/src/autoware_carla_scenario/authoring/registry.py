@@ -45,7 +45,7 @@ from ..seed import MAX_SEED
 
 # Free to import: `route.model` is the route search as data, which the editor
 # reads with no map (route/__init__.py).  A placement's sides are its own.
-from ..route.model import PLACEMENT_SIDES, TRAFFIC_SIDES
+from ..route.model import PLACEMENT_SIDE_ALIASES, PLACEMENT_SIDES, TRAFFIC_SIDES
 from dataclasses import dataclass, replace
 from collections.abc import Iterator
 from typing import Any, Literal, Optional
@@ -225,10 +225,20 @@ ConstraintKind = Literal["leaf", "composite", "wrapper"]
 
 @dataclass(frozen=True)
 class SelectOption:
-    """One choice of a ``select`` field."""
+    """One choice of a ``select`` field.
+
+    Attributes:
+        value: What the document holds for it.
+        label: How the editor shows it.
+        aliases: Other words a document may write for it, read as *value*
+            where the document is read (``offside`` for a placement's
+            ``opposite``, ``route.model.PLACEMENT_SIDE_ALIASES``); the
+            editor offers *value* only.
+    """
 
     value: str
     label: str
+    aliases: tuple[str, ...] = ()
 
 
 #: What a lanelet-valued field names: where something starts, where something is
@@ -691,20 +701,32 @@ _SIDE_LABELS: dict[str, str] = {
     "kerb": "The kerb side",
     "opposite": "The opposite-traffic side",
 }
+
+
+def _side_option(side: str) -> SelectOption:
+    """The option for *side*, one of ``route.model.PLACEMENT_SIDES``, with
+    the other words a placement takes for it
+    (``route.model.PLACEMENT_SIDE_ALIASES``: ``offside`` for ``opposite``)."""
+    aliases = tuple(
+        alias for alias, named in PLACEMENT_SIDE_ALIASES.items() if named == side
+    )
+    return SelectOption(side, _SIDE_LABELS[side], aliases)
+
+
 #: ``route.model.TRAFFIC_SIDES``: sides a placement names by the traffic,
 #: which the map resolves to the left or the right lane by lane.
 _TRAFFIC_SIDE_OPTIONS: tuple[SelectOption, ...] = tuple(
-    SelectOption(side, _SIDE_LABELS[side]) for side in TRAFFIC_SIDES
+    _side_option(side) for side in TRAFFIC_SIDES
 )
 _TRAFFIC_SIDE_HELP = (
     "kerb: the side away from the lane's opposite traffic (the left in "
-    "left-hand traffic, the right in right-hand); opposite: the side towards "
-    "it.  Read off the map where it is placed, so the document runs on either."
+    "left-hand traffic, the right in right-hand); opposite (or offside): the "
+    "side towards it.  Read off the map where it is placed, so the document runs on either."
 )
 #: A placement's side (``route.model.PLACEMENT_SIDES``): the left, the
 #: right, or by the traffic.
 _PLACEMENT_SIDES: tuple[SelectOption, ...] = tuple(
-    SelectOption(side, _SIDE_LABELS[side]) for side in PLACEMENT_SIDES
+    _side_option(side) for side in PLACEMENT_SIDES
 )
 
 #: Mirrors ``hils.protocol.LINK_DIRECTIONS`` (same reason as above).
@@ -718,6 +740,13 @@ _LINK_DIRECTIONS: tuple[SelectOption, ...] = (
 _TURN_DIRECTIONS: tuple[SelectOption, ...] = (
     *_DIRECTIONS,
     SelectOption("straight", "Straight"),
+)
+
+#: The Turn at Junction card also turns round in it (``TurnDirection.U_TURN``,
+#: #3608) -- another vehicle, not the ego.
+_JUNCTION_TURNS: tuple[SelectOption, ...] = (
+    *_TURN_DIRECTIONS,
+    SelectOption("u_turn", "U-turn (not the ego)"),
 )
 
 
@@ -755,7 +784,7 @@ def _coordinate_system_field(route: bool = False) -> FieldSpec:
             "it (Component: longitudinal or lateral), following it through a "
             "turn: whether a road user crossing the road the route turns into "
             "is in the ego's way, and ahead of it.  It needs the scenario's "
-            "route."
+            "route search."
         )
     return FieldSpec(
         name="measure",
@@ -833,7 +862,7 @@ def _tolerance_field(unit: str, example: str) -> FieldSpec:
     )
 
 
-def _edge_to_edge_field() -> FieldSpec:
+def _edge_to_edge_field(along_road: bool = False) -> FieldSpec:
     """Return the bounding-box-versus-centres switch.
 
     Shared because the choice means the same thing wherever a distance is
@@ -845,7 +874,17 @@ def _edge_to_edge_field() -> FieldSpec:
     measurement runs *between*, so as a bare boolean it tells a reader nothing
     about bounding boxes; the mapping belongs in the transpiler, next to the
     other names it translates, rather than in the vocabulary an author reads.
+
+    *along_road* says the condition can be measured along the road too, and
+    between the boxes there (an entity distance's, #4661; a time to
+    collision's, #4665): the help says how.
     """
+    road = (
+        "  Along the road, each box's reach along the way the subject faces "
+        "comes off (across the subject's lane, its reach across it)."
+        if along_road
+        else ""
+    )
     return FieldSpec(
         name="edge_to_edge",
         label="Between bounding boxes",
@@ -856,8 +895,7 @@ def _edge_to_edge_field() -> FieldSpec:
             "Measure between the vehicles' bounding boxes rather than between "
             "their centres.  The difference is about a vehicle length, which "
             "matters most where the answer is a handful of seconds.  This is "
-            "OpenSCENARIO's freespace, and it cannot be combined with "
-            "measuring along the road."
+            "OpenSCENARIO's freespace." + road
         ),
     )
 
@@ -1668,6 +1706,11 @@ register_action_spec(
         category="Vehicle / Motion",
         builder="build_turn_action",
         target="..actions:TurnAction",
+        argmap=(
+            ("speed_ms", "speed"),
+            ("radius_m", "radius"),
+            ("distance_after_m", "distance_after"),
+        ),
         visual_kind="instant",
         fields=(
             FieldSpec(
@@ -1675,7 +1718,15 @@ register_action_spec(
                 label="Direction",
                 kind="select",
                 default="left",
-                options=_TURN_DIRECTIONS,
+                options=_JUNCTION_TURNS,
+                help=(
+                    "U-turn: turn round in the junction -- through a path "
+                    "of the map's there that turns round (165 degrees or "
+                    "more, whichever road it leads onto), else along a turn "
+                    "laid from the end of the approach lane to the lane "
+                    "beside it running the other way.  Another vehicle only, "
+                    "not the ego."
+                ),
             ),
             FieldSpec(
                 name="search_distance",
@@ -1687,8 +1738,63 @@ register_action_spec(
                 required=False,
                 help="How far ahead to look for the next junction.",
             ),
+            FieldSpec(
+                name="speed_ms",
+                label="U-turn speed",
+                kind="number",
+                exclusive_minimum=0.0,
+                # actions.turn.DEFAULT_U_TURN_SPEED_MS: the registry imports
+                # no action.
+                default=3.0,
+                unit="m/s",
+                required=False,
+                help=(
+                    "A U-turn only (ignored by a left, right or straight "
+                    "turn): how fast it goes, from when the card fires, along "
+                    "its lane to the junction, round and on after -- so "
+                    "trigger it near the junction."
+                ),
+            ),
+            FieldSpec(
+                name="radius_m",
+                label="U-turn radius",
+                kind="number",
+                # actions.u_turn.MIN_RADIUS_M.
+                minimum=1.0,
+                default=None,
+                required=False,
+                unit="m",
+                help=(
+                    "A U-turn where the map has no U-turn lanelet (ignored "
+                    "otherwise): the tightest radius the vehicle turns at, "
+                    "1 m at least and at most half the distance across "
+                    "between the two lanes' centrelines.  Turning round takes "
+                    "twice it across, so a junction with less room is refused "
+                    "(no three-point turn).  Leave empty for the largest that "
+                    "fits."
+                ),
+            ),
+            FieldSpec(
+                name="distance_after_m",
+                label="Distance after U-turn",
+                kind="number",
+                minimum=0.0,
+                # actions.turn.DEFAULT_U_TURN_DISTANCE_AFTER_M.
+                default=10.0,
+                required=False,
+                unit="m",
+                help=(
+                    "A U-turn only (ignored by a left, right or straight "
+                    "turn): how far it goes on along the lane it turned "
+                    "round onto before it stops."
+                ),
+            ),
         ),
-        description="Route the actor through the next junction in a direction.",
+        description=(
+            "Route the actor through the next junction in a direction, or "
+            "turn it round there (U-turn: another vehicle only, placed along "
+            "the path at a speed, its indicator on, and stopped after it)."
+        ),
     )
 )
 
@@ -2326,6 +2432,37 @@ register_action_spec(
     )
 )
 
+
+def _relative_to_field(takes: str) -> FieldSpec:
+    """A Spawn or Teleport card's ``relative_to``: a place against where
+    another entity is when the card fires (#4525), in its frame or along its
+    lane; it takes the place of *takes*."""
+    return FieldSpec(
+        name="relative_to",
+        label="Relative to an entity",
+        kind="record",
+        default=None,
+        required=False,
+        help=(
+            "A place against where another entity is as the card fires, "
+            f"taking the place of {takes}: dx, dy in its frame (m ahead, m "
+            "to its left), or d_lane, ds, offset along its lane (lanes "
+            "across, +1 left; m on along it; m left of that lane's centre) "
+            "-- one form, not both. dyaw turns it from the entity's heading "
+            "or the lane (rad, counter-clockwise). Not the entity placed."
+        ),
+        item_fields=(
+            FieldSpec("entity", "Entity", "entity", None),
+            FieldSpec("dx", "Ahead", "number", None, unit="m", required=False),
+            FieldSpec("dy", "Left", "number", None, unit="m", required=False),
+            FieldSpec("d_lane", "Lanes across", "int", None, required=False),
+            FieldSpec("ds", "Along its lane", "number", None, unit="m", required=False),
+            FieldSpec("offset", "Offset", "number", None, unit="m", required=False),
+            FieldSpec("dyaw", "Turned", "number", None, unit="rad", required=False),
+        ),
+    )
+
+
 register_action_spec(
     ActionSpec(
         type_id="teleport",
@@ -2338,7 +2475,7 @@ register_action_spec(
         builds=(
             BuiltArgument(
                 kwarg="position",
-                target="..coordinate:Lanelet2Pose",
+                target="..trajectory.authoring:authored_place",
                 parts=(
                     BuiltPart(
                         args=(
@@ -2346,18 +2483,23 @@ register_action_spec(
                             ("s", "s"),
                             ("t", "t"),
                             ("heading", "heading"),
+                            ("relative_to", "relative_to"),
                         ),
                     ),
                 ),
             ),
         ),
         fields=(
+            _relative_to_field("lanelet, s, t and heading"),
             FieldSpec(
                 name="lanelet_id",
                 label="Lanelet",
                 kind="lanelet",
                 default=0,
-                help="The lanelet the entity is put on.",
+                help=(
+                    "The lanelet the entity is put on; 0 with a place "
+                    "relative to an entity."
+                ),
             ),
             FieldSpec(name="s", label="s", kind="number", default=0.0, unit="m"),
             FieldSpec(
@@ -2430,12 +2572,14 @@ register_action_spec(
                             ("t", "t"),
                             ("heading", "heading"),
                             ("route_vertex", "route_pose"),
+                            ("relative_to", "relative_to"),
                         ),
                     ),
                 ),
             ),
         ),
         fields=(
+            _relative_to_field("lanelet, s, t, heading and route pose"),
             FieldSpec(
                 name="route_pose",
                 label="Route pose",
@@ -4449,7 +4593,8 @@ register_action_spec(
                 required=False,
                 help=(
                     "One vertex per line, 'kind key=value ...': "
-                    "lane ds= offset= d_lane= side= yaw= anchor= gap= ref= | "
+                    "lane ds= offset= d_lane= side= yaw= anchor= gap= ref= "
+                    "lateral_speed= lateral_acceleration= | "
                     "opposite ds= lane= offset= side= yaw= anchor= gap= ref= | "
                     "crossing junction= "
                     "approach=same|left|right|opposite|kerb|offside distance= "
@@ -4476,7 +4621,15 @@ register_action_spec(
                     "from the boxes as spawned.  A lane or crossing "
                     "vertex's offset=kerb_pass side=kerb (or side=opposite, as "
                     "route.kerb_pass.side) rides in the middle of the room "
-                    "route.kerb_pass leaves on that side.  "
+                    "route.kerb_pass leaves on that side.  A lane vertex "
+                    "after the first with lateral_speed= (m/s) and/or "
+                    "lateral_acceleration= (m/s2) is a lane shift: the "
+                    "stretch arriving at it is the quickest sideways move "
+                    "from the vertex before that keeps within them at the "
+                    "run's speed (Speed, else the entity's own), the vertex "
+                    "moved on along the route as far as the move takes "
+                    "(Follow or Position mode, no time reference or "
+                    "waypoint conditions).  "
                     "Placed when the action starts."
                 ),
             ),
@@ -4746,6 +4899,7 @@ register_action_spec(
                     SelectOption("straight", "Straight"),
                     SelectOption("kerb", "Towards the kerb"),
                     SelectOption("offside", "Across opposite traffic"),
+                    SelectOption("u_turn", "U-turn"),
                 ),
                 help="Which way the path turns.",
             ),
@@ -4961,7 +5115,7 @@ register_condition_spec(
             # Both of these change what the threshold means, so a card that
             # left them out drew a longitudinal edge-to-edge gap and a
             # Euclidean centre distance identically.
-            details=("measure", "distance_type", "edge_to_edge"),
+            details=("measure", "distance_type", "edge_to_edge", "in_its_lane"),
         ),
         fields=(
             _entity_field("source", "Subject"),
@@ -4986,13 +5140,14 @@ register_condition_spec(
                     "Which part of the straight-line separation is meant.  A "
                     "car in the next lane is 20 m away in a straight line and "
                     "2 m away longitudinally, and following-distance and "
-                    "cut-in scenarios mean the second.  Along the road is "
-                    "one-dimensional: it reads the distance along the road "
-                    "with Straight line or Along the subject, and has no "
-                    "Across the subject component."
+                    "cut-in scenarios mean the second.  Along the road, "
+                    "Straight line and Along the subject both read the "
+                    "distance along the road, and Across the subject how far "
+                    "the target is across the subject's lane: beside it, "
+                    "within half a lane, is 1.75 m or less."
                 ),
             ),
-            _edge_to_edge_field(),
+            _edge_to_edge_field(along_road=True),
             FieldSpec(
                 name="signed",
                 label="Ahead (+) or behind (-)",
@@ -5003,11 +5158,29 @@ register_condition_spec(
                     "Which side of the subject the target is on.  Along the "
                     "road: how far the target is ahead of the subject, the way "
                     "the subject faces, negative behind it -- so -30 with at "
-                    "most reads at least 30 m behind.  Along or across the "
+                    "most reads at least 30 m behind; across the subject's "
+                    "lane, to the lane's left positive.  Along or across the "
                     "subject, or along or across the route: ahead (or to its "
                     "left) positive, behind (or to its right) negative; with "
                     "the extents counted, a target wholly ahead of the "
                     "subject's front is above 0."
+                ),
+            ),
+            FieldSpec(
+                name="in_its_lane",
+                label="Only in the subject's lane",
+                kind="bool",
+                default=False,
+                required=False,
+                help=(
+                    "In the lane frame only: measure only while the target is "
+                    "in the subject's lane, ahead or behind it (a lane the one "
+                    "behind reaches without changing lanes; across the lane, "
+                    "the subject's lane straight on), and hold nothing while "
+                    "it is in a lane beside -- as scenario_simulator_v2 "
+                    "measures along or across the lane by its default "
+                    "routing.  Off: along the road whichever lane each is in, "
+                    "across it in the subject's lane or a lane beside."
                 ),
             ),
             _tolerance_field("m", "0.5 m"),
@@ -5759,7 +5932,7 @@ register_condition_spec(
                 name="seconds", label="TTC", kind="number", default=4.0, unit="s"
             ),
             _coordinate_system_field(),
-            _edge_to_edge_field(),
+            _edge_to_edge_field(along_road=True),
             _tolerance_field("s", "0.1 s"),
         ),
         description=(
@@ -6089,7 +6262,8 @@ register_condition_spec(
                     "junction:K:entry, junction:K:exit, junction:K:centre or "
                     "cross:K:<approach>[:<turn>[:<path>]] -- where that path "
                     "through junction K crosses the route (K from 0; a path "
-                    "only after left, right or straight)."
+                    "only after a turn: left, right, straight, kerb, offside "
+                    "or u_turn)."
                 ),
             ),
             _tolerance_field("m", "0.5 m"),
@@ -6132,7 +6306,8 @@ register_condition_spec(
                 help=(
                     "The distance still to go to the point over the entity's "
                     "present speed: 0 at or past it, infinite while it stands "
-                    "short of it (so a 'less than' rule waits for it to move)."
+                    "short of it (so a 'less than' rule waits for it to move); "
+                    "with an acceleration, its earliest arrival speeding up."
                 ),
             ),
             FieldSpec(
@@ -6175,11 +6350,42 @@ register_condition_spec(
                     "partner's distance from the route over this speed."
                 ),
             ),
+            FieldSpec(
+                name="acceleration_mps2",
+                label="Speeding up at",
+                kind="number",
+                default=None,
+                unit="m/s²",
+                required=False,
+                exclusive_minimum=0.0,
+                help=(
+                    "With a top speed: the time is the entity's earliest "
+                    "arrival were it to speed up from its present speed at "
+                    "this acceleration to the top speed (one already faster "
+                    "keeps its speed; one standing gets its time from rest, "
+                    "so a waiting entity no longer keeps the event waiting).  "
+                    "Blank: its present speed."
+                ),
+            ),
+            FieldSpec(
+                name="max_speed_ms",
+                label="Up to",
+                kind="number",
+                default=None,
+                unit="m/s",
+                required=False,
+                exclusive_minimum=0.0,
+                help=(
+                    "The top speed the entity speeds up to; given exactly "
+                    "when the acceleration is."
+                ),
+            ),
         ),
         description=(
             "How soon an entity (the ego when none is named) reaches a point of "
             "the scenario's route at its present speed: the distance still to "
-            "go along the route over its speed.  Times an event by when the "
+            "go along the route over its speed (or, with an acceleration and a "
+            "top speed, its earliest arrival speeding up).  Times an event by when the "
             "entity will get somewhere rather than by where it is.  Needs the "
             "scenario's route search."
         ),

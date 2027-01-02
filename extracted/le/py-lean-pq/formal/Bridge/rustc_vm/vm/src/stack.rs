@@ -1,4 +1,4 @@
-//! The claims the phases hand on (`NativeVm/Model/Claims.lean`) and phase 2, the stack's commitment
+//! The claims the phases hand on (`NativeVm/Model/Claims.lean`) and the stack's commitment
 //! and its out-of-domain sample (`NativeVm/Model/Stack.lean`).
 
 use crate::buf::Buf;
@@ -23,7 +23,7 @@ pub struct ColumnClaimW {
     pub value: EW,
 }
 
-/// The column claims (`ClaimsAt`), appended by phases 3 to 6.
+/// The column claims (`ClaimsAt`), appended by the bus and the table sumcheck.
 pub type ClaimsW = Buf<ColumnClaimW, CLAIM_CAP>;
 
 /// Append the claim `⟨column, point, value⟩`.
@@ -88,14 +88,14 @@ pub fn level_shape(message_log_before: usize, level: &Level, width: u64) -> (u64
     )
 }
 
-/// **`commitStack`**: the stack's root, read at level `0`'s shape, its leaves' rows the `lanes` the
-/// commitment encodes.
+/// **`commitStack`**: the stack's root, read at level `0`'s shape, a leaf the words of the `lanes` lanes the
+/// commitment holds.
 #[inline(never)]
 pub fn commit_stack(t: &mut TState, log_n: usize, lanes: usize, log_inv_rate: usize) -> Option<()> {
     let (levels, n) = ladder(log_n, log_inv_rate)?;
     let level = levels.get(..n)?.first()?;
-    let (height, width) = level_shape(log_n, level, 1u64 << level.fold);
-    t.read_commitment(height, width, lanes as u64)
+    let (height, width) = level_shape(log_n, level, lanes as u64);
+    t.read_commitment(height, width)
 }
 
 /// **`readOod`**: the stack commitment's out-of-domain claim, into `out`.

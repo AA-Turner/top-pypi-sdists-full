@@ -17,7 +17,7 @@ https://github.com/plougher/squashfs-tools
 
 """
 __all__ = ["SquashFsImage"]
-__version__ = "0.9.0"
+__version__ = "0.9.1"
 
 import io
 import stat
@@ -57,7 +57,7 @@ from .macro import (
 )
 from .structure import DirEntry, DirHeader, FragmentEntry, Superblock, XattrId, XattrTable
 from .structure.inode import InodeHeader, inomap
-from .util import check_super
+from .util import check_entry_name, check_super
 
 
 SQUASHFS_LOOKUP_TYPE = [
@@ -364,6 +364,7 @@ class SquashFsImage(object):
     def _dir_scan(self, start_block, offset):
         directory = self._opendir(start_block, offset)
         for entry in directory.entries:  # No need for squashfs_readdir()
+            check_entry_name(entry["name"])
             start_block = entry["start_block"]
             offset = entry["offset"]
             if entry["type"] == Type.DIR:

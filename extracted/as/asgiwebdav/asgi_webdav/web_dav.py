@@ -13,11 +13,13 @@ from asgi_webdav.constants import (
     DAVLockObj,
     DAVMethod,
     DAVPath,
+    DAVPathImpl,
     DAVResponseContentType,
     DAVTime,
 )
 from asgi_webdav.exceptions import (
     DAVException,
+    DAVExceptionForbidden,
     DAVExceptionPropfindFiniteDepth,
     DAVExceptionProviderInitFailed,
     DAVRequestParseError,
@@ -47,6 +49,7 @@ logger = getLogger(__name__)
 
 
 _HTTP_PROVIDERS = {p.type: p for p in [WebHDFSProvider]}
+_MESSAGE_PROVIDER_CROSS_NOT_ALLOWED = b"Do not allow cross provider instance"
 
 
 @dataclass(slots=True)
@@ -91,13 +94,14 @@ class WebDAV:
                 continue
 
             try:
-                prefix = DAVPath(p_config.prefix)
+                prefix = DAVPathImpl(p_config.prefix)
                 provider = provider_class(
                     config=config,
                     prefix=prefix,
                     uri=p_config.uri,
                     home_dir=p_config.home_dir,
                     read_only=p_config.read_only,
+                    allow_symlinks=p_config.allow_symlinks,
                     ignore_property_extra=p_config.ignore_property_extra,
                     max_depth=p_config.max_depth,
                 )
@@ -158,47 +162,68 @@ class WebDAV:
 
         raise DAVExceptionProviderInitFailed(f"Provider uri not supported: {p_config}")
 
-    def match_provider(self, request: DAVRequest) -> DAVProvider | None:
-        weight = None
-        provider = None
-
-        # match provider
+    def match_provider_info(self, path: DAVPath) -> PrefixProviderInfo | None:
         for ppi in self.prefix_provider_mapping:
-            if not ppi.prefix.is_parent_of_or_is_self(request.src_path):
-                continue
+            if ppi.prefix.is_parent_of_or_is_self(path):
+                return ppi
+        return None
 
-            if weight is None:  # or ppm.weight < weight:
-                weight = ppi.prefix_weight
-                provider = ppi.provider
-                break  # self.prefix_provider_mapping is sorted!
+    def match_provider(self, request: DAVRequest) -> DAVProvider | None:
+        ppi = self.match_provider_info(request.src_path)
+        return ppi.provider if ppi is not None else None
 
-        if weight is None:
-            return None
+    def _crosses_nested_provider(
+        self, path: DAVPath, source_info: PrefixProviderInfo
+    ) -> bool:
+        return any(
+            ppi is not source_info and path.is_parent_of_or_is_self(ppi.prefix)
+            for ppi in self.prefix_provider_mapping
+        )
 
-        return provider
+    def check_tree_provider_boundary(
+        self, request: DAVRequest, source_info: PrefixProviderInfo
+    ) -> bool:
+        if request.method not in {
+            DAVMethod.COPY,
+            DAVMethod.MOVE,
+            DAVMethod.DELETE,
+        }:
+            return True
+
+        if request.method == DAVMethod.DELETE:
+            return not self._crosses_nested_provider(request.src_path, source_info)
+
+        if request.dst_path is None:
+            return True
+
+        if self.match_provider_info(request.dst_path) is not source_info:
+            return False
+
+        return not (
+            self._crosses_nested_provider(request.src_path, source_info)
+            or self._crosses_nested_provider(request.dst_path, source_info)
+        )
 
     async def distribute(self, request: DAVRequest) -> DAVResponse:
         # match provider
-        provider = self.match_provider(request)
-        if provider is None:
+        source_info = self.match_provider_info(request.src_path)
+        if source_info is None:
             message = f"Please mapping [{request.path}] to one provider"
             logger.error(message)
             return DAVResponse(404, content=message.encode())
+        provider = source_info.provider
 
-        # check permission
-        if not provider.home_dir:
-            paths = [request.src_path]
-            if isinstance(request.dst_path, DAVPath):
-                paths.append(request.dst_path)
+        # check access
+        if not provider.check_request_access(request):
+            logger.debug(request)
+            if request.user.anonymous:
+                # is anonymous user
+                return DAVResponse(status=401)
+            else:
+                return DAVResponse(status=403)
 
-            if not request.user.check_paths_permission(paths):
-                # not allow
-                logger.debug(request)
-                if request.user.anonymous:
-                    # is anonymous user
-                    return DAVResponse(status=401)
-                else:
-                    return DAVResponse(status=403)
+        if not self.check_tree_provider_boundary(request, source_info):
+            return DAVResponse(400, content=_MESSAGE_PROVIDER_CROSS_NOT_ALLOWED)
 
         # update request distribute information
         request.update_distribute_info(provider.prefix)
@@ -209,7 +234,7 @@ class WebDAV:
             try:
                 request.lock_ifs
             except DAVRequestParseError as exc:
-                logger.debug(f"invalid If header: {exc}")
+                logger.warning(f"invalid If header: {exc}")
                 return DAVResponse(400, content=str(exc).encode())
         logger.debug(request)
 
@@ -279,6 +304,8 @@ class WebDAV:
             dav_properties, lock_objs_by_path = await self._collect_propfind(
                 request, provider, provider.max_depth
             )
+        except DAVExceptionForbidden:
+            return DAVResponse(403)
         except DAVExceptionPropfindFiniteDepth:
             logger.warning("PROPFIND depth limit exceeded: %s", request.src_path)
             return DAVResponse(
@@ -330,7 +357,11 @@ class WebDAV:
         provider_request.propfind_max_depth = remaining_depth
 
         dav_properties = await provider.do_propfind(provider_request)
-        lock_objs_by_path = provider.collect_propfind_lock_objs(dav_properties)
+        dav_properties = provider.filter_propfind_properties(request, dav_properties)
+        namespace = provider.get_lock_namespace(provider_request)
+        lock_objs_by_path = provider.collect_propfind_lock_objs(
+            dav_properties, namespace=namespace
+        )
 
         if provider.home_dir:
             if apply_hide:
@@ -338,11 +369,6 @@ class WebDAV:
                     request, dav_properties
                 )
             return dav_properties, lock_objs_by_path
-
-        # remove disallow item in base path
-        for path in list(dav_properties.keys()):
-            if not request.user.check_path_permission(path):
-                dav_properties.pop(path)
 
         if request.depth != DAVDepth.ZERO:
             for child_provider in self.get_depth_1_child_provider(request.src_path):
@@ -357,6 +383,10 @@ class WebDAV:
                     child_request.depth = DAVDepth.ZERO
                 child_request.src_path = child_provider.prefix
                 child_request.update_distribute_info(child_provider.prefix)
+                if child_provider.home_dir and not child_provider.check_request_access(
+                    child_request
+                ):
+                    continue
 
                 child_dav_properties, child_locks = await self._collect_propfind(
                     child_request,
@@ -494,6 +524,7 @@ class WebDAV:
                 "size": basic.content_length,
                 "modified": basic.last_modified.display(self.timezone),
                 "is_collection": basic.is_collection,
+                "is_symlink": prop.is_symlink,
             }
             items.append((not basic.is_collection, basic.display_name.lower(), item))
 

@@ -1,4 +1,14 @@
 export default {
+  "This connection does not support side questions.": "Kết nối này không hỗ trợ câu hỏi bên lề.",
+  "Stopped after 2 minutes. The answer may be incomplete.": "Đã dừng sau 2 phút. Câu trả lời có thể chưa đầy đủ.",
+  "The answer was cut off before it finished.": "Câu trả lời bị cắt trước khi hoàn tất.",
+  "The model tried to use a tool instead of answering. Try rephrasing the question.":
+    "Mô hình đã cố dùng công cụ thay vì trả lời. Hãy thử diễn đạt lại câu hỏi.",
+  "No answer was returned.": "Không nhận được câu trả lời.",
+  "Side question": "Câu hỏi bên lề",
+  "Side questions take text only.": "Câu hỏi bên lề chỉ nhận văn bản.",
+  "ask about the current context (separate request, tools disabled)":
+    "hỏi về ngữ cảnh hiện tại (yêu cầu riêng, tắt công cụ)",
   "$1 d": "$1 ngày",
   "$1 turns · $2–$3 of $4": "$1 lượt · $2–$3 trên $4",
   "Turn $1: $2": "Lượt $1: $2",
@@ -164,7 +174,9 @@ export default {
   "Add “$1”": "Thêm “$1”",
   "Added": "Đã thêm",
   "Additional folder added": "Đã thêm thư mục bổ sung",
+  "Additional folder added; file access is off": "Đã thêm thư mục bổ sung nhưng chưa cấp quyền truy cập tệp",
   "Additional folder removed": "Đã gỡ thư mục bổ sung",
+  "Additional folder removed and file access revoked": "Đã xóa thư mục bổ sung và thu hồi quyền truy cập tệp",
   "Additional folders": "Thư mục bổ sung",
   "Additional folders…": "Thư mục bổ sung…",
   "Address": "Địa chỉ",
@@ -237,6 +249,26 @@ export default {
       + "authentication for a local server."]:
     "Chế độ tự động ưu tiên ChatGPT khi dùng điểm cuối của chính OpenAI. Dùng khóa API cho các dịch "
       + "vụ tương thích hoặc chọn không xác thực cho máy chủ cục bộ.",
+  "Notify only": "Chỉ thông báo",
+  "Install on quit": "Cài đặt khi thoát",
+  "Check for updates without downloading them.": "Kiểm tra bản cập nhật mà không tải xuống.",
+  "Freehand $1 downloaded": "Đã tải Freehand $1",
+  "Freehand $1 is available": "Đã có Freehand $1",
+  "Install and restart": "Cài đặt và khởi động lại",
+  "Automatic updates are on. Freehand may save your work and restart, even in the background.":
+    "Đã bật cập nhật tự động. Freehand có thể lưu công việc và khởi động lại ngay cả khi chạy nền.",
+  "Restarts after saving your work. In the foreground you have 30 seconds to postpone.":
+    "Khởi động lại sau khi lưu công việc. Khi cửa sổ ở phía trước, bạn có 30 giây để hoãn.",
+  "Only check when I ask.": "Chỉ kiểm tra khi tôi yêu cầu.",
+  "Freehand $1 will restart in $2 s": "Khởi động lại để cài Freehand $1 sau $2 giây",
+  "Later": "Để sau",
+  "Waiting for work to finish. Freehand will retry automatically.": "Freehand sẽ tự thử lại khi công việc hoàn tất.",
+  "Close integrated terminals to update without interrupting them.":
+    "Đóng các terminal tích hợp để không làm gián đoạn chúng khi cập nhật.",
+  "Finish editing or save your drafts before restarting.":
+    "Hoàn tất chỉnh sửa hoặc lưu bản nháp trước khi khởi động lại.",
+  "Postponed for 6 hours. You can update now.": "Đã hoãn 6 giờ. Bạn có thể cập nhật ngay.",
+  "Could not install the update. Try again later.": "Không cài được bản cập nhật. Hãy thử lại sau.",
   "Automatic updates": "Cập nhật tự động",
   "Available": "Có sẵn",
   "Available models": "Mô hình có sẵn",
@@ -555,12 +587,14 @@ export default {
   "Feedback added to draft": "Đã thêm phản hồi vào bản nháp",
   "Fetch": "Fetch",
   "Fewer providers": "Hiện ít nhà cung cấp hơn",
+  "File access allowed across this project": "Đã cho phép truy cập tệp trong toàn bộ dự án này",
+  "File access allowed for this conversation": "Đã cho phép truy cập tệp trong cuộc trò chuyện này",
+  "File access revoked": "Đã thu hồi quyền truy cập tệp",
   "File path copied": "Đã sao chép đường dẫn tệp",
   "File preview": "Xem trước tệp",
-  "File preview unavailable. Your selection has not changed.":
-    "Không thể xem trước tệp. Lựa chọn của bạn vẫn được giữ nguyên.",
+  "File preview unavailable. Retry or uncheck the box to undo only the conversation.":
+    "Không thể xem trước tệp. Hãy thử lại hoặc bỏ chọn để chỉ hoàn tác cuộc trò chuyện.",
   "Files": "Tệp",
-  "Files are checked again when you confirm.": "Các tệp sẽ được kiểm tra lại khi bạn xác nhận.",
   "Filter sessions": "Lọc phiên",
   "Filter this folder": "Lọc trong thư mục này",
   "Find in this conversation": "Tìm trong cuộc trò chuyện này",
@@ -888,6 +922,10 @@ export default {
   "Nothing to go back to yet": "Chưa có gì để quay lại",
   "Nothing to revert": "Không có gì để hoàn tác",
   "Nothing used on this plan in this period.": "Chưa sử dụng gì trong gói này ở kỳ này.",
+  ["Nothing was committed: there are unresolved conflicts in $1. Resolve them, stage the files in the "
+    + "Git panel, then commit again."]:
+    "Chưa commit nội dung nào: vẫn còn xung đột chưa được giải quyết trong $1. Hãy giải quyết xung đột, "
+      + "stage các tệp trong bảng Git rồi commit lại.",
   "Notifications": "Thông báo",
   ["Notifications are blocked for this page: allow them in the browser's settings for this site, "
       + "then choose Notify again."]:
@@ -977,6 +1015,8 @@ export default {
   "Pinned": "Đã ghim",
   "Pinned to the top": "Đã ghim lên đầu",
   "Pinned to the top of the list": "Đã ghim lên đầu danh sách",
+  "Plain HTTP is not encrypted: others on the network could read your API key and messages.":
+    "HTTP không được mã hóa: người khác trong mạng có thể đọc khóa API và tin nhắn của bạn.",
   "Plan limits": "Giới hạn của gói",
   "Pop stash": "Áp dụng rồi xóa stash",
   "Press keys…": "Nhấn các phím…",
@@ -1074,6 +1114,8 @@ export default {
     + "then reopen its address."]:
     "Hãy khởi động lại dịch vụ cục bộ để thay đổi cài đặt chủ động đặt câu hỏi. Dừng và khởi động lại "
       + "freehand web, sau đó mở lại địa chỉ của dịch vụ.",
+  "Restart the local service to revert files, or uncheck the box to undo only the conversation.":
+    "Khởi động lại dịch vụ cục bộ để hoàn tác thay đổi tệp hoặc bỏ chọn để chỉ hoàn tác cuộc trò chuyện.",
   ["Restart the local service to use next-question suggestions. Reloading the window only "
       + "refreshes the interface."]:
     "Khởi động lại dịch vụ cục bộ để dùng tính năng gợi ý câu hỏi tiếp theo. Tải lại cửa sổ chỉ làm "
@@ -1121,6 +1163,9 @@ export default {
   "Reviewed ones leave this list; All still has them.":
     "Các mục đã xem xét sẽ không còn trong danh sách này nhưng vẫn có trong mục Tất cả.",
   "Rewind": "Quay lui",
+  "Rewound, but no saved context was found, so the model may still remember some of what came after this message.":
+    "Đã quay lui, nhưng không tìm thấy ngữ cảnh đã lưu, nên mô hình có thể vẫn nhớ một phần "
+      + "nội dung sau tin nhắn này.",
   "Rewound": "Đã quay lui",
   "Room between lines of lists and messages": "Khoảng cách dòng trong danh sách và tin nhắn",
   "Run `gcloud auth application-default login`, and install freehand-ai[vertex].":
@@ -1243,8 +1288,6 @@ export default {
   "Skipped": "Đã bỏ qua",
   "Some attachments could not be added. Remove or reattach the failed files before sending.":
     "Không thể thêm một số tệp đính kèm. Hãy gỡ hoặc đính kèm lại các tệp bị lỗi trước khi gửi.",
-  "Some file changes may not be listed. Files are checked again when you confirm.":
-    "Một số thay đổi trong tệp có thể chưa được liệt kê. Các tệp sẽ được kiểm tra lại khi bạn xác nhận.",
   "Some models have no known price, so the totals leave them out.":
     "Chưa rõ giá của một số mô hình nên tổng chi phí không bao gồm các mô hình đó.",
   "Some models have unknown pricing; totals are incomplete.":
@@ -1319,10 +1362,14 @@ export default {
   "The conversation starts in a new folder on branch $1, from $2":
     "Cuộc trò chuyện bắt đầu trong thư mục mới trên nhánh $1, tạo từ $2",
   "The conversation will go back to before this message.": "Cuộc trò chuyện sẽ trở về thời điểm trước tin nhắn này.",
+  "The current branch changed. Review the branch and try again.":
+    "Branch hiện tại đã thay đổi. Hãy kiểm tra branch rồi thử lại.",
   "The diff is long; only its beginning is shown.": "Bản so sánh thay đổi quá dài nên chỉ hiển thị phần đầu.",
   "The editor that Open in editor uses": "Trình soạn thảo dùng cho thao tác “Mở trong trình soạn thảo”",
   "The file checkpoint is still being saved. Only the conversation will be undone.":
     "Điểm khôi phục tệp vẫn đang được lưu. Chỉ cuộc trò chuyện được hoàn tác.",
+  "The file preview changed. Review the updated list before confirming.":
+    "Bản xem trước tệp đã thay đổi. Hãy xem danh sách mới trước khi xác nhận.",
   "The files could not be restored: Cannot restore $1: a folder is in the way. No files were changed.":
     "Không thể khôi phục các tệp: Không thể khôi phục $1 vì đã có một thư mục tại vị trí đó. Không "
       + "có tệp nào bị thay đổi.",
@@ -1383,13 +1430,13 @@ export default {
   "This is a binary file or not UTF-8 text. Download it or open it with an app instead.":
     "Đây là tệp nhị phân hoặc văn bản không dùng mã hóa UTF-8. Hãy tải xuống hoặc mở bằng ứng dụng khác.",
   "This is the folder Freehand was opened in: it stays": "Thư mục này sẽ được giữ lại vì bạn đã mở Freehand tại đây",
-  ["This may increase your costs. Each suggestion sends recent messages to that conversation's model in "
-    + "a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. "
-    + "Suggestions never send themselves."]:
-    "Việc này có thể làm tăng chi phí của bạn. Mỗi gợi ý sẽ gửi nội dung trò chuyện gần đây đến mô hình "
-      + "của cuộc trò chuyện đó trong một yêu cầu riêng, không được tính vào bộ đếm chi phí của cuộc trò "
-      + "chuyện. Việc hủy không thể hoàn lại chi phí cho các token đã tính phí. Các gợi ý không bao giờ tự "
-      + "động được gửi.",
+  ["Each suggestion sends the conversation to its model once more, in a separate request not included "
+    + "in its cost counter. Freehand sends it only when the prompt cache should cover most of it, and "
+    + "stops in a conversation where that fails. It can still add some cost. Suggestions never send themselves."]:
+    "Mỗi gợi ý gửi cuộc trò chuyện đến mô hình của nó thêm một lần, trong một yêu cầu riêng không tính "
+      + "vào bộ đếm chi phí. Freehand chỉ gửi khi bộ nhớ đệm prompt dự kiến bao phủ phần lớn nội dung, và "
+      + "dừng gợi ý trong cuộc trò chuyện mà điều đó không xảy ra. Vẫn có thể phát sinh một ít chi phí. Gợi "
+      + "ý không bao giờ tự gửi.",
   "This model inherits connection defaults. Empty output uses the runtime default.":
     "Mô hình này kế thừa cài đặt mặc định của kết nối. Nếu để trống trường đầu ra, mô hình sẽ dùng "
       + "giá trị mặc định của môi trường chạy.",
@@ -1400,10 +1447,6 @@ export default {
       + "sửa thủ công sau đó sẽ bị mất.",
   "This restores the file as it was before your last message.":
     "Thao tác này sẽ khôi phục tệp về trạng thái trước tin nhắn gần nhất của bạn.",
-  ["This running service cannot preview this message. You can still choose whether to revert "
-      + "files; they will be checked when you confirm."]:
-    "Dịch vụ đang chạy không thể xem trước tin nhắn này. Bạn vẫn có thể chọn có hoàn nguyên các tệp "
-      + "hay không. Các tệp sẽ được kiểm tra khi bạn xác nhận.",
   ["This running service cannot queue a separate turn. Your message has not been sent. Wait for "
       + "running tasks to finish, then restart the local service; reloading the window is not enough."]:
     "Dịch vụ đang chạy không thể đưa một lượt xử lý riêng vào hàng đợi. Tin nhắn của bạn chưa được "
@@ -1434,6 +1477,8 @@ export default {
     "Công cụ từ các máy chủ MCP. Mô hình truy cập các công cụ này từ bash bằng freehand mcp.",
   "Trash": "Thùng rác",
   "Trash is empty.": "Thùng rác trống.",
+  "Retry compaction and continue": "Thử nén lại và tiếp tục",
+  "Your messages are saved. Retrying may incur charges.": "Đã lưu tin nhắn. Bạn có thể mất phí khi thử lại.",
   "Try again": "Thử lại",
   "Turn on the models to list. Until then the picker shows everything the service offers.":
     "Bật các mô hình bạn muốn đưa vào danh sách. Trước đó, bộ chọn sẽ hiển thị mọi mô hình mà dịch "
@@ -1473,6 +1518,8 @@ export default {
     "Dùng tên biến khóa viết hoa, chẳng hạn như CUSTOM_API_KEY.",
   "Use folder name": "Dùng tên thư mục",
   "Use for new conversations": "Dùng cho cuộc trò chuyện mới",
+  "Use HTTPS for a host outside your own network: plain HTTP would send the API key unencrypted.":
+    "Hãy dùng HTTPS cho máy chủ nằm ngoài mạng của bạn: HTTP sẽ gửi khóa API mà không mã hóa.",
   "Use worktree": "Dùng worktree",
   "Use your ChatGPT plan": "Dùng gói ChatGPT của bạn",
   ["Uses api_base, api_key_env, accounts and optional anthropic_api_base. Overrides the endpoint; "
@@ -1562,6 +1609,10 @@ export default {
   "Your model. Your files. Room to get things done.": "Mô hình của bạn. Tệp của bạn. Không gian để làm việc hiệu quả.",
   "Your resource's name, as it appears in its endpoint address.":
     "Tên tài nguyên của bạn như hiển thị trong địa chỉ điểm cuối của tài nguyên.",
+  ["Your shell took too long to start, so Freehand could not read the API keys set there. Save the key "
+    + "in Settings, or remove slow commands from your shell's startup files."]:
+    "Shell của bạn khởi động quá lâu nên Freehand không đọc được các khóa API được đặt trong đó. Hãy lưu "
+      + "khóa trong phần Cài đặt hoặc xóa các lệnh chậm khỏi tệp khởi động của shell.",
   "Your skills": "Kỹ năng của bạn",
   "Zoom in": "Phóng to",
   "Zoom level": "Mức thu phóng",
@@ -1685,7 +1736,11 @@ export default {
   "Not a text file": "Không phải tệp văn bản",
   "Could not read this file": "Không thể đọc tệp này",
   "This image could not be read back": "Không thể đọc lại ảnh này",
-  "take back": "thu hồi",
+  "Up next": "Tiếp theo",
+  "Show less": "Hiện ít hơn",
+  "Collapse": "Thu gọn",
+  "Take back": "Thu hồi",
+  "$1 more": "Còn $1 nữa",
   "Back to the question, before the model reads it": "Quay lại câu hỏi trước khi mô hình đọc",
   "Back into the input, before the model reads it": "Đưa lại vào ô nhập trước khi mô hình đọc",
   "Write a command after ! to run it in your shell (!! keeps its output from the model).":
@@ -1846,4 +1901,27 @@ export default {
   "Remove worktree?": "Xóa cây làm việc?",
   "Remove skill?": "Xóa kỹ năng?",
   "restored": "Đã khôi phục",
+  "Ask a side question": "Đặt câu hỏi bên lề",
+  "Ask about this conversation without interrupting it. The model answers from what it has already seen.":
+    "Hỏi về cuộc trò chuyện này mà không làm gián đoạn. Mô hình trả lời dựa trên những gì đã thấy.",
+  "Temporary: not saved, and cleared when the page reloads": "Tạm thời: không được lưu và sẽ bị xóa khi tải lại trang",
+  "ask a side question without interrupting the model": "đặt câu hỏi bên lề mà không làm gián đoạn mô hình",
+  "Add files and more": "Thêm tệp và nhiều mục khác",
+  "Send now": "Gửi ngay",
+  "Stop the current step and send the waiting messages now": "Dừng bước hiện tại và gửi ngay các tin nhắn đang chờ",
+  "The model has read it already.": "Mô hình đã đọc tin nhắn này.",
+  "Previous slide": "Trang chiếu trước",
+  "Next slide": "Trang chiếu tiếp theo",
+  "Hidden slide": "Trang chiếu ẩn",
+  "Formula without a saved result": "Công thức chưa có kết quả được lưu",
+  "No slides to display": "Không có trang chiếu để hiển thị",
+  "Partial preview. Open the file in its app to see everything.":
+    "Chỉ xem trước một phần. Hãy mở tệp bằng ứng dụng tương ứng để xem toàn bộ.",
+  "Chart": "Biểu đồ",
+  "Diagram": "Sơ đồ",
+  "Picture": "Hình ảnh",
+  "Embedded object": "Đối tượng nhúng",
+  "Shape": "Hình dạng",
+  "This document could not be previewed. Download it or open it with an app instead.":
+    "Không thể xem trước tài liệu này. Hãy tải xuống hoặc mở bằng ứng dụng khác.",
 };

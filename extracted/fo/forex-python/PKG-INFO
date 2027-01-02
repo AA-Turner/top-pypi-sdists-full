@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: forex-python
-Version: 1.9.2
+Version: 1.12.1
 Summary: Free foreign exchange rates and currency conversion.
 Home-page: https://github.com/MicroPyramid/forex-python
 Author: Micro Pyramid Informatic Pvt. Ltd.
@@ -8,18 +8,22 @@ Author-email: hello@micropyramid.com
 Project-URL: Documentation, https://forex-python.readthedocs.io/
 Project-URL: Source, https://github.com/MicroPyramid/forex-python
 Project-URL: Tracker, https://github.com/MicroPyramid/forex-python/issues
+Project-URL: Python Development Services, https://micropyramid.com/python-development-services/
+Project-URL: Contact MicroPyramid, https://micropyramid.com/contact/
 Classifier: Intended Audience :: Developers
 Classifier: Topic :: Software Development :: Internationalization
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
-Classifier: Programming Language :: Python :: 2.7
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.6
-Classifier: Programming Language :: Python :: 3.7
 Classifier: Programming Language :: Python :: 3.8
 Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Requires-Python: >=2.7, !=3.0.*, !=3.1.*, !=3.2.*, <4
 Description-Content-Type: text/markdown
 License-File: LICENSE
@@ -39,31 +43,44 @@ Dynamic: summary
 
 # forex-python
 
-[![travis-ci](https://travis-ci.org/MicroPyramid/forex-python.svg?branch=master)](https://travis-ci.org/MicroPyramid/forex-python)
-[![coveralls](https://coveralls.io/repos/github/MicroPyramid/forex-python/badge.svg?branch=master)](https://coveralls.io/github/MicroPyramid/forex-python?branch=master)
-[![Code Health](https://landscape.io/github/MicroPyramid/forex-python/master/landscape.svg?style=flat)](https://landscape.io/github/MicroPyramid/forex-python/master)
-[![pypi](https://img.shields.io/badge/python-3.6%2B-blue.svg)](https://pypi.python.org/pypi/forex-python)
+[![Tests](https://github.com/MicroPyramid/forex-python/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/MicroPyramid/forex-python/actions/workflows/tests.yml)
+[![PyPI version](https://img.shields.io/pypi/v/forex-python)](https://pypi.org/project/forex-python/)
+[![Python versions](https://img.shields.io/pypi/pyversions/forex-python)](https://pypi.org/project/forex-python/)
+[![Total downloads](https://img.shields.io/pepy/dt/forex-python?label=total%20downloads)](https://pepy.tech/projects/forex-python)
+[![Downloads per month](https://img.shields.io/pypi/dm/forex-python)](https://pepy.tech/projects/forex-python)
+[![Contributors](https://img.shields.io/github/contributors/MicroPyramid/forex-python)](https://github.com/MicroPyramid/forex-python/graphs/contributors)
 
-**Forex Python** is a free library for foreign exchange rates and currency conversion, supporting Python 3.6 and above.
+**Forex Python** is a free library for foreign exchange rates and currency conversion, tested on Python 3.8 to 3.15.
 
-> **Note:** Install the latest version (`forex-python>=1.6`) to avoid `RatesNotAvailableError`.
+Used by [more than 3,300 public projects on GitHub](https://github.com/MicroPyramid/forex-python/network/dependents), and downloaded more than 23 million times since 2016.
+
+> **Note:** Install the latest version (`forex-python>=1.10.0`). Bitcoin prices do not work in older versions, and they have no backup when the rates source is down. If you see the error "Currency Rates Source Not Ready", read [what we fixed and how to update](https://micropyramid.com/blog/forex-python-works-again/).
 
 ## Features
 
 - List all currency rates
 - Bitcoin price for all currencies
 - Convert amounts to and from Bitcoin
+- Nano (XNO) prices and conversion
 - Get historical rates (since 1999)
 - Currency conversion (e.g., USD to INR)
 - Currency symbols and names
 
 ## Currency Source
 
-[theratesapi.com](https://theratesapi.com) provides current and historical foreign exchange rates published by the European Central Bank. Rates are updated daily at 3PM CET.
+Rates come from [theratesapi.com](https://theratesapi.com), which publishes reference rates from the European Central Bank and Banca d'Italia every working day. If it is down or does not have the currency you asked for, the library uses [Frankfurter](https://frankfurter.dev), which combines rates from many central banks, so its figures can differ slightly.
+
+When theratesapi.com has published only part of its list for a day, `get_rates` fills in the missing currencies from Frankfurter, so one list can contain rates from both sources.
+
+`RatesNotAvailableError` is raised when neither source has the rate, and for dates in the future.
 
 ## Bitcoin Price Source
 
-Bitcoin prices are updated every minute. For more information, visit [CoinDesk](http://www.coindesk.com).
+The latest Bitcoin price comes from [CoinGecko](https://www.coingecko.com). Prices for past dates come from [Frankfurter](https://frankfurter.dev): one price per day, since July 2010.
+
+## Nano Price Source
+
+Nano (XNO) prices come from [CoinGecko](https://www.coingecko.com). Its free service covers the last 365 days and limits how often you can call it.
 
 ## Installation
 
@@ -134,14 +151,29 @@ codes.get_symbol('GBP')
 # Example output: '£'
 ```
 
-For complete documentation, see the [forex-python docs](http://forex-python.readthedocs.org/en/latest/?badge=latest).
+**List all currency codes:**
+```python
+for currency in codes:
+    print(currency['cc'], currency['name'])
+```
+
+**Get the Nano price and convert to Nano:**
+```python
+from forex_python.nano import NanoConverter
+n = NanoConverter()
+n.get_latest_price('USD')
+n.convert_to_xno(250, 'USD')
+```
+
+For complete documentation, see the [forex-python docs](https://forex-python.readthedocs.io/en/latest/).
 
 ---
 
 ## Support & Feedback
 
 - Found a bug? Please [open a GitHub issue](https://github.com/MicroPyramid/forex-python/issues).
-- Need a new feature or custom development? [Contact us here](https://micropyramid.com/contact-us/).
+- Want to help? Read the [contributing guide](https://github.com/MicroPyramid/forex-python/blob/master/CONTRIBUTING.md).
+- Need a new feature or custom development? [Contact us here](https://micropyramid.com/contact/).
 - Visit our [Python Development Services](https://micropyramid.com/python-development-services/) page for more information.
 
 ---

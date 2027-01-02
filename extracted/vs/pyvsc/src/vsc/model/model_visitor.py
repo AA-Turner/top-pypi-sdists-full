@@ -266,6 +266,9 @@ class ModelVisitor(object):
     def visit_coverpoint_bin_single_wildcard(self, bn : CoverpointBinSingleWildcardModel):
         pass
             
+    def visit_coverpoint_bin_default(self, bn):
+        pass
+
     def visit_coverpoint_bin_enum(self, bn : CoverpointBinEnumModel):
         pass
     

@@ -48,6 +48,7 @@ from . import (
     joblog,
     jupyter,
     lan,
+    life_log,
     metrics,
     monitor,
     names,
@@ -403,12 +404,28 @@ def _reconcile(conn, *, lost: bool) -> None:
     try:
         from . import lifetime_store  # here: a wrong musil must not stop the daemon (REL-13)
 
-        gone = lifetime_store.reconcile(conn, lost=lost)
+        with life_log.decided_by("daemon"):
+            gone = lifetime_store.reconcile(conn, lost=lost)
         if gone:
             how = "lost" if lost else "over"
             _log(f"lifetime: {len(gone)} session(s) with no process are {how}", "warning")
     except Exception as e:  # the daemon starts without it
         _log(f"lifetime: {type(e).__name__}: {e}", "warning")
+
+
+_life_seen = [-1]  # the newest life_events id written to the journal; -1 before the first pass
+
+
+def _journal_life(conn) -> None:
+    """Write each state change of a session since the last pass as one line (LIFE-8)."""
+    if _life_seen[0] < 0:
+        _life_seen[0] = life_log.last_id(
+            conn
+        )  # what happened before the daemon started is in the table
+        return
+    lines, _life_seen[0] = life_log.new_lines(conn, _life_seen[0])
+    for each in lines:
+        _log(f"life: {each}")
 
 
 def _life_pass(notifying: bool) -> None:
@@ -424,7 +441,9 @@ def _life_pass(notifying: bool) -> None:
         conn = store.connect()
         try:
             _reconcile(conn, lost=False)
-            life_reports.report(conn, notify)
+            with life_log.decided_by("daemon", "no hook signal for too long"):
+                life_reports.report(conn, notify)
+            _journal_life(conn)
         finally:
             conn.close()
     except Exception as e:  # a report must not kill the daemon

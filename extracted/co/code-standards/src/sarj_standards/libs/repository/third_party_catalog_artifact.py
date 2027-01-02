@@ -143,7 +143,8 @@ class _FrozenModel(BaseModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(
         extra="forbid",
         frozen=True,
-        populate_by_name=True,
+        validate_by_name=True,
+        validate_by_alias=True,
         strict=True,
     )
 
@@ -730,7 +731,15 @@ def _stylesheet_projection(root: Path) -> _ToolProjection:
             family="correctness",
             autofix=(
                 "available"
-                if rule in {"function-calc-no-unspaced-operator", "media-feature-range-notation"}
+                if rule
+                in {
+                    "@sarj/no-dead-vendor-property",
+                    "@sarj/prefer-axis-shorthand",
+                    "color-function-alias-notation",
+                    "function-calc-no-unspaced-operator",
+                    "media-feature-range-notation",
+                    "property-no-vendor-prefix",
+                }
                 else "none"
             ),
             has_suggestions=False,
@@ -810,11 +819,12 @@ def _mobile_rule(
 
 def _yaml_list_values(path: Path, keys: tuple[str, ...]) -> tuple[str, ...]:
     selected: set[str] = set()
+    wanted = frozenset(keys)
     active = False
     for raw_line in path.read_text(encoding="utf-8").splitlines():
         line = raw_line.partition("#")[0].rstrip()
         if line and not line.startswith(" "):
-            active = line.removesuffix(":") in keys
+            active = line.removesuffix(":") in wanted
             continue
         if active and (match := re.match(r"^\s+-\s+([a-z0-9_]+)\s*$", line)) is not None:
             selected.add(match.group(1))

@@ -10,7 +10,7 @@ Paket yapısı:
 - `depo`: kök ve ayar bağlamı (`open_project`), izlenen dosyalar, metin ve sözdizimi ağacı önbelleği;
 - `python`, `barrel`, `saat`: Python yazımı (dosya ve işlev boyu, satır, içe aktarma, yinelenen sözlük anahtarı, elle binlik
   ayraç), barrel atlama, testte duvar saati eşiği;
-- `ice_aktarma`: içe aktarmada takma ad yok;
+- `ice_aktarma`: içe aktarmada takma ad yok, dışarıya istek `Kekik.http` ile (`own_client` serbest);
 - `yorum_izi`: yorumda iç süreç izi (kullanıcı etiketi, yılsız gün-ay, göreli zaman, madde kodu, projenin `team_traces`);
 - `belge`: belgede depoda olmayan ters tırnaklı yol ve ad, 300 satırı aşan belge;
 - `css`, `sablon`, `varlik`: CSS, şablon, JS dinleyicisi, dosya adı, 800 satırı aşan frontend dosyası;
@@ -19,6 +19,7 @@ Paket yapısı:
 - `olu_kod`: hiçbir yerde kullanılmayan CSS sınıfı, JS dışa aktarımı ve Python modül işlevi;
 - `tekrar`: üç ya da daha çok kuralda aynı CSS bildirim kümesi, sekiz satırlık kopya blok;
 - `dongu`: `async` gövdede ağır senkron işlev (`heavy`) çağrısı;
+- `hata_metni`: okura giden ham hata metni (`reader_errors` serbest);
 - `sahte`: testte iç katmanın sahtesi;
 - `denetimler`: denetim adları."""
 
@@ -39,6 +40,7 @@ from .belge       import dead
 from .olu_kod     import vocabulary, unused_classes, unused_exports, unread_functions
 from .tekrar      import repeated_sets, copied_blocks
 from .dongu       import blocking_calls
+from .hata_metni  import raw_errors
 
 
 def denetle(repo, extra=None, consumers=(), patterns=()):

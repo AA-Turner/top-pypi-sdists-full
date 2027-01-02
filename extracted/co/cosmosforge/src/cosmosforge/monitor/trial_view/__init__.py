@@ -4,6 +4,7 @@ from itertools import islice
 
 from fastapi import HTTPException
 
+from cosmosforge.core.internal_analysis import ANALYSES, summaries
 from .. import artifacts, source
 from .trace import evidence, page
 
@@ -39,26 +40,16 @@ def run_jobs(dsn, run_id, after, root=None):
     rows = jobs(dsn, run_id, after=after)
     items = [describe_job(row) for row in rows[:PAGE_SIZE]]
     extra = {}
-    if root is not None and rows and not after and rows[0]["kind"] == "eval":
-        from cosmosforge.core.internal_analysis.summary import summarize
-        with source.queue(dsn) as db:
-            reports = db.execute("""SELECT report_path FROM cf_jobs WHERE run_id=%s
-                AND settings->'checks' ? 'tbs-analyze'""", (run_id,)).fetchall()
-        if reports:
-            scope = root / run_id
-            if scope.resolve() == scope and scope.parent == root:
-                stats = summarize(artifacts.read_json(scope / row["report_path"], scope, 2097152)
-                                  for row in reports if row["report_path"])
-                extra["tbs_summary"] = {**stats, "total": len(reports)}
-        with source.queue(dsn) as db:
-            audits = db.execute("""SELECT report_path FROM cf_jobs WHERE run_id=%s
-                AND settings->'checks' ? 'trace-audit'""", (run_id,)).fetchall()
+    if root is not None and rows and not after and rows[0].get("workload") in ANALYSES:
         scope = root / run_id
-        if audits and scope.resolve() == scope and scope.parent == root:
-            from cosmosforge.core.internal_analysis.audit import summarize as audit_summary
-            extra["trace_audit_summary"] = audit_summary(
-                artifacts.read_json(scope / row["report_path"], scope, 2097152)
-                if row["report_path"] else {} for row in audits)
+        if scope.resolve() == scope and scope.parent == root:
+            with source.queue(dsn) as db:
+                records = db.execute("""SELECT report_path, settings->'checks' AS checks
+                    FROM cf_jobs WHERE run_id=%s ORDER BY task_id""", (run_id,)).fetchall()
+            if records:
+                reports = [artifacts.read_json(scope / row["report_path"], scope, 2 * 1024 * 1024)
+                           for row in records if row["report_path"]]
+                extra = summaries(records[0]["checks"], reports, len(records))
     return {**extra, "jobs": items, "next": items[-1]["job"] if len(rows) > PAGE_SIZE else None}
 
 
@@ -81,9 +72,7 @@ def trial_summary(key, directory, row):
         return None
     agent = config.get("agent") or {}
     stage = ("rollout" if row["kind"] == "rollout" else
-             "trace-audit" if "trace-audit" in key.split("/") else
-             "tbs-analyze" if "tbs-analyze" in key.split("/") else
-             "rubrics" if "cosmosforge-rubrics" in key.split("/") else "oracle-nop")
+             artifacts.review_stage(key.split("/")))
     return {
         "id": key, "name": result.get("trial_name") or config["trial_name"],
         "stage": stage, "harness": agent.get("name"), "model": agent.get("model_name"),
@@ -120,9 +109,8 @@ def job_trials(dsn, root, run_id, job, trial, offset):
     if row.get("report_path"):
         report = artifacts.read_json(root / run_id / row["report_path"], root / run_id, 2 * 1024 * 1024)
         for check in report.get("checks", []):
-            if analysis := (check.get("harbor_report") or {}).get("tbs"):
-                extra["tbs"] = analysis
-            if audit := (check.get("harbor_report") or {}).get("trace_audit"):
-                extra["trace_audit"] = audit
+            for spec in ANALYSES.values():
+                if analysis := (check.get("harbor_report") or {}).get(spec.report_key):
+                    extra[spec.report_key] = analysis
     return {**extra, "job": describe_job(row), "trials": chunk[:PAGE_SIZE], "error": row["error"],
             "next": offset + PAGE_SIZE if len(chunk) > PAGE_SIZE else None}

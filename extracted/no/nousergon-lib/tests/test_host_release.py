@@ -337,6 +337,8 @@ class Host:
             _ = path.write_text(json.dumps(pin))
         elif "rev-parse" in argv:
             return self.commit
+        elif "-c" in argv and "importlib.metadata" in argv[-2]:  # what the lock has installed
+            return str(json.loads((self.checkout / self.config_path).read_text())["version"])
         elif argv[1:3] == ["-m", "venv"]:
             (Path(argv[3]) / "bin").mkdir(parents=True)
         elif argv[0] == "timeout" and "preflight" in self.pin_extra:  # an admission check, run for real
@@ -1460,6 +1462,41 @@ def test_a_release_the_workers_cannot_take_in_place_is_restarted_not_reloaded(tm
         host.pin_extra = {}
     assert (*host.deploy(), reloads(host)) == ("ok", "1", "b" * 40, 0)
     assert not any("reload-check" in line for line in host.calls) or change == "units"
+
+
+def test_a_changed_side_job_does_not_restart_the_workers(tmp_path: Path) -> None:
+    host = Host(tmp_path)
+    host.pin_extra = RELOAD
+    _ = host.deploy()
+    host.commit = "b" * 40
+    for unit in host.beat, host.beat_timer, host.deploy_unit:
+        host.unit_content[unit] += "# changed\n"
+    worker = host.systemd.invocations[host.worker]
+    assert (*host.deploy(), reloads(host)) == ("ok", "0", "b" * 40, 1)
+    assert host.systemd.invocations[host.worker] == worker
+    assert f"systemctl restart --no-block {host.beat_timer}" in host.calls  # the side job itself runs from its new file
+
+
+@pytest.mark.parametrize("change", ["the template", "a new drop-in", "the drop-in", "a drop-in of the template"])
+def test_a_worker_whose_unit_changed_is_never_left_running_from_the_old_one(tmp_path: Path, change: str) -> None:
+    host = Host(tmp_path)
+    template, host.worker = f"{host.product}@.service", f"{host.product}@1.service"
+    host.unit_content[template] = host.unit_content.pop(f"{host.product}.service")
+    host.pin_extra = RELOAD
+    _ = host.deploy()
+    host.commit = "b" * 40
+    _ = host.deploy()
+    assert reloads(host) == 1
+    origin, release = (host.root / "releases" / (commit * 40) for commit in "ab")
+    drop = {"a drop-in of the template": template}.get(change, host.worker) + ".d"
+    for side, text in (origin, "old"), (release, "new"):
+        if change == "the template":
+            (side / "systemd" / template).chmod(0o644)
+            _ = (side / "systemd" / template).write_text(text)
+        elif side is release or change != "a new drop-in":
+            (side / "systemd" / drop).mkdir()
+            _ = (side / "systemd" / drop / "limits.conf").write_text(text)
+    assert not host.deployer().reloadable(origin, release)
 
 
 def test_prune_keeps_a_release_a_reloaded_worker_still_reads_and_every_release_when_it_cannot_tell(

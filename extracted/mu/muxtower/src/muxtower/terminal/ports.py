@@ -140,9 +140,31 @@ class TmuxPort(Protocol):
         None when the pane is gone."""
         ...
 
+    def capture_rows(self, pane: PaneRef) -> tuple[str, str, int | None, bool | None] | None:
+        """What `capture_sized` reads, with the same screen's rows as they stand after its text, in the same tmux call.
+        Joined, the rule and the input box of a pane that was resized may come as one line. Where the two cannot be told
+        apart, the joined text is given for both."""
+        ...
+
     def capture_box(self, pane: PaneRef) -> tuple[str, tuple[int, int] | None] | None:
         """The visible screen with its colours and, read in the same tmux call, the cursor (x, y: cells from the
         screen's left, its top line 0; None when tmux does not say). None when the pane is gone."""
+        ...
+
+    def capture_box_sized(self, pane: PaneRef) -> tuple[str, tuple[int, int] | None, int | None, str | None] | None:
+        """What `capture_box` reads, how many cells wide the pane is, and its place for `press_enter_at` (None where
+        tmux does not say all of it), in the same tmux call."""
+        ...
+
+    def press_enter_at(self, pane: PaneRef, place: str) -> bool:
+        """Enter, if the pane is still as `capture_box_sized` told it by `place` (its cursor, its size) and in no mode
+        of tmux's own: asked and pressed by tmux in one step. False: not pressed. TmuxError: not known, and never to be
+        pressed again without a look of its own."""
+        ...
+
+    def scrolled(self, pane: PaneRef) -> bool | None:
+        """Whether it is in a mode of tmux's own (scrolled back): its keys go to that, while the captures go on reading
+        the screen under it. None when the pane is gone."""
         ...
 
     def send_text(self, pane: PaneRef, text: str) -> None: ...

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: vaxrank
-Version: 4.8.0
+Version: 4.13.2
 Summary: Mutant peptide ranking for personalized cancer vaccines
 Author-email: Alex Rubinsteyn <alex@openvax.org>, Julia Kodysh <julia@openvax.org>
 License-Expression: Apache-2.0
@@ -30,10 +30,10 @@ Requires-Dist: osteosarc<0.16,>=0.15.18
 Requires-Dist: hitlist<3,>=2.151.0
 Requires-Dist: pyensembl<3.0.0,>=2.48.2
 Requires-Dist: varcode<16,>=15.21.5
-Requires-Dist: isovar!=2.43.0,<3,>=2.41.1
+Requires-Dist: isovar<3,>=2.47.1
 Requires-Dist: mhcgnomes<4.0.0,>=3.104.1
 Requires-Dist: mhctools<5,>=4.55.0
-Requires-Dist: topiary<7.0.0,>=6.70.0
+Requires-Dist: topiary<7.0.0,>=6.74.0
 Requires-Dist: oncoref<2.0.0,>=1.67.18
 Requires-Dist: orfdata<1.0.0,>=0.85.0
 Requires-Dist: serializable<3.0.0,>=2.0.0

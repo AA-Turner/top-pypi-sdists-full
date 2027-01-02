@@ -17,10 +17,8 @@ import asyncio
 from typing import Any, NoReturn
 
 from ..client.exceptions import NO_ANSWER_ERRORS
-from ..client.rest_client import (
-    _RETRYABLE_GATEWAY_STATUS,
-    HomeAssistantAPIError,
-)
+from ..client.rest.transport import _RETRYABLE_GATEWAY_STATUS
+from ..client.rest_client import HomeAssistantAPIError
 from ..errors import ErrorCode
 from .component_advice import COMPONENT_INSTALL_HINT
 from .config_entry_flow import (
@@ -144,6 +142,7 @@ class RestFlowRoute:
         self._client = client
         self._target = target
         self.warnings = [NO_COMPONENT_FLOW_WARNING]
+        self.hidden_answers: list[str] = []  # Only the component names them.
 
     def _url(self, flow_id: str) -> str:
         return f"{_RESOURCES[self._target.kind]}/{flow_id}"

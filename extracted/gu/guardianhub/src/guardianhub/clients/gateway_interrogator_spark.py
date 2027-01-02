@@ -56,14 +56,14 @@ _working_ws_url: Optional[str] = None  # the last URL that connected in this pro
 
 
 async def connect_gateway_ws(headers: Dict[str, str], attempts: int = None, open_timeout: float = 15,
-                             urls: Optional[Sequence[str]] = None):
+                             urls: Optional[Sequence[str]] = None, ssl: Any = None):
     """
     Open the gateway WebSocket. The one place every service connects through (GatewayInterrogatorSpark, the
     tool registry's GatewayInterrogator, sutram, tenant), so URL resolution and retries live in one spot.
 
     Tries `urls` (default: the shared gateway's) in order, the URL that worked last first; each gets a few attempts with backoff
     (the gateway takes minutes to start). An HTTP rejection (403 trusted-proxy policy, 401 token) moves straight to
-    the next URL: retrying cannot change it.
+    the next URL: retrying cannot change it. `ssl`: the gateway's ssl_context(), for one with a private authority.
     """
     global _working_ws_url
     attempts = attempts or CONNECT_ATTEMPTS
@@ -77,7 +77,7 @@ async def connect_gateway_ws(headers: Dict[str, str], attempts: int = None, open
             logger.info(f"[CONN] Connecting to Gateway at {url} (attempt {attempt}/{attempts})...")
             try:
                 ws = await websockets.connect(url, additional_headers=headers, open_timeout=open_timeout,
-                                              ping_interval=20, ping_timeout=10)
+                                              ping_interval=20, ping_timeout=10, **({"ssl": ssl} if ssl else {}))
                 _working_ws_url = url
                 logger.info(f"[CONN] ✅ WebSocket connection established ({url})")
                 return ws
@@ -144,7 +144,7 @@ class GatewayInterrogatorSpark:
             return self.ws
 
         gateway = await gateway_for(self.tenant_id)
-        self.ws = await connect_gateway_ws(gateway.headers(), urls=gateway.ws_urls)
+        self.ws = await connect_gateway_ws(gateway.headers(), urls=gateway.ws_urls, ssl=gateway.ssl_context())
         self.gateway = gateway
         return self.ws
 
@@ -975,7 +975,7 @@ class GatewayInterrogatorSpark:
         Returns {"ok", "session_key", "final_text", "tool_calls", "error"} (+ "budget_exhausted" when it was hit).
         """
         given = {name: value for name, value in locals().items() if name != "self"}
-        from guardianhub.agents import mission_stop, openclaw_sessions
+        from guardianhub.agents import mission_stop, openclaw_sessions, policy_records
         work = mission_stop.WORK.get()
         label = session_label or f"task_{uuid.uuid4().hex[:8]}"
         key = f"agent:{agent_id}:{label}"
@@ -1019,7 +1019,10 @@ class GatewayInterrogatorSpark:
             why = f"{type(e).__name__}: {e}"
             raise
         finally:                                    # also when the activity is cancelled: the abort runs to its end
-            await asyncio.shield(asyncio.ensure_future(openclaw_sessions.finish(self._call, work, key, why)))
+            async def end() -> None:
+                await policy_records.collect(self._call, work, key)
+                await openclaw_sessions.finish(self._call, work, key, why)
+            await asyncio.shield(asyncio.ensure_future(end()))
 
     async def _send_and_await(self, agent_id: str, key: str, message: str, result: Dict[str, Any], work: Any,
                               timeout: float, poll_interval: float, on_progress: Any, result_marker: Optional[str],
@@ -1269,7 +1272,7 @@ async def main():
             "Provide a formatted, detailed report file in .md format for Change Authorization.."
         )
         sovereign_mission_12 = (
-            "Perform a DPDP compliance audit on Shawnkumartaxcalculation.xlsb,"
+            "Perform a DPDP compliance audit on sample_tax_workbook.xlsb,"
             "then proceed to execute agent recommended DPDP recommendations."
         )
         # 🎯 ADD THIS: Give the 70B Blackwell node time to settle

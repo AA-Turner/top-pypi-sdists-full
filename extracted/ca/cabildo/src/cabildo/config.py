@@ -47,7 +47,7 @@ today; the rest are read generically and wired one call site at a time):
     [roles]   <name> = "responsibilities"    # config.roles (agent-card roster)
     [roles.<name>]  text, goal, max, keep, model, prompt, path, poke, per   # config.role_specs
     [workspace] spend, stop_idle_hours       # the workspace's spend row; idle Claudes
-    [lifetime]  start_timeout_seconds, stuck_working_minutes, stuck_waiting_minutes   # config.lifetime
+    [lifetime]  start_timeout_seconds, start_kill_minutes, stuck_working_minutes, stuck_waiting_minutes   # config.lifetime
     [project.<name>.remote]  peers, token, bind, interval   # wan.py, global file only
     [browser.login.<site>]   origin, username, password, otp   # browser/credentials.py, global only
     [browser]                idle_release_seconds, wait_seconds  # browser/server.py, global only
@@ -304,6 +304,17 @@ def _global_push_number(key: str, default: int, low: int) -> int:
     return default
 
 
+def idle_end_hours() -> float:
+    """``[spawn].idle_end_hours`` in the machine-wide file: after how many hours idle, with no
+    open question, cabildo ends a session that an agent started (default 2; 0 turns it off).
+    """
+    val = _read(_global_path()).get("spawn", {})
+    val = val.get("idle_end_hours") if isinstance(val, dict) else None
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return max(0.0, float(val))
+    return 2.0
+
+
 def max_siblings() -> int:
     """``[spawn].max_siblings`` in the machine-wide file: how many hosted sessions the agents of
     one project may have started at once (default 4; 0 is no limit). Projects do not share it.
@@ -315,10 +326,14 @@ def max_siblings() -> int:
     return 4
 
 
-def spawn_permission_mode() -> str:
-    """``[spawn].permission_mode`` in the machine-wide file: the ``--permission-mode`` of every
-    session cabildo starts. ``""`` (the default) leaves each way of starting as it was.
+def spawn_permission_mode(cwd: str | None = None) -> str:
+    """``[spawn].permission_mode``: the ``--permission-mode`` of every session cabildo starts
+    that has no role mode. The project's ``.cabildo/config.toml`` in ``cwd`` wins over the
+    machine-wide file. ``""`` (the default) leaves each way of starting as it was.
     """
+    repo = _permission_mode(get(cwd, "spawn", "permission_mode")) if cwd else ""
+    if repo:
+        return repo
     val = _read(_global_path()).get("spawn", {})
     val = val.get("permission_mode") if isinstance(val, dict) else None
     return val.strip() if isinstance(val, str) else ""
@@ -512,6 +527,7 @@ class Lifetime:
     """
 
     start_timeout: float = 60.0  # ``start_timeout_seconds``: a start with no hook
+    start_kill: float = 600.0  # ``start_kill_minutes``: a start with no hook is ended (LIFE-3)
     stuck_working: float = 1800.0  # ``stuck_working_minutes``: a turn with no hook signal
     stuck_waiting: float = 1800.0  # ``stuck_waiting_minutes``: a prompt with no answer
 
@@ -526,6 +542,7 @@ def lifetime(cwd: str | None = None, project_name: str | None = None) -> Lifetim
 
     return Lifetime(
         start_timeout=seconds("start_timeout_seconds", 1.0, Lifetime.start_timeout),
+        start_kill=seconds("start_kill_minutes", 60.0, Lifetime.start_kill),
         stuck_working=seconds("stuck_working_minutes", 60.0, Lifetime.stuck_working),
         stuck_waiting=seconds("stuck_waiting_minutes", 60.0, Lifetime.stuck_waiting),
     )
@@ -587,6 +604,8 @@ class Role:
     ``.cabildo/config.toml`` that writes the role ("" for a role of the machine config), and
     ``inherited`` says that file is above the repo: the role then counts across every session
     below that folder, and only the project of that folder keeps and pokes it.
+    ``permission_mode`` is the ``--permission-mode`` of every session that starts with the role
+    ("": the person's own default); ``bypassPermissions`` is never kept (ROLES-16).
     """
 
     name: str
@@ -604,6 +623,7 @@ class Role:
     asks: tuple[Ask, ...] = ()
     group: str = ""
     inherited: bool = False
+    permission_mode: str = ""
 
     @property
     def goal_text(self) -> str:
@@ -698,6 +718,23 @@ def resolve_role(role: str, cwd: str | None, project_name: str | None) -> Role |
         goal=spec.goal.replace("{" + spec.per + "}", value),
         keep=0,
     )
+
+
+#: Claude Code permission modes with no prompt for any tool; no role and no agent sets one.
+SKIPS_PERMISSIONS = frozenset({"bypassPermissions", "bypass"})
+
+
+def _permission_mode(value: Any) -> str:
+    """A role's ``permission_mode``: a word, never one that skips every prompt; else ""."""
+    if not isinstance(value, str) or value.strip() in SKIPS_PERMISSIONS:
+        return ""
+    return value.strip() if re.fullmatch(r"[A-Za-z]+", value.strip()) else ""
+
+
+def role_permission_mode(role: str, cwd: str | None, project_name: str | None) -> str:
+    """The ``permission_mode`` of ``role`` in the config, or "" when it has none (ROLES-16)."""
+    spec = resolve_role(role, cwd, project_name) if role.strip() else None
+    return spec.permission_mode if spec else ""
 
 
 GOAL_MAX = 600  # characters of a role's ``goal``; a longer one points to a file
@@ -1042,7 +1079,7 @@ def role_specs(cwd: str | None = None, project_name: str | None = None) -> dict[
     """``[roles]`` for this project as a mapping of role name to ``Role``.
 
     An entry is a string (the text; no limit) or a table with ``text``, ``max``, ``keep``,
-    ``model``, ``prompt``, ``goal``, ``path``, ``poke`` (``"6h"``), ``per``, ``restart``,
+    ``model``, ``permission_mode``, ``prompt``, ``goal``, ``path``, ``poke`` (``"6h"``), ``per``, ``restart``,
     ``open`` and ``ask``. Names are lowercase. An entry of another type, or a field of the wrong
     type, is ignored. A ``keep`` above ``max`` is lowered to ``max``. A role that only a config file
     above the repo writes is ``inherited`` (see ``parent_config``).
@@ -1075,6 +1112,7 @@ def role_specs(cwd: str | None = None, project_name: str | None = None) -> dict[
                 goal=_goal(value.get("goal")),
                 open=value.get("open") is True,
                 asks=_asks(value.get("ask")),
+                permission_mode=_permission_mode(value.get("permission_mode")),
             )
     return _with_groups(out, cwd)
 

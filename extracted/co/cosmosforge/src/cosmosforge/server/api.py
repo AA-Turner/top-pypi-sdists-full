@@ -300,9 +300,9 @@ def _submit(user, task_id, kind, k8s, local, settings, *, metadata=None, expecte
     if evidence_review and concurrency is not None:
         maximum = limits.user_budget(limits.policy(), user, k8s)
         if not 1 <= concurrency <= maximum:
-            raise HTTPException(422, detail=f"{'Trace audit' if 'trace-audit' in checks else 'TBS'} concurrency must be between 1 and {maximum}")
+            raise HTTPException(422, detail=f"Analysis concurrency must be between 1 and {maximum}")
     elif review and concurrency is not None:
-        raise HTTPException(422, detail="Review concurrency requires tbs-analyze or trace-audit")
+        raise HTTPException(422, detail=f"Review concurrency requires one of {', '.join(EVIDENCE_CHECKS)}")
     if concurrency is not None and not evidence_review and backend.get("backend") in {"docker", "mixed"}:
         docker_limit = limits.user_budget(limits.policy(), user, False)
         if concurrency > docker_limit:

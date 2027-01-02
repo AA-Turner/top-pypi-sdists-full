@@ -1,22 +1,58 @@
 """Shared syntax and import helpers for static registration evidence."""
 
 from __future__ import annotations
+
 import ast
 from pathlib import Path
-from skylos.deadcode._reachability_bindings import default_expressions
+
+from skylos.deadcode._reachability_bindings import default_expressions, namespace_name
 
 _FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
-def _resolved(path: Path, cache: dict[Path, str]) -> str:
-    key = cache.get(path)
+def _resolved(path: Path | str, cache: dict[str, str]) -> str:
+    raw = str(path)
+    key = cache.get(raw)
     if key is None:
         try:
-            key = str(Path(path).resolve())
+            key = str(Path(raw).resolve())
         except OSError:
-            key = str(path)
-        cache[path] = key
+            key = raw
+        cache[raw] = key
     return key
+
+
+def _child_stmt_blocks(stmt: ast.AST) -> list[list[ast.stmt]]:
+    blocks: list[list[ast.stmt]] = []
+    for attr in ("finalbody", "orelse", "body"):
+        sub = getattr(stmt, attr, None)
+        if sub:
+            blocks.append(sub)
+    for container_attr in ("handlers", "cases"):
+        items = getattr(stmt, container_attr, None)
+        if items:
+            blocks.extend(item.body for item in reversed(items) if item.body)
+    return blocks
+
+
+def _iter_all_statements(tree: ast.AST):
+    stack = list(reversed(getattr(tree, "body", ())))
+    while stack:
+        stmt = stack.pop()
+        yield stmt
+        for block in _child_stmt_blocks(stmt):
+            stack.extend(reversed(block))
+
+
+def _iter_own_statements(body: list[ast.stmt]):
+    stack: list[ast.stmt] = list(reversed(body))
+    while stack:
+        stmt = stack.pop()
+        yield stmt
+        if isinstance(stmt, (*_FUNCTION_NODES, ast.ClassDef)):
+            continue
+        for block in _child_stmt_blocks(stmt):
+            stack.extend(reversed(block))
 
 
 def _first_param(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
@@ -26,14 +62,50 @@ def _first_param(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
     return None
 
 
+_LEAF_AST_NODES = (
+    ast.Name,
+    ast.Constant,
+    ast.Load,
+    ast.Store,
+    ast.Del,
+    ast.Pass,
+    ast.Break,
+    ast.Continue,
+    ast.operator,
+    ast.unaryop,
+    ast.cmpop,
+    ast.boolop,
+)
+
+
+def _non_leaf_children(node: ast.AST) -> list[ast.AST]:
+    children: list[ast.AST] = []
+    for field_name in node._fields:
+        value = getattr(node, field_name, None)
+        if isinstance(value, list):
+            children.extend(
+                item
+                for item in value
+                if isinstance(item, ast.AST) and not isinstance(item, _LEAF_AST_NODES)
+            )
+        elif isinstance(value, ast.AST) and not isinstance(value, _LEAF_AST_NODES):
+            children.append(value)
+    return children
+
+
 def _own_body_nodes(node: ast.FunctionDef | ast.AsyncFunctionDef):
     stack = list(reversed(node.body))
     while stack:
         current = stack.pop()
         yield current
-        if isinstance(current, (*_FUNCTION_NODES, ast.ClassDef, ast.Lambda)):
+        if isinstance(
+            current, (*_FUNCTION_NODES, ast.ClassDef, ast.Lambda, *_LEAF_AST_NODES)
+        ):
             continue
-        stack.extend(reversed(list(ast.iter_child_nodes(current))))
+        children = _non_leaf_children(current)
+        if children:
+            children.reverse()
+            stack.extend(children)
 
 
 def _module_level_statements(statements):
@@ -106,7 +178,12 @@ def _import_aliases(
 
 
 def _decorator_reference(
-    decorator: ast.AST, names: dict[str, str], modules: dict[str, str], module: str
+    decorator: ast.AST,
+    names: dict[str, str],
+    modules: dict[str, str],
+    module: str,
+    *,
+    owner_name: str = "",
 ) -> tuple[str, str | None]:
     """(leaf name, qualified name if resolvable) for a decorator expression."""
     node = decorator
@@ -122,13 +199,13 @@ def _decorator_reference(
         parts = []
         current: ast.AST = node
         while isinstance(current, ast.Attribute):
-            parts.append(current.attr)
+            parts.append(namespace_name(owner_name, current.attr))
             current = current.value
         if isinstance(current, ast.Name):
             root = modules.get(current.id) or names.get(current.id)
             if root:
-                return node.attr, ".".join([root, *reversed(parts)])
-        return node.attr, None
+                return parts[0], ".".join([root, *reversed(parts)])
+        return parts[0], None
     return "", None
 
 

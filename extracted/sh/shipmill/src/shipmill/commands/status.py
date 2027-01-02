@@ -36,6 +36,8 @@ from shipmill.commands.state_watch import Asked as WatchAsked
 from shipmill.commands.state_watch import Config as WatchConfig
 from shipmill.commands.state_watch import Watched
 from shipmill.commands.state_watch import read as read_watch
+from shipmill.domain.author import trusted
+from shipmill.domain.author import unread as unread_permission
 from shipmill.domain.errors import ShipmillError
 from shipmill.domain.gate import watch_host, watch_waits
 from shipmill.domain.gate.app_identity import Identity
@@ -47,6 +49,9 @@ from shipmill.domain.gate.kept_report import Kept, KeptPull, KeptReport, KeptWal
 from shipmill.domain.gate.plugin_install import GateCli
 from shipmill.domain.gate.status_report import (
     DEFAULT_LIMIT,
+    DefaultBranch,
+    Gap,
+    GapPart,
     Goal,
     LastLanded,
     Limit,
@@ -63,15 +68,20 @@ from shipmill.domain.gate.status_report import (
 from shipmill.domain.gate.status_schema import schema
 from shipmill.domain.gate.triage_line import issue_of as issue_of
 from shipmill.domain.gate.watch_row import WatchRow
+from shipmill.domain.grammar import zoned as moment
+from shipmill.domain.items import issue_origin
 from shipmill.domain.items import label as label_names
 from shipmill.domain.items.agent_as_person import Flagged
 from shipmill.domain.items.item import MergeState
 from shipmill.domain.items.item_rules import remark_verdicts
+from shipmill.domain.items.kind import Kind
 from shipmill.domain.items.label import Labels
 from shipmill.domain.items.label_registry import PLANNED, UPGRADE
-from shipmill.domain.items.listing import Listing, RecordedWaits
+from shipmill.domain.items.listing import Listed, Listing, RecordedWaits
+from shipmill.domain.items.pull_plan import goals_served
 from shipmill.domain.items.triage_shown import TriageRow
 from shipmill.domain.reference import ItemRef
+from shipmill.domain.release.lane import Lane
 from shipmill.domain.release.version import Version
 from shipmill.forge import gh_call, person_reads
 from shipmill.forge.agent_as_person import read as read_agent_as_person
@@ -92,6 +102,7 @@ from shipmill.host.repo_checkout import repo_of, top_of
 from shipmill.ops import status_facts
 from shipmill.ops.host_checks import (
     gate_sessions,
+    with_again,
 )
 from shipmill.ops.item_answer import direction_of
 from shipmill.ops.status_report import MAINTAINER_LABELS, READY_LABEL, Facts, GoalSeen, report, works
@@ -120,11 +131,12 @@ from shipmill.store.gate_job import (
 )
 from shipmill.store.gate_records import HANDED, PRUNE, TICKS, in_flight_of, load_prune
 from shipmill.store.gates import app_login
-from shipmill.store.kept_facts import load_kept, load_open
+from shipmill.store.kept_facts import kept_items, load_kept, load_open
 from shipmill.store.kept_report import load_goals, save_report
 from shipmill.store.launches import RECORD, load_launches
 from shipmill.store.live_sessions import running_of
-from shipmill.store.precheck import load_titles
+from shipmill.store.precheck import load_prechecks, load_titles
+from shipmill.store.session_waits import DECISIONS, load_decisions
 from shipmill.store.token_files import TokenFiles
 
 NAME = "status"
@@ -175,7 +187,7 @@ def read_pulls(repo: str, run: Runner | None = None, pause: Callable[[float], No
     D-153's role:maintainer or human, spec 130's needs-decision) and the head the start
     predicate's stack clause reads (spec 130); a head the read gave no branch of is none a stack
     can branch from, so the blocker clause holds what waits on it"""
-    fields = "number,title,isDraft,mergeStateStatus,baseRefName,labels,headRefName,isCrossRepository"
+    fields = "number,title,body,isDraft,mergeStateStatus,baseRefName,labels,headRefName,isCrossRepository"
     cmd = ["gh", "pr", "list", "-R", repo, "--json", fields, "-L", "1000"]
     found = json.loads(gh_read(cmd, run, "gh pr list", pause))
     pulls = []
@@ -193,6 +205,7 @@ def read_pulls(repo: str, run: Runner | None = None, pause: Callable[[float], No
                 head_branch(p),
                 cross_repo(p),
                 p.get("title"),
+                goals_served(str(p.get("body") or ""), cross_repo(p)),
             )
         )
     return pulls
@@ -273,8 +286,9 @@ class Needs:
 
     @property
     def pipeline(self) -> bool:
-        """The watch's rows, kept or live: all but the last landed, which the gate's record gives"""
-        return self.section is not Section.LAST_LANDED
+        """The watch's rows, kept or live: all but the last landed, which the gate's record gives, and the default
+        branch, which the open items' list does"""
+        return self.section not in (Section.LAST_LANDED, Section.DEFAULT_BRANCH)
 
     @property
     def items(self) -> bool:
@@ -282,13 +296,27 @@ class Needs:
         return self._of(*ITEM_PARTS, Section.GOALS)
 
     @property
+    def listed(self) -> bool:
+        """#3992: the open items' list: how each pull request and the default branch stand, and who opened each item
+        (#4016)"""
+        return self._of(*ITEM_PARTS, Section.DEFAULT_BRANCH)
+
+    @property
+    def runs(self) -> bool:
+        """#3992: what a workflow run says: that it runs"""
+        return self._of(Section.RUNNING)
+
+    @property
     def maintainer(self) -> bool:
-        """Who the maintainer is, which can take a read of the host's gh login: whose step a parked pull request is"""
-        return self._of(Section.WAITS_ON_YOU, Section.WAITS_ON_OTHERS)
+        """Who the maintainer is, which can take a read of the host's gh login: whose step a parked pull request is, and
+        that an item they opened is no outsider's (#4016)"""
+        return self._of(*ITEM_PARTS)
 
     @property
     def goals(self) -> bool:
-        return self._of(Section.GOALS)
+        """The direction's open goals: one whose date passed since the kept read is work of next too (#4005), and a
+        step's `serves` may miss one of them (#4016)"""
+        return self._of(Section.GOALS, Section.NEXT, Section.WAITS_ON_YOU)
 
     @property
     def machinery(self) -> bool:
@@ -306,7 +334,12 @@ class Needs:
     @property
     def cached(self) -> bool:
         """The item cache's facts of each open item: the goals it serves, and when its question was asked"""
-        return self._of(Section.GOALS, Section.WAITS_ON_YOU)
+        return self._of(Section.GOALS, Section.WAITS_ON_YOU, Section.NEXT)
+
+    @property
+    def questions(self) -> bool:
+        """#4015: since when each question waits"""
+        return self._of(Section.WAITS_ON_YOU)
 
     @property
     def sessions(self) -> bool:
@@ -322,11 +355,9 @@ class Needs:
             return (*found, "shipmill")
         return (*found, "plugin") if self._of(Section.WAITS_ON_YOU) else found
 
-    def unread(self, parts: Sequence[str]) -> tuple[str, ...]:
-        """Which of the parts no read covers are missing from what is asked"""
-        if self._of(Section.GOALS) and self.section is not None:
-            return tuple(part for part in parts if part != status_facts.REST_READ)
-        return () if self.section in (Section.RUNNING, Section.LAST_LANDED) else tuple(parts)
+    def gaps(self, found: Sequence[Gap]) -> tuple[Gap, ...]:
+        """#4016: those of found that leave what is asked incomplete"""
+        return tuple(gap for gap in found if self._of(*gap.sections))
 
 
 # -- this host's gate records ---------------------------------------------------------------
@@ -453,9 +484,11 @@ class Status(ops.Result):
     releases: Releases
     machinery: Machinery
     complete: bool
-    unread: tuple[str, ...]
+    unread: tuple[Gap, ...]
     folded: int
     unplaced: int
+    default_branch: DefaultBranch
+    skipped: tuple[Gap, ...]
     oldest_fact_at: dt.datetime | None
 
     @classmethod
@@ -475,16 +508,26 @@ class StatusSection(ops.Result, Keyed):
     section: Section
     value: object
     complete: bool
-    unread: tuple[str, ...]
+    unread: tuple[Gap, ...]
+    skipped: tuple[Gap, ...]
+    oldest_fact_at: dt.datetime | None
 
     def record(self) -> dict[str, object]:
         found = {"ok": self.ok, "command": self.command, "repo": self.repo, self.section.value: self.value}
-        return found | {"complete": self.complete, "unread": self.unread}
+        return found | {
+            "complete": self.complete,
+            "unread": self.unread,
+            "skipped": self.skipped,
+            "oldest_fact_at": self.oldest_fact_at,
+        }
 
     @classmethod
     def of(cls, found: Report, section: Section, limit: Limit) -> StatusSection:
-        complete = not found.unread and not (section in ITEM_PARTS and found.unplaced)
-        return cls(NAME, found.repo, section, getattr(found.cut(limit), section.value), complete, found.unread)
+        needs = Needs(section)
+        unread, skipped = needs.gaps(found.unread), needs.gaps(found.skipped)
+        complete = not unread and not (section in ITEM_PARTS and found.unplaced)
+        value = getattr(found.cut(limit), section.value)
+        return cls(NAME, found.repo, section, value, complete, unread, skipped, found.oldest_fact_at)
 
 
 @dataclass(frozen=True, slots=True)
@@ -543,10 +586,11 @@ class Found:
     issues: Sequence[TriageRow] = ()
     pulls: Sequence[KeptPull] = ()
     people: Flagged | None = None
-    unread: tuple[str, ...] = ()
+    unread: tuple[Gap, ...] = ()
     oldest: dt.datetime | None = None
     unplaced: tuple[int, ...] = ()
     goals_read: dt.datetime | None = None  # #3993: when the kept goals' report was read; None: a read of now
+    trusted_only: bool = False  # #4027: triage's read gives each outsider's issue as UNTRUSTED
 
 
 def gate_here(gate: Gate, state: Path | None) -> bool:
@@ -588,7 +632,7 @@ def gate_waits(repo: str, gate: Gate, state: Path, host: Host, now: dt.datetime)
         paused = watch_waits.paused_rows(credential, found, token, retry, now, key=key is not None)
     hosted = watch_files.host_pauses(pauses.parent.parent / watch_files.HOST_PAUSES)
     return (
-        *watch_waits.idle_rows(hands, now, days, {}),
+        *watch_waits.idle_rows(hands, now, days, {}, dt.timedelta(hours=retry)),
         *paused,
         *watch_waits.host_paused_rows(hosted),
         *(watch_waits.retry_rows(hands, last, now) if hands else []),
@@ -624,16 +668,54 @@ def with_open(kept: Kept, repo: str, top: Path, state: Path, login: str | None, 
     return dataclasses.replace(kept, open=listed or Open(began, found.listing, {}))
 
 
+def listed_now(
+    repo: str, top: Path, state: Path | None, login: str | None, host: Host, notes: list[str]
+) -> Open | None:
+    """#3992: the open items' list read for a live answer: how the pull requests and the default branch stand now.
+    Where a gate keeps records in state it is kept there, so a later run from them never shows an older one. A read
+    that fails is a note and a part unread: the rest still answers (D-55)"""
+    began = host.now()
+    try:
+        if state is None:
+            return Open(began, host.listing(repo, top, {}), {})
+        recorded = recorded_waits(state, repo, login)
+        found = read_listing(state, repo, login, lambda: host.listing(repo, top, recorded), host.now, host.mounts)
+        return Open(began, found.listing, {})
+    except ShipmillError as exc:
+        notes.append(f"the open items weren't listed, so no pull request's checks are known: {first_line(exc)}")
+        return None
+
+
+def oldest_of(oldest: dt.datetime | None, health: Open | None) -> dt.datetime | None:
+    """#3992: the age of the answer, the open items' list counted even where a later full read covers its items:
+    the checks it says are as old as it is"""
+    return min((at for at in (oldest, None if health is None else health.at) if at is not None), default=None)
+
+
 JOURNAL_TAIL = 256 * 1024  # #3943: the bytes at the end of ticks.jsonl read for the newest in-flight record
 
 
-def kept_flight(gate: Gate, state: Path | None) -> InFlight | None:
-    """#3943: the newest in-flight record the gate kept (spec 048), with the last landed pull request: tick.json's,
-    else that of the newest ticks.jsonl line within its last JOURNAL_TAIL bytes that holds one, as `shipmill
-    history` reads each tick; None without one. A line this release can't read is passed over: the journal is the
-    gate's, and a cut first line is the tail's edge"""
+def kept_flight(gate: Gate, state: Path | None) -> tuple[InFlight, dt.datetime | None] | None:
+    """#3943: the newest in-flight record the gate kept (spec 048), with the last landed pull request, and when it was
+    written: the tick's (`ticked_flight`), or precheck.json's flight when its change check, at `checked`, is newer and
+    read a landing (#4032). A tick writes in_flight on QUIET alone, so on a busy gate the tick's lags for hours, while
+    every change check keeps its flight, whatever the tick then did"""
+    ticked = ticked_flight(gate, state)
+    kept = None if state is None else load_prechecks(state)
+    if kept is None or kept.checked is None or kept.flight is None or kept.flight.landed is None:
+        return ticked
+    if ticked is not None and ticked[1] is not None and ticked[1] >= kept.checked:
+        return ticked
+    return kept.flight, kept.checked
+
+
+def ticked_flight(gate: Gate, state: Path | None) -> tuple[InFlight, dt.datetime | None] | None:
+    """#3943: the newest in-flight record a tick kept: tick.json's, else that of the newest ticks.jsonl line within
+    its last JOURNAL_TAIL bytes that holds one, as `shipmill history` reads each tick, and when that tick started
+    (#4028), None for a line without it; None without one. A line this release can't read is passed over: the journal
+    is the gate's, and a cut first line is the tail's edge"""
     if gate.tick is not None and gate.tick.in_flight is not None:
-        return gate.tick.in_flight
+        return gate.tick.in_flight, gate.tick.at
     path = None if state is None else state / TICKS
     if path is None or not path.is_file():
         return None
@@ -644,11 +726,11 @@ def kept_flight(gate: Gate, state: Path | None) -> InFlight | None:
     for line in reversed(lines[1:] if size > JOURNAL_TAIL else lines):
         try:
             data = json.loads(line)
-            found = in_flight_of(data.get("in_flight")) if isinstance(data, dict) else None
+            if not isinstance(data, dict) or (found := in_flight_of(data.get("in_flight"))) is None:
+                continue
+            return found, moment(data["at"], "at") if "at" in data else None
         except ValueError:  # json.JSONDecodeError is one, and so is a record of another form
             continue
-        if found is not None:
-            return found
     return None
 
 
@@ -685,7 +767,7 @@ def known_bot(gate: Gate, agents: AgentsConfig | None, state: Path | None, home:
 @dataclass(frozen=True, slots=True)
 class Cached:
     """What the item cache keeps of the open items, read with no call to GitHub (D-211): when each one's open question
-    was asked (#3943), the goals its newest trusted verdict names (#3967), and why the cache couldn't be read"""
+    was asked (#3943), the goals an issue's newest trusted verdict names (#3967), and why the cache couldn't be read"""
 
     asked: Mapping[int, dt.datetime] = field(default_factory=dict)
     serves: Mapping[int, tuple[str, ...]] | None = None
@@ -704,10 +786,21 @@ def cached(state: Path | None, repo: str, numbers: Sequence[int], bot: str | Non
         at = status_facts.asked_at(facts, bot)
         if at is not None:
             asked[ref.number] = at
+        if facts.pull is not None:  # its plan's goals come with its row's time (`status_facts.pull_of`)
+            continue
         verdicts = remark_verdicts(facts.comments, bot)
-        if verdicts:
-            serves[ref.number] = tuple(str(goal) for goal in verdicts[-1].verdict.serves)
+        serves[ref.number] = tuple(str(goal) for goal in verdicts[-1].verdict.serves) if verdicts else ()
     return Cached(asked, serves)
+
+
+def first_seen(state: Path, notes: list[str]) -> dict[int, dt.datetime]:
+    """#4015: when a tick of the gate here first saw each question wait (S-005-12), a little after it was asked, for a
+    question the item cache has no time of. A record that can't be read is a note (D-55)"""
+    try:
+        return {number: wait.since for number, wait in load_decisions(state / DECISIONS).items()}
+    except (ShipmillError, OSError) as exc:
+        notes.append(f"the gate's record of the questions wasn't read, so one may have no date: {first_line(exc)}")
+        return {}
 
 
 def direction_goals(git: Git, repo: str) -> tuple[GoalSeen, ...]:
@@ -727,18 +820,66 @@ def direction_goals(git: Git, repo: str) -> tuple[GoalSeen, ...]:
     return tuple(found)
 
 
+def outsiders(
+    listed: Mapping[int, Listed],
+    bot: str | None,
+    maintainer: Sequence[Filler],
+    read: Mapping[int, str] | None = None,
+    trusted_only: bool = False,
+) -> dict[int, bool]:
+    """#4016: whether an outsider opened each item. read: the state triage's read gave each issue, which
+    issue_origin.origin decides first: UNTRUSTED is an outsider's, a kind's own state shipmill's, AUTHOR_UNKNOWN
+    nobody's known, and where that read was trusted_only, so that every outsider's reads UNTRUSTED (D-267), any other
+    state is no outsider's. An item no state says it of is read from the open items' list, which has its author
+    (D-16), with no read of the author's permission, which would take a call each (D-223): a member whose membership
+    is private reads as an outsider, unless they are the maintainer. That list has no body, so an issue of the
+    workflows' Bot is left out, as is an App's item while the App's own login isn't known here"""
+    mine = {str(filler).removeprefix("@").casefold() for filler in maintainer}
+    mine |= set() if bot is None else {bot.casefold()}
+    states = {} if read is None else read
+    found = {}
+    for number, item in listed.items():
+        author, state = item.author, states.get(number)
+        if state == issue_origin.AUTHOR_UNKNOWN:
+            continue
+        if state is not None and (trusted_only or state in issue_origin.STATES | {"UNTRUSTED"}):
+            found[number] = state == "UNTRUSTED"
+            continue
+        if author is None or (author.bot and bot is None):
+            continue
+        wrote = issue_origin.Wrote(author.login, author.association.value, author.bot)
+        if wrote.workflow and item.kind is Kind.ISSUE:
+            continue
+        known = author.login.casefold() in mine
+        found[number] = not (known or trusted(author.association, author.login, author.bot, unread_permission))
+    return found
+
+
+# how a part `status_facts` names is said to be missing (#4016)
+UNREAD_PARTS: Mapping[str, tuple[GapPart, ...]] = {
+    status_facts.FULL_READ: (GapPart.GOALS_REPORT, GapPart.WATCH_REST),
+    status_facts.GOALS_READ: (GapPart.GOALS_REPORT,),
+    status_facts.REST_READ: (GapPart.WATCH_REST,),
+}
+
+
 def from_kept(repo: str, kept: Kept, loop: Sequence[WatchRow], tag: str | None) -> Found:
     """#3843: the answer's facts from what this host keeps. loop: the rows of the gate's own files, read now;
     tag: `checked_tag`"""
     shown = status_facts.together(repo, kept, tag)
-    unread = tuple(part.name for part in shown.parts if part.at is None)
+    unread = tuple(Gap.of(one) for part in shown.parts if part.at is None for one in UNREAD_PARTS[part.name])
     oldest = min((part.at for part in shown.parts if part.at is not None), default=None)
     return Found(
-        (*shown.rows, *loop), shown.issues, shown.pulls, shown.people, unread, oldest, shown.unplaced, shown.goals_at
+        (*shown.rows, *loop),
+        shown.issues,
+        shown.pulls,
+        shown.people,
+        unread,
+        oldest,
+        shown.unplaced,
+        shown.goals_at,
+        shown.trusted_only,
     )
-
-
-DIRECTION_READ = "the direction, docs/product.md"
 
 
 def read(asked: Asked, root: Path, host: Host | None = None) -> Status | StatusSection | StatusRows:
@@ -787,6 +928,12 @@ def read(asked: Asked, root: Path, host: Host | None = None) -> Status | StatusS
         notes.extend(found.notes)
         return found
 
+    def reads_items(gate: Gate) -> bool:
+        """#4028: the machinery names the open items the gate waits to take again, so it reads them if any was handed"""
+        return needs.items or (needs.machinery and bool(gate.hands))
+
+    rules = TriageSettings.of(settings)
+
     def live(gate: Gate) -> Found:
         """Every GitHub read the parts asked for need"""
         bot = bot_of(gate)
@@ -795,12 +942,12 @@ def read(asked: Asked, root: Path, host: Host | None = None) -> Status | StatusS
         people = None
         if app_id is not None and needs.machinery:
             people = read_agent_as_person(repo, gh_call.run, now, app_id)
-        if not needs.items:
+        if not reads_items(gate):
             return Found(rows, people=people, oldest=now)
         roles_table = role_table.parsed(list(flags())) if flags() else None
-        setup = TriageSettings.of(settings).setup(repo, bot, roles_table)
+        setup = rules.setup(repo, bot, roles_table)
         issues = host.triage(TriageAsked(repo, setup, roles=flags()), top, now).rows
-        return Found(rows, issues, read_pulls(repo), people, oldest=now)
+        return Found(rows, issues, read_pulls(repo), people, oldest=now, trusted_only=setup.trusted_only)
 
     with gh_call.environment(reads.env), gh_call.executing(host.gh):
         if asked.rows:
@@ -810,16 +957,22 @@ def read(asked: Asked, root: Path, host: Host | None = None) -> Status | StatusS
         here = gate_here(gate, state)
         bot = known_bot(gate, agents, state, host.home)
         kept = Kept()
-        if state is not None and here and needs.pipeline:  # a live read takes the open items' labels from it alone
+        # a live read that makes no list read of its own takes the open items' labels from here
+        if state is not None and here and (needs.pipeline or needs.listed):
             kept = load_kept(state, repo, host.mounts)
         answered = kept.answers and not asked.fresh
         if state is not None and answered:  # #3920: the goals' report the last full watch kept
             kept = dataclasses.replace(kept, goals=load_goals(state))
+        if answered and state is not None and (reads_items(gate) or needs.listed):
+            kept = with_open(kept, repo, top, state, bot, host, notes)
+        fresh_list = (
+            None if answered or not needs.listed else listed_now(repo, top, state if here else None, bot, host, notes)
+        )
+        if fresh_list is not None:
+            kept = dataclasses.replace(kept, open=fresh_list)
         if not needs.pipeline:
             found = Found()
         elif answered and state is not None:
-            if needs.items:
-                kept = with_open(kept, repo, top, state, bot, host, notes)
             loop = dead_sessions(repo, gate)
             try:
                 loop += gate_waits(repo, gate, state, host, now)
@@ -840,7 +993,14 @@ def read(asked: Asked, root: Path, host: Host | None = None) -> Status | StatusS
                 titled = load_titles(state)
             except (ShipmillError, OSError) as exc:
                 notes.append(f"the landed titles weren't read, so the last landed has none: {first_line(exc)}")
-        listed = {} if kept.open is None else kept.open.listing.items
+        health = kept.open if answered else fresh_list  # a live read never says how things stood before it
+        opened = health or kept.open
+        listed = {} if opened is None else opened.listing.items
+        if state is not None and gate.hands:
+            placed = None
+            if needs.pipeline:
+                placed = status_facts.items_of(found.rows, found.issues, found.pulls, lambda: maintainer_of(roles()))
+            gate = with_again(gate, kept_items(state, repo, gate.hands, opened, host.mounts), now, placed)
         rows, failed = host_rows(repo, top, now, host, needs.host_sections)
         gate = dataclasses.replace(gate, sessions_error=failed.get("sessions"), shipmill_error=failed.get("shipmill"))
         if "plugin" in failed:
@@ -851,26 +1011,40 @@ def read(asked: Asked, root: Path, host: Host | None = None) -> Status | StatusS
                 launched = launched_now(state, rows, now)
             except ShipmillError as exc:
                 notes.append(f"the gate's launches weren't read, so a new session isn't named: {first_line(exc)}")
-        flight = None
+        landed = None
         if here and needs.landed:
             try:
-                flight = kept_flight(gate, state)
+                landed = kept_flight(gate, state)
             except CHECK_FAILURES as exc:  # D-55: a record that can't be read is said, never the report's end
                 notes.append(f"the gate's journal wasn't read, so no landed pull request is named: {first_line(exc)}")
-        unread = found.unread
+        # #4015: without the list or a full read, no open pull request is known, so nothing can be counted
+        items_read = not answered or kept.open is not None or kept.report is not None
+        unlisted = (needs.listed and health is None) or (needs.items and not items_read)
+        missing = Gap.of(GapPart.OPEN_ITEMS)
+        if items_read:  # a goal's open work is then counted from the items that read found
+            left = tuple(section for section in missing.sections if section is not Section.GOALS)
+            missing = dataclasses.replace(missing, sections=left)
+        unread = (*found.unread, *([missing] if unlisted else []))
+        nobodys = sum(1 for i in found.issues if i.state == issue_origin.AUTHOR_UNKNOWN)
+        unread = (*unread, *([Gap.of(GapPart.ISSUE_AUTHORS, nobodys)] if nobodys else []))
         goals: tuple[GoalSeen, ...] = ()
         if needs.goals:
             try:
                 goals = direction_goals(git, repo)
             except ShipmillError as exc:
-                unread = (*unread, DIRECTION_READ)
+                unread = (*unread, Gap.of(GapPart.DIRECTION))
                 notes.append(f"the goals weren't read: {first_line(exc)}")
         known = Cached()
         if needs.cached:
             numbers = {*(i.number for i in found.issues), *(p.number for p in found.pulls), *listed}
             known = cached(state, repo, sorted(numbers), bot, host)
         if known.error is not None:
-            notes.append(f"the item cache can't be read, so no question says how long it has waited: {known.error}")
+            notes.append(f"the item cache can't be read, so an item's goals or a question's date miss: {known.error}")
+        asked_: Mapping[int, dt.datetime] | None = None
+        if needs.questions:
+            asked_ = {**(first_seen(state, notes) if here and state is not None else {}), **known.asked}
+        skipped = (Gap.of(GapPart.WORKFLOW_RUNS),) if answered and needs.runs else ()
+        maintainer = maintainer_of(roles()) if needs.maintainer else ()
         facts = Facts(
             repo=repo,
             rows=(*found.rows, *rows),
@@ -888,22 +1062,33 @@ def read(asked: Asked, root: Path, host: Host | None = None) -> Status | StatusS
             else (),
             autonomy=AutonomyPolicy() if settings is None else settings.autonomy,
             refused=() if settings is None else settings.refused,  # S-052-9, R-16: as policy.load refused them
-            maintainer=maintainer_of(roles()) if needs.maintainer else (),
+            maintainer=maintainer,
             released=not found.unread or kept.report is not None,
             releases_off=settings is not None and settings.mode is ReleaseMode.OFF,
+            stable_releases=settings is not None
+            and settings.mode is ReleaseMode.RELEASE
+            and Lane.STABLE in settings.lanes,
+            items_read=items_read,
             titles={n: i.title for n, i in listed.items()},
+            outsiders=outsiders(listed, bot, maintainer, {i.number: i.state for i in found.issues}, found.trusted_only),
             planned=frozenset(n for n, i in listed.items() if PLANNED in i.labels),
+            labelled_asked=frozenset(n for n, i in listed.items() if i.asked),
+            incidents=frozenset(n for n, i in listed.items() if rules.incident in i.labels),
             unplaced={n: listed[n].kind for n in found.unplaced},
             here=here,
-            flight=flight,
+            flight=None if landed is None else landed[0],
+            flight_at=None if landed is None else landed[1],
             launched=launched,
             landed_titles=titled,
             goals=goals,
             goals_read=found.goals_read,
             serves=known.serves,
-            asked=known.asked,
-            unread=needs.unread(unread),
-            oldest=found.oldest,
+            asked=asked_,
+            requests={} if health is None else {n: health.listing.items[n] for n in health.requests},
+            base=None if health is None else health.listing.default,
+            skipped=skipped,
+            unread=needs.gaps(unread),
+            oldest=oldest_of(found.oldest, health if needs.listed else None),
             notes=tuple(notes),
         )
     answer = report(facts)
@@ -937,7 +1122,8 @@ def dropped(args: argparse.Namespace) -> str | None:
         item_ = args.item.strip() if goal else (number.group(1) if number else "N")
         return f"status --item is dropped (spec 161): run `{cmd} items show {item_}{named}`"
     if args.summary or args.full:
-        return f"status --summary is dropped (spec 161): run `{cmd} status`, whose verdict and summary say it"
+        repo = "" if args.slug is None else f" {args.slug}"  # #4036: the repository it was asked about
+        return f"status --summary is dropped (spec 161): run `{cmd} status{repo}`, whose verdict and summary say it"
     return None
 
 

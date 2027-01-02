@@ -14,6 +14,7 @@ from xdsl.interpreters.rv32 import Rv32Functions
 from xdsl.interpreters.utils.ptr import TypedPtr
 from xdsl.ir import Block, Region
 from xdsl.utils.exceptions import InterpretationError
+from xdsl.utils.test_value import create_ssa_value
 
 
 def test_riscv_interpreter():
@@ -80,4 +81,52 @@ def test_register_contents():
     assert interpreter.run_op(rv32.GetRegisterOp(riscv.Registers.ZERO), ()) == (
         IntegerAttr(0, i32),
     )
+    assert interpreter.run_op(rv32.GetRegisterOp(riscv.Registers.T0), ()) == (one,)
+
+
+def test_register_register_ops():
+    module_op = ModuleOp([])
+    register = riscv.Registers.UNALLOCATED_INT
+
+    interpreter = Interpreter(module_op, index_bitwidth=32)
+    interpreter.register_implementations(Rv32Functions())
+
+    assert interpreter.run_op(
+        rv32.AddOp(create_ssa_value(register), create_ssa_value(register)),
+        (IntegerAttr(1, i32), IntegerAttr(2, i32)),
+    ) == (IntegerAttr(3, i32),)
+
+    assert interpreter.run_op(
+        rv32.SubOp(
+            create_ssa_value(register),
+            create_ssa_value(register),
+        ),
+        (IntegerAttr(1, i32), IntegerAttr(2, i32)),
+    ) == (IntegerAttr(-1, i32),)
+
+    assert interpreter.run_op(
+        rv32.SllOp(
+            create_ssa_value(register),
+            create_ssa_value(register),
+        ),
+        (IntegerAttr(3, i32), IntegerAttr(2, i32)),
+    ) == (IntegerAttr(12, i32),)
+
+
+def test_slt_allocated_registers():
+    interpreter = Interpreter(ModuleOp([]), index_bitwidth=32)
+    interpreter.register_implementations(Rv32Functions())
+
+    three, five = IntegerAttr(3, i32), IntegerAttr(5, i32)
+    RiscvFunctions.set_reg_value(interpreter, riscv.Registers.T0, three)
+    RiscvFunctions.set_reg_value(interpreter, riscv.Registers.T1, five)
+
+    slt = rv32.SltOp(
+        create_ssa_value(riscv.Registers.T0),
+        create_ssa_value(riscv.Registers.T1),
+        rd=riscv.Registers.T0,
+    )
+    one = IntegerAttr(1, i32)
+    assert interpreter.run_op(slt, (three, five)) == (one,)
+    # The result is written to the destination register
     assert interpreter.run_op(rv32.GetRegisterOp(riscv.Registers.T0), ()) == (one,)

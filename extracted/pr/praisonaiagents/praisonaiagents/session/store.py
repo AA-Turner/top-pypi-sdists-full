@@ -29,6 +29,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
 from contextlib import nullcontext
+from pathlib import Path
 from contextvars import ContextVar
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -72,6 +73,8 @@ _WARNED_NO_FCNTL = False
 # Orders spill files written by this process within the same millisecond;
 # ``next()`` on a count is atomic under the GIL.
 _SPILL_SEQ = itertools.count()
+# Spill files that name no store: each one is read and reported only once.
+_UNNAMED_SPILLS: set = set()
 
 # Bounds for the salvage folder, so a disk that stays broken cannot fill it:
 # the oldest files go first (Issue #8285).
@@ -1413,13 +1416,22 @@ class DefaultSessionStore:
         from ..paths import get_session_spill_dir
         return str(get_session_spill_dir())
 
-    def _spill_owner(self) -> str:
-        """Which store a spill belongs to; two stores can hold the same session id."""
-        return self._spill_relative(self.session_dir)
+    def _spill_owner(self, up: int = 0) -> str:
+        """Which store a spill belongs to; two stores can hold the same session id.
 
-    def _spill_relative(self, path: str) -> str:
+        Spills are written with every link resolved (``up=0``). Reading also accepts
+        the path with links kept in its last ``up`` parts, so a folder moved
+        elsewhere and linked from its old place keeps them.
+        """
+        return self._spill_relative(self.session_dir, up)
+
+    def _spill_relative(self, path: str, up: int = 0) -> str:
         """``path`` seen from the spill folder, so a moved home keeps its spills."""
-        path = os.path.realpath(path)
+        if up and os.pardir not in Path(path).parts:  # ".." needs the link before it resolved
+            parts = Path(os.path.abspath(path)).parts
+            path = os.path.join(os.path.realpath(Path(*parts[:-up])), *parts[-up:])
+        else:
+            path = os.path.realpath(path)
         try:
             return os.path.relpath(path, os.path.realpath(self._spill_dir()))
         except ValueError:  # another drive on Windows
@@ -1551,7 +1563,7 @@ class DefaultSessionStore:
             if self._is_snapshot(messages):
                 # The gateway writes a new snapshot at every retry: keep the last.
                 self._discard_spill([
-                    spill for spill in self._collect_spill(session_id, owned=True)
+                    spill for spill in self._collect_spill(session_id)
                     if spill[0] < filepath and self._is_snapshot(spill[1])
                 ])
             return filepath
@@ -1625,20 +1637,21 @@ class DefaultSessionStore:
                 f"{_safe_session_filename(session_id)}.",
                 f"{_legacy_session_filename(session_id)}.",
             )
-            return sorted(
+            paths = sorted(
                 os.path.join(spill_dir, f) for f in os.listdir(spill_dir)
                 if f.startswith(prefixes) and f.endswith(".json")
             )
+            return [path for path in paths if path not in _UNNAMED_SPILLS]
         except (IOError, OSError):
             return []
 
     def _collect_spill(
-        self, session_id: str, session: Optional[SessionData] = None, *, owned: bool = False
+        self, session_id: str, session: Optional[SessionData] = None
     ) -> List[Tuple[str, List["SessionMessage"]]]:
         """Read a session's spills as ``(path, messages)``; changes nothing.
 
         Messages already in ``session`` (matched on role+content+timestamp) are
-        left out. ``owned`` leaves out older spills that do not name their store.
+        left out, and so are older spills that do not name their store.
         """
         candidates = self._spill_files(session_id)
         if not candidates:
@@ -1679,7 +1692,8 @@ class DefaultSessionStore:
                 message.role, message.content, message.timestamp,
             ))
 
-        owner = self._spill_owner()
+        # The last one keeps every link: the path as it was given.
+        owners = [self._spill_owner(up) for up in (0, 1, 2, sys.maxsize)]
         seen = set()
         # A recovered turn may already have been compacted out of the window.
         known = [*session.archived_messages, *session.messages] if session is not None else []
@@ -1704,7 +1718,14 @@ class DefaultSessionStore:
                 continue
             if data.get("session_id") != session_id:
                 continue
-            if data.get("store", None if owned else owner) != owner:  # absent in older spills
+            if "store" not in data:
+                _UNNAMED_SPILLS.add(filepath)
+                logger.warning(
+                    "%s does not say which session store its messages belong to, so "
+                    "they are not restored. Add them to the right store with "
+                    "add_message(), then delete the file", filepath)
+                continue
+            if data["store"] not in owners:
                 continue
             raw_messages = data.get("messages")
             if not isinstance(raw_messages, list):
@@ -3081,6 +3102,137 @@ class DefaultSessionStore:
                     merged.append(msg)
         return merged
 
+    def _score_session_hit(
+        self,
+        data: Dict[str, Any],
+        query: str,
+        needle: str,
+        terms: List[str],
+        window: int,
+        *,
+        default_session_id: str = "",
+    ) -> Optional["SessionHit"]:
+        """Score one session dict against normalized query terms.
+
+        Shared by ``DefaultSessionStore``, ``SqliteSessionStore``, and
+        ``SqliteTranscriptStore`` so relevance scoring, compaction-summary
+        exclusion, context windows, automated demotion, and bookends stay
+        identical across backends.
+        """
+        from .protocols import SessionHit
+
+        messages = self._searchable_messages(data)
+        if not messages:
+            return None
+        best_index = -1
+        best_score = 0.0
+        total_score = 0.0
+        for idx, msg in enumerate(messages):
+            if not isinstance(msg, dict):
+                continue
+            content = str(msg.get("content", ""))
+            if not content or self._is_compaction_summary(msg):
+                continue
+            lowered = content.lower()
+            score = 0.0
+            if needle in lowered:
+                score += 2.0
+            score += sum(1.0 for term in terms if term in lowered)
+            total_score += score
+            if score > best_score:
+                best_score = score
+                best_index = idx
+
+        if best_index < 0:
+            return None
+
+        start = max(0, best_index - window)
+        end = min(len(messages), best_index + window + 1)
+        context = [
+            {
+                "index": i,
+                "role": messages[i].get("role", ""),
+                "content": messages[i].get("content", ""),
+                "timestamp": messages[i].get("timestamp"),
+                "archived": bool(messages[i].get("archived")),
+            }
+            for i in range(start, end)
+            if isinstance(messages[i], dict)
+        ]
+
+        # Recall ranking: demote high-volume automated sessions so they
+        # can't crowd a user's interactive history out of the top results.
+        if self._is_automated_session(data, messages):
+            total_score *= self.AUTOMATED_DEMOTION
+
+        return SessionHit(
+            session_id=data.get("session_id", default_session_id),
+            title=self._session_title(data),
+            when=data.get("updated_at") or data.get("created_at"),
+            snippet=self._make_snippet(
+                messages[best_index].get("content", ""), query
+            ),
+            score=total_score,
+            anchor_index=best_index,
+            messages=context,
+            bookends=self._bookends(messages, self.BOOKEND_SIZE),
+        )
+
+    def _begin_search(
+        self,
+        query: str,
+        *,
+        limit: int = 5,
+        window: int = 5,
+    ) -> Optional[Tuple[Callable[[str, Dict[str, Any]], None], Callable[[], List["SessionHit"]]]]:
+        """Prepare streaming ``(consume, finalize)`` search callbacks, or ``None``.
+
+        ``consume(sid, data)`` scores each candidate immediately and retains
+        only the best hit per lineage (with its original ordinal for stable
+        tie-breaking), so candidate payloads can be discarded right away.
+        ``finalize()`` returns the top ``limit`` ranked hits.
+        """
+        query = (query or "").strip()
+        if not query or (limit is not None and limit <= 0):
+            return None
+        window = max(window, 0)
+        needle = query.lower()
+        terms = [t for t in needle.split() if t]
+        hits: Dict[Any, Tuple["SessionHit", int]] = {}
+        position = 0
+
+        def consume(sid: str, data: Dict[str, Any]) -> None:
+            nonlocal position
+            ordinal = position
+            position += 1
+            hit = self._score_session_hit(
+                data, query, needle, terms, window, default_session_id=sid
+            )
+            if hit is None:
+                return
+            lineage = self._lineage_key(data)
+            key = (
+                ("lineage", lineage)
+                if lineage is not None
+                else ("session", sid) if sid else ("ordinal", ordinal)
+            )
+            previous = hits.get(key)
+            if previous is None or (hit.score, hit.when or "") > (
+                previous[0].score,
+                previous[0].when or "",
+            ):
+                hits[key] = (hit, ordinal)
+
+        def finalize() -> List["SessionHit"]:
+            ranked = sorted(
+                hits.values(),
+                key=lambda item: (item[0].score, item[0].when or "", -item[1]),
+                reverse=True,
+            )
+            return [hit for hit, _ in ranked[:limit]]
+
+        return consume, finalize
+
     def search(
         self,
         query: str,
@@ -3095,95 +3247,13 @@ class DefaultSessionStore:
         Spans both archived and active turns so compacted history stays
         recallable (Issue #5031).
         """
-        from .protocols import SessionHit
-
-        query = (query or "").strip()
-        if not query or (limit is not None and limit <= 0):
+        collector = self._begin_search(query, limit=limit, window=window)
+        if collector is None:
             return []
-        window = max(window, 0)
-
-        needle = query.lower()
-        terms = [t for t in needle.split() if t]
-        hits: List[tuple] = []
-
+        consume, finalize = collector
         for stem, data in self._iter_session_files():
-            messages = self._searchable_messages(data)
-            if not messages:
-                continue
-            best_index = -1
-            best_score = 0.0
-            total_score = 0.0
-            for idx, msg in enumerate(messages):
-                if not isinstance(msg, dict):
-                    continue
-                content = str(msg.get("content", ""))
-                if not content or self._is_compaction_summary(msg):
-                    continue
-                lowered = content.lower()
-                score = 0.0
-                if needle in lowered:
-                    score += 2.0
-                score += sum(1.0 for term in terms if term in lowered)
-                total_score += score
-                if score > best_score:
-                    best_score = score
-                    best_index = idx
-
-            if best_index < 0:
-                continue
-
-            start = max(0, best_index - window)
-            end = min(len(messages), best_index + window + 1)
-            context = []
-            for i in range(start, end):
-                msg_i = messages[i]
-                if not isinstance(msg_i, dict):
-                    continue
-                context.append(
-                    {
-                        "index": i,
-                        "role": msg_i.get("role", ""),
-                        "content": msg_i.get("content", ""),
-                        "timestamp": msg_i.get("timestamp"),
-                        "archived": bool(msg_i.get("archived")),
-                    }
-                )
-
-            # Recall ranking: demote high-volume automated sessions so they
-            # can't crowd a user's interactive history out of the top results.
-            if self._is_automated_session(data, messages):
-                total_score *= self.AUTOMATED_DEMOTION
-
-            hit = SessionHit(
-                session_id=data.get("session_id", stem),
-                title=self._session_title(data),
-                when=data.get("updated_at") or data.get("created_at"),
-                snippet=self._make_snippet(
-                    messages[best_index].get("content", ""), query
-                ),
-                score=total_score,
-                anchor_index=best_index,
-                messages=context,
-                bookends=self._bookends(messages, self.BOOKEND_SIZE),
-            )
-            hit_lineage = self._lineage_key(data)
-            hits.append((hit_lineage, hit))
-
-        hits.sort(key=lambda item: (item[1].score, item[1].when or ""), reverse=True)
-
-        # Lineage-aware dedup: a reset/compacted continuation of a conversation
-        # collapses to a single (best-scoring) hit.
-        deduped: List[SessionHit] = []
-        seen_lineage: set = set()
-        for lineage, hit in hits:
-            if lineage is not None:
-                if lineage in seen_lineage:
-                    continue
-                seen_lineage.add(lineage)
-            deduped.append(hit)
-            if len(deduped) >= limit:
-                break
-        return deduped
+            consume(stem, data)
+        return finalize()
 
     def window(
         self,
@@ -3245,7 +3315,7 @@ class DefaultSessionStore:
     def session_exists(self, session_id: str) -> bool:
         """Check if a session exists, even if its only turns are still salvaged."""
         filepath = self._get_session_path(session_id)
-        return os.path.exists(filepath) or bool(self._collect_spill(session_id, owned=True))
+        return os.path.exists(filepath) or bool(self._collect_spill(session_id))
 
     # ── Portable export / import / migration (Issue #4267) ────────────────
     #

@@ -11,11 +11,13 @@ import inspect
 import io
 import itertools
 import json
+import math
 import os
 import socket
 import tarfile
 import tempfile
 import threading
+import time
 import types
 import warnings
 from collections.abc import (
@@ -43,10 +45,11 @@ from typing import (
     Self,
     TypeVar,
     Unpack,
+    cast,
     overload,
 )
 from urllib.parse import quote
-from weakref import WeakKeyDictionary, WeakSet
+from weakref import WeakKeyDictionary, WeakMethod, WeakSet
 
 import httpx2
 from pydantic import (
@@ -80,6 +83,14 @@ from ._types import (
 
 CAPY_CACHE_FILE_MODE = 0o600
 CAPY_CACHE_FOLDER_MODE = 0o700
+CAPY_TOKEN_RECHECK_SECONDS = 5
+CAPY_RENEW_AHEAD_SECONDS = 30
+CAPY_FAILED_TRADE_SECONDS = 15
+CAPY_KEY_ENDING_SECONDS = 30
+CAPY_REFUSED_RETRY_SECONDS = 4
+CAPY_REFUSED_SECONDS = 60
+CAPY_NEVER = datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC)
+CLIENT_CLOSED = "Cannot send a request, as the client has been closed."
 DEFAULT_TIMEOUT_SECONDS = 60.0
 ATTACH_TIMEOUT = httpx2.Timeout(
     DEFAULT_TIMEOUT_SECONDS, read=models.FETCH_LIMIT_SECONDS
@@ -344,13 +355,17 @@ class _Transport:
         connect: Callable[[], httpx2.Client],
         max_read_bytes: int,
         timeout: float | None,
+        capy: _CapyHeld,
     ) -> None:
         self._http = _hidden(connect())
         self._connect = connect
+        self._capy = capy
+        capy.renew = WeakMethod(self._renew_key)
         self.timeout = timeout
         self.max_read_bytes = max_read_bytes
         self.intent = ContextVar[str | None]("tool_intent", default=None)
         self.attachments = WeakKeyDictionary[_Attachment, Mapping[str, str]]()
+        self.unreported: set[_Attachment] = set()
         self.attaching = threading.Lock()
         _transports.add(self)
 
@@ -362,11 +377,16 @@ class _Transport:
         for attachment in list(self.attachments):
             attachment._forked()
         self.attachments = WeakKeyDictionary()
+        self.unreported = set()
         self.attaching = threading.Lock()
         if not self.http.is_closed:
             agent = self.http.headers["user-agent"]
             self._http = _hidden(self._connect())
             self.name(agent)
+        self._capy.arm()
+
+    def _renew_key(self) -> None:
+        cast("_KeyAuth", self.http.auth)._sync_key()
 
     def name(self, agent: str) -> None:
         self.http.headers["user-agent"] = agent
@@ -374,9 +394,11 @@ class _Transport:
     def close(self) -> None:
         with self.attaching:
             attachments = list(self.attachments)
-        for attachment in attachments:
-            attachment.close()
-        self.http.close()
+        with contextlib.ExitStack() as closing:
+            closing.callback(self.http.close)
+            closing.callback(self._capy.close)
+            for attachment in attachments:
+                closing.callback(attachment.close)
 
     def events(self, build: Callable[[], _Call[Any]]) -> Iterator[Any]:
         yield from self._stream(build())
@@ -431,6 +453,7 @@ class _Transport:
                     connect=connect,
                     check=check,
                     leaving=_leaving(self.attachments, call),
+                    unreported=self.unreported,
                     stdout=call.options["stdout"],
                     stderr=call.options["stderr"],
                 )
@@ -490,17 +513,25 @@ class _AsyncTransport:
         connect: Callable[[], httpx2.AsyncClient],
         max_read_bytes: int,
         timeout: float | None,
+        capy: _CapyHeld,
+        *,
+        shared: bool,
     ) -> None:
         self._connect = connect
+        self._capy = capy
+        self._shared = shared
+        capy.renew = WeakMethod(self._renew_key)
         self._agent: str | None = None
         self._closed: Callable[[], httpx2.AsyncClient] | None = None
         self._https: Callable[
             [], dict[asyncio.AbstractEventLoop | None, httpx2.AsyncClient]
         ] = _hidden({asyncio._get_running_loop(): connect()})
+        self._used = WeakSet[asyncio.AbstractEventLoop]()
         self.timeout = timeout
         self.max_read_bytes = max_read_bytes
         self.intent = ContextVar[str | None]("tool_intent", default=None)
         self.attachments = WeakKeyDictionary[_AsyncAttachment, Mapping[str, str]]()
+        self.unreported: set[_AsyncAttachment] = set()
         _transports.add(self)
 
     @property
@@ -509,21 +540,41 @@ class _AsyncTransport:
             return self._closed()
         loop = asyncio._get_running_loop()
         https = self._https()
-        http = https.get(loop)
+        http = https.pop(loop, None)
         if http is None:
             for known in list(https):
                 if known is not None and known.is_closed():
                     https.pop(known, None)
-            http = https[loop] = self._connect()
+            http = self._connect()
             if self._agent is not None:
                 http.headers["user-agent"] = self._agent
+        https[loop] = http
+        if loop is not None:
+            self._used.add(loop)
         return http
 
     def renew(self) -> None:
         for attachment in list(self.attachments):
             attachment._forked()
         self.attachments = WeakKeyDictionary()
+        self.unreported = set()
         self._https = _hidden({})
+        self._capy.arm()
+
+    def _renew_key(self) -> None:
+        if not self._shared:
+            asyncio.run(self._renewed_key())
+            return
+        for loop, http in reversed(list(self._https().items())):
+            if loop is not None and loop in self._used and loop.is_running():
+                asyncio.run_coroutine_threadsafe(
+                    cast("_KeyAuth", http.auth)._async_key(), loop
+                ).result(DEFAULT_TIMEOUT_SECONDS)
+                return
+
+    async def _renewed_key(self) -> None:
+        async with self._connect() as http:
+            await cast("_KeyAuth", http.auth)._async_key()
 
     def name(self, agent: str) -> None:
         self._agent = agent
@@ -531,11 +582,15 @@ class _AsyncTransport:
             http.headers["user-agent"] = agent
 
     async def aclose(self) -> None:
+        attachments = list(self.attachments)
         await asyncio.gather(
-            *(attachment.close() for attachment in list(self.attachments))
+            *(attachment._close_quietly() for attachment in attachments)
         )
+        self._capy.close()
         self._closed = _hidden(self.http)
         await self.http.aclose()
+        for attachment in attachments:
+            await attachment.close()
 
     async def events(self, build: Callable[[], _Call[Any]]) -> AsyncIterator[Any]:
         async for event in self._stream(build()):
@@ -597,6 +652,7 @@ class _AsyncTransport:
                 connect=connect,
                 check=check,
                 leaving=_leaving(self.attachments, call),
+                unreported=self.unreported,
                 stdout=call.options["stdout"],
                 stderr=call.options["stderr"],
             )
@@ -946,6 +1002,24 @@ class Sandboxes(_Resource[T]):
         return _call(models.KEEP_SANDBOX_ALIVE, _sandbox(sandbox_id))
 
     @_endpoint
+    def reuse(
+        self,
+        sandbox_id: str,
+        *,
+        asked_image: str | None = None,
+        recorded_image: str | None = None,
+    ) -> _Call[models.SandboxReuse]:
+        params = {
+            key: value
+            for key, value in {
+                "asked_image": asked_image,
+                "recorded_image": recorded_image,
+            }.items()
+            if value is not None
+        }
+        return _call(models.GET_SANDBOX_REUSE, _sandbox(sandbox_id), params=params)
+
+    @_endpoint
     def stop_command(
         self,
         sandbox_id: str,
@@ -1082,6 +1156,12 @@ class Sandboxes(_Resource[T]):
     @_endpoint
     def list_files(self, sandbox_id: str, path: str) -> _Call[models.FileList]:
         return _call(models.LIST_FILES, _sandbox(sandbox_id), params={"path": path})
+
+    @_endpoint
+    def get_file_details(self, sandbox_id: str, path: str) -> _Call[models.FileDetails]:
+        return _call(
+            models.GET_FILE_DETAILS, _sandbox(sandbox_id), params={"path": path}
+        )
 
     @_endpoint
     def delete_file(self, sandbox_id: str, path: str) -> _Call[models.FileEntry]:
@@ -1995,7 +2075,22 @@ class _CapyCacheEntry(BaseModel):
     model_config = ConfigDict(strict=True)
     api_key: str
     expires_at: AwareDatetime
+    key_id: str | None = None
+    refused_from: AwareDatetime | None = None
+    renew_before: AwareDatetime | None = None
     token_sha256: str
+
+    def left(self) -> float:
+        return (self.expires_at - datetime.now(UTC)).total_seconds()
+
+    def newer(self, answered: _CapyCacheEntry, token_file: str) -> bool:
+        if self.token_sha256 == answered.token_sha256:
+            return False
+        try:
+            token = Path(token_file).read_text().strip()
+        except (OSError, ValueError):
+            return False
+        return self.token_sha256 == _digest(token)
 
 
 class _CapyClaims(BaseModel):
@@ -2003,75 +2098,190 @@ class _CapyClaims(BaseModel):
     aud: str
 
 
+class _CapyHeld:
+    entry: _CapyCacheEntry | None = None
+    file: Path
+    renew: Callable[[], Callable[[], None] | None]
+    tried: str = ""
+    tried_at: float = -math.inf
+    closed: bool = False
+    _due: datetime | None = None
+    _pid: int = 0
+    _timer: threading.Timer | None = None
+
+    def arm(self) -> None:
+        due = self.entry.renew_before if self.entry is not None else None
+        pid = os.getpid()
+        if due is None or self.closed or (due, pid) == (self._due, self._pid):
+            return
+        self._stop()
+        self._due, self._pid = due, pid
+        if due == CAPY_NEVER:
+            return
+        left = (due - datetime.now(UTC)).total_seconds() - CAPY_RENEW_AHEAD_SECONDS
+        self._timer = threading.Timer(
+            left if left > 0 else CAPY_TOKEN_RECHECK_SECONDS,
+            _look_again,
+            [WeakMethod(self._look)],
+        )
+        self._timer.daemon = True
+        self._timer.start()
+
+    def close(self) -> None:
+        self.closed = True
+        self._stop()
+
+    def _look(self) -> None:
+        self._due = None
+        renew = self.renew()
+        if renew is None or _capy_entry(self.file, self.entry) is None:
+            return
+        with contextlib.suppress(Exception):
+            renew()
+        self.arm()
+
+    def _stop(self) -> None:
+        if self._timer is not None and self._pid == os.getpid():
+            self._timer.cancel()
+
+    def __del__(self) -> None:
+        self._stop()
+
+    def tried_lately(self, token: str) -> bool:
+        return (
+            self.tried == _digest(token)
+            and time.monotonic() - self.tried_at < CAPY_FAILED_TRADE_SECONDS
+        )
+
+
 @dataclass(repr=False)
 class _CapyToken:
     token: str
     file: Path
-    api_key: str | None
+    entry: _CapyCacheEntry | None
+    shared: _CapyHeld
+    held: _CapyCacheEntry | None = None
+
+    def trades(self) -> bool:
+        if self.entry is None:
+            return True
+        if not self.token:
+            return False
+        if self.entry.token_sha256 == _digest(self.token):
+            return False
+        return self.entry.renew_before is None or not self.shared.tried_lately(
+            self.token
+        )
+
+    def renewing(self) -> _CapyCacheEntry | None:
+        if (
+            self.entry is None
+            or self.entry.renew_before is None
+            or self.entry.left() <= CAPY_KEY_ENDING_SECONDS
+        ):
+            return None
+        return self.entry
 
 
-def _capy_token(base_url: httpx2.URL, token_file: str) -> _CapyToken | None:
-    token = Path(token_file).read_text().strip()
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _capy_token(token_file: str, entry: _CapyCacheEntry | None) -> str | None:
     try:
+        token = Path(token_file).read_text().strip()
         claims = _CapyClaims.model_validate(
             json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))
         )
-    except (IndexError, ValueError):
+    except (OSError, IndexError, ValueError) as error:
+        if entry is not None and entry.renew_before is not None:
+            return ""
+        if isinstance(error, OSError):
+            raise
         return None
-    if not claims.aud.startswith(models.CAPY_AUDIENCE_PREFIX):
-        return None
+    return token if claims.aud.startswith(models.CAPY_AUDIENCE_PREFIX) else None
+
+
+def _capy_file(base_url: httpx2.URL) -> Path:
     cache_home = os.environ.get("XDG_CACHE_HOME", "")
-    folder = (
-        Path(cache_home) if os.path.isabs(cache_home) else Path.home() / ".cache"
-    ) / "sandcovery"
     origin = f"{base_url.scheme}://{base_url.netloc.decode()}"
-    file = (
-        folder
-        / f"capy-{hashlib.sha256(origin.encode()).hexdigest()[: models.ORIGIN_DIGEST_CHARACTERS]}.json"
+    return (
+        (Path(cache_home) if os.path.isabs(cache_home) else Path.home() / ".cache")
+        / "sandcovery"
+        / f"capy-{_digest(origin)[: models.ORIGIN_DIGEST_CHARACTERS]}.json"
     )
-    token_sha256 = hashlib.sha256(token.encode()).hexdigest()
+
+
+def _capy_entry(file: Path, held: _CapyCacheEntry | None) -> _CapyCacheEntry | None:
+    if held is not None and held.left() <= 0:
+        held = None
     try:
         kept = _CapyCacheEntry.model_validate_json(file.read_bytes())
     except (OSError, ValueError, ValidationError):
-        kept = None
-    api_key = (
-        kept.api_key
-        if kept is not None
-        and kept.token_sha256 == token_sha256
-        and kept.expires_at > datetime.now(UTC)
-        else None
-    )
-    return _CapyToken(token, file, api_key)
+        return held
+    if kept.left() <= 0 or (
+        held is not None
+        and held.renew_before is not None
+        and (held.api_key != kept.api_key or held.expires_at >= kept.expires_at)
+    ):
+        return held
+    return kept
 
 
-def _capy_store(capy: _CapyToken, response: httpx2.Response) -> str:
+def _capy_store(
+    capy: _CapyToken, response: httpx2.Response, token_file: str
+) -> _CapyCacheEntry:
     if not response.is_success:
         raise _failure(response)
-    created = models.CreatedKey.model_validate_json(response.content)
-    capy.api_key, expires_at = created.secret, created.key.expires_at
+    created = models.CapyKey.model_validate_json(response.content)
+    old, now = capy.held, datetime.now(UTC)
+    ends = _moment(created.key.expires_at)
+    entry = _CapyCacheEntry(
+        api_key=created.secret,
+        expires_at=ends or CAPY_NEVER,
+        key_id=created.key.id,
+        refused_from=_refused_from(old, now)
+        if old is not None and old.key_id == created.key.id
+        else None,
+        renew_before=_moment(created.renew_before) if ends else CAPY_NEVER,
+        token_sha256=_digest(capy.token),
+    )
     del created
+    stored = _capy_entry(capy.file, None)
+    latest = stored if stored and stored.newer(entry, token_file) else entry
+    if old is None:
+        capy.entry = latest
+    elif same := [key for key in (latest, entry) if key.api_key == old.api_key]:
+        capy.entry = same[0]
+    elif old.left() > 0:
+        capy.entry = old.model_copy(update={"token_sha256": entry.token_sha256})
+    else:
+        capy.entry = latest
+    if latest is stored:
+        return capy.entry
     capy.file.parent.mkdir(mode=CAPY_CACHE_FOLDER_MODE, parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{capy.file.name}.", dir=capy.file.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             if hasattr(os, "fchmod"):
                 os.fchmod(out.fileno(), CAPY_CACHE_FILE_MODE)
-            out.write(
-                _CapyCacheEntry(
-                    api_key=capy.api_key,
-                    expires_at=datetime.fromisoformat(expires_at)
-                    if expires_at
-                    else datetime.now(UTC),
-                    token_sha256=hashlib.sha256(capy.token.encode()).hexdigest(),
-                ).model_dump_json()
-            )
+            out.write(entry.model_dump_json(exclude_none=True))
             out.flush()
         os.replace(tmp_name, capy.file)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp_name)
         raise
-    return capy.api_key
+    return capy.entry
+
+
+def _refused_from(old: _CapyCacheEntry, now: datetime) -> datetime | None:
+    late = old.renew_before is not None and old.renew_before <= now
+    return old.expires_at if late else old.refused_from
+
+
+def _moment(text: str | None) -> datetime | None:
+    return datetime.fromisoformat(text) if text else None
 
 
 class _KeyAuth(httpx2.Auth):
@@ -2082,6 +2292,7 @@ class _KeyAuth(httpx2.Auth):
 
     def __init__(self, key: str | None) -> None:
         self._key = key
+        self.shared = _CapyHeld()
 
     def connect(self, base_url: str | None) -> httpx2.URL:
         self._key = (
@@ -2106,48 +2317,171 @@ class _KeyAuth(httpx2.Auth):
         return http
 
     def _capy(self) -> _CapyToken | None:
-        return (
-            _capy_token(self._http.base_url, self._token_file)
-            if self._token_file
-            else None
-        )
+        file = _capy_file(self._http.base_url)
+        entry = _capy_entry(file, self.shared.entry)
+        token = _capy_token(self._token_file, entry)
+        if token is None:
+            return None
+        if entry is not None:
+            entry = self._keep(entry, file)
+        return _CapyToken(token, file, entry, self.shared)
 
     def _exchange(self, capy: _CapyToken) -> httpx2.Request:
+        capy.held = capy.renewing()
+        capy.shared.tried = _digest(capy.token)
+        capy.shared.tried_at = time.monotonic()
         return self._http.build_request(
-            "POST", models.CAPY_KEYS_PATH, json={"token": capy.token}
+            "POST",
+            models.CAPY_KEYS_PATH,
+            json={"token": capy.token},
+            headers={"authorization": f"Bearer {capy.held.api_key}"}
+            if capy.held is not None
+            else None,
         )
+
+    def _hold(self, capy: _CapyToken, error: Exception | None) -> _CapyCacheEntry:
+        digest = _digest(capy.token)
+        if error is not None and (
+            capy.entry is None or capy.entry.token_sha256 != digest
+        ):
+            capy.entry = _capy_entry(capy.file, self.shared.entry)
+        entry = capy.entry
+        if entry is None or (
+            entry.renew_before is None and entry.token_sha256 != digest
+        ):
+            raise error or AssertionError("a trade without an error leaves a key")
+        return self._keep(entry, capy.file)
+
+    def _keep(self, entry: _CapyCacheEntry, file: Path) -> _CapyCacheEntry:
+        newest = self.shared.entry
+        if (
+            newest is not None
+            and newest.api_key == entry.api_key
+            and newest.newer(entry, self._token_file)
+        ):
+            entry = newest
+        self.shared.entry, self.shared.file = entry, file
+        self.shared.arm()
+        return entry
+
+    def _refused_for(self, request: httpx2.Request, response: httpx2.Response) -> float:
+        if not self._token_file or response.status_code != httpx2.codes.UNAUTHORIZED:
+            return 0
+        sent = request.headers.get("authorization")
+        own = self.shared.entry
+        held = _capy_entry(_capy_file(self._http.base_url), own)
+        if (
+            held is not None
+            and held.refused_from is not None
+            and sent == f"Bearer {held.api_key}"
+        ):
+            since = (datetime.now(UTC) - held.refused_from).total_seconds()
+            if 0 <= since < CAPY_REFUSED_SECONDS:
+                replays = isinstance(request.stream, httpx2.ByteStream)
+                return CAPY_REFUSED_SECONDS - since if replays else 0
+        if own is not None and sent == f"Bearer {own.api_key}":
+            self.shared.entry = None
+        return 0
+
+    def _repeats(
+        self, request: httpx2.Request, response: httpx2.Response, until: float
+    ) -> bool:
+        return (
+            not self.shared.closed
+            and time.monotonic() < until
+            and self._refused_for(request, response) > 0
+        )
+
+    def _unclosed(self) -> None:
+        if self.shared.closed:
+            raise RuntimeError(CLIENT_CLOSED)
+
+    def _sync_key(self) -> str | None:
+        if not self._token_file:
+            return self._key
+        http = cast("httpx2.Client", self._http)
+        with self._sync_exchanging:
+            capy, failure = self._capy(), None
+            self._unclosed()
+            if capy is None:
+                return None
+            if capy.trades():
+                try:
+                    _capy_store(
+                        capy,
+                        http.send(self._exchange(capy), auth=None),
+                        self._token_file,
+                    )
+                except (
+                    httpx2.HTTPError,
+                    SandcoveryError,
+                    OSError,
+                    ValueError,
+                ) as error:
+                    failure = error
+            entry = self._hold(capy, failure)
+            self._unclosed()
+            return entry.api_key
 
     def sync_auth_flow(
         self, request: httpx2.Request
     ) -> Generator[httpx2.Request, httpx2.Response]:
-        key: str | None = self._key
-        with self._sync_exchanging:
-            capy = self._capy()
-            if capy is not None:
-                key = capy.api_key
-                if key is None:
-                    response = yield self._exchange(capy)
-                    response.read()
-                    key = _capy_store(capy, response)
-        if key:
+        if key := self._sync_key():
             request.headers["authorization"] = f"Bearer {key}"
-        yield request
+        response = yield request
+        until = time.monotonic() + self._refused_for(request, response)
+        while self._repeats(request, response, until):
+            response.read()
+            time.sleep(CAPY_REFUSED_RETRY_SECONDS)
+            if not self._repeats(request, response, until):
+                return
+            response = yield request
+
+    async def _async_key(self) -> str | None:
+        if not self._token_file:
+            return self._key
+        http = cast("httpx2.AsyncClient", self._http)
+        async with self._exchanging:
+            capy, failure = self._capy(), None
+            self._unclosed()
+            if capy is None:
+                return None
+            if capy.trades():
+                try:
+                    _capy_store(
+                        capy,
+                        await http.send(self._exchange(capy), auth=None),
+                        self._token_file,
+                    )
+                except (
+                    httpx2.HTTPError,
+                    SandcoveryError,
+                    OSError,
+                    ValueError,
+                ) as error:
+                    failure = error
+            entry = self._hold(capy, failure)
+            self._unclosed()
+            return entry.api_key
 
     async def async_auth_flow(
         self, request: httpx2.Request
     ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
-        key: str | None = self._key
-        async with self._exchanging:
-            capy = self._capy()
-            if capy is not None:
-                key = capy.api_key
-                if key is None:
-                    response = yield self._exchange(capy)
-                    await response.aread()
-                    key = _capy_store(capy, response)
-        if key:
+        if key := await self._async_key():
             request.headers["authorization"] = f"Bearer {key}"
-        yield request
+        response = yield request
+        until = time.monotonic() + self._refused_for(request, response)
+        while self._repeats(request, response, until):
+            await response.aread()
+            await asyncio.sleep(CAPY_REFUSED_RETRY_SECONDS)
+            if not self._repeats(request, response, until):
+                return
+            response = yield request
+
+
+def _look_again(method: WeakMethod[Callable[[], None]]) -> None:
+    if (look := method()) is not None:
+        look()
 
 
 class _Resources[T: "_Transport | _AsyncTransport"]:
@@ -2204,6 +2538,7 @@ class Sandcovery(_Resources[_Transport]):
             ),
             max_read_bytes,
             timeout,
+            auth.shared,
         )
         super().__init__(self._transport)
         self.send_feedback = self.problems.report
@@ -2214,8 +2549,9 @@ class Sandcovery(_Resources[_Transport]):
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *_: object) -> None:
-        self.close()
+    def __exit__(self, kind: type[BaseException] | None, *_: object) -> None:
+        with contextlib.suppress(*(() if kind is None else (Exception,))):
+            self.close()
 
 
 class AsyncSandcovery(_Resources[_AsyncTransport]):
@@ -2243,6 +2579,8 @@ class AsyncSandcovery(_Resources[_AsyncTransport]):
             ),
             max_read_bytes,
             timeout,
+            auth.shared,
+            shared=transport is not None,
         )
         super().__init__(self._transport)
         self.send_feedback = self.problems.report
@@ -2253,8 +2591,9 @@ class AsyncSandcovery(_Resources[_AsyncTransport]):
     async def __aenter__(self) -> Self:
         return self
 
-    async def __aexit__(self, *_: object) -> None:
-        await self.aclose()
+    async def __aexit__(self, kind: type[BaseException] | None, *_: object) -> None:
+        with contextlib.suppress(*(() if kind is None else (Exception,))):
+            await self.aclose()
 
 
 def named[C: Sandcovery | AsyncSandcovery](sandcovery: C, name: str) -> C:

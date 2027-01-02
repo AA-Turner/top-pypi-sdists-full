@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: scitex-live-paper
-Version: 0.6.0
+Version: 0.6.3
 Summary: Interactive, AI-verifiable live rendering of research manuscripts (provider-neutral evidence states for registered claims). Part of SciTeX.
 Author-email: SciTeX <noreply@scitex.ai>
 License-Expression: AGPL-3.0-only
@@ -25,7 +25,7 @@ License-File: LICENSE
 Requires-Dist: scitex-config>=0.4.2
 Requires-Dist: scitex-dev>=0.11.7
 Requires-Dist: scitex-logging>=0.1.0
-Requires-Dist: scitex-sdk>=0.5.38
+Requires-Dist: scitex-sdk>=0.5.44
 Requires-Dist: click>=8.0
 Requires-Dist: jinja2>=3.1
 Requires-Dist: markdown-it-py>=3.0
@@ -36,7 +36,7 @@ Provides-Extra: django
 Requires-Dist: django>=4.2; extra == "django"
 Provides-Extra: server
 Requires-Dist: django>=4.2; extra == "server"
-Requires-Dist: scitex-sdk[gui]>=0.5.38; extra == "server"
+Requires-Dist: scitex-sdk[gui]>=0.5.44; extra == "server"
 Provides-Extra: mcp
 Requires-Dist: fastmcp>=2.0; extra == "mcp"
 Provides-Extra: stats
@@ -350,6 +350,13 @@ flowchart LR
 - **scitex-clew** is an evidence provider. live-paper never imports it: clew owns the adapter and reports through the [evidence-report contract](docs/evidence-provider-contract.md) 1.3.0, found by the `scitex.livepaper.renderers` entry point. Any other provider can implement the same contract.
 - **scitex-rich-pdf** is the PDF viewer (regions, comments, feed); live-paper supplies the claim-aware adapter. See [rich PDF provider](docs/rich-pdf-provider.md).
 - **scitex-hub** hosts the Django app and authentication; **scitex-sdk** supplies the shared App/UI contracts and PDF rendering.
+
+Hosted readers require SciTeX SDK 0.5.44 or later. Set the project root on the
+reader's `BundleContext.resource_root` and supply the host's project file rules.
+A host can register rules with the SDK or pass them as `BundleContext.file_places`.
+For guests, explicitly allow the paper's public files and keep members-only
+material restricted. Apply the same rules to copies that include material from
+a restricted file.
 
 ## Part of SciTeX
 

@@ -3,7 +3,6 @@
 # Time-stamp: "2024-11-24 17:17:05 (ywatanabe)"
 # File: ./scitex_repo/src/scitex/str/_print_debug.py
 
-THIS_FILE = "/home/ywatanabe/proj/scitex_repo/src/scitex/str/_print_debug.py"
 
 from ._printc import printc
 

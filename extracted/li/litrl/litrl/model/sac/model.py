@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import shutil
 import warnings
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any, Dict, Generator, Generic, List, Optional, TypeVar, cast
@@ -23,6 +24,7 @@ from litrl.common.constants import ILLEGAL_LOGIT
 from litrl.common.dummy_loader import DummyLoader
 from litrl.common.observation import process_obs
 from litrl.common.replay_storage import FilledMemmapStorage, StackedFramesStorage
+from litrl.env.env import Env, video_stem
 from litrl.env.make import make_env
 from litrl.env.typing import SingleAgentEnv
 from litrl.model.base_module import EPISODE, LitRLModule
@@ -50,6 +52,14 @@ TRAIN_REWARD = "train_reward"  # checkpoint key of the running training reward
 
 ModelSchemaType = TypeVar("ModelSchemaType", bound=SacConfigSchema[EnvType])
 MAX_PIXEL = 255
+EPOCH_VIDEO_PREFIX = "rl_video"
+
+
+def game_video_prefix(game: int) -> str:
+    """Name the videos of a validation game; they sort after the epoch's own video."""
+    return f"{EPOCH_VIDEO_PREFIX}_game_{game:02d}"
+
+
 N_OPTIMIZERS = 3  # actor, critic and temperature
 
 
@@ -189,7 +199,7 @@ class Experience(TensorClass):
 
 
 class Sac(LitRLModule[ModelSchemaType], Generic[ModelSchemaType]):
-    hub_version = 2
+    hub_version = 4
 
     def __init__(
         self,
@@ -426,13 +436,20 @@ class Sac(LitRLModule[ModelSchemaType], Generic[ModelSchemaType]):
     def validation_step(self, batch: Any) -> torch.Tensor:
         """Play the validation episodes and return their mean reward."""
         del batch
-        total_reward = 0.0
+        rewards = []
         for episode in range(self.cfg.val_episodes):
-            # The validation env names its video after the epoch; the upload picks the best epoch's video by that name.
-            obs, info = self.reset(self.val_env, options={"epoch": self.current_epoch, "record": episode == 0})
-            total_reward += self._play_validation_episode(obs, info)
+            options = {"epoch": self.current_epoch, "name_prefix": game_video_prefix(episode), "record": True}
+            obs, info = self.reset(self.val_env, options=options)
+            rewards.append(self._play_validation_episode(obs, info))
+        val_env = cast(Env[Any, Any], self.val_env)
+        val_env.stop_recording()
+        # The epoch's own video is its best game: the upload shows the run with the video of its best epoch.
+        video_folder = val_env.video_folder
+        best_game = video_stem(game_video_prefix(int(np.argmax(rewards))), self.current_epoch)
+        epoch_video = video_stem(EPOCH_VIDEO_PREFIX, self.current_epoch)
+        shutil.copy(video_folder.joinpath(f"{best_game}.mp4"), video_folder.joinpath(f"{epoch_video}.mp4"))
 
-        val_reward = torch.tensor(total_reward / self.cfg.val_episodes)
+        val_reward = torch.tensor(sum(rewards) / self.cfg.val_episodes)
         self.log(Metric.VAL_REWARD.value, val_reward, prog_bar=True, batch_size=1)
         return val_reward
 

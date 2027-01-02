@@ -9,10 +9,12 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 from ..models.forge import Forge
+from ..types import UNSET, Unset
 from typing import cast
 
 if TYPE_CHECKING:
   from ..models.webhook_fact_field_difference import WebhookFactFieldDifference
+  from ..models.webhook_fact_subset_count import WebhookFactSubsetCount
 
 
 
@@ -30,12 +32,14 @@ class WebhookFactComparison:
             kind (str): The kind of fact. Open-ended, so a new kind is not a breaking change; today `check`, `push`,
                 `review`, `comment`, `issueComment`, `release`, `releaseRemoved`, `advisory`, `branchRule`, `ruleset`,
                 `visibility`, `archived`, `pullRequestClosed`, `pullRequestMerged`, `pullRequestReopened`, `pullRequestLabels`,
-                `pullRequestTitle`, `issueClosed`, `issueReopened`, `issueLabels`, `issueTitle` and `commentList`. The last
-                counts full reads of a thread set against the comments held from deliveries.
+                `pullRequestTitle`, `issueClosed`, `issueReopened`, `issueLabels`, `issueTitle`, `reviewThread` and
+                `commentList`. The last counts full reads of a thread set against the comments held from deliveries.
             agreed (int): Comparisons where the read said what the fact said.
             differed (int): Comparisons where it did not.
             differed_fields (list[WebhookFactFieldDifference]): The fields that differed, ordered by name. Empty when none
                 did.
+            pull_request_heads (WebhookFactSubsetCount | Unset):
+            pull_request_bases (WebhookFactSubsetCount | Unset):
      """
 
     forge: Forge
@@ -43,6 +47,8 @@ class WebhookFactComparison:
     agreed: int
     differed: int
     differed_fields: list[WebhookFactFieldDifference]
+    pull_request_heads: WebhookFactSubsetCount | Unset = UNSET
+    pull_request_bases: WebhookFactSubsetCount | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -51,6 +57,7 @@ class WebhookFactComparison:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.webhook_fact_field_difference import WebhookFactFieldDifference # noqa: PLC0415
+        from ..models.webhook_fact_subset_count import WebhookFactSubsetCount # noqa: PLC0415
         forge = self.forge.value
 
         kind = self.kind
@@ -66,6 +73,14 @@ class WebhookFactComparison:
 
 
 
+        pull_request_heads: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.pull_request_heads, Unset):
+            pull_request_heads = self.pull_request_heads.to_dict()
+
+        pull_request_bases: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.pull_request_bases, Unset):
+            pull_request_bases = self.pull_request_bases.to_dict()
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -76,6 +91,10 @@ class WebhookFactComparison:
             "differed": differed,
             "differedFields": differed_fields,
         })
+        if pull_request_heads is not UNSET:
+            field_dict["pullRequestHeads"] = pull_request_heads
+        if pull_request_bases is not UNSET:
+            field_dict["pullRequestBases"] = pull_request_bases
 
         return field_dict
 
@@ -84,6 +103,7 @@ class WebhookFactComparison:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.webhook_fact_field_difference import WebhookFactFieldDifference # noqa: PLC0415
+        from ..models.webhook_fact_subset_count import WebhookFactSubsetCount # noqa: PLC0415
         d = dict(src_dict)
         forge = Forge(d.pop("forge"))
 
@@ -106,12 +126,34 @@ class WebhookFactComparison:
             differed_fields.append(differed_fields_item)
 
 
+        _pull_request_heads = d.pop("pullRequestHeads", UNSET)
+        pull_request_heads: WebhookFactSubsetCount | Unset
+        if isinstance(_pull_request_heads,  Unset):
+            pull_request_heads = UNSET
+        else:
+            pull_request_heads = WebhookFactSubsetCount.from_dict(_pull_request_heads)
+
+
+
+
+        _pull_request_bases = d.pop("pullRequestBases", UNSET)
+        pull_request_bases: WebhookFactSubsetCount | Unset
+        if isinstance(_pull_request_bases,  Unset):
+            pull_request_bases = UNSET
+        else:
+            pull_request_bases = WebhookFactSubsetCount.from_dict(_pull_request_bases)
+
+
+
+
         webhook_fact_comparison = cls(
             forge=forge,
             kind=kind,
             agreed=agreed,
             differed=differed,
             differed_fields=differed_fields,
+            pull_request_heads=pull_request_heads,
+            pull_request_bases=pull_request_bases,
         )
 
 

@@ -9,6 +9,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
+from guardianhub.documents.labels import BY_HAND
 from guardianhub.documents.models import (
     Chunk, DocumentRecord, DocumentStatus, Embedding, Hit, IndexStatus, IndexVersion, SearchQuery,
 )
@@ -44,7 +45,8 @@ class MemoryStore:
                                "last_modified": e["last_modified"], "status": e["doc"].status.value,
                                "missed_runs": e["missed"],
                                "raw_hash": str(e["doc"].attributes.get("raw_hash") or ""),
-                               "duplicate": bool(e["doc"].attributes.get("duplicate_of"))}
+                               "duplicate": bool(e["doc"].attributes.get("duplicate_of")),
+                               "by_hand": dict(e["doc"].attributes.get(BY_HAND) or {})}
                 for (c, _), e in self.docs.items() if c == corpus and e["doc"].source_id == source_id}
 
     async def save_document(self, doc: DocumentRecord, *, etag: str = "", last_modified: str = "",
@@ -61,6 +63,30 @@ class MemoryStore:
     async def load_document(self, corpus: str, doc_id: str) -> Optional[DocumentRecord]:
         e = self.docs.get((corpus, doc_id))
         return e["doc"].model_copy(deep=True) if e else None
+
+    async def labelled_documents(self, corpus: str, source_id: Optional[str] = None) -> List[dict]:
+        return [{"doc_id": d, "source_id": e["doc"].source_id, "url": e["doc"].url, "title": e["doc"].title,
+                 "facets": dict(e["doc"].facets), "by_hand": dict(e["doc"].attributes.get(BY_HAND) or {})}
+                for (c, d), e in self.docs.items() if c == corpus and e["doc"].status != DocumentStatus.WITHDRAWN
+                and (source_id is None or e["doc"].source_id == source_id)]
+
+    async def set_facets(self, corpus: str, facets: Dict[str, Dict[str, List[str]]]) -> None:
+        for doc_id, values in facets.items():
+            e = self.docs.get((corpus, doc_id))
+            if e:
+                e["doc"].facets = dict(values)
+        for (c, _), part in self.chunks.items():
+            for ch, _emb, _sup in part.values() if c == corpus else ():
+                if ch.doc_id in facets:
+                    ch.facets = dict(facets[ch.doc_id])
+
+    async def set_label_by_hand(self, corpus: str, doc_id: str, name: str, value: Optional[str]) -> bool:
+        e = self.docs.get((corpus, doc_id))
+        if not e:
+            return False
+        kept = {k: v for k, v in (e["doc"].attributes.get(BY_HAND) or {}).items() if k != name}
+        e["doc"].attributes[BY_HAND] = {**kept, name: value} if value else kept
+        return True
 
     async def find_near_duplicate(self, corpus: str, simhash: int, *, exclude_doc_id: str,
                                   max_distance: int = 3) -> Optional[str]:

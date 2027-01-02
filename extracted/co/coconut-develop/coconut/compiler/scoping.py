@@ -40,6 +40,7 @@ from coconut.constants import (
     unwrapper,
     lnwrapper,
     reserved_prefix,
+    comp_var_prefix,
     wildcard,
     func_var,
     lambda_func_start,
@@ -97,6 +98,9 @@ assign_ops = frozenset(("=", "+=", "-=", "*=", "/=", "%=", "@=", "&=", "|=", "^=
 # the names of the functions that Coconut makes for code that isn't in one, such as a pattern in an expression, or for the
 #  default of a pattern-matching function's argument, and of the functions that build functions
 made_func_name_regex = lazy_regex(reserved_prefix + r"_(?:matches|matches_section|match_(?:comp|default|outer|temp)|\w+_builder)_[0-9]+\Z")
+
+# what the builder of a statement lambda gets the locals of where it's called as (see Compiler.handle_expr_scope_closure)
+lambda_locals_regex = lazy_regex(reserved_prefix + r"_lambda_locals_[0-9]+\Z")
 
 # (is not and not in only count once)
 comparison_ops = frozenset(("<", ">", "<=", ">=", "==", "!=", "in", "is"))
@@ -287,8 +291,11 @@ class Renamer(object):
         # what refers to other code, as (token, [(the code, all of its tokens) for each piece of it], function from the new
         #  pieces to the new text of the token), where what's in other code comes after what refers to that code
         self.nested_code = []
-        # (string, name) tokens for each entry like '"name": lambda: name' in what lazy annotations look names up in
+        # (string, name) tokens for each entry like '"name": lambda: name' in what lazy annotations look names up in, and for what
+        #  the builders of statement lambdas look up in the locals of where they're called
         self.closure_entries = []
+        # {the name of each builder: {each variable that it looks up, in order: the tokens of the strings that it does that with}}
+        self.builder_lookups = {}
         # (the scope it's in, its tokens) for each global or nonlocal statement
         self.declaration_stmts = []
 
@@ -809,7 +816,7 @@ class SuperFinder(Renamer):
         return code
 
     def find_in_source(self, super_call, places):
-        """Get a function that gets where the given one of super_calls is in the code of its statement in the source, or None if
+        """Get a function that gets (start, end) of the given one of super_calls in the code of its statement in the source, or None if
         that's not certain, where places has the place of each token."""
         outer_tok, tok, code_after = super_call
         ln, (line, _) = places[outer_tok]
@@ -820,7 +827,7 @@ class SuperFinder(Renamer):
 
         def find(source):
             inds = [
-                match.start() for match in re.finditer(r"(?<!\w)super\(\)", source, re.U)
+                match.span() for match in re.finditer(r"(?<!\w)super[ \t]*\(\s*\)", source, re.U)
                 if re.sub(r"\s+", "", source[match.end():]).startswith(code_after)
             ]
             if len(inds) == 1:
@@ -1050,6 +1057,92 @@ class NonlocalToGlobal(Renamer):
                 return False
             scope = scope.parent
         return True
+
+
+class InlinedCompRenamer(Renamer):
+    """Renames the variables of list, set, and dict comprehensions that would break other uses of their names on Python 3.12+.
+
+    It runs the comprehensions in a function (or in another comprehension) in that function itself. So if something around the function
+    (or the other comprehension) has a variable of the same name as one of the comprehension's, whatever else in there uses that can get
+    the wrong value or raise a NameError (or even crash Python) if something in the comprehension closes over its variable, or if
+    a lambda or another comprehension in there uses the outer one. Those can be ones that Coconut makes, as for 'f(x) ?? x' or
+    'map$(. + x)'. (That happens in class bodies too; see Compiler.breaks_names_in_class_body.)"""
+
+    def rename(self, code):
+        """Get the given compiled statements with all the variables that have to be renamed renamed."""
+        toks = self.go_through(code, Scope("root"))
+        uses_by_name = OrderedDict()
+        for use in self.uses:
+            uses_by_name.setdefault(use.name, []).append((use, self.get_scope_of(use.name, use.scope)))
+        # {new name: [(the scope of the comprehension, the name of its variable)] for the variables to rename to that}
+        to_rename = OrderedDict()
+        for name, uses in uses_by_name.items():
+            comp_scopes = set(scope for _, scope in uses if scope is not None and self.is_inlined(scope))
+            for comp_scope in sorted(comp_scopes, key=lambda scope: scope.bound[name]):
+                if self.breaks_others(name, comp_scope, uses):
+                    num = 0
+                    new_name = comp_var_prefix + name
+                    # (comprehensions in each other need different names so that they don't break each other)
+                    while new_name in uses_by_name or any(self.is_in(comp_scope, other) or self.is_in(other, comp_scope) for other, _ in to_rename.get(new_name, ())):
+                        num += 1
+                        new_name = comp_var_prefix + str(num) + "_" + name
+                    to_rename.setdefault(new_name, []).append((comp_scope, name))
+        if not to_rename:
+            return code
+        for new_name, renamed in to_rename.items():
+            self.rename_uses(lambda use: (self.get_scope_of(use.name, use.scope), use.name) in renamed, {renamed[0][1]: new_name})
+        return join_toks(toks)
+
+    def breaks_others(self, name, comp_scope, uses):
+        """Whether the variable with the given name of the given comprehension might break other uses of that name, given
+        [(use, the scope that has what it refers to)] for all of them."""
+        func_scope = self.get_func_scope(comp_scope)
+        closed_over = any(scope is comp_scope and self.get_func_scope(use.scope) is not func_scope for use, scope in uses)
+        scope = comp_scope
+        while scope is not func_scope:
+            scope = scope.parent
+            outer_scope = self.get_scope_of(name, scope)
+            if outer_scope is scope:
+                if scope is func_scope:
+                    return False
+                # (the other comprehension's variable might get renamed itself)
+                continue
+            # (globals only break in a comprehension, and only before Python 3.12.4)
+            if scope.kind in ("function", "comprehension") and (scope.kind == "comprehension" or outer_scope is not None and outer_scope.kind != "root"):
+                outer_uses = [use for use, used_scope in uses if used_scope is outer_scope and self.is_in(use.scope, scope)]
+                if outer_uses and (closed_over or any(use.scope is not scope for use in outer_uses)):
+                    return True
+        return False
+
+    def is_inlined(self, scope):
+        """Whether Python 3.12+ runs what's in the given scope in the scope around it."""
+        return scope.kind == "comprehension" and not scope.is_generator
+
+    def get_func_scope(self, scope):
+        """Get the scope of the function (or class body, generator expression, or module) that runs what's in the given scope."""
+        while self.is_inlined(scope):
+            scope = scope.parent
+        return scope
+
+    def get_scope_of(self, name, scope):
+        """Get the scope that has the variable that the given name refers to in the given scope, or None if it's a global one."""
+        class_visible = True
+        while scope is not None:
+            declared = scope.declared.get(name)
+            if declared == "global":
+                return None
+            if declared is None and name in scope.bound and (class_visible or scope.kind != "class"):
+                return scope
+            if scope.kind != "transparent":
+                class_visible = False
+            scope = scope.parent
+        return None
+
+    def is_in(self, scope, outer_scope):
+        """Whether the given scope is the given outer one or in it."""
+        while scope is not None and scope is not outer_scope:
+            scope = scope.parent
+        return scope is not None
 
 
 class LazyListCapturer(Renamer):
@@ -1561,6 +1654,8 @@ class CodeWalker(object):
                     self.renamer.add_binding(tok, target_scope)
                 else:
                     self.renamer.add_use(tok, scope, kind="annotation" if in_annotation else "name")
+                    if next_text == "(" and tok.text in self.renamer.builder_lookups:
+                        self.builder_call(i)
             elif tok.text in open_brackets and tok.close is not None:
                 uses_start = len(self.renamer.uses)
                 self.brackets(i, scope, in_annotation)
@@ -1572,6 +1667,18 @@ class CodeWalker(object):
                 self.nested_exprs(tok, [self.comp.passthrough_exprs[tok.ref]], scope, self.comp.wrap_passthrough_expr)
             i = self.after(i)
         return min(i, end)
+
+    def builder_call(self, i):
+        """Note which names the call at i of the builder of a statement lambda gives it for what it looks up in the locals there
+        (see Compiler.handle_expr_scope_closure)."""
+        toks = self.toks
+        end = self.after(i + 1)
+        for str_toks in self.renamer.builder_lookups[toks[i].text].values():
+            i += 1
+            while i < end and not (toks[i].text == "lambda" and toks[i + 2].kind == NAME):
+                i += 1
+            if i < end:
+                self.renamer.closure_entries += [(str_tok, toks[i + 2]) for str_tok in str_toks]
 
     def brackets(self, i, scope, in_annotation=False):
         """Go through what's in the brackets that open at i."""
@@ -1656,6 +1763,9 @@ class CodeWalker(object):
                 before = "".join(prev_tok.text for prev_tok in toks[max(0, i - 8):i])
                 if before == "_coconut.locals().get(" or before.endswith("=_coconut.TypeAliasType("):
                     self.renamer.add_use(tok, scope, kind="string", name=tok.text[1:-1])
+                # (what the builder of a statement lambda looks up in the locals of where it's called; see builder_call)
+                elif scope.is_made and lambda_locals_regex.match(scope.first_param or "") and scope.first_param in (toks[i - 2].text, toks[i + 2].text):
+                    self.renamer.builder_lookups.setdefault(scope.name, OrderedDict()).setdefault(tok.text, []).append(tok)
                 # (an entry in what lazy annotations or the code of a copyclosure method look names up in; see closure_dict_str
                 #  and proc_funcdef)
                 value_toks = toks[i + 2:i + 5]

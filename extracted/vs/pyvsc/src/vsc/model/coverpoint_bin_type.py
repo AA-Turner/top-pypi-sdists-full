@@ -10,3 +10,4 @@ class CoverpointBinType(Enum):
     Bins    = auto()
     Ignore  = auto()
     Illegal = auto()
+    Default = auto()

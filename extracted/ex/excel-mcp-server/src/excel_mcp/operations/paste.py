@@ -3,12 +3,12 @@
 import datetime as dt
 import re
 from copy import copy
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from openpyxl.cell.cell import Cell
 from openpyxl.cell.rich_text import CellRichText
 from openpyxl.comments import Comment
-from openpyxl.formula.tokenizer import Token
 from openpyxl.utils.cell import column_index_from_string, get_column_letter
 from openpyxl.utils.datetime import to_excel
 from openpyxl.worksheet.formula import ArrayFormula
@@ -16,12 +16,19 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from excel_mcp.calc.values import ExcelError
 from excel_mcp.errors import InvalidArgumentError
-from excel_mcp.formula_tokens import FormulaTokenizer
 from excel_mcp.formulas import storable_formula
 from excel_mcp.operations.cells import store_value, writable_cell
 from excel_mcp.operations.comparison import FormulaResults, date_epoch
-from excel_mcp.refs import MAX_COLUMN, MAX_ROW, CellRange, cell_name, parse_cell, parse_range
-from excel_mcp.shared_translator import SharedTranslator
+from excel_mcp.refs import (
+    MAX_COLUMN,
+    MAX_ROW,
+    CellRange,
+    cell_name,
+    parse_cell,
+    parse_range,
+    row_number,
+)
+from excel_mcp.rewrite import Mover, ReferenceRewriter
 from excel_mcp.workspace import sheet_names
 
 PasteMode = Literal["all", "values", "formulas", "formats"]
@@ -45,7 +52,7 @@ def copy_range(
 ) -> str:
     """Copy cells; relative references in formulas shift the way Excel shifts them.
 
-    ``results`` holds the calculated results of the source's formulas, for pasting values.
+    ``results`` holds the calculated results of the source, for pasting values.
     Paste ``all`` also copies merged ranges and, unless ``notes`` is false (Fill, which
     leaves notes alone), each cell's note, replacing any note at the destination.
     """
@@ -89,7 +96,7 @@ def copy_range(
                 )
     names = sheet_names(target)
     for row, col, value, data_type, style, link, note in snapshot:
-        if skip_blanks and value is None:
+        if skip_blanks and value is None and cell_name(row, col) not in results:
             continue
         down, right = row - area.min_row, col - area.min_col
         if transpose:
@@ -173,7 +180,7 @@ def _paste_content(
             f"{get_column_letter(origin[1])}{origin[0]} holds an array formula, "
             "which cannot be copied."
         )
-    if data_type == "f" and paste == "values":
+    if paste == "values" and (data_type == "f" or cell_name(*origin) in results):
         value = results[cell_name(*origin)]
         if isinstance(value, ExcelError):
             cell.value, cell.data_type = value.code, "e"
@@ -202,18 +209,20 @@ def _serial(value: dt.date | dt.time | dt.timedelta, epoch: dt.datetime) -> floa
 def _moved_formula(
     formula: str, origin: tuple[int, int], destination: tuple[int, int], transpose: bool
 ) -> str:
-    start = f"{get_column_letter(origin[1])}{origin[0]}"
-    end = f"{get_column_letter(destination[1])}{destination[0]}"
-    if not transpose:
-        return SharedTranslator(formula, origin=start).translate_formula(end)
-    tokens = FormulaTokenizer(formula).items
-    moved = (
-        _transposed_reference(token.value, origin, destination)
-        if token.type == Token.OPERAND and token.subtype == Token.RANGE
-        else token.value
-        for token in tokens
-    )
-    return "=" + "".join(moved)
+    if transpose:
+        return _Transposer(origin, destination).formula(formula, "")
+    return Mover(destination[0] - origin[0], destination[1] - origin[1]).formula(formula, "")
+
+
+@dataclass
+class _Transposer(ReferenceRewriter):
+    """Rewrites a formula as Excel does when it is copied with its rows and columns swapped."""
+
+    origin: tuple[int, int]
+    destination: tuple[int, int]
+
+    def reference(self, text: str, host: str) -> str:
+        return _transposed_reference(text, self.origin, self.destination)
 
 
 def _transposed_reference(
@@ -238,7 +247,9 @@ def _transposed_reference(
         if column_fixed or row_fixed:
             moved.append(corner)
             continue
-        column, row = column_index_from_string(letters.upper()), int(digits)
+        column, row = column_index_from_string(letters.upper()), row_number(digits)
+        if row > MAX_ROW or column > MAX_COLUMN:  # a name
+            return reference
         new_row = destination[0] + column - origin[1]
         new_col = destination[1] + row - origin[0]
         if not (1 <= new_row <= MAX_ROW and 1 <= new_col <= MAX_COLUMN):

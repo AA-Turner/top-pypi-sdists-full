@@ -1955,6 +1955,137 @@ fn two_classes_whose_slots_add_a_slot_lay_down_layouts_that_conflict() {
     });
 }
 
+/// A bound of an order, by its operand.
+type OrderBound = fn(OperandIx) -> Constraint;
+
+// THEORY: a-refinement-narrows-its-base
+#[test]
+fn a_bound_gives_a_value_of_a_class_where_one_is_next_to_it() {
+    // The operand where its bound is closed, and the value next to it where it is
+    // strict: a resolution further, an infinity, or the `Decimal` of a number.
+    Python::attach(|py| {
+        let (date, span) = (
+            "__import__('datetime').date",
+            "__import__('datetime').timedelta",
+        );
+        let moment = "__import__('datetime').datetime";
+        let decimal = "__import__('decimal').Decimal";
+        let asks = |class: &str, bounds: &[(OrderBound, &str)], other: Option<Schema>| {
+            let mut pool = vec![built(py, class).unbind()];
+            let mut constraints = Vec::new();
+            for (bound, operand) in bounds {
+                constraints.push(bound(OperandIx::new(pool.len())));
+                pool.push(built(py, operand).unbind());
+            }
+            let refined = Schema::refine(Schema::Instance(ClassIx::new(0)), constraints);
+            asking(py, pool, |oracle| {
+                oracle.holds_a_value_of_its_bounds(&refined, other.as_ref())
+            })
+        };
+        let (day, next) = (format!("{date}(2020, 1, 1)"), format!("{date}(2020, 1, 2)"));
+        let [ge, gt, le, lt]: [OrderBound; 4] = [
+            Constraint::Ge,
+            Constraint::Gt,
+            Constraint::Le,
+            Constraint::Lt,
+        ];
+        let zero = format!("{decimal}(0)");
+        for (class, bounds, held) in [
+            (date, vec![(ge, day.as_str())], true),
+            (date, vec![(le, &day)], true),
+            (date, vec![(gt, &day)], true),
+            (date, vec![(lt, &day)], true),
+            (date, vec![(gt, &day), (lt, &next)], false),
+            (date, vec![(ge, &next), (le, &day)], false),
+            (date, vec![(gt, &format!("{date}.max"))], false),
+            (date, vec![(lt, &format!("{date}.min"))], false),
+            (moment, vec![(gt, &format!("{moment}(2020, 1, 1)"))], true),
+            (span, vec![(gt, &format!("{span}(0)"))], true),
+            (span, vec![(lt, &format!("{span}(0)"))], true),
+            (decimal, vec![(gt, &zero)], true),
+            (decimal, vec![(lt, &zero)], true),
+            (decimal, vec![(ge, "0"), (le, "100")], true),
+            (decimal, vec![(gt, "0"), (lt, "1")], false),
+            (decimal, vec![(ge, "2**70"), (le, "2**71")], false),
+            (date, vec![(ge, "0")], false),
+        ] {
+            assert_eq!(asks(class, &bounds, None), held, "{class} {}", bounds[0].1);
+            assert_eq!(
+                asks(class, &bounds, Some(Schema::Str)),
+                held,
+                "{class} outside str"
+            );
+            let own = Schema::Instance(ClassIx::new(0));
+            assert!(!asks(class, &bounds, Some(own)), "{class} outside itself");
+        }
+        assert!(!asks(date, &[(Constraint::MultipleOf, &day)], None));
+    });
+}
+
+#[test]
+fn a_class_adds_the_slots_python_laid_down_for_it() {
+    // What tells a layout where the size does not: a member Python made for a
+    // name of the class's own `__slots__`, a private one under its mangled name.
+    // Naming `__slots__` afterwards lays nothing down, nor do the two pointers.
+    Python::attach(|py| {
+        let scope = PyDict::new(py);
+        py.run(
+            c"class A:\n    __slots__ = ('a',)\nclass One:\n    __slots__ = 'one'\n\
+              class Private:\n    __slots__ = ('__x',)\n\
+              class _Owned:\n    __slots__ = ['__y']\n\
+              class Mixed:\n    __slots__ = ('__dict__', 'm')\n\
+              class Below(A):\n    pass\nclass Empty:\n    __slots__ = ()\n\
+              class Pointers:\n    __slots__ = ('__dict__', '__weakref__')\n\
+              class Late:\n    pass\nLate.__slots__ = ('late',)\n\
+              class Lent:\n    pass\nLent.__slots__ = ('a',)\nLent.a = A.__dict__['a']\n",
+            None,
+            Some(&scope),
+        )
+        .expect("ten classes");
+        let adds = |name: &str| {
+            let class = scope.get_item(name).unwrap().unwrap();
+            adds_slots(class.cast::<PyType>().unwrap()).unwrap()
+        };
+        for name in ["A", "One", "Private", "_Owned", "Mixed"] {
+            assert!(adds(name), "{name} adds a slot");
+        }
+        for name in ["Below", "Empty", "Pointers", "Late", "Lent"] {
+            assert!(!adds(name), "{name} adds none");
+        }
+    });
+}
+
+#[test]
+#[cfg(all(Py_3_12, not(PyPy)))]
+fn a_class_made_at_run_time_lays_down_the_layout_its_size_says() {
+    // `deque` and `array` are C types made at run time, which list no slots, and
+    // a slot of a Python class is a pointer more of its size.
+    Python::attach(|py| {
+        let classes: Vec<_> = [
+            "__import__('collections').deque",
+            "__import__('array').array",
+            "type('Below', (__import__('collections').deque,), {})",
+            "type('Plain', (), {})",
+            "type('Slotted', (), {'__slots__': ('x',)})",
+        ]
+        .into_iter()
+        .map(|source| built(py, source).unbind())
+        .collect();
+        asking(py, classes, |oracle| {
+            let class = |slot| oracle.class(ClassIx::new(slot)).expect("the class is read");
+            let (deque, array, below) = (class(0), class(1), class(2));
+            assert!(deque.disjoint_from(&array) && array.disjoint_from(&below));
+            assert!(!deque.disjoint_from(&below), "a subclass extends it");
+            assert!(!class(3).lays_down_a_layout() && !class(3).disjoint_from(&deque));
+            assert!(class(4).disjoint_from(&deque));
+            assert_eq!(
+                oracle.class_admits_kind(ClassIx::new(0), Kind::List),
+                Some(false)
+            );
+        });
+    });
+}
+
 #[test]
 #[cfg(not(PyPy))]
 fn a_type_defined_in_c_lays_down_the_layout_its_size_says() {
@@ -1963,8 +2094,8 @@ fn a_type_defined_in_c_lays_down_the_layout_its_size_says() {
     // with `int` and holds values of no kind. `Exception` holds what
     // `BaseException` lays down and nothing more, so `ValueError` and
     // `TypeError` carry one layout and a class deriving from both builds, and
-    // `OSError` adds fields over it, which extends it. A heap class is read by
-    // its slots, and `object`, which derives from nothing, lays down nothing.
+    // `OSError` adds fields over it, which extends it. A slot lays one down, and
+    // `object`, which derives from nothing, lays down nothing.
     Python::attach(|py| {
         let classes: Vec<_> = [
             "complex",
@@ -2268,11 +2399,15 @@ fn a_signal_reading_a_class_is_the_answer() {
         };
         let held = pooled(vec![slot("Slotted")]);
         let oracle = PoolRelations::new(py, &held.literals, &held.definitions);
-        assert_eq!(
-            oracle.direct_instance_of_kind(ClassIx::new(0), Kind::Int),
-            None
-        );
-        interrupted(oracle);
+        // A size says the layout from 3.12 on, and no name of a slot is read.
+        let of_an_int = oracle.direct_instance_of_kind(ClassIx::new(0), Kind::Int);
+        if cfg!(all(Py_3_12, not(PyPy))) {
+            assert_eq!(of_an_int, Some(false));
+            quiet(oracle);
+        } else {
+            assert_eq!(of_an_int, None);
+            interrupted(oracle);
+        }
         let held = pooled(vec![slot("Holder")]);
         let oracle = PoolRelations::new(py, &held.literals, &held.definitions);
         assert_eq!(oracle.attribute_reach(ClassIx::new(0), "x"), None);

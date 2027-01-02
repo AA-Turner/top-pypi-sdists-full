@@ -7,7 +7,7 @@ from unittest          import IsolatedAsyncioTestCase, TestCase, main
 from http.server       import BaseHTTPRequestHandler, HTTPServer
 from threading         import Thread
 from unittest.mock     import AsyncMock, patch
-from Kekik.telegram    import ayar, Ayar, TinyUyeDB, MongoUyeDB, duz_metin, nick_ver, mansiyon, arama_mi, sayfa, AtomikJSON
+from Kekik.telegram    import ayar, Ayar, TinyUyeDB, MongoUyeDB, duz_metin, nick_ver, mansiyon, arama_mi, arama_metni, sayfa, AtomikJSON
 from types             import SimpleNamespace
 from tempfile          import TemporaryDirectory
 from pathlib           import Path
@@ -269,11 +269,22 @@ class Uye(TestCase):
 
         self.assertTrue(uyar())
         self.assertTrue(uyar("yüzüklerin efendisi"))
+        self.assertTrue(uyar("a") and uyar(" İ ") and uyar("7"))
         for degil in (
-            uyar("/start"), uyar("a"), uyar(""), uyar(None), uyar("x" * 65), uyar("iki\nsatır"), uyar(ozel=False), uyar(yanit=True),
+            uyar("/start"), uyar("/"), uyar("?"), uyar("👍"), uyar("🔍"), uyar("a", ozel=False),
+            uyar(""), uyar(None), uyar("x" * 65), uyar("iki\nsatır"), uyar(ozel=False), uyar(yanit=True),
             uyar(media=1), uyar(via_bot_id=1), uyar(fwd_from=1),
         ):
             self.assertFalse(degil)
+
+    def test_arama_metni_kisa_yaziyi_yanitlar(self):
+        for yazilan, en_az, beklenen in ((" ev ", 2, "ev"), ("a", 2, None), ("dün", 4, None)):
+            event = SimpleNamespace(raw_text=yazilan, reply=AsyncMock())
+            self.assertEqual(asyncio.run(arama_metni(event, "Kısa", en_az)), beklenen)
+            if beklenen is None:
+                event.reply.assert_awaited_once_with("Kısa")
+            else:
+                event.reply.assert_not_awaited()
 
 
 if __name__ == "__main__":

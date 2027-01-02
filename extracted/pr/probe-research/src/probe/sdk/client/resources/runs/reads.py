@@ -23,6 +23,7 @@ from .... import agent_session
 
 from .... import errors
 from ....values.run_type import to_run_type
+from ....values.total_steps import to_total_steps
 
 
 # Late import to avoid a cycle at module load (Run needs Client, Client returns Run).
@@ -120,6 +121,7 @@ class RunReadsMixin:
         authored_by: str | None = None,
         expected_name: str | None = None,
         run_type: str | None = None,
+        total_steps: int | None = None,
         hidden: bool | None = None,
         email_alerts: bool | None = None,
         exit_code: int | None = None,
@@ -127,7 +129,7 @@ class RunReadsMixin:
         write_epoch: int | None = None,
         can_queue: bool = False,
     ) -> dict | None:
-        """PATCH /v1/runs/{id} — amend a run's authored fields, status, type or flags.
+        """PATCH /v1/runs/{id} — amend a run's authored fields, status, type, total steps or flags.
 
         ``exit_code`` / ``exit_reason`` record how the run's process ended as seen from outside it (`kubectl
         describe pod`: 137, ``OOMKilled``): the run's failure reason reads them. A server that does not declare
@@ -161,7 +163,8 @@ class RunReadsMixin:
         later reader should distrust about it, and writing the caveat into
         ``description`` means destroying the description to keep it.
 
-        ``run_type`` (``general``, ``sft`` or ``rl``) is a choice and overwrites whatever was declared.
+        ``run_type`` (``general``, ``sft`` or ``rl``) is a choice and overwrites whatever was declared; so is
+        ``total_steps``, the step of the run's last logged point.
 
         ``hidden`` keeps the run out of the dashboard's run lists; ``email_alerts=False`` emails no one about it
         (its agent still hears). Neither counts as activity: the run's ``updated_at`` stays put (0586).
@@ -178,6 +181,7 @@ class RunReadsMixin:
                 "notes": notes,
                 "status": status,
                 "run_type": to_run_type(run_type) if run_type is not None else None,
+                "total_steps": to_total_steps(total_steps) if total_steps is not None else None,
                 "hidden": bool(hidden) if hidden is not None else None,
                 "email_alerts": bool(email_alerts) if email_alerts is not None else None,
                 "exit_code": exit_code,
@@ -187,8 +191,8 @@ class RunReadsMixin:
         }
         if not body:
             raise ValueError(
-                "update_run needs at least one of name/description/notes/status/run_type/hidden/email_alerts/"
-                "exit_code/exit_reason"
+                "update_run needs at least one of name/description/notes/status/run_type/total_steps/hidden/"
+                "email_alerts/exit_code/exit_reason"
             )
         if write_epoch is not None:  # a fence input, never a field to set
             body["write_epoch"] = write_epoch

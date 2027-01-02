@@ -35,12 +35,15 @@ class Experiment(Record):
     summary_metrics: Annotated[dict, FieldFacts("Summary", ValueType.MAP, home=Worked("app.projects.experiments.experiments:fetch_experiments_page"))] = Field(
         default_factory=dict, validation_alias=AliasChoices("summary_metrics", "summary"),
     )
+    # Page metadata is private. The pins service filters placements before returning them.
+    view_layout: Annotated[dict | None, FieldFacts("Page layout", ValueType.BLOCK)] = None
     metadata: Annotated[dict, replace(PUBLIC_OPEN_FIELD, home=Worked("app.projects.experiments.experiments:fetch_experiments_page"))] = Field(default_factory=dict)
     created_at: Annotated[datetime, FieldFacts("Created", ValueType.TIME, is_public=True)]
     updated_at: Annotated[datetime, FieldFacts("Updated", ValueType.TIME, is_public=True)]
     # Served by the light experiment reads (`ProjectExperimentOut`), never by the frozen `ExperimentOut`.
     legacy_slug: Annotated[str | None, FieldFacts("Old name", ValueType.NAME)] = None
     status: Annotated[str | None, FieldFacts("Status", ValueType.STATUS, home=Worked("probe_contracts.records.experiment.status:get_experiment_status"))] = None
+    status_groups: Annotated[dict[str, int] | None, FieldFacts("Runs by status", ValueType.MAP, home=Worked("probe_contracts.records.run.status:count_run_groups"))] = None
     parent: Annotated[dict | None, FieldFacts("Came from", ValueType.LINK, home=Worked("app.projects.workspaces.canvas.parents:pick_main_parents"))] = None
     conclusion: Annotated[str | None, FieldFacts("Conclusion", ValueType.TEXT, is_public=True)] = None
     conclusion_source: Annotated[FieldSource | None, FieldFacts("Conclusion written by", ValueType.CHOICE, is_public=True)] = None

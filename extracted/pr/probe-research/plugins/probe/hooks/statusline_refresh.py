@@ -86,7 +86,8 @@ def _load(name: str):
 #: Files the status-line install copies out of this directory, and that this
 #: hook keeps current. See `probe.cli.statusline.RENDERER_FILES` -- the installer
 #: side owns the list; this is its runtime twin.
-RENDERER_FILES = ("statusline.py", "_service_paths.py", "_service_state.py")
+RENDERER_FILES = ("statusline.py", "_service_paths.py", "_service_state.py", "_session_marker.py",
+                  "_machine_slot.py", "_device_identity.py", "harnesses.json")
 
 
 def install_dir() -> str:
@@ -97,11 +98,14 @@ def install_dir() -> str:
 def install_dirs() -> list[str]:
     """Every place a status-line install keeps the renderer copy: Claude Code's
     (`statusline.install_dir`), Kimi Code's (`statusline.kimi_install_dir`,
-    under `$KIMI_CODE_HOME`, default `~/.kimi-code`) and the Cursor CLI's
-    (`harnesses/cursor_agent/statusline.install_dir`, under `~/.cursor/probe`)."""
+    under `$KIMI_CODE_HOME`, default `~/.kimi-code`), the Cursor CLI's
+    (`harnesses/cursor_agent/statusline.install_dir`, under `~/.cursor/probe`) and agy's
+    (`harnesses/antigravity/statusline.install_dir`, under `~/.gemini/probe`)."""
     kimi = os.environ.get("KIMI_CODE_HOME") or os.path.join(os.path.expanduser("~"), ".kimi-code")
     cursor = os.environ.get("PROBE_CURSOR_HOME") or os.path.join(os.path.expanduser("~"), ".cursor")
-    return [install_dir(), os.path.join(kimi, "probe-research-statusline"), os.path.join(cursor, "probe", "statusline")]
+    gemini = os.path.expanduser((os.environ.get("PROBE_ANTIGRAVITY_HOME") or "").strip() or os.path.join("~", ".gemini"))
+    return [install_dir(), os.path.join(kimi, "probe-research-statusline"), os.path.join(cursor, "probe", "statusline"),
+            os.path.join(gemini, "probe", "statusline")]
 
 
 def sync_renderer() -> None:
@@ -520,20 +524,29 @@ def _get_capture_reading(session_id: str, agent: "str | None", marker, config: "
 OFF_REASON = "Probe is off"
 #: Capture's `not started` (`_session_marker.NOT_STARTED_REASON`): no watcher, no recorder of the session.
 NOT_STARTED_REASON = "not started"
-#: `capture_state.TURNED_OFF_REASON` / `AWAITING_REASON`: `.disabled` is a chosen off, or a
-#: sign-in's lock whose exact text is `capture_marker.AWAITING_CONFIRMATION` (pinned by a test).
+#: `capture_state.TURNED_OFF_REASON` / `AWAITING_REASON`: `.disabled` is an off, or a
+#: sign-in that waits for its install; an older one's text is `capture_marker.AWAITING_CONFIRMATION` (pinned by a test).
 TURNED_OFF_REASON = "turned off"
 AWAITING_REASON = "awaiting install"
 _AWAITING_CONFIRMATION = "Awaiting confirmation in the Probe install wizard.\n"
 
 
+#: The reasons that read as an off whatever else stops the chats (`capture_stop.CaptureMarker.state`).
+_OFF_KINDS = frozenset({"removed", "runs_only"})
+
+
 def _awaiting_install(marker: str) -> bool:
-    """`.disabled` is a sign-in's lock, not a chosen off (any other text, or none, is an off)."""
+    """`.disabled` waits for the install a sign-in leads to: an older sign-in's words, or that reason in its list and none
+    that is an off. Anything else, or nothing readable, is an off."""
     try:
         with open(marker, encoding="utf-8") as handle:
-            return handle.read() == _AWAITING_CONFIRMATION
-    except (OSError, ValueError):
+            text = handle.read()
+        if text == _AWAITING_CONFIRMATION:
+            return True
+        kinds = {reason["kind"] for reason in json.loads(text)["reasons"]}
+    except (OSError, ValueError, KeyError, TypeError):
         return False
+    return "sign_in" in kinds and not kinds & _OFF_KINDS
 
 
 def _switched_off(session_id: str) -> bool:
@@ -703,7 +716,7 @@ def _halted(source: str, plugin_dir: str, config: "dict | None" = None) -> bool:
 
     As `capture_state._halted`: a `last_401_at` stamp whose fingerprint is the
     current key's, or carries none (an older tap). A stamp another key left is
-    not a halt: `probe capture on` mints a new key and nothing on that path
+    not a halt: an install mints a new key and nothing on that path
     reached the tap's state db, so the line said "not recorded" while capture
     ran. A key this process cannot see (one only in the recorder's
     environment, which the service's `fetch-all` child does not get) cannot be

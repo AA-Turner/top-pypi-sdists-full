@@ -7,8 +7,6 @@ from typing import TYPE_CHECKING, Literal
 from .utils import subobject, timestamp_to_datetime
 
 if TYPE_CHECKING:
-    from httpx import Response
-
     from .client.client import Client
     from .message import Message
     from .tweet import Tweet
@@ -41,7 +39,7 @@ class User:
         URLs found in the user's profile description.
     urls : :class:`list`
         URLs associated with the user.
-    pinned_tweet_ids : :class:`str`
+    pinned_tweet_ids : list[:class:`str`]
         The IDs of tweets that the user has pinned to their profile.
     is_blue_verified : :class:`bool`
         Indicates if the user is verified with a blue checkmark.
@@ -177,7 +175,8 @@ class User:
         )
         self.urls: list = (
             subobject(bio_entities, 'url').get('urls')
-            or subobject(subobject(legacy, 'entities'), 'url').get('urls')
+            # X leaves `url` out for an account without a website.
+            or subobject(subobject(legacy, 'entities'), 'url').get('urls', [])
         )
         self.pinned_tweet_ids: list[str] = (
             pinned_items.get('tweet_ids_str')
@@ -211,7 +210,8 @@ class User:
         match = re.search(r'Automated by @(\w+)', long_description)
         self.automated_by: str | None = match.group(1) if match else None
         self.notifications_enabled: bool = subobject(
-            data, 'notifications_settings').get('notifications_enabled', False)
+            data, 'notifications_settings'
+        ).get('notifications_enabled', legacy.get('notifications', False))
         self.possibly_sensitive: bool = data.get(
             'possibly_sensitive', legacy.get('possibly_sensitive', False))
         self.can_dm: bool = dm_permissions.get('can_dm', legacy.get('can_dm', False))
@@ -301,14 +301,14 @@ class User:
         """
         return await self._client.get_user_tweets(self.id, tweet_type, count)
 
-    async def follow(self) -> Response:
+    async def follow(self) -> User:
         """
         Follows the user.
 
         Returns
         -------
-        :class:`httpx.Response`
-            Response returned from twitter api.
+        :class:`User`
+            The user, as X answered.
 
         See Also
         --------
@@ -316,14 +316,14 @@ class User:
         """
         return await self._client.follow_user(self.id)
 
-    async def unfollow(self) -> Response:
+    async def unfollow(self) -> User:
         """
         Unfollows the user.
 
         Returns
         -------
-        :class:`httpx.Response`
-            Response returned from twitter api.
+        :class:`User`
+            The user, as X answered.
 
         See Also
         --------
@@ -331,14 +331,14 @@ class User:
         """
         return await self._client.unfollow_user(self.id)
 
-    async def block(self) -> Response:
+    async def block(self) -> User:
         """
         Blocks a user.
 
         Returns
         -------
-        :class:`httpx.Response`
-            Response returned from twitter api.
+        :class:`User`
+            The user, as X answered.
 
         See Also
         --------
@@ -346,14 +346,14 @@ class User:
         """
         return await self._client.block_user(self.id)
 
-    async def unblock(self) -> Response:
+    async def unblock(self) -> User:
         """
         Unblocks a user.
 
         Returns
         -------
-        :class:`httpx.Response`
-            Response returned from twitter api.
+        :class:`User`
+            The user, as X answered.
 
         See Also
         --------
@@ -361,14 +361,14 @@ class User:
         """
         return await self._client.unblock_user(self.id)
 
-    async def mute(self) -> Response:
+    async def mute(self) -> User:
         """
         Mutes a user.
 
         Returns
         -------
-        :class:`httpx.Response`
-            Response returned from twitter api.
+        :class:`User`
+            The user, as X answered.
 
         See Also
         --------
@@ -376,14 +376,14 @@ class User:
         """
         return await self._client.mute_user(self.id)
 
-    async def unmute(self) -> Response:
+    async def unmute(self) -> User:
         """
         Unmutes a user.
 
         Returns
         -------
-        :class:`httpx.Response`
-            Response returned from twitter api.
+        :class:`User`
+            The user, as X answered.
 
         See Also
         --------

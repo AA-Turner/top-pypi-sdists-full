@@ -12,8 +12,6 @@ pub struct BrokerPreferences {
     pub theme: String,
     #[serde(default = "default_density")]
     pub density: String,
-    #[serde(default)]
-    pub reduced_motion: bool,
     #[serde(default = "default_harness")]
     pub default_harness: String,
     #[serde(default)]
@@ -26,14 +24,14 @@ pub struct BrokerPreferences {
     pub fallback_model: Option<String>,
     #[serde(default = "default_permission")]
     pub default_permission_mode: String,
-    #[serde(default = "default_followup")]
-    pub followup_mode: String,
     #[serde(default = "default_subagent_surface")]
     pub subagent_surface: String,
     #[serde(default = "default_true")]
     pub agent_browser_access: bool,
-    #[serde(default = "default_profile")]
-    pub browser_profile: String,
+    /// Sites that agents may never read or change through the tab tools. Not saved yet means the page
+    /// uses its own default list of dangerous sites. A saved list, even an empty one, is the person's choice.
+    #[serde(default)]
+    pub blocked_sites: Option<Vec<String>>,
     #[serde(default = "default_true")]
     pub auto_show_preview: bool,
     #[serde(default = "default_search_engine")]
@@ -43,8 +41,6 @@ pub struct BrokerPreferences {
     #[serde(default = "default_max_workers")]
     pub max_parallel_workers: u32,
     #[serde(default)]
-    pub snapshots_enabled: bool,
-    #[serde(default)]
     pub remote_opt_in: bool,
     #[serde(default = "default_remote_permission_ceiling")]
     pub remote_permission_ceiling: String,
@@ -52,10 +48,6 @@ pub struct BrokerPreferences {
     pub keybindings: BTreeMap<String, String>,
     #[serde(default)]
     pub diff_defaults: BTreeMap<String, Value>,
-    #[serde(default = "default_voice_status")]
-    pub voice_status: String,
-    #[serde(default = "default_people_status")]
-    pub people_sharing_status: String,
     #[serde(default = "default_mcp_allowlist")]
     pub mcp_target_allowlist: Vec<String>,
 }
@@ -72,18 +64,45 @@ fn default_harness() -> String {
 fn default_permission() -> String {
     "supervised".into()
 }
-fn default_followup() -> String {
-    "queue".into()
-}
 fn default_subagent_surface() -> String {
     "side-panel".into()
 }
 fn default_true() -> bool {
     true
 }
-fn default_profile() -> String {
-    "Default".into()
+const MAX_BLOCKED_SITES: usize = 500;
+const MAX_SITE_CHARS: usize = 253;
+
+/// `null` brings the default list back. A list holds site names: no spaces, at most 253 characters,
+/// at most 500 entries.
+fn parse_blocked_sites(value: &Value) -> Result<Option<Vec<String>>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let list = value
+        .as_array()
+        .ok_or_else(|| "blocked_sites must be a list of site names".to_string())?;
+    if list.len() > MAX_BLOCKED_SITES {
+        return Err(format!(
+            "blocked_sites holds at most {MAX_BLOCKED_SITES} sites"
+        ));
+    }
+    let mut sites = Vec::with_capacity(list.len());
+    for item in list {
+        let site = item
+            .as_str()
+            .ok_or_else(|| "blocked_sites must be a list of site names".to_string())?;
+        if site.is_empty()
+            || site.chars().count() > MAX_SITE_CHARS
+            || site.chars().any(char::is_whitespace)
+        {
+            return Err("every entry of blocked_sites must be a site name without spaces".into());
+        }
+        sites.push(site.to_string());
+    }
+    Ok(Some(sites))
 }
+
 fn default_search_engine() -> String {
     "DuckDuckGo".into()
 }
@@ -96,12 +115,6 @@ fn default_max_workers() -> u32 {
 fn default_remote_permission_ceiling() -> String {
     "supervised".into()
 }
-fn default_voice_status() -> String {
-    "not_applicable_no_microphone_permission".into()
-}
-fn default_people_status() -> String {
-    "not_applicable_single_user_local_broker".into()
-}
 fn default_mcp_allowlist() -> Vec<String> {
     mcp_target_allowlist()
 }
@@ -111,28 +124,23 @@ impl Default for BrokerPreferences {
         Self {
             theme: default_theme(),
             density: default_density(),
-            reduced_motion: false,
             default_harness: default_harness(),
             default_model: None,
             default_effort: None,
             default_profile: None,
             fallback_model: None,
             default_permission_mode: default_permission(),
-            followup_mode: default_followup(),
             subagent_surface: default_subagent_surface(),
             agent_browser_access: true,
-            browser_profile: default_profile(),
+            blocked_sites: None,
             auto_show_preview: true,
             search_engine: default_search_engine(),
             open_links_behavior: default_open_links_behavior(),
             max_parallel_workers: default_max_workers(),
-            snapshots_enabled: false,
             remote_opt_in: false,
             remote_permission_ceiling: default_remote_permission_ceiling(),
             keybindings: BTreeMap::new(),
             diff_defaults: BTreeMap::new(),
-            voice_status: default_voice_status(),
-            people_sharing_status: default_people_status(),
             mcp_target_allowlist: default_mcp_allowlist(),
         }
     }
@@ -163,9 +171,6 @@ impl BrokerPreferences {
             }
             self.density = v.into();
         }
-        if let Some(v) = obj.get("reduced_motion").and_then(Value::as_bool) {
-            self.reduced_motion = v;
-        }
         if let Some(v) = obj.get("default_harness").and_then(Value::as_str) {
             if v.trim().is_empty() || v.len() > 64 {
                 return Err("invalid default_harness".into());
@@ -193,12 +198,6 @@ impl BrokerPreferences {
             }
             self.default_permission_mode = v.into();
         }
-        if let Some(v) = obj.get("followup_mode").and_then(Value::as_str) {
-            if !matches!(v, "steer" | "queue") {
-                return Err("followup_mode must be steer or queue".into());
-            }
-            self.followup_mode = v.into();
-        }
         if let Some(v) = obj.get("subagent_surface").and_then(Value::as_str) {
             if !matches!(v, "side-panel" | "inline") {
                 return Err("subagent_surface must be side-panel or inline".into());
@@ -208,11 +207,8 @@ impl BrokerPreferences {
         if let Some(v) = obj.get("agent_browser_access").and_then(Value::as_bool) {
             self.agent_browser_access = v;
         }
-        if let Some(v) = obj.get("browser_profile").and_then(Value::as_str) {
-            if v.trim().is_empty() || v.len() > 128 {
-                return Err("invalid browser_profile".into());
-            }
-            self.browser_profile = v.trim().into();
+        if let Some(v) = obj.get("blocked_sites") {
+            self.blocked_sites = parse_blocked_sites(v)?;
         }
         if let Some(v) = obj.get("auto_show_preview").and_then(Value::as_bool) {
             self.auto_show_preview = v;
@@ -235,9 +231,6 @@ impl BrokerPreferences {
             }
             self.max_parallel_workers = v as u32;
         }
-        if let Some(v) = obj.get("snapshots_enabled").and_then(Value::as_bool) {
-            self.snapshots_enabled = v;
-        }
         if let Some(v) = obj.get("remote_opt_in").and_then(Value::as_bool) {
             self.remote_opt_in = v;
         }
@@ -254,6 +247,9 @@ impl BrokerPreferences {
             if kb.len() > 128 {
                 return Err("keybindings map exceeds limit".into());
             }
+            // An older version saved shortcuts for screens that are gone.
+            self.keybindings
+                .retain(|action, _| KEYBINDING_ACTIONS.contains(&action.as_str()));
             for (action, chord) in kb {
                 if !KEYBINDING_ACTIONS.contains(&action.as_str()) {
                     return Err(format!("unknown keybinding action '{action}'"));
@@ -302,19 +298,12 @@ impl BrokerPreferences {
 }
 
 /// EX37: Keybinding actions accepted by `settings.patch`. Mirrors extension/src/lib/keybindings.ts.
-pub const KEYBINDING_ACTIONS: [&str; 12] = [
-    "newThread",
-    "newTerminal",
-    "newBrowserTab",
-    "reviewApproval",
-    "stopActive",
-    "searchWorkspace",
-    "openArtifacts",
-    "openPlugins",
-    "openBoards",
-    "openSessionVault",
-    "openSettings",
+pub const KEYBINDING_ACTIONS: [&str; 5] = [
     "commandPalette",
+    "newThread",
+    "openSettings",
+    "toggleThreads",
+    "showShortcuts",
 ];
 
 /// EX37: Normalizes a keybinding chord to canonical `Modifiers+Key` form.
@@ -1314,6 +1303,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn blocked_sites_start_unsaved_so_the_page_uses_its_default_list() {
+        let prefs = BrokerPreferences::default();
+        assert_eq!(prefs.blocked_sites, None);
+        let saved = serde_json::to_value(&prefs).unwrap();
+        assert!(saved["blocked_sites"].is_null(), "{saved}");
+    }
+
+    #[test]
+    fn a_saved_list_of_blocked_sites_is_kept_even_when_it_is_empty() {
+        let mut prefs = BrokerPreferences::default();
+        prefs
+            .apply_patch(&serde_json::json!({"blocked_sites": ["bank.example", "pay.example"]}))
+            .unwrap();
+        assert_eq!(
+            prefs.blocked_sites,
+            Some(vec!["bank.example".to_string(), "pay.example".to_string()])
+        );
+        prefs
+            .apply_patch(&serde_json::json!({"blocked_sites": []}))
+            .unwrap();
+        assert_eq!(prefs.blocked_sites, Some(Vec::new()));
+        prefs
+            .apply_patch(&serde_json::json!({"blocked_sites": null}))
+            .unwrap();
+        assert_eq!(
+            prefs.blocked_sites, None,
+            "null brings the default list back"
+        );
+    }
+
+    #[test]
+    fn a_list_of_blocked_sites_that_is_not_a_list_of_site_names_is_refused() {
+        let mut prefs = BrokerPreferences::default();
+        for bad in [
+            serde_json::json!({"blocked_sites": "paypal.com"}),
+            serde_json::json!({"blocked_sites": [1, 2]}),
+            serde_json::json!({"blocked_sites": [""]}),
+            serde_json::json!({"blocked_sites": ["two words.com"]}),
+            serde_json::json!({"blocked_sites": ["a".repeat(254)]}),
+            serde_json::json!({"blocked_sites": (0..501).map(|i| format!("s{i}.example")).collect::<Vec<_>>()}),
+        ] {
+            assert!(prefs.apply_patch(&bad).is_err(), "{bad}");
+        }
+        assert_eq!(prefs.blocked_sites, None, "a refused patch changes nothing");
+    }
+
+    #[test]
+    fn an_old_settings_file_without_blocked_sites_loads_as_unsaved() {
+        let prefs: BrokerPreferences =
+            serde_json::from_value(serde_json::json!({"theme": "dark"})).unwrap();
+        assert_eq!(prefs.blocked_sites, None);
+    }
+
+    #[test]
     fn mcp_diff_preserves_unknown_keys_and_redacts_secrets() {
         let mut r = Redactor::new();
         r.add_secret("sk-supersecret1234567890");
@@ -1620,51 +1663,43 @@ mod tests {
         assert!(!prefs.keybindings.contains_key("newThread"));
         assert!(prefs.keybindings.contains_key("commandPalette"));
 
-        // The full extension defaults map must be accepted so SettingsModal save and reset never fail.
-        prefs
-            .apply_patch(&serde_json::json!({
-                "keybindings": {
-                    "newThread": "Mod+Shift+N",
-                    "newTerminal": "Alt+N",
-                    "newBrowserTab": "Alt+B",
-                    "reviewApproval": "Alt+A",
-                    "stopActive": "Alt+S",
-                    "searchWorkspace": "Mod+Shift+F",
-                    "openArtifacts": "Alt+R",
-                    "openPlugins": "Alt+P",
-                    "openBoards": "Alt+G",
-                    "openSessionVault": "Alt+V",
-                    "openSettings": "Mod+,",
-                    "commandPalette": "Mod+K"
-                }
-            }))
-            .unwrap();
-        assert_eq!(prefs.keybindings.get("openArtifacts").unwrap(), "Alt+R");
-        assert_eq!(prefs.keybindings.get("openPlugins").unwrap(), "Alt+P");
-        assert_eq!(prefs.keybindings.get("openBoards").unwrap(), "Alt+G");
-        assert_eq!(prefs.keybindings.get("openSessionVault").unwrap(), "Alt+V");
+        // Every action of the extension is accepted, so changing a shortcut never fails.
+        for action in KEYBINDING_ACTIONS {
+            prefs
+                .apply_patch(&serde_json::json!({"keybindings": {action: "Mod+Shift+U"}}))
+                .unwrap();
+        }
+        for refused in [
+            serde_json::json!({"keybindings": {"openBoards": "Mod+G"}}),
+            serde_json::json!({"keybindings": {"toggleTerminal": "Mod+J"}}),
+            serde_json::json!({"keybindings": {"newThread": "Mod+Mod"}}),
+            serde_json::json!({"keybindings": {"newThread": "Mod+Ctrl+P"}}),
+            serde_json::json!({"keybindings": {"newThread": "Escape"}}),
+            serde_json::json!({"keybindings": {"newThread": 42}}),
+            serde_json::json!({"open_links_behavior": "popup"}),
+            serde_json::json!({"diff_defaults": []}),
+        ] {
+            assert!(prefs.apply_patch(&refused).is_err(), "{refused}");
+        }
+    }
 
-        assert!(prefs
-            .apply_patch(&serde_json::json!({"keybindings": {"unknownAction": "Mod+K"}}))
-            .is_err());
-        assert!(prefs
-            .apply_patch(&serde_json::json!({"keybindings": {"newThread": "Mod+Mod"}}))
-            .is_err());
-        assert!(prefs
-            .apply_patch(&serde_json::json!({"keybindings": {"newThread": "Mod+Ctrl+P"}}))
-            .is_err());
-        assert!(prefs
-            .apply_patch(&serde_json::json!({"keybindings": {"newThread": "Escape"}}))
-            .is_err());
-        assert!(prefs
-            .apply_patch(&serde_json::json!({"keybindings": {"newThread": 42}}))
-            .is_err());
-        assert!(prefs
-            .apply_patch(&serde_json::json!({"open_links_behavior": "popup"}))
-            .is_err());
-        assert!(prefs
-            .apply_patch(&serde_json::json!({"diff_defaults": []}))
-            .is_err());
+    #[test]
+    fn settings_patch_forgets_shortcuts_of_removed_actions() {
+        let mut prefs = BrokerPreferences::default();
+        prefs
+            .keybindings
+            .insert("openBoards".into(), "Alt+G".into());
+        prefs
+            .keybindings
+            .insert("toggleTerminal".into(), "Mod+J".into());
+        prefs.keybindings.insert("newThread".into(), "Mod+U".into());
+        prefs
+            .apply_patch(&serde_json::json!({"keybindings": {"openSettings": "Mod+Shift+S"}}))
+            .unwrap();
+        assert_eq!(
+            prefs.keybindings.keys().collect::<Vec<_>>(),
+            ["newThread", "openSettings"]
+        );
     }
 
     #[test]

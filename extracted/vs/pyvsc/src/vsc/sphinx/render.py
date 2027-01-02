@@ -479,6 +479,8 @@ def _bins_table(title, bins):
     for b in bins:
         if b.count is None:
             count = "per value"
+        elif b.kind == "default_bin":
+            count = "not counted"
         elif b.count == 0:
             count = "0 (all values excluded)"
         else:

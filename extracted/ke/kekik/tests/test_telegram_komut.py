@@ -8,7 +8,7 @@ from Kekik.telegram.komut import Komutlar
 from telethon             import events
 from types                import SimpleNamespace
 
-YANIT = "Bu komutu tanımıyorum. Komutları görmek için / yazın."
+YANIT = "Bu komutu tanımıyorum. Komutları görmek için / yaz."
 
 
 class Ornek(Komutlar):

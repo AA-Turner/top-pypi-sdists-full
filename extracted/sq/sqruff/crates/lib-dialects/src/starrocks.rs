@@ -93,25 +93,27 @@ pub fn raw_dialect() -> Dialect {
             .into(),
         ),
         (
-            "IndexDefinitionSegment".into(),
-            NodeMatcher::new(SyntaxKind::IndexDefinition, |_| {
+            "IndexTypeGrammar".into(),
+            NodeMatcher::new(SyntaxKind::IndexType, |_| {
                 Sequence::new(vec![
-                    Ref::keyword("INDEX").to_matchable(),
-                    Ref::new("IndexReferenceSegment").to_matchable(),
-                    Bracketed::new(vec![
-                        Delimited::new(vec![Ref::new("ColumnReferenceSegment").to_matchable()])
-                            .to_matchable(),
-                    ])
-                    .to_matchable(),
-                    Sequence::new(vec![
-                        Ref::keyword("USING").to_matchable(),
+                    Ref::keyword("USING").to_matchable(),
+                    one_of(vec![
                         Ref::keyword("BITMAP").to_matchable(),
+                        Ref::keyword("GIN").to_matchable(),
+                        Ref::keyword("NGRAMBF").to_matchable(),
+                        Ref::keyword("VECTOR").to_matchable(),
                     ])
-                    .config(|this| this.optional())
                     .to_matchable(),
-                    Sequence::new(vec![
-                        Ref::keyword("COMMENT").to_matchable(),
-                        Ref::new("QuotedLiteralSegment").to_matchable(),
+                    Bracketed::new(vec![
+                        Delimited::new(vec![
+                            Sequence::new(vec![
+                                Ref::new("QuotedLiteralSegment").to_matchable(),
+                                Ref::new("EqualsSegment").to_matchable(),
+                                Ref::new("QuotedLiteralSegment").to_matchable(),
+                            ])
+                            .to_matchable(),
+                        ])
+                        .to_matchable(),
                     ])
                     .config(|this| this.optional())
                     .to_matchable(),
@@ -232,6 +234,49 @@ pub fn raw_dialect() -> Dialect {
                         ])
                         .to_matchable(),
                         Ref::new("FunctionSegment").to_matchable(),
+                        // LIST partitions accept bare literals or multi-column tuples.
+                        Sequence::new(vec![
+                            Ref::keyword("LIST").to_matchable(),
+                            Bracketed::new(vec![
+                                Delimited::new(vec![
+                                    Ref::new("ColumnReferenceSegment").to_matchable(),
+                                ])
+                                .to_matchable(),
+                            ])
+                            .to_matchable(),
+                            Bracketed::new(vec![
+                                Delimited::new(vec![
+                                    Sequence::new(vec![
+                                        Ref::keyword("PARTITION").to_matchable(),
+                                        Ref::new("ObjectReferenceSegment").to_matchable(),
+                                        Ref::keyword("VALUES").to_matchable(),
+                                        Ref::keyword("IN").to_matchable(),
+                                        Bracketed::new(vec![
+                                            Delimited::new(vec![
+                                                one_of(vec![
+                                                    Bracketed::new(vec![
+                                                        Delimited::new(vec![
+                                                            Ref::new("LiteralGrammar")
+                                                                .to_matchable(),
+                                                        ])
+                                                        .to_matchable(),
+                                                    ])
+                                                    .to_matchable(),
+                                                    Ref::new("LiteralGrammar").to_matchable(),
+                                                ])
+                                                .to_matchable(),
+                                            ])
+                                            .to_matchable(),
+                                        ])
+                                        .to_matchable(),
+                                    ])
+                                    .to_matchable(),
+                                ])
+                                .to_matchable(),
+                            ])
+                            .to_matchable(),
+                        ])
+                        .to_matchable(),
                         Bracketed::new(vec![
                             Delimited::new(vec![Ref::new("ColumnReferenceSegment").to_matchable()])
                                 .to_matchable(),
@@ -475,7 +520,6 @@ pub fn raw_dialect() -> Dialect {
                                 one_of(vec![
                                     Ref::new("TableConstraintSegment").to_matchable(),
                                     Ref::new("ColumnDefinitionSegment").to_matchable(),
-                                    Ref::new("IndexDefinitionSegment").to_matchable(),
                                 ])
                                 .to_matchable(),
                             ])

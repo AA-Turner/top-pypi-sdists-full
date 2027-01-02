@@ -6,7 +6,6 @@ import datetime as dt
 import hashlib
 import json
 import re
-import unicodedata
 from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Mapping
@@ -28,6 +27,7 @@ from . import (
     page_ids,
     project_membership,
     provenance,
+    relation_options,
     relation_registry,
     relation_review,
     request_budget,
@@ -41,6 +41,7 @@ from . import (
     semantic_writes,
     session_units,
     temporal,
+    unicode_forms,
     unit_edges,
     unit_references,
     vault,
@@ -609,6 +610,42 @@ def observe_memory(
                     resolved.unit.span.end_offset,
                     rendered,
                 )
+            elif (
+                store_edges
+                and stored_arguments
+                and not (normalized_verdict or normalized_check_by)
+                and resolved.unit is not None
+                and resolved.unit.form == "compact"
+                and (kind is None or _select_kind(
+                    language,
+                    kind=kind,
+                    current_unit=None,
+                    projects=page_projects,
+                    page_type=page_type,
+                ) == resolved.unit.kind)
+            ):
+                # A call that only links a plain line leaves the line as it is, under the same rules as
+                # a new one: source citations go to the page's fields, and a store keeps other links.
+                selected_kind = resolved.unit.kind
+                normalized_tags = tuple(resolved.unit.tags)
+                normalized_context = resolved.unit.context
+                normalized_relations = ()
+                normalized_as_of = None
+                normalized_until = None
+                preserved_metadata = ()
+                target_anchor = resolved.anchor
+                after_body = semantic_units.apply_splices(body, resolved.edits)
+                lift_resolver = semantic_contract.save_resolver(vault_root)
+                lifted_frontmatter = _liftable_frontmatter_targets(
+                    current.definitions.snapshots["relations"].typed
+                    if current.definitions is not None
+                    else relation_registry.core_registry(),
+                    stored_arguments,
+                    vault_root=vault_root,
+                    resolver=lift_resolver,
+                )
+                if lifted_frontmatter is not None:
+                    stored_arguments = ()
             else:
                 # A compact target has nowhere to put governed metadata, so an
                 # assessment promotes it to a rich block at the body's end with
@@ -667,10 +704,7 @@ def observe_memory(
         assert content is not None
         page_projects = project_membership.page_projects(frontmatter)
         page_type = _page_type(frontmatter)
-        if not _omitted(category) and _labels_the_line(
-            language, kind, category, projects=page_projects, page_type=page_type
-        ):
-            kind = None
+        kind = _kind_of_new_text(language, kind, category, projects=page_projects, page_type=page_type)
         selected_kind = _select_kind(
             language,
             kind=kind,
@@ -752,6 +786,7 @@ def observe_memory(
         # add and update both render the unit's whole edge set, which the seam owns.
         normalized_relations = unit_edges.add_unit_edges((), _canonical_relations(relations or []))
         compact_kinds = semantic_kinds.compact_kinds()
+        cited_edges: tuple[tuple[str, str], ...] = ()
         explicit_rich_kind = dated_default_kind is not None or bool(
             kind is not None
             and semantic_language_registry.normalize_label(kind) not in compact_kinds
@@ -804,7 +839,7 @@ def observe_memory(
             # compact and each target lands in its page field in the same atomic write. A store
             # keeps any other set of links as stored rows of the unit, below.
             if lifted_frontmatter is not None:
-                normalized_relations = ()
+                cited_edges, normalized_relations = normalized_relations, ()
         if reclassified is not None and relations is None:
             normalized_relations = tuple(
                 (edge.kind, edge.target) for edge in reclassified.relations
@@ -813,26 +848,41 @@ def observe_memory(
             # `relations` replaces on update, so a call that omits it removes every relation the
             # unit had. A list the caller sent, even an empty one, is its stated intent.
             dropped_relations = tuple((item.kind, item.target) for item in base_unit.relations)
-            dropped_outcome = _dropped_relations_outcome(
-                dropped_relations, compact=selected_kind in semantic_kinds.compact_kinds()
-            )
         if store_edges:
             authored = (() if base_unit is None else
                         tuple((relation.kind, relation.target) for relation in base_unit.relations))
             supplied = normalized_relations
             supplied_set = set(supplied)
             registry = _relationship_registry(current)
-            normalized_relations = tuple(
+            held = tuple(
                 edge for edge in authored
                 if edge in supplied_set or registry.has(edge[0], "replaces")
             )
-            stored_arguments = tuple(
-                edge for edge in supplied if edge not in normalized_relations
+            # A plain line has no `relations:` row, so there every link that stays is a stored one,
+            # a replacement that the call did not send again included.
+            plain = selected_kind in compact_kinds
+            normalized_relations = () if plain else held
+            stored_arguments = tuple(dict.fromkeys(
+                (*(held if plain else ()), *(edge for edge in supplied if edge not in normalized_relations))
+            ))
+            # A citation that went to the page's fields is not lost, so it is not named as dropped.
+            dropped_relations = _dropped_links(
+                vault_root, editable.rel_path,
+                tuple(edge for edge in authored if edge not in (*held, *cited_edges)), (*supplied, *cited_edges),
             )
-            dropped_relations = tuple(edge for edge in authored if edge not in normalized_relations)
-            dropped_outcome = (_dropped_relations_outcome(
+        if dropped_relations:
+            # The reply shows each target as this caller reads it in the page, and before the write:
+            # afterwards the page no longer holds the line.
+            shown = egress.page_lines_by_view(
+                vault_root, editable.rel_path, [target for _, target in dropped_relations],
+            )
+            dropped_relations = tuple(
+                (kind, target)
+                for (kind, _), target in zip(dropped_relations, shown, strict=True)
+            )
+            dropped_outcome = _dropped_relations_outcome(
                 dropped_relations, compact=selected_kind in semantic_kinds.compact_kinds(),
-            ) if dropped_relations else None)
+            )
         preserved_metadata = _preserved_metadata(base_unit)
         governed_passed = _governed_names(
             verdict=normalized_verdict,
@@ -2086,7 +2136,7 @@ def _plan_stored_relationships(
             )
             if definition.canonical is None or definition.status == "scope_violation":
                 raise ObserveMemoryError(
-                    "INVALID_SEMANTIC_RELATION", "the relation type is unavailable for these ends",
+                    "INVALID_SEMANTIC_RELATION", _unfit_relation(registry, kind, definition),
                     # A relation the registry does not know is unavailable whatever its target is.
                     reads_target_unit=unit is not None and definition.canonical is not None,
                 )
@@ -2161,6 +2211,37 @@ def _resolve_ref_target(
     if visible is not None and not visible(path):
         return "unresolved", None, anchor
     return "resolved", path, anchor
+
+
+def _dropped_links(
+    root: Path, source_path: str, missing: tuple[unit_edges.Edge, ...], sent: tuple[unit_edges.Edge, ...],
+) -> tuple[unit_edges.Edge, ...]:
+    """The `missing` links that `sent` does not name in another spelling.
+
+    A target that does not resolve in the writer's view, a withheld one included, matches no other spelling.
+    """
+    if not missing or not sent:
+        return missing
+    with store_read.request_snapshot(root):
+        visible = vault.writer_link_visibility(root)
+        resolver = semantic_contract.save_resolver(root)
+
+        def end(edge: unit_edges.Edge) -> tuple[str, str, str] | None:
+            kind, target = edge
+            by_ref = _resolve_ref_target(root, target, visible)
+            if by_ref is not None:
+                status, path, fragment = by_ref
+            else:
+                status, locator, fragment, _ = semantic_contract._resolve_target(
+                    root, target, resolver, visible, source_path=source_path,
+                )
+                path = None if locator is None else locator.partition("#")[0]
+            if status != "resolved" or path is None:
+                return None
+            return kind, path, (fragment or "").removeprefix("^")
+
+        kept = {end(edge) for edge in sent} - {None}
+        return tuple(edge for edge in missing if end(edge) not in kept)
 
 
 def _read_relationship_page(root: Path, path: str) -> _RelationshipPage:
@@ -2280,6 +2361,16 @@ def _labels_the_line(
         registry.resolve_kind(kind, page_type=page_type).status == "unregistered"
         and registry.resolve_category(kind, page_type=page_type).definition is not None
     )
+
+
+def _kind_of_new_text(
+    language: semantic_language_registry.SemanticLanguageRegistry, kind: str | None,
+    category: str | list[str] | None, *, projects: tuple[str, ...], page_type: str | None,
+) -> str | None:
+    """The kind that a caller gives new text, or None where the word it sent only labels the line's category."""
+    if not _omitted(category) and _labels_the_line(language, kind, category, projects=projects, page_type=page_type):
+        return None
+    return kind
 
 
 def _select_kind(
@@ -2923,6 +3014,36 @@ def _page_kinds_remediation(
     )
 
 
+def new_unit_kind_refusal(
+    vault_root: Path, rel_path: str, frontmatter: dict[Any, Any], *,
+    kind: str | None, category: str | list[str] | None,
+) -> ObserveMemoryError | None:
+    """The refusal that an add to the page `rel_path`, which has this `frontmatter`, gets for its `kind`, or None.
+
+    It judges the kind as `observe_memory` does for a new unit, by the definitions that the page selects there
+    (`semantic_index.selected_parent_index_state`), and parses no unit of the page, so a long page costs no more than
+    a short one. A page or definitions that this caller cannot read are left to the commit.
+    """
+    from .vocabulary import instances
+
+    if egress.page_visibility(vault_root, rel_path) is not egress.PageVisibility.VISIBLE:
+        return None
+    try:
+        definitions = instances.page_definitions(vault_root, rel_path, dict(frontmatter), ("categories", "relations"))
+    except (ValueError, OSError):
+        return None
+    language = definitions.snapshots["categories"].typed
+    projects, page_type = project_membership.page_projects(frontmatter), _page_type(frontmatter)
+    try:
+        _select_kind(
+            language, kind=_kind_of_new_text(language, kind, category, projects=projects, page_type=page_type),
+            current_unit=None, projects=projects, page_type=page_type,
+        )
+    except ObserveMemoryError as refusal:
+        return refusal
+    return None
+
+
 def _core_kinds_remediation() -> str:
     """The rich-kind step without a page: the core kinds, and the vault's own by reference."""
     kinds = _admitted_kind_keys(
@@ -2960,7 +3081,7 @@ def _canonical_tags(values: list[str]) -> tuple[str, ...]:
     tags: list[str] = []
     seen: set[str] = set()
     for raw in values:
-        tag = unicodedata.normalize("NFKC", str(raw).strip()).casefold()
+        tag = unicode_forms.normalize("NFKC", str(raw).strip()).casefold()
         valid = bool(
             _TAG_RE.fullmatch(tag)
             and (tag[0].isalpha() or tag[0].isdigit())
@@ -3116,6 +3237,24 @@ def _replaced_outcome(text: str, *, preview: bool) -> str:
     line = " ".join(text.split())
     quoted = line if len(line) <= _QUOTED_LINE else f"{line[:_QUOTED_LINE].rstrip()}…"
     return f"{'Committing this will replace' if preview else 'It replaces'} “{quoted}”, which stays readable."
+
+
+def _unfit_relation(
+    registry: relation_registry.RelationRegistry, kind: str, found: relation_registry.RelationResolution,
+) -> str:
+    """Why a relation cannot join these two ends, and which ones could; it never says what the target is."""
+    others = relation_options.such_as(relation_options.named_relations(registry))
+    if found.canonical is None or found.definition is None:
+        return f"the relation {kind!r} is not known here; use a specific relation that the evidence states{others}"
+    definition = found.definition
+    limits = [f"{what} {' or '.join(sorted(allowed))}" for allowed, what in (
+        (definition.source_kinds, "starts at a unit of kind"), (definition.target_kinds, "ends at a unit of kind"),
+        (definition.page_types, "is written on a page of type"),
+    ) if allowed]
+    if definition.projects:
+        limits.append("belongs to certain projects")
+    rule = f": it {', '.join(limits)}" if limits else ""
+    return f"the relation {kind!r} does not fit these ends{rule}; use another relation that the evidence states{others}"
 
 
 def _canonical_relations(values: list[dict[str, Any]]) -> tuple[tuple[str, str], ...]:
@@ -3808,7 +3947,7 @@ def _dropped_relations_outcome(dropped: tuple[tuple[str, str], ...], *, compact:
     count = f"{len(dropped)} relation{'s' if len(dropped) > 1 else ''}"
     if compact:
         return (
-            f"This update makes the unit a compact observation, which carries no relations, so "
+            f"This update makes the unit a compact observation, which has no `relations:` line, so "
             f"it loses {count} ({named})."
         )
     # `edit_note` carries `links` but no `kind`, and an update that sends relations must name its

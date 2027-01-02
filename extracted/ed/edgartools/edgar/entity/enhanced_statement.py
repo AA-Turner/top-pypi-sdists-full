@@ -1482,7 +1482,8 @@ def _transition_spans(facts: List[FinancialFact],
 
 def is_forward_looking_schedule(fiscal_year: Optional[int],
                                period_end: Optional[date],
-                               fiscal_year_end_month: int = 12) -> bool:
+                               fiscal_year_end_month: int = 12,
+                               filing_date: Optional[date] = None) -> bool:
     """Is this fact a forward-looking schedule disclosure rather than reported data?
 
     `validate_fiscal_year_period_end` answers "does this fiscal_year label agree
@@ -1502,9 +1503,13 @@ def is_forward_looking_schedule(fiscal_year: Optional[int],
     facts it excluded from the Snowflake ledger, including the six-month YTD figure
     that discrete-quarter derivation subtracts from (GH #1180).
 
-    Returns True only for the forward-looking case.
+    A filer can name the year by its start rather than its end (GH #2316).
+    A period already completed when the fact was filed is historical even
+    when its calculated year is ahead of the filing's label.
     """
     if fiscal_year is None or period_end is None:
+        return False
+    if filing_date is not None and period_end <= filing_date:
         return False
     if validate_fiscal_year_period_end(fiscal_year, period_end, fiscal_year_end_month):
         return False
@@ -1900,7 +1905,16 @@ class EnhancedStatementBuilder:
                     continue
 
                 # Use strict validation to reject invalid fiscal_year/period_end combinations
-                if not validate_fiscal_year_period_end(fiscal_year, period_end_date):
+                # A filer can name the year by its start: Target calls the year ended 2026-01-31
+                # fiscal 2025 (GH #2315). Keep facts filed once that year had ended, which
+                # leaves out a future schedule.
+                reported = []
+                if fiscal_year == calculate_fiscal_year_for_label(period_end_date, 12) - 1:
+                    reported = [fact for fact in period_facts[pk]
+                                if fact.filing_date and fact.filing_date >= period_end_date]
+                if reported:
+                    period_facts[pk] = reported
+                elif not validate_fiscal_year_period_end(fiscal_year, period_end_date):
                     log.debug(
                         f"Skipping invalid fiscal_year={fiscal_year} for period_end={period_end_date} "
                         f"(likely mislabeled comparative data - Issue #452)"
@@ -2024,7 +2038,13 @@ class EnhancedStatementBuilder:
                 # reported quarters (GH #1180). See is_forward_looking_schedule.
                 fiscal_year = pk[0]
                 month = fiscal_year_ends.month_for(period_end_date) if year_end_changed else fiscal_year_end_month
-                if is_forward_looking_schedule(fiscal_year, period_end_date, month):
+                # A schedule and a later reported result can share the same
+                # period key. Check each filing before selecting this quarter.
+                period_facts[pk] = [
+                    fact for fact in period_facts[pk]
+                    if not is_forward_looking_schedule(fiscal_year, period_end_date, month, fact.filing_date)
+                ]
+                if not period_facts[pk]:
                     log.debug(
                         f"Skipping fiscal_year={fiscal_year} for quarterly period_end={period_end_date} "
                         f"(forward-looking schedule data - Issue #781)"
@@ -2130,36 +2150,17 @@ class EnhancedStatementBuilder:
             selected_period_info = sorted_periods[:periods]
 
         # Extract period labels and build a mapping for the selected periods
-        # For annual periods: use period_end.year for Dec FYE, fiscal_year for others
-        # For quarterly periods, calculate fiscal year from period_end (Issue #460)
+        # For annual and quarterly periods, calculate fiscal year from period_end (Issue #460)
         selected_periods = []
         for pk, info in selected_period_info:
             if annual and info.get('is_annual') and pk[2]:  # pk[2] is period_end
                 period_end = pk[2]
 
-                # FIX for Issue edgartools-t3tr: For December fiscal year end companies,
-                # use period_end.year for the label instead of SEC's fiscal_year.
-                # This fixes duplicate labels for comparative data where SEC tags all
-                # periods with the filing's fiscal_year (e.g., BLK's 2023 data tagged as FY 2024).
-                #
-                # For non-December FYE companies (e.g., DLTR with Feb FYE), trust SEC's
-                # fiscal_year since their FY doesn't align with calendar year.
-                if fiscal_year_end_month == 12:
-                    # December FYE: fiscal year = calendar year, use period_end.year
-                    # Handle early January edge case (52/53-week calendars)
-                    if period_end.month == 1 and period_end.day <= 7:
-                        label = f"FY {period_end.year - 1}"
-                    else:
-                        label = f"FY {period_end.year}"
-                elif 'fiscal_year' in info and info['fiscal_year']:
-                    # Non-December FYE: trust SEC's fiscal_year tag
-                    label = f"FY {info['fiscal_year']}"
-                else:
-                    # Fallback: use period_end.year with early January adjustment
-                    if period_end.month == 1 and period_end.day <= 7:
-                        label = f"FY {period_end.year - 1}"
-                    else:
-                        label = f"FY {period_end.year}"
+                # Use the year the period ends in, not SEC's fiscal_year: SEC tags every
+                # period in a filing with the filing's fiscal year (edgartools-t3tr), and a
+                # filer that names the year by its start gives two periods the same one
+                # (GH #2315). A year ending in early January belongs to the year before.
+                label = f"FY {calculate_fiscal_year_for_label(period_end, 12)}"
             elif not annual and pk[2]:
                 # FIX for Issue #460: For quarterly periods, use the calculated fiscal year
                 # that was stored during grouping (avoids recalculation)

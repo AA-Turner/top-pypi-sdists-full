@@ -46,7 +46,6 @@ from cabildo.workspace.sessions import Row
 from cabildo.workspace.usage import Use, fmt_age, fmt_count, fmt_cpu, fmt_mb, fmt_money
 
 CLAUDE = "claude"
-MAX_ITEMS = 200  # older conversations that do not run are counted, not sent
 MAX_INTENTS = 20
 NEW = "host:"  # the id of a hosted session that has no transcript yet: ``host:<host id>``
 SCOPES: tuple[Scope, ...] = ("here", "subfolders", "all")
@@ -77,6 +76,7 @@ class Item:
     host_id: str = ""  # the session of the session host that runs it
     bus_id: str = ""  # the active bus session to send a message to
     roles: tuple[str, ...] = ()  # the roles that bus session holds, none once it ended
+    week_break: str = ""  # "older than 7 days, 42" above the first such conversation, else ""
 
 
 @dataclass(frozen=True)
@@ -229,8 +229,6 @@ class Frame:
     scope: Scope
     folder: str  # the directory the scopes are about, ~-relative
     items: tuple[Item, ...] = ()
-    older: int = 0  # conversations left out
-    shows_ended: bool = False  # the old ended conversations are in the list too
     selected: str = ""
     detail: Detail | None = None  # None when no conversation is selected
     plan: Plan | None = None
@@ -291,7 +289,6 @@ class View:
     cwd: str
     scope: Scope = "here"
     selected: str = ""
-    old_ended: bool = False  # also list conversations that ended over 24 hours ago
 
 
 def _live_of(ids: Iterable[str], live: Mapping[str, AgentState]) -> AgentState | None:
@@ -379,6 +376,15 @@ def _item(row: Row, readings: Readings) -> Item:
     )
 
 
+def _with_week_break(rows: Iterable[Row], readings: Readings, now: float) -> list[Item]:
+    """The items of ``rows``, with the separator line on the first conversation over 7 days old."""
+    first_old, line = sessions.week_break(rows, now)
+    return [
+        replace(item, week_break=line) if item.id == first_old else item
+        for item in (_item(r, readings) for r in rows)
+    ]
+
+
 def _new_items(view: View, readings: Readings, now: float) -> list[Item]:
     """The hosted sessions of this scope that no conversation of the list stands for."""
     rows = readings.rows or ()
@@ -406,31 +412,6 @@ def _new_items(view: View, readings: Readings, now: float) -> list[Item]:
             )
         )
     return found
-
-
-def _capped(rows: tuple[Row, ...], readings: Readings) -> tuple[list[Row], int]:
-    """At most ``MAX_ITEMS`` rows, in their order: every running one, then the newest."""
-    if len(rows) <= MAX_ITEMS:
-        return list(rows), 0
-    newest = sorted(rows, key=lambda r: (not _pids(r, readings), -r.mtime))[:MAX_ITEMS]
-    kept = {r.head.session_id for r in newest}
-    return [r for r in rows if r.head.session_id in kept], len(rows) - len(kept)
-
-
-def _recent(view: View, readings: Readings, now: float) -> tuple[Row, ...]:
-    """The rows without those that ended over 24 hours ago, unless the view asks for them.
-
-    Running and selected conversations stay. Before the first read of ``claude agents``
-    nothing is known to have ended, so every row stays.
-    """
-    rows = readings.rows or ()
-    if view.old_ended or readings.live is None:
-        return rows
-    return tuple(
-        r
-        for r in rows
-        if now - r.mtime <= sessions.ENDED_SHOWN_S or view.selected in r.ids or _pids(r, readings)
-    )
 
 
 def _serving(row: Row | None, readings: Readings) -> gateway.UpstreamStatus | None:
@@ -649,9 +630,7 @@ def _machine(readings: Readings) -> Machine | None:
 
 def frame(view: View, readings: Readings, now: float) -> Frame:
     """What the client shows for ``view``, from ``readings``."""
-    recent = _recent(view, readings, now)
-    rows, older = _capped(recent, readings)
-    older += len(readings.rows or ()) - len(recent)
+    rows = readings.rows or ()
     new = _new_items(view, readings, now) if readings.rows is not None else []
     row = next((r for r in rows if view.selected in r.ids), None)
     chosen = next((i for i in new if i.id == view.selected), None)
@@ -659,9 +638,7 @@ def frame(view: View, readings: Readings, now: float) -> Frame:
     return Frame(
         scope=view.scope,
         folder=short_path(view.cwd, 200),
-        items=(*new, *(_item(r, readings) for r in rows)),
-        older=older,
-        shows_ended=view.old_ended,
+        items=(*new, *_with_week_break(rows, readings, now)),
         selected=row.head.session_id if row else chosen.id if chosen else "",
         detail=_detail(row, chosen, readings),
         plan=_plan(row, readings, now),
@@ -980,8 +957,6 @@ class Server:
                 state.readings = replace(state.readings, rows=None, intents=None)
                 state.generation += 1
                 wake = ("rows", "intents")
-            elif name == "older":
-                state.view = replace(state.view, old_ended=raw.get("show") is True)
             elif name == "visible":
                 state.visible = raw.get("visible") is True
                 if state.visible:

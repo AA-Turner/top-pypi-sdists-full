@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Sequence
 from typing import Annotated, ClassVar, Generic
 
 import pytest
@@ -35,11 +36,13 @@ from xdsl.irdl import (
     AttrSizedOperandSegments,
     AttrSizedRegionSegments,
     AttrSizedResultSegments,
+    AttrSizedSegments,
     AttrSizedSuccessorSegments,
     BaseAttr,
     EqAttrConstraint,
     IntVarConstraint,
     IRDLOperation,
+    IRDLOption,
     OpDef,
     OperandDef,
     PropertyDef,
@@ -47,8 +50,15 @@ from xdsl.irdl import (
     RangeVarConstraint,
     RegionDef,
     ResultDef,
+    SameVariadicOperandSize,
+    SameVariadicRegionSize,
+    SameVariadicResultSize,
+    SameVariadicSize,
+    SameVariadicSuccessorSize,
     VarConstraint,
+    VarIRConstruct,
     attr_def,
+    get_op_constructs,
     irdl_op_definition,
     operand_def,
     opt_attr_def,
@@ -56,9 +66,11 @@ from xdsl.irdl import (
     opt_prop_def,
     opt_region_def,
     opt_result_def,
+    opt_successor_def,
     prop_def,
     region_def,
     result_def,
+    successor_def,
     traits_def,
     var_operand_def,
     var_region_def,
@@ -66,7 +78,7 @@ from xdsl.irdl import (
     var_successor_def,
 )
 from xdsl.parser import Parser
-from xdsl.traits import NoTerminator
+from xdsl.traits import IsTerminator, NoTerminator
 from xdsl.utils.exceptions import (
     DiagnosticException,
     PyRDLOpDefinitionError,
@@ -82,8 +94,6 @@ from xdsl.utils.test_value import create_ssa_value
 @irdl_op_definition
 class OpDefTestOp(IRDLOperation):
     name = "test.op_def_test"
-
-    irdl_options = (AttrSizedOperandSegments(),)
 
     operand = operand_def()
     result = result_def()
@@ -107,30 +117,10 @@ def test_get_definition():
             )
         ],
         results=[("result", ResultDef(AnyRange().of_length(1)))],
-        attributes={
-            "attr": AttributeDef(AnyAttr()),
-            "operandSegmentSizes": AttributeDef(BaseAttr(DenseArrayBase)),
-        },
+        attributes={"attr": AttributeDef(AnyAttr())},
         properties={"prop": PropertyDef(AnyAttr())},
         regions=[("region", RegionDef())],
         accessor_names={"attr": ("attr", "attribute"), "prop": ("prop", "property")},
-        options=[AttrSizedOperandSegments()],
-    )
-
-
-@irdl_op_definition
-class PropOptionOp(IRDLOperation):
-    name = "test.prop_option_test"
-
-    irdl_options = (AttrSizedOperandSegments(as_property=True),)
-
-
-def test_property_option():
-    """Test retrieval of an IRDL definition from an operation"""
-    assert PropOptionOp.get_irdl_definition() == OpDef(
-        "test.prop_option_test",
-        properties={"operandSegmentSizes": PropertyDef(BaseAttr(DenseArrayBase))},
-        options=[AttrSizedOperandSegments(as_property=True)],
     )
 
 
@@ -461,93 +451,6 @@ def test_unknown_property():
 
 
 @irdl_op_definition
-class RegionOp(IRDLOperation):
-    name = "test.region_op"
-
-    irdl_options = (AttrSizedRegionSegments(),)
-
-    region = region_def()
-    opt_region = opt_region_def()
-    var_region = var_region_def()
-
-
-def test_region_accessors():
-    """Test accessors for regions."""
-    region1 = Region()
-    region2 = Region()
-    region3 = Region()
-    region4 = Region()
-
-    op = RegionOp.build(regions=[region1, [region2], [region3, region4]])
-    assert op.region is op.regions[0]
-    assert op.opt_region is op.regions[1]
-    assert len(op.var_region) == 2
-    assert op.var_region[0] is op.regions[2]
-    assert op.var_region[1] is op.regions[3]
-
-    region1 = Region()
-
-    op = RegionOp.build(regions=[region1, [], []])
-    assert op.opt_region is None
-    assert len(op.var_region) == 0
-
-
-@irdl_op_definition
-class OperandOp(IRDLOperation):
-    name = "test.operand_op"
-
-    irdl_options = (AttrSizedOperandSegments(),)
-
-    operand = operand_def()
-    opt_operand = opt_operand_def()
-    var_operand = var_operand_def()
-
-
-def test_operand_accessors():
-    """Test accessors for operands."""
-    operand1 = create_ssa_value(i32)
-    operand2 = create_ssa_value(i32)
-    operand3 = create_ssa_value(i32)
-    operand4 = create_ssa_value(i32)
-
-    op = OperandOp.build(operands=[operand1, [operand2], [operand3, operand4]])
-    assert op.operand is op.operands[0]
-    assert op.opt_operand is op.operands[1]
-    assert len(op.var_operand) == 2
-    assert op.var_operand[0] is op.operands[2]
-    assert op.var_operand[1] is op.operands[3]
-
-    op = OperandOp.build(operands=[operand1, [], []])
-    assert op.opt_operand is None
-    assert len(op.var_operand) == 0
-
-
-@irdl_op_definition
-class OpResultOp(IRDLOperation):
-    name = "test.op_result_op"
-
-    irdl_options = (AttrSizedResultSegments(),)
-
-    result = result_def()
-    opt_result = opt_result_def()
-    var_result = var_result_def()
-
-
-def test_opresult_accessors():
-    """Test accessors for results."""
-    op = OpResultOp.build(result_types=[i32, [i32], [i32, i32]])
-    assert op.result is op.results[0]
-    assert op.opt_result is op.results[1]
-    assert len(op.var_result) == 2
-    assert op.var_result[0] is op.results[2]
-    assert op.var_result[1] is op.results[3]
-
-    op = OpResultOp.build(result_types=[i32, [], []])
-    assert op.opt_result is None
-    assert len(op.var_result) == 0
-
-
-@irdl_op_definition
 class AttributeOp(IRDLOperation):
     name = "test.attribute_op"
 
@@ -696,7 +599,7 @@ def test_op_accessor_assignment():
             "Cannot write to named operands, regions, results, or successors."
         ),
     ):
-        op1.successor = [Block(), Block()]
+        op1.successor = (Block(), Block())
 
 
 def test_op_segmented_accessor_assignment():
@@ -718,10 +621,10 @@ def test_op_segmented_accessor_assignment():
         successors2 = var_successor_def()
 
         irdl_options = (
-            AttrSizedOperandSegments(as_property=True),
-            AttrSizedResultSegments(as_property=True),
-            AttrSizedRegionSegments(as_property=True),
-            AttrSizedSuccessorSegments(as_property=True),
+            AttrSizedOperandSegments(),
+            AttrSizedResultSegments(),
+            AttrSizedRegionSegments(),
+            AttrSizedSuccessorSegments(),
         )
 
     val1, val2 = create_ssa_value(i32), create_ssa_value(i32)
@@ -765,7 +668,7 @@ def test_op_segmented_accessor_assignment():
             "Cannot write to named operands, regions, results, or successors."
         ),
     ):
-        op1.successors1 = [Block(), Block()]
+        op1.successors1 = (Block(), Block())
 
 
 ################################################################################
@@ -1275,23 +1178,157 @@ def test_multiple_entry_args_op():
     op.verify()
 
 
-class OptionlessMultipleVarOp(IRDLOperation):
-    name = "test.multiple_var_op"
+@pytest.mark.parametrize(
+    "options",
+    [
+        (),
+        (SameVariadicOperandSize(), AttrSizedOperandSegments()),
+        (AttrSizedOperandSegments(), SameVariadicOperandSize()),
+    ],
+)
+def test_multiple_variadic_fields_require_one_size_option(
+    options: tuple[IRDLOption, ...],
+):
+    class TestMultipleVariadicOp(IRDLOperation):
+        name = "test.multiple_var_op"
 
-    optional = opt_operand_def()
-    variadic = var_operand_def()
+        optional = opt_operand_def()
+        variadic = var_operand_def()
+        irdl_options = options
 
-
-def test_no_multiple_var_option():
     with pytest.raises(
         PyRDLOpDefinitionError,
         match=re.escape(
-            "Operation test.multiple_var_op defines more than two variadic operands, "
-            "but do not define any of SameVariadicOperandSize or AttrSizedOperandSegments "
-            "PyRDL options."
+            "Operation test.multiple_var_op defines 2 variadic operands and must "
+            "specify exactly one of SameVariadicOperandSize or AttrSizedOperandSegments."
         ),
     ):
-        irdl_op_definition(OptionlessMultipleVarOp)
+        irdl_op_definition(TestMultipleVariadicOp)
+
+
+@pytest.mark.parametrize(
+    "field_def, option, construct_name, count",
+    [
+        (operand_def, SameVariadicOperandSize(), "operand", 0),
+        (opt_operand_def, SameVariadicOperandSize(), "operand", 1),
+        (var_operand_def, SameVariadicOperandSize(), "operand", 1),
+        (operand_def, SameVariadicResultSize(), "result", 0),
+        (var_result_def, SameVariadicResultSize(), "result", 1),
+        (var_region_def, SameVariadicRegionSize(), "region", 1),
+        (var_successor_def, SameVariadicSuccessorSize(), "successor", 1),
+        (operand_def, AttrSizedOperandSegments(), "operand", 0),
+        (opt_operand_def, AttrSizedOperandSegments(), "operand", 1),
+        (var_operand_def, AttrSizedOperandSegments(), "operand", 1),
+        (var_result_def, AttrSizedResultSegments(), "result", 1),
+        (var_region_def, AttrSizedRegionSegments(), "region", 1),
+        (var_successor_def, AttrSizedSuccessorSegments(), "successor", 1),
+    ],
+)
+def test_size_option_requires_multiple_variadic_fields(
+    field_def: Callable[[], SSAValue | Sequence[SSAValue | Region | Block] | None],
+    option: SameVariadicSize | AttrSizedSegments,
+    construct_name: str,
+    count: int,
+):
+    class TestSizeOp(IRDLOperation):
+        name = "test.size_option"
+
+        required = operand_def()
+        field = field_def()
+        irdl_options = (option,)
+
+    with pytest.raises(
+        PyRDLOpDefinitionError,
+        match=re.escape(
+            f"{type(option).__name__} requires at least two variadic "
+            f"{construct_name}s, but operation test.size_option defines {count}."
+        ),
+    ):
+        irdl_op_definition(TestSizeOp)
+
+
+def test_segment_sizes_property_conflict():
+    """
+    A property named like the generated segment sizes property is rejected,
+    regardless of whether `irdl_options` is defined before or after it.
+    """
+
+    class OptionsLastOp(IRDLOperation):
+        name = "test.options_last"
+
+        lhs = var_operand_def()
+        rhs = var_operand_def()
+        sizes = prop_def(prop_name="operandSegmentSizes")
+
+        irdl_options = (AttrSizedOperandSegments(),)
+
+    class OptionsFirstOp(IRDLOperation):
+        name = "test.options_first"
+
+        irdl_options = (AttrSizedOperandSegments(),)
+
+        lhs = var_operand_def()
+        rhs = var_operand_def()
+        sizes = prop_def(prop_name="operandSegmentSizes")
+
+    class ParentOp(IRDLOperation):
+        sizes = prop_def(prop_name="operandSegmentSizes")
+
+    class InheritedPropertyOp(ParentOp):
+        name = "test.inherited_property"
+
+        lhs = var_operand_def()
+        rhs = var_operand_def()
+
+        irdl_options = (AttrSizedOperandSegments(),)
+
+    for op in (OptionsLastOp, OptionsFirstOp, InheritedPropertyOp):
+        with pytest.raises(
+            PyRDLOpDefinitionError,
+            match=re.escape(
+                f"pyrdl operation definition '{op.__name__}' has a "
+                "'operandSegmentSizes' property, which is incompatible with the "
+                "AttrSizedOperandSegments() option."
+            ),
+        ):
+            irdl_op_definition(op)
+
+
+@pytest.mark.parametrize("options_first", [False, True])
+def test_segment_sizes_attribute_conflict(options_first: bool):
+    """The same check applies to the deprecated attribute form."""
+    with pytest.deprecated_call():
+        option = AttrSizedOperandSegments(as_property=False)  # pyright: ignore[reportDeprecated]
+
+    if options_first:
+
+        class OptionsFirstOp(IRDLOperation):
+            name = "test.options_first"
+
+            irdl_options = (option,)
+
+            lhs = var_operand_def()
+            rhs = var_operand_def()
+            sizes = attr_def(attr_name="operandSegmentSizes")
+
+        op = OptionsFirstOp
+    else:
+
+        class OptionsLastOp(IRDLOperation):
+            name = "test.options_last"
+
+            lhs = var_operand_def()
+            rhs = var_operand_def()
+            sizes = attr_def(attr_name="operandSegmentSizes")
+
+            irdl_options = (option,)
+
+        op = OptionsLastOp
+
+    with pytest.raises(
+        PyRDLOpDefinitionError, match="has a 'operandSegmentSizes' attribute"
+    ):
+        irdl_op_definition(op)
 
 
 @irdl_op_definition
@@ -1402,3 +1439,150 @@ def test_final_operation_field_is_reserved(field_name: str):
         ),
     ):
         irdl_op_definition(op)
+
+
+@pytest.mark.parametrize("as_property", [True, False])
+@pytest.mark.parametrize("var_ir_construct", VarIRConstruct)
+def test_irdl_segment_sizes(as_property: bool, var_ir_construct: VarIRConstruct):
+    """Test segment size definitions, verification and named accessors."""
+    operands: tuple[SSAValue, ...] = ()
+    result_types: tuple[Attribute, ...] = ()
+    regions: tuple[Region, ...] = ()
+    successors: tuple[Block, ...] = ()
+
+    match var_ir_construct:
+        case VarIRConstruct.OPERAND:
+            required_def = operand_def()
+            optional_def = opt_operand_def()
+            variadic_def = var_operand_def()
+            option_type = AttrSizedOperandSegments
+            construct_name = "operand"
+            key = "operandSegmentSizes"
+            operands = tuple(create_ssa_value(i32) for _ in range(3))
+        case VarIRConstruct.RESULT:
+            required_def = result_def()
+            optional_def = opt_result_def()
+            variadic_def = var_result_def()
+            option_type = AttrSizedResultSegments
+            construct_name = "result"
+            key = "resultSegmentSizes"
+            result_types = (i32, i32, i32)
+        case VarIRConstruct.REGION:
+            required_def = region_def()
+            optional_def = opt_region_def()
+            variadic_def = var_region_def()
+            option_type = AttrSizedRegionSegments
+            construct_name = "region"
+            key = "regionSegmentSizes"
+            regions = (Region(), Region(), Region())
+        case VarIRConstruct.SUCCESSOR:
+            required_def = successor_def()
+            optional_def = opt_successor_def()
+            variadic_def = var_successor_def()
+            option_type = AttrSizedSuccessorSegments
+            construct_name = "successor"
+            key = "successorSegmentSizes"
+            successors = (Block(), Block(), Block())
+
+    with pytest.deprecated_call(match="as_property"):
+        option = option_type(as_property=as_property)  # pyright: ignore[reportDeprecated]
+
+    @irdl_op_definition
+    class TestOp(IRDLOperation):
+        name = "test.op"
+
+        first = variadic_def
+        required = required_def
+        optional = optional_def
+        last = variadic_def
+
+        irdl_options = (option,)
+        traits = traits_def(IsTerminator())
+
+    op_def = TestOp.get_irdl_definition()
+    assert op_def.options == [option]
+    constraint = BaseAttr(DenseArrayBase)
+    if as_property:
+        assert op_def.properties == {key: PropertyDef(constraint)}
+        assert op_def.attributes == {}
+    else:
+        assert op_def.attributes == {key: AttributeDef(constraint)}
+        assert op_def.properties == {}
+
+    op = TestOp.create(
+        operands=operands,
+        result_types=result_types,
+        regions=regions,
+        successors=successors,
+    )
+    if successors:
+        _ = Region([Block([op]), *successors])
+
+    container = op.properties if as_property else op.attributes
+    container_name = "property" if as_property else "attribute"
+
+    with pytest.raises(
+        VerifyException,
+        match=re.escape(
+            f"Operation does not verify: Expected {key} {container_name} in test.op operation."
+        ),
+    ):
+        op.verify()
+
+    for value in (
+        DenseArrayBase.from_list(i64, (0, 1, 0, 2)),
+        StringAttr("not an array"),
+    ):
+        container[key] = value
+        with pytest.raises(
+            VerifyException,
+            match=re.escape(
+                f"{key} {container_name} is expected to be a DenseArrayBase of i32."
+            ),
+        ):
+            op.verify()
+
+    values = get_op_constructs(op, var_ir_construct)
+
+    container[key] = DenseArrayBase.from_list(i32, (0, 1, 0, 2))
+    op.verify()
+    assert tuple(op.first) == ()
+    assert op.required is values[0]
+    assert op.optional is None
+    assert tuple(op.last) == (values[1], values[2])
+
+    container[key] = DenseArrayBase.from_list(i32, (1, 1, 1, 0))
+    op.verify()
+    assert tuple(op.first) == (values[0],)
+    assert op.required is values[1]
+    assert op.optional is values[2]
+    assert tuple(op.last) == ()
+
+    container[key] = DenseArrayBase.from_list(i32, (2, 1, 0, 0))
+    op.verify()
+    assert tuple(op.first) == (values[0], values[1])
+    assert op.required is values[2]
+    assert op.optional is None
+    assert tuple(op.last) == ()
+
+    def check_invalid(sizes: tuple[int, ...], message: str):
+        container[key] = DenseArrayBase.from_list(i32, sizes)
+        with pytest.raises(VerifyException, match=re.escape(message)):
+            op.verify()
+
+    check_invalid((1, 1, 1), f"expected 4 values in {key}, but got 3")
+    check_invalid((1, 1, 1, 0, 0), f"expected 4 values in {key}, but got 5")
+    check_invalid(
+        (-1, 1, 1, 2),
+        f"expected a non-negative size for first in {container_name} '{key}', but got -1",
+    )
+    check_invalid((1, 0, 1, 1), "expected 1 value for required, but got 0")
+    check_invalid((0, 2, 1, 0), "expected 1 value for required, but got 2")
+    check_invalid((0, 1, 2, 0), "expected 0 or 1 values for optional, but got 2")
+
+    for sizes in ((1, 1, 0, 0), (1, 1, 1, 1)):
+        check_invalid(
+            sizes,
+            f"{construct_name} count (3) does not match the total size ({sum(sizes)}) "
+            f"specified in {container_name} '{key}'",
+        )

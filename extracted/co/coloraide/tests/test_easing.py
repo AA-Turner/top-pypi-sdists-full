@@ -22,6 +22,67 @@ class TestCubicBezier(unittest.TestCase):
         with self.assertRaises(ValueError):
             cubic_bezier(0, 0, -0.2, 1)
 
+    def test_extrapolate_without_tangent(self):
+        """Return the endpoint when neither control point gives a usable tangent."""
+
+        start = cubic_bezier(0, 0.25, 0, 0.75)
+        end = cubic_bezier(1, 0.25, 1, 0.75)
+        for easing, t, expected in (
+            (start, -0.25, 0.0),
+            (start, 1.25, 1.0625),
+            (end, -0.25, -0.0625),
+            (end, 1.25, 1.0)
+        ):
+            with self.subTest(t=t, expected=expected):
+                self.assertEqual(easing(t), expected)
+
+    def test_extrapolate_vertical_tangent(self):
+        """Return the endpoint if the closest control point gives a vertical tangent, even if the other does not."""
+
+        for points in ((0, 1.5, 1, 1.5), (0, -0.5, 1, -0.5)):
+            easing = cubic_bezier(*points)
+            for t, expected in ((-0.25, 0.0), (1.25, 1.0)):
+                with self.subTest(points=points, t=t):
+                    self.assertEqual(easing(t), expected)
+
+    def test_extrapolate_far_control_point(self):
+        """Use the farther control point if the closest one is on the endpoint."""
+
+        self.assertEqual(cubic_bezier(0, 0, 0.5, 1.5)(-0.25), -0.75)
+        self.assertEqual(cubic_bezier(0.5, -0.5, 1, 1)(1.25), 1.75)
+
+    def test_extrapolate_straight_line(self):
+        """Curves with both control points on the same endpoint are straight lines."""
+
+        for points in ((0, 0, 0, 0), (1, 1, 1, 1)):
+            easing = cubic_bezier(*points)
+            for t in (-0.25, 1.25):
+                with self.subTest(points=points, t=t):
+                    self.assertEqual(easing(t), t)
+
+    def test_close_to_endpoints(self):
+        """Rounding should not keep us from finding a solution right next to an endpoint."""
+
+        eps = 2 ** -53
+        for points in (
+            (0.1, 0.25, 0.25, 0.75),
+            (0.075, 0.820, 0.165, 1.0),
+            # The only root the polynomial solver finds is nowhere near the endpoint
+            (0.25, 0.25, 1, 0.75),
+            (0, 0.25, 0.75, 0.75)
+        ):
+            easing = cubic_bezier(*points)
+            for i in range(1, 65):
+                with self.subTest(points=points, i=i):
+                    self.assertAlmostEqual(easing(i * eps), 0.0, places=6)
+                    self.assertAlmostEqual(easing(1 - i * eps), 1.0, places=6)
+
+    def test_nan(self):
+        """There is no solution for an undefined input."""
+
+        with self.assertRaises(ValueError):
+            cubic_bezier(0.25, 0.1, 0.25, 1.0)(float('nan'))
+
     def test_difficult_case(self):
         """
         Previously, difficult case.

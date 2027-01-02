@@ -182,14 +182,13 @@ async def stream_agent_response(
         # terminal (and evictable) before we finish.
         task_store._pinned.add(task_id)
     
-    def cancelled():
-        task = task_store.get_task(task_id) if task_store is not None else None
-        return task is not None and task.status.state == TaskState.CANCELLED
+    def wanted():
+        return task_store is None or task_store._is_working(task_id)
 
     def stop_if_cancelled():
         # tasks/cancel may land while we are suspended at a yield, before
         # the call is registered: don't report work and don't start it.
-        if cancelled():
+        if not wanted():
             raise asyncio.CancelledError()
 
     fut = None
@@ -208,18 +207,19 @@ async def stream_agent_response(
         stop_if_cancelled()
         
         if hasattr(agent, "chat"):
-            call = partial(chat_in_turn, agent)
+            call = partial(chat_in_turn, agent, wanted=wanted)
         else:
             from praisonaiagents.ui._conversations import _TeamConversation
 
             def call(prompt):
                 if isinstance(agent, _TeamConversation):  # it may wait behind another caller
-                    return agent.start(prompt, wanted=lambda: not cancelled()), None
+                    return agent.start(prompt, wanted=wanted), None
                 return agent.start(prompt), None
         fut = asyncio.ensure_future(asyncio.to_thread(call, user_input))
         if running is not None:
             running[task_id] = fut
         response, history = await fut
+        stop_if_cancelled()
         response = str(response)
         
         artifact_event = create_artifact_event(
@@ -312,6 +312,11 @@ async def subscribe_task(task_id: str, task_store, encoder=None) -> AsyncIterato
 
     encoder = encoder or A2AEventEncoder()
     task = task_store.get_task(task_id)
+    if task is None:  # evicted
+        done = encoder.encode_done()
+        if done:
+            yield done
+        return
     state, sent = task.status.state, len(task.artifacts or [])
     yield encoder.encode_task(task)
     while state not in TERMINAL_STATES:

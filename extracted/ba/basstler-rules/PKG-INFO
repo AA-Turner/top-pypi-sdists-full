@@ -1,14 +1,14 @@
 Metadata-Version: 2.5
 Name: basstler-rules
-Version: 7.33.3
+Version: 7.38.4
 Summary: The code rules, their checkers and fixes, and the generated AGENTS.md.
 Project-URL: Source, https://github.com/KAOS-public/basstler
 Project-URL: Bug Tracker, https://github.com/KAOS-public/basstler/issues
 Author-email: Abdelrhman Bassiouny <bido.bassuny@gmail.com>
 License-Expression: Apache-2.0
 Requires-Python: >=3.12
-Requires-Dist: basstler-core==7.33.3
-Requires-Dist: basstler-git==7.33.3
+Requires-Dist: basstler-core==7.38.4
+Requires-Dist: basstler-git==7.38.4
 Requires-Dist: cyclopts>=5.3
 Requires-Dist: krrood-core>=26.12.1
 Requires-Dist: libcst>=1.8

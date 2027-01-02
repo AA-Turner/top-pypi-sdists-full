@@ -10,6 +10,7 @@ import stat
 import subprocess
 import time
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -155,18 +156,16 @@ class TestCacheRecordWrite:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         target = tmp_path / "x.txt"
-        monkeypatch.setattr(
-            "nab_index.atomic.os.replace",
-            lambda _s, _d: (_ for _ in ()).throw(RuntimeError("rep")),
-        )
+        replace = Mock(side_effect=RuntimeError("replacement failed"))
+        unlink = Mock(side_effect=OSError("unlink failed"))
+        monkeypatch.setattr("nab_index.atomic.os.replace", replace)
+        # Python 3.10 can retain the original os.unlink in its path accessor.
+        monkeypatch.setattr(Path, "unlink", unlink)
 
-        def fail_unlink(_path: str) -> None:
-            msg = "unlink-fail"
-            raise OSError(msg)
-
-        monkeypatch.setattr("nab_index.atomic.os.unlink", fail_unlink)
-        with pytest.raises(RuntimeError, match="rep"):
+        with pytest.raises(RuntimeError, match="replacement failed"):
             write_record(target, b"data")
+
+        unlink.assert_called_once()
 
     def test_new_file_gets_the_mode_open_would_have_given_it(
         self, tmp_path: Path
@@ -249,7 +248,8 @@ class TestOnDiskCache:
         expected = CachePolicy(
             1000, 600, "abc", body_digest=hashlib.sha256(body).hexdigest()
         )
-        assert got_policy in {expected}
+        assert got_policy == expected
+        assert hash(got_policy) == hash(expected)
         assert got_policy != body
 
     def test_simple_layout_uses_pypi_dirname(self, tmp_path: Path) -> None:
@@ -1080,7 +1080,8 @@ class TestClearCache:
     ) -> None:
         cache = OnDiskCache(tmp_path, "")
         missing = tmp_path / SIMPLE_BUCKET
-        monkeypatch.setattr(Path, "iterdir", lambda _root: iter([missing]))
+        monkeypatch.setattr(Path, "iterdir", Mock(return_value=iter([missing])))
+
         assert cache.clear_cache() == []
 
     def test_removes_dir_buckets_and_returns_names(self, tmp_path: Path) -> None:
@@ -1231,7 +1232,8 @@ class TestAddOwnerMode:
         target = tmp_path / "looks-like-a-link"
         target.write_bytes(b"x")
         target.chmod(0o444)
-        monkeypatch.setattr(Path, "is_symlink", lambda _self: True)
+        monkeypatch.setattr(Path, "is_symlink", Mock(return_value=True))
+
         _add_owner_mode(target, stat.S_IWUSR)
         assert not target.stat().st_mode & stat.S_IWUSR
 

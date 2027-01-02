@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from probe.generated.units import SECONDS_PER_HOUR, SECONDS_PER_MINUTE
 
@@ -52,6 +52,9 @@ def wait_for_stored_data(
     on_progress: Callable[[str], None] | None = None,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
+    first_poll: float = POLL_SECONDS,
+    seen_refusals: Sequence[dict] = (),
+    must_confirm: bool = False,
 ) -> Any:
     """``row``: the run as just read (`GET /v1/runs/{id}`), None when that read failed (a `RunGone` when it said
     the run is gone); ``read_row``
@@ -66,9 +69,13 @@ def wait_for_stored_data(
     showed), or once no read answered for that long; a failed read never counts as stored. Each end says why. Raises
     `DeliveryIncomplete` (`DATA_REFUSED`) for refusals on ``write_epoch``: at catch-up, at the limit and at a
     stall alike (the last row's). ``cap_deadline``: asked at each poll, as the delivery waiter asks it, it brings the
-    deadline forward once a SIGTERM is ending the process: another run open here needs what is left of its grace."""
+    deadline forward once a SIGTERM is ending the process: another run open here needs what is left of its grace.
+    ``first_poll``: the first pause between two reads; it doubles up to `POLL_SECONDS`. ``seen_refusals``: the run's
+    refusals from before the caller's own writes, left out (a run keeps every refusal for life). ``must_confirm``: the
+    caller goes on only once the data is stored, so a Ctrl-C and a run that is gone raise instead of returning."""
     say = on_progress or _print_progress
     started = said = clock()
+    poll = first_poll
     try:
         if isinstance(row, RunGone):  # the first read's answer: the run is gone
             raise row
@@ -81,7 +88,11 @@ def wait_for_stored_data(
             if stall_seconds is not None and now - started >= stall_seconds:
                 say(_render_unread_line(run_ref, None, stall_seconds))
                 return row
-            sleep(_poll_seconds(clock, deadline))
+            if must_confirm and now - said >= PROGRESS_EVERY_SECONDS:
+                said = now
+                say(f"probe: run {run_ref}: could not read the run for {_say_seconds(now - started)}; trying again")
+            sleep(_poll_seconds(clock, deadline, poll))
+            poll = min(poll * 2, POLL_SECONDS)
             row = read_row()
         ingest = _get_ingest(row)
         if ingest is None:
@@ -97,20 +108,21 @@ def wait_for_stored_data(
             if deadline is not None and now >= deadline:
                 say(_render_line(run_ref, ingest, now - started,
                                  stopped_by=_get_limit_name(deadline, stall_seconds, cap_deadline)))
-                _raise_for_refusals(ingest, run_ref, write_epoch)  # already reported: the limit never drops them
+                _raise_for_refusals(ingest, run_ref, write_epoch, seen_refusals)  # already reported: the limit never drops them
                 return row
             if stall_seconds is not None and is_answered and now - moved_at >= stall_seconds:
                 say(_render_stalled_line(run_ref, ingest, stall_seconds))
-                _raise_for_refusals(ingest, run_ref, write_epoch)
+                _raise_for_refusals(ingest, run_ref, write_epoch, seen_refusals)
                 return row
             if stall_seconds is not None and now - answered_at >= stall_seconds:
                 say(_render_unread_line(run_ref, ingest, stall_seconds))
-                _raise_for_refusals(ingest, run_ref, write_epoch)  # seen before the reads failed (Codex OV3)
+                _raise_for_refusals(ingest, run_ref, write_epoch, seen_refusals)  # seen before the reads failed (Codex OV3)
                 return row
             if now - said >= PROGRESS_EVERY_SECONDS:
                 said = now
                 say(_render_line(run_ref, ingest, now - started))
-            sleep(_poll_seconds(clock, deadline))
+            sleep(_poll_seconds(clock, deadline, poll))
+            poll = min(poll * 2, POLL_SECONDS)
             fresh = read_row()
             fresh_ingest = _get_ingest(fresh)
             is_answered = fresh_ingest is not None
@@ -122,12 +134,16 @@ def wait_for_stored_data(
                 stored_most = _get_most(stored_most, stored)
                 row, ingest = fresh, fresh_ingest
     except RunGone:
+        if must_confirm:
+            raise
         say(f"probe: run {run_ref}: the server no longer serves this run (it is in the trash, or not found); "
             "not waiting for its data to be stored")
         return row
     except KeyboardInterrupt:
+        if must_confirm:
+            raise
         return row
-    _raise_for_refusals(ingest, run_ref, write_epoch)
+    _raise_for_refusals(ingest, run_ref, write_epoch, seen_refusals)
     return row
 
 
@@ -147,18 +163,38 @@ def _get_limit_name(deadline, stall_seconds: float | None, cap_deadline) -> str:
     return "the limit you set" if stall_seconds is None else "the most a close waits with its queue on a throwaway disk"
 
 
-def _poll_seconds(clock: Callable[[], float], deadline: float | None) -> float:
-    """The pause before the next read: `POLL_SECONDS`, or what is left of the caller's limit."""
-    return POLL_SECONDS if deadline is None else max(0.0, min(POLL_SECONDS, deadline - clock()))
+def _poll_seconds(clock: Callable[[], float], deadline: float | None, poll: float) -> float:
+    """The pause before the next read: ``poll``, or what is left of the caller's limit."""
+    return poll if deadline is None else max(0.0, min(poll, deadline - clock()))
 
 
-def _raise_for_refusals(ingest: dict, run_ref: str, write_epoch: int | None) -> None:
-    """Raise `DeliveryIncomplete` (`DATA_REFUSED`) for what the server refused of this attempt."""
+def _raise_for_refusals(ingest: dict, run_ref: str, write_epoch: int | None, seen: Sequence[dict] = ()) -> None:
+    """Raise `DeliveryIncomplete` (`DATA_REFUSED`) for what the server refused of this attempt, ``seen`` left out."""
     from probe.sdk.delivery.outbox.waiter import DeliveryIncomplete, WaitOutcome, WaitResult
 
-    refusals = [r for r in ingest.get("refusals") or () if _is_this_attempt(r, write_epoch)]
+    refusals = _drop_seen([r for r in get_refusals(ingest) if _is_this_attempt(r, write_epoch)], seen)
     if refusals:
         raise DeliveryIncomplete(WaitResult(outcome=WaitOutcome.DATA_REFUSED, run_ref=run_ref, refusals=refusals))
+
+
+def get_refusals(ingest: dict | None) -> list[dict]:
+    """Every refusal a run read's `ingest` lists, for the run's whole life."""
+    return [refusal for refusal in (ingest or {}).get("refusals") or () if isinstance(refusal, dict)]
+
+
+def _drop_seen(refusals: list[dict], seen: Sequence[dict]) -> list[dict]:
+    """``refusals`` without what ``seen`` already counted. The server adds to one line per kind and epoch, so a line
+    that grew keeps only what was added."""
+    before = {(r.get("kind"), r.get("write_epoch")): r for r in seen}
+    new = []
+    for refusal in refusals:
+        old = before.get((refusal.get("kind"), refusal.get("write_epoch")))
+        if old is None:
+            new.append(refusal)
+        elif int(refusal.get("messages") or 0) > int(old.get("messages") or 0):
+            new.append({**refusal, **{name: max(0, int(refusal.get(name) or 0) - int(old.get(name) or 0))
+                                     for name in ("messages", "points")}})
+    return new
 
 
 def has_reached(ingest: dict, target: Any) -> bool:

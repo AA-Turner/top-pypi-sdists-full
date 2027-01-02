@@ -341,13 +341,13 @@ class SourceUnit:
     def import_region_bytes(self) -> bytes:
         if self._import_region is not None:
             return self._import_region
-        if (loaded := self.loaded_source_if_present()) is not None:
-            text = loaded if loaded.isascii() else self.prefilter_text
-            raw = text.encode("utf-8")
-        else:
-            raw = self.raw_bytes_if_unloaded() or b""
-        self._import_region = _extract_import_region_bytes(raw)
+        self._import_region = _extract_import_region_bytes(self.prefilter_bytes())
         return self._import_region
+
+    def prefilter_bytes(self) -> bytes:
+        if self.loaded_source_if_present() is not None:
+            return self.prefilter_text.encode("utf-8")
+        return self.raw_bytes_if_unloaded() or b""
 
     def loaded_source_if_present(self) -> str | None:
         loaded = vars(self).get("source")
@@ -869,7 +869,7 @@ class ProjectIndexSet:
     def unit_or_source(self, path: Path, source: str, tree: ast.Module) -> SourceUnit | None:
         if (indexed := self.unit(path)) is not None:
             return indexed
-        if (module := _module_name(path, self._roots)) is None:
+        if (module := module_name_for_path(path, self._roots)) is None:
             return None
         return SourceUnit(
             path=path,
@@ -2756,7 +2756,7 @@ def _units(
             continue
         units[path] = SourceUnit.lazy(
             path=path,
-            module=_module_name(
+            module=module_name_for_path(
                 path,
                 roots,
                 pyproject_cache=pyproject_cache,
@@ -3034,7 +3034,7 @@ def _cached_is_file(directory: Path, filename: str, cache: dict[Path, bool] | No
     return hit
 
 
-def _module_name(
+def module_name_for_path(
     path: Path,
     roots: Sequence[Path],
     *,

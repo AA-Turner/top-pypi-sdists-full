@@ -16,6 +16,7 @@ from . import contrast
 from . import harmonies
 from . import temperature
 from . import tonal
+from . import tonemap
 from . import util
 from . import algebra as alg
 from . import spectrum
@@ -87,6 +88,9 @@ from .interpolate.monotone import Monotone
 from .temperature import CCT
 from .temperature.ohno_2013 import Ohno2013
 from .temperature.robertson_1968 import Robertson1968
+from .tonemap import ToneMap
+from .tonemap.bt2390 import BT2390
+from .tonemap.reinhard import Reinhard
 from .types import Plugin
 from collections.abc import Sequence, Mapping, Iterator, Iterable, Callable
 from typing import overload, Any, cast, Self
@@ -139,6 +143,13 @@ class ColorMeta(abc.ABCMeta):
             cls.INTERPOLATE_MAP: dict[str, Interpolate] = cls.INTERPOLATE_MAP.copy()
             cls.CCT_MAP: dict[str, CCT] = cls.CCT_MAP.copy()
             cls.GAMUT_MAP: dict[str, Gamut] = cls.GAMUT_MAP.copy()
+            cls.TONEMAP_MAP: dict[str, ToneMap] = cls.TONEMAP_MAP.copy()
+
+            # Colors can only be cloned by directly copying the data if a subclass doesn't alter how colors are created
+            cls._DIRECT_CLONE = all(
+                next(c for c in cls.mro() if name in vars(c)) in (Color, object)
+                for name in ('__new__', '__init__', 'new', '_parse')
+            )
 
         # Ensure each derived class tracks its own conversion paths for color spaces
         # relative to the installed color space plugins.
@@ -168,6 +179,7 @@ class Color(metaclass=ColorMeta):
     INTERPOLATE_MAP: dict[str, Interpolate] = {}
     CCT_MAP: dict[str, CCT] = {}
     GAMUT_MAP: dict[str, Gamut] = {}
+    TONEMAP_MAP: dict[str, ToneMap] = {}
     PRECISION = util.DEF_PREC
     ROUNDING = util.DEF_ROUND_MODE
     FIT = util.DEF_FIT
@@ -176,6 +188,7 @@ class Color(metaclass=ColorMeta):
     DELTA_E = util.DEF_DELTA_E
     HARMONY = util.DEF_HARMONY
     TONAL = util.DEF_TONAL
+    TONEMAP = util.DEF_TONEMAP
     AVERAGE = util.DEF_AVERAGE
     CHROMATIC_ADAPTATION = util.DEF_CHROMATIC_ADAPTATION
     CONTRAST = util.DEF_CONTRAST
@@ -192,6 +205,9 @@ class Color(metaclass=ColorMeta):
     # is 6, and increasing that past 10 seems highly unlikely:
     #    XYZ -> sRGB Linear -> sRGB -> HSL -> HSV -> HWB
     _MAX_CONVERT_ITERATIONS = 10
+
+    # Whether `clone` can skip normal creation, determined for each subclass by the `metaclass`.
+    _DIRECT_CLONE = True
 
     def __init__(
         self,
@@ -375,61 +391,60 @@ class Color(metaclass=ColorMeta):
         reset_convert_cache = False
         mapping: Any = None
         p: Any = None
-        for i in [plugin] if not isinstance(plugin, Sequence) else plugin:
-            if isinstance(i, Space):
-                mapping = cls.CS_MAP
-                reset_convert_cache = True
-                p = i
-                if p.NAME in cls.GAMUT_MAP:
-                    raise ValueError(f"Color space '{p.NAME}' conflicts with gamut {p.NAME}")
-            elif isinstance(i, Gamut):
-                mapping = cls.GAMUT_MAP
-                p = i
-                if p.NAME in cls.CS_MAP:
-                    raise ValueError(f"Gamut {p.NAME} conflicts with color space {p.NAME}")
-            elif isinstance(i, DeltaE):
-                mapping = cls.DE_MAP
-                p = i
-            elif isinstance(i, CAT):
-                mapping = cls.CAT_MAP
-                p = i
-            elif isinstance(i, Filter):
-                mapping = cls.FILTER_MAP
-                p = i
-            elif isinstance(i, ColorContrast):
-                mapping = cls.CONTRAST_MAP
-                p = i
-            elif isinstance(i, Interpolate):
-                mapping = cls.INTERPOLATE_MAP
-                p = i
-            elif isinstance(i, CCT):
-                mapping = cls.CCT_MAP
-                p = i
-            elif isinstance(i, Fit):
-                mapping = cls.FIT_MAP
-                p = i
-                if p.NAME == 'clip':
-                    if reset_convert_cache:  # pragma: no cover
-                        cls._get_convert_chain.cache_clear()
-                    if not silent:
-                        raise ValueError(
-                            f"'{p.NAME}' is a reserved name for gamut mapping/reduction and cannot be overridden"
-                        )
-                    continue  # pragma: no cover
-            else:
-                if reset_convert_cache:  # pragma: no cover
-                    cls._get_convert_chain.cache_clear()
-                raise TypeError(f"Cannot register plugin of type '{type(i)}'")
+        try:
+            for i in [plugin] if not isinstance(plugin, Sequence) else plugin:
+                if isinstance(i, Space):
+                    mapping = cls.CS_MAP
+                    reset_convert_cache = True
+                    p = i
+                    if p.NAME in cls.GAMUT_MAP:
+                        raise ValueError(f"Color space '{p.NAME}' conflicts with gamut {p.NAME}")
+                elif isinstance(i, Gamut):
+                    mapping = cls.GAMUT_MAP
+                    p = i
+                    if p.NAME in cls.CS_MAP:
+                        raise ValueError(f"Gamut {p.NAME} conflicts with color space {p.NAME}")
+                elif isinstance(i, DeltaE):
+                    mapping = cls.DE_MAP
+                    p = i
+                elif isinstance(i, CAT):
+                    mapping = cls.CAT_MAP
+                    p = i
+                elif isinstance(i, Filter):
+                    mapping = cls.FILTER_MAP
+                    p = i
+                elif isinstance(i, ColorContrast):
+                    mapping = cls.CONTRAST_MAP
+                    p = i
+                elif isinstance(i, Interpolate):
+                    mapping = cls.INTERPOLATE_MAP
+                    p = i
+                elif isinstance(i, CCT):
+                    mapping = cls.CCT_MAP
+                    p = i
+                elif isinstance(i, ToneMap):
+                    mapping = cls.TONEMAP_MAP
+                    p = i
+                elif isinstance(i, Fit):
+                    mapping = cls.FIT_MAP
+                    p = i
+                    if p.NAME == 'clip':
+                        if not silent:
+                            raise ValueError(
+                                f"'{p.NAME}' is a reserved name for gamut mapping/reduction and cannot be overridden"
+                            )
+                        continue  # pragma: no cover
+                else:
+                    raise TypeError(f"Cannot register plugin of type '{type(i)}'")
 
-            if p.NAME != "*" and (p.NAME not in mapping or overwrite):
-                mapping[p.NAME] = p
-            elif not silent:
-                if reset_convert_cache:  # pragma: no cover
-                    cls._get_convert_chain.cache_clear()
-                raise ValueError(f"A plugin of name '{p.NAME}' already exists or is not allowed")
-
-        if reset_convert_cache:
-            cls._get_convert_chain.cache_clear()
+                if p.NAME != "*" and (p.NAME not in mapping or overwrite):
+                    mapping[p.NAME] = p
+                elif not silent:
+                    raise ValueError(f"A plugin of name '{p.NAME}' already exists or is not allowed")
+        finally:
+            # Plugins may have changed even if we failed part way through
+            if reset_convert_cache:
+                cls._get_convert_chain.cache_clear()
 
     @classmethod
     def deregister(cls, plugin: str | Sequence[str], *, silent: bool = False) -> None:
@@ -441,63 +456,63 @@ class Color(metaclass=ColorMeta):
             plugin = [plugin]
 
         mapping: dict[str, Any] | None = None
-        for p in plugin:
-            if p == '*':
-                cls.CS_MAP.clear()
-                cls.DE_MAP.clear()
-                cls.CAT_MAP.clear()
-                cls.FILTER_MAP.clear()
-                cls.CONTRAST_MAP.clear()
-                cls.INTERPOLATE_MAP.clear()
-                cls.CCT_MAP.clear()
-                cls.FIT_MAP.clear()
-                cls.GAMUT_MAP.clear()
-                return
+        try:
+            for p in plugin:
+                if p == '*':
+                    reset_convert_cache = True
+                    cls.CS_MAP.clear()
+                    cls.DE_MAP.clear()
+                    cls.CAT_MAP.clear()
+                    cls.FILTER_MAP.clear()
+                    cls.CONTRAST_MAP.clear()
+                    cls.INTERPOLATE_MAP.clear()
+                    cls.CCT_MAP.clear()
+                    cls.FIT_MAP.clear()
+                    cls.GAMUT_MAP.clear()
+                    cls.TONEMAP_MAP.clear()
+                    return
 
-            ptype, name = p.split(':', 1)
-            if ptype == 'space':
-                mapping = cls.CS_MAP
-                reset_convert_cache = True
-            elif ptype == 'gamut':
-                mapping = cls.GAMUT_MAP
-            elif ptype == "delta-e":
-                mapping = cls.DE_MAP
-            elif ptype == 'cat':
-                mapping = cls.CAT_MAP
-            elif ptype == 'filter':
-                mapping = cls.FILTER_MAP
-            elif ptype == 'contrast':
-                mapping = cls.CONTRAST_MAP
-            elif ptype == 'interpolate':
-                mapping = cls.INTERPOLATE_MAP
-            elif ptype == 'cct':
-                mapping = cls.CCT_MAP
-            elif ptype == "fit":
-                mapping = cls.FIT_MAP
-                if name == 'clip':
-                    if reset_convert_cache:  # pragma: no cover
-                        cls._get_convert_chain.cache_clear()
-                    if not silent:
-                        raise ValueError(
-                            f"'{name}' is a reserved name gamut mapping/reduction and cannot be removed"
-                        )
-                    continue  # pragma: no cover
-            else:
-                if reset_convert_cache:  # pragma: no cover
-                    cls._get_convert_chain.cache_clear()
-                raise ValueError(f"The plugin category of '{ptype}' is not recognized")
+                ptype, name = p.split(':', 1)
+                if ptype == 'space':
+                    mapping = cls.CS_MAP
+                    reset_convert_cache = True
+                elif ptype == 'gamut':
+                    mapping = cls.GAMUT_MAP
+                elif ptype == "delta-e":
+                    mapping = cls.DE_MAP
+                elif ptype == 'cat':
+                    mapping = cls.CAT_MAP
+                elif ptype == 'filter':
+                    mapping = cls.FILTER_MAP
+                elif ptype == 'contrast':
+                    mapping = cls.CONTRAST_MAP
+                elif ptype == 'interpolate':
+                    mapping = cls.INTERPOLATE_MAP
+                elif ptype == 'cct':
+                    mapping = cls.CCT_MAP
+                elif ptype == 'tonemap':
+                    mapping = cls.TONEMAP_MAP
+                elif ptype == "fit":
+                    mapping = cls.FIT_MAP
+                    if name == 'clip':
+                        if not silent:
+                            raise ValueError(
+                                f"'{name}' is a reserved name gamut mapping/reduction and cannot be removed"
+                            )
+                        continue  # pragma: no cover
+                else:
+                    raise ValueError(f"The plugin category of '{ptype}' is not recognized")
 
-            if name == '*':
-                mapping.clear()
-            elif name in mapping:
-                del mapping[name]
-            elif not silent:
-                if reset_convert_cache:
-                    cls._get_convert_chain.cache_clear()
-                raise ValueError(f"A plugin of name '{name}' under category '{ptype}' could not be found")
-
-        if reset_convert_cache:
-            cls._get_convert_chain.cache_clear()
+                if name == '*':
+                    mapping.clear()
+                elif name in mapping:
+                    del mapping[name]
+                elif not silent:
+                    raise ValueError(f"A plugin of name '{name}' under category '{ptype}' could not be found")
+        finally:
+            # Plugins may have changed even if we failed part way through
+            if reset_convert_cache:
+                cls._get_convert_chain.cache_clear()
 
     @classmethod
     def random(cls, space: str, *, limits: Sequence[Sequence[float] | None] | None = None) -> Self:
@@ -644,7 +659,19 @@ class Color(metaclass=ColorMeta):
     def clone(self) -> Self:
         """Clone."""
 
+        # The data is already valid, so avoid the cost of parsing it again unless a subclass customizes creation
+        if self._DIRECT_CLONE:
+            obj = object.__new__(type(self))
+            obj._space = self._space
+            obj._coords = self._coords[:]
+            return obj
+
         return self.new(self.space(), self[:-1], self[-1])
+
+    def __copy__(self) -> Self:
+        """Copy, which is the same as cloning."""
+
+        return self.clone()
 
     def convert(
         self,
@@ -1072,6 +1099,34 @@ class Color(metaclass=ColorMeta):
             raise ValueError(f"'{method}' gamut mapping is not currently supported")
 
         mapping.fit(self, target, **kwargs)
+        return self
+
+    def tonemap(
+        self,
+        source: float,
+        target: float | None = None,
+        *,
+        white: float = tonemap.YW,
+        method: str | None = None,
+        **kwargs: Any
+    ) -> Self:
+        """
+        Tone map from the source peak luminance to the target peak luminance, both in cd/m^2.
+
+        `white` is the luminance of SDR white in cd/m^2, and is also the default target. It only needs to be changed if
+        using color spaces that do not place SDR white at 203 cd/m^2.
+
+        Colors are not guaranteed to be in gamut afterwards.
+        """
+
+        if method is None:
+            method = self.TONEMAP
+
+        mapping = self.TONEMAP_MAP.get(method)
+        if not mapping:
+            raise ValueError(f"'{method}' tone mapping is not currently supported")
+
+        mapping.tonemap(self, source, white if target is None else target, white=white, **kwargs)
         return self
 
     def in_gamut(self, space: str | None = None, *, tolerance: float | None = None, **kwargs: Any) -> bool:
@@ -1787,6 +1842,10 @@ Color.register(
 
         # CCT
         Robertson1968(),
-        Ohno2013()
+        Ohno2013(),
+
+        # Tone Mapping
+        BT2390(),
+        Reinhard()
     ]
 )

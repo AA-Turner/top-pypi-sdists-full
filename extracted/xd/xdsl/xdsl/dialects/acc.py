@@ -83,6 +83,8 @@ from xdsl.traits import (
     HasParent,
     IsolatedFromAbove,
     IsTerminator,
+    MemoryReadEffect,
+    MemoryWriteEffect,
     NoMemoryEffect,
     NoTerminator,
     RecursiveMemoryEffect,
@@ -2452,7 +2454,7 @@ class ParallelOp(IRDLOperation):
     region = region_def("single_block")
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -2610,7 +2612,7 @@ class SerialOp(IRDLOperation):
     region = region_def("single_block")
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -2761,7 +2763,7 @@ class KernelsOp(IRDLOperation):
     region = region_def()
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -2907,7 +2909,7 @@ class KernelEnvironmentOp(IRDLOperation):
     region = region_def("single_block")
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -3040,7 +3042,7 @@ class LoopOp(IRDLOperation):
     region = region_def()
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -3423,7 +3425,7 @@ class DataOp(IRDLOperation):
     region = region_def()
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -3546,7 +3548,7 @@ class HostDataOp(IRDLOperation):
     region = region_def()
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -3656,7 +3658,7 @@ class _DataEntryOperation(IRDLOperation, ABC):
     acc_var = result_def()
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -4021,7 +4023,7 @@ class _DataExitOperationWithVarPtr(IRDLOperation, ABC):
     var_name = opt_prop_def(StringAttr, prop_name="name")
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -4154,7 +4156,7 @@ class _DataExitOperationNoVarPtr(IRDLOperation, ABC):
     var_name = opt_prop_def(StringAttr, prop_name="name")
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -4276,7 +4278,7 @@ class EnterDataOp(IRDLOperation):
     wait_attr = opt_prop_def(UnitAttr, prop_name="wait")
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -4370,7 +4372,7 @@ class ExitDataOp(IRDLOperation):
     finalize = opt_prop_def(UnitAttr, prop_name="finalize")
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -4489,7 +4491,7 @@ class UpdateOp(IRDLOperation):
     if_present = opt_prop_def(UnitAttr, prop_name="ifPresent")
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -4693,6 +4695,8 @@ class AtomicUpdateOp(IRDLOperation):
         lambda: (
             SingleBlockImplicitTerminator(YieldOp),
             RecursiveMemoryEffect(),
+            MemoryReadEffect(),
+            MemoryWriteEffect(),
         )
     )
 
@@ -4929,7 +4933,7 @@ class DeclareExitOp(IRDLOperation):
     data_clause_operands = var_operand_def()
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -5024,7 +5028,7 @@ class DataBoundsOp(IRDLOperation):
     result = result_def(DataBoundsType)
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -5437,7 +5441,7 @@ class _RuntimeDeviceTypesOperation(IRDLOperation, ABC):
     device_types = opt_prop_def(ArrayAttr[DeviceTypeAttr], prop_name="device_types")
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -5500,7 +5504,7 @@ class SetOp(IRDLOperation):
     device_type = opt_prop_def(DeviceTypeAttr, prop_name="device_type")
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 
@@ -5554,7 +5558,7 @@ class WaitOp(IRDLOperation):
     async_attr = opt_prop_def(UnitAttr, prop_name="async")
 
     irdl_options = (
-        AttrSizedOperandSegments(as_property=True),
+        AttrSizedOperandSegments(),
         ParsePropInAttrDict(),
     )
 

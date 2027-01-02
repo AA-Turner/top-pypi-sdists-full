@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "marin-evalrecords"
-version = "0.2.590.dev53147639098"
+version = "0.2.594.dev53300372845"
 description = "Evaluation run records, result readers, and the statistics computed from them."
 requires-python = ">=3.12,<3.14"
 dependencies = [
-    "marin-finestore==0.2.590.dev53147639098",
-    "marin-rigging==0.2.590.dev53147639098",
-    "marin-taskcompendium==0.2.590.dev53147639098",
+    "marin-finestore==0.2.594.dev53300372845",
+    "marin-rigging==0.2.594.dev53300372845",
+    "marin-taskcompendium==0.2.594.dev53300372845",
     "pydantic>=2.0",
     "pyyaml>=6",
 ]

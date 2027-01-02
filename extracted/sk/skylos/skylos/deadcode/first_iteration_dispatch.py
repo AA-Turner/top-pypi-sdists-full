@@ -9,22 +9,58 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from skylos.analysis.ast_cache import MODE_IGNORE, load_python_module, load_python_source
 from skylos.deadcode._registration_common import _FUNCTION_NODES
 from skylos.deadcode._registration_receivers import _RegistrationReceivers
-from skylos.deadcode.python_ast import parse_python_files
+from skylos.deadcode.python_ast import ParsedPythonFile, parsed_source
 
 
 def proven_unselected_method_strings(definitions):
-    paths = {
-        Path(d.filename)
+    raw_paths = {
+        str(d.filename)
         for d in definitions.values()
         if str(d.filename).endswith(".py")
     }
-    parsed = parse_python_files(paths)
-    receivers = _RegistrationReceivers(definitions, parsed)
-    for source in parsed:
-        receivers.prepare(source)
-    parents = receivers.parents
+    if not raw_paths:
+        return set()
+    paths = [Path(raw) for raw in raw_paths]
+    lookups = []
+    parsed_by_path: dict[Path, ParsedPythonFile] = {}
+    for path in paths:
+        text = load_python_source(path, MODE_IGNORE)
+        if text is None or "getattr" not in text:
+            continue
+        _, tree = load_python_module(path, MODE_IGNORE)
+        if tree is None:
+            continue
+        parsed_by_path[path] = ParsedPythonFile(path, tree, text)
+        for n in ast.walk(tree):
+            if (
+                isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Name)
+                and n.func.id == "getattr"
+            ):
+                lookups.append(n)
+                if len(lookups) > 1:
+                    return set()
+    if len(lookups) != 1:
+        return set()
+    lookup = lookups[0]
+    if (
+        len(lookup.args) != 2
+        or lookup.keywords
+        or not all(isinstance(arg, ast.Name) for arg in lookup.args)
+    ):
+        return set()
+    parsed = []
+    for path in paths:
+        source = parsed_by_path.get(path)
+        if source is None:
+            text, tree = load_python_module(path, MODE_IGNORE)
+            if tree is None:
+                continue
+            source = ParsedPythonFile(path, tree, text)
+        parsed.append(source)
     for source in parsed:
         for node in ast.walk(source.tree):
             if isinstance(node, _FUNCTION_NODES) and node.name in {
@@ -38,33 +74,26 @@ def proven_unselected_method_strings(definitions):
                 "__dict__",
             }:
                 return set()
-            if isinstance(node, ast.Name) and node.id == "getattr":
-                parent = parents.get(node)
-                if not isinstance(parent, ast.Call) or parent.func is not node:
-                    return set()
             if (
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Name)
                 and node.func.id in {"vars", "dir"}
             ):
                 return set()
-    lookups = [
-        n
-        for source in parsed
-        for n in ast.walk(source.tree)
-        if isinstance(n, ast.Call)
-        and isinstance(n.func, ast.Name)
-        and n.func.id == "getattr"
-    ]
-    if len(lookups) != 1:
-        return set()
-    lookup = lookups[0]
-    if (
-        len(lookup.args) != 2
-        or lookup.keywords
-        or not all(isinstance(arg, ast.Name) for arg in lookup.args)
-        or receivers._lookup("getattr", receivers.context(lookup))[1] is not None
-    ):
+    receivers = _RegistrationReceivers(definitions, parsed)
+    for source in parsed:
+        receivers.prepare(source)
+    parents = receivers.parents
+    for source in parsed:
+        text = parsed_source(source)
+        if text is not None and "getattr" not in text:
+            continue
+        for node in ast.walk(source.tree):
+            if isinstance(node, ast.Name) and node.id == "getattr":
+                parent = parents.get(node)
+                if not isinstance(parent, ast.Call) or parent.func is not node:
+                    return set()
+    if receivers._lookup("getattr", receivers.context(lookup))[1] is not None:
         return set()
     invocation = parents.get(lookup)
     returned = parents.get(invocation)

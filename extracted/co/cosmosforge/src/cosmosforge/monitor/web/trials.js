@@ -35,22 +35,30 @@ function trialPager(offset, next, size) {
   return controls;
 }
 
-function renderTbsBatch(content, stats) {
-  const box = element("section", null, "tbs-batch");
-  box.append(element("h3", "Scientific review · " + stats.analyzed + " / " + stats.total));
-  const progress = element("progress");
-  progress.max = stats.total;
-  progress.value = stats.analyzed;
-  progress.setAttribute("aria-label", "Reports available");
-  box.append(progress);
-  const counts = values => Object.entries(values).map(([name, count]) =>
+function auditCounts(values) {
+  return Object.entries(values).map(([name, count]) =>
     name.replaceAll("_", " ") + " " + count).join(" · ");
-  box.append(element("p", counts(stats.verdicts)), element("p", counts(stats.categories), "metadata"),
+}
+
+function batchProgress(title, available, total) {
+  const box = element("section", null, "tbs-batch");
+  box.append(element("h3", title + " · " + available + " / " + total));
+  const progress = element("progress");
+  progress.max = total;
+  progress.value = available;
+  progress.setAttribute("aria-label", title + " reports available");
+  box.append(progress);
+  return box;
+}
+
+function renderTbsBatch(content, stats) {
+  const box = batchProgress("Scientific review", stats.analyzed, stats.total);
+  box.append(element("p", auditCounts(stats.verdicts)), element("p", auditCounts(stats.categories), "metadata"),
     element("p", "Full traces " + (stats.traces.complete || 0) + " / " + stats.analyzed +
       " · " + stats.trials + " trials · " + stats.events + " events"));
   for (const [name, rows] of [["Ability levels", stats.abilities], ["Risk evidence", stats.risks]]) {
     if (Object.keys(rows).length) box.append(trialText(name + " · task counts",
-      Object.entries(rows).sort().map(([axis, values]) => axis + "   " + counts(values)).join("\n"), true));
+      Object.entries(rows).sort().map(([axis, values]) => axis + "   " + auditCounts(values)).join("\n"), true));
   }
   content.append(box);
 }
@@ -58,16 +66,13 @@ function renderTbsBatch(content, stats) {
 function renderRunJobs(content, data) {
   if (data.trace_audit_summary) {
     const s = data.trace_audit_summary;
-    const counts = obj => Object.entries(obj).map(([k, v]) => k + " " + v).join(" · ");
     const rate = n => n == null ? "—" : (100 * n).toFixed(1) + "%";
-    const progress = element("progress");
-    progress.max = s.total;
-    progress.value = s.audited + (s.verdicts.skipped || 0);
-    progress.setAttribute("aria-label", "Trace audit reports available");
-    content.append(element("h3", "Trace audit · " + progress.value + " / " + s.total), progress,
-      element("p", counts(s.verdicts)), element("p", counts(s.primary), "metadata"),
+    const box = batchProgress("Trace audit", s.audited + (s.verdicts.skipped || 0), s.total);
+    box.append(
+      element("p", auditCounts(s.verdicts)), element("p", auditCounts(s.primary), "metadata"),
       element("p", "Effective success " + rate(s.effective.success_rate) +
         " · Task defects " + rate(s.defect_rate) + " · Environment failures " + rate(s.environment_rate)));
+    content.append(box);
   }
   if (data.tbs_summary) renderTbsBatch(content, data.tbs_summary);
   const list = element("div", null, "trial-list");

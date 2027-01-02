@@ -2,6 +2,8 @@
 
 Schedule with --cadence-minutes 1440. GITHUB_TOKEN needs issue read access.
 Use --owner for repo#number cards without a GitHub issue URL.
+For each Gen track, check the item from the most recently taken lead run.
+Shipru also reviews pull requests that have no issue, so its cards may name one; another source's card may not.
 """
 
 from __future__ import annotations
@@ -60,6 +62,8 @@ class _Card:
     issue: str
     state: str
     bad_pull: bool = False
+    #: When what the card says was last true, if that is earlier than its record: a lead run that ended says no more.
+    until: datetime | None = None
 
     @property
     def key(self) -> str:
@@ -129,7 +133,10 @@ def _cards(source: str, rows: list[_Row], owner: str | None) -> Iterator[_Card]:
             yield _Card(source, _issue(row, owner), stage, bad)
         elif source == "gen" and table == "lead_run":
             track = _text(row["track"])
-            stamp = _time(row.get("at", row.get("started", row.get("ran_at"))))
+            try:
+                stamp = _time(row["taken"])
+            except KeyError as exc:
+                raise ValueError("missing lead run time") from exc
             if track in latest and stamp == latest[track][0] and row["item"] != latest[track][1]["item"]:
                 conflicts.add(track)
             if track not in latest or stamp > latest[track][0]:
@@ -139,33 +146,37 @@ def _cards(source: str, rows: list[_Row], owner: str | None) -> Iterator[_Card]:
         raise ValueError("conflicting latest lead runs")
     for _, row in latest.values():
         if row["item"] is not None:
-            yield _Card(source, _issue(row, owner), "lead_run")
+            yield _Card(source, _issue(row, owner), "lead_run", until=_time(row["ended"]) if row.get("ended") else None)
 
 
-def _github(issue: str, token: str) -> str:
+def _github(issue: str, token: str) -> tuple[str, datetime | None, bool]:
+    """What is wrong with an open card for this issue, since when if that is known, and whether it is a pull request."""
     repo, number = issue.split("#")
     try:
         data, _ = api_json("GET", f"/repos/{repo}/issues/{number}", token)
     except HTTPError as exc:
         if exc.code not in (403, 404):
             raise
-        return f"cannot be read (HTTP {exc.code})"
+        return f"cannot be read (HTTP {exc.code})", None, False
     if not isinstance(data, dict):
         raise ValueError("missing issue")
     result = cast("_Row", data)
-    if type(result["number"]) is not int or result["number"] != int(number) or "pull_request" in result:
+    if type(result["number"]) is not int or result["number"] != int(number):
         raise ValueError("unexpected issue")
+    pull = "pull_request" in result
     if result["state"] == "open" and result["closed_at"] is None:
-        return ""
-    if result["state"] != "closed" or github_time(result["closed_at"]) is None:
+        return "", None, pull
+    closed = github_time(result["closed_at"])
+    if result["state"] != "closed" or closed is None:
         raise ValueError("invalid closure")
     reason = result["state_reason"]
     if reason not in ("completed", "not_planned", "duplicate", None):
         raise ValueError("invalid state reason")
-    return f"closed but shown open (state_reason={reason}, closed_at={result['closed_at']})"
+    return f"closed but shown open (state_reason={reason}, closed_at={result['closed_at']})", closed, pull
 
 
-_Board = dict[str, dict[str, str]]
+# Per issue, each card with its state and the time it speaks of: its record's, or the end of its lead run.
+_Board = dict[str, dict[str, tuple[str, datetime]]]
 
 
 def _measure(board: _Board, findings: dict[str, str], error: str, now: datetime, expires: dict[str, datetime]) -> Iterator[Measurement]:
@@ -179,9 +190,21 @@ def _measure(board: _Board, findings: dict[str, str], error: str, now: datetime,
         yield Measurement(key=key, state="attention", detail=detail, observed_at=now, final_at=now, max_age=_MAX_AGE)
     token = required_env("GITHUB_TOKEN")
     for issue, cards in board.items():
-        result = _github(issue, token)
-        for key, state in cards.items():
-            yield Measurement(key=key, state="attention" if result else "ok", detail=f"{state}: {result or 'open'}",
+        try:
+            fault, since, pull = _github(issue, token)
+        except (KeyError, TypeError, ValueError) as exc:  # one answer that can't be judged must not hide the other cards
+            for key in cards:
+                yield Measurement(key=key, state="unknown", detail=f"GitHub's answer can't be judged: {failure_location(exc)}",
+                                  observed_at=now, final_at=now, max_age=_MAX_AGE)
+            continue
+        for key, (state, written) in cards.items():
+            if pull and not key.startswith("shipru:"):
+                yield Measurement(key=key, state="attention", detail=f"{state}: names a pull request, not an issue",
+                                  observed_at=now, final_at=now, max_age=_MAX_AGE)
+                continue
+            # A card can't know of a closure that came after the time it speaks of.
+            bad = bool(fault) and (since is None or since <= written)
+            yield Measurement(key=key, state="attention" if bad else "ok", detail=f"{state}: {fault or 'open'}",
                               observed_at=now, final_at=now, max_age=_MAX_AGE)
 
 
@@ -227,7 +250,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     if card.issue not in board and len(board) == _LIMIT:
                         findings["limit"] = f"GitHub issue limit reached ({_LIMIT})"
                         continue
-                    board.setdefault(card.issue, {})[card.key] = card.state
+                    board.setdefault(card.issue, {})[card.key] = card.state, card.until or generated
         except Exception as exc:  # noqa: BLE001 - publish even a failed board read
             error = f"{source} record missing or unreadable: {failure_location(exc)}"
     if not board:

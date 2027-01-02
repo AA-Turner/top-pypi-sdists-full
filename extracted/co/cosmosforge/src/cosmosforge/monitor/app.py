@@ -205,7 +205,7 @@ def create_app(*, dsn, root, state_dir, password, live_interval=15, history_inte
         offset: Annotated[int, Query(ge=0, le=10**8)] = 0,
         since: Annotated[int | None, Query(ge=0, le=10**11)] = None,
         until: Annotated[int | None, Query(ge=0, le=10**11)] = None,
-        workload: Annotated[str | None, Query(pattern="^(review|rollout|tbs-analyze|trace-audit)$")] = None,
+        workload: Annotated[str | None, Query(pattern=f"^({'|'.join(source.WORKLOADS)})$")] = None,
         origin: Annotated[str | None, Query(pattern="^(user|cosmosforge|unresolved)$")] = None,
         owner: Annotated[str | None, Query(min_length=1, max_length=256)] = None,
         category: Annotated[str | None, Query(min_length=1, max_length=256)] = None,

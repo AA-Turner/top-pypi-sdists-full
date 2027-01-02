@@ -44,6 +44,7 @@ class RunAttachMixin:
         write_epoch: int | None = None,
         writer: dict | None = None,
         is_producer: bool = False,
+        is_launcher: bool = False,
         is_token_alone: bool = False,
     ) -> Run:
         """A live handle on an EXISTING run row (or id) in this process.
@@ -69,7 +70,10 @@ class RunAttachMixin:
 
         ``is_producer`` (RL samples): this process writes the run's data as a
         `rank` writer that is no torch rank, so its lease declares no world
-        size (review C4: closure would wait on every slot of one)."""
+        size (review C4: closure would wait on every slot of one).
+
+        ``is_launcher``: this process wraps a command (`probe exec <run> -- cmd`), so it is that run's launcher, as one
+        that opened the run is. All else an owner's attach does stays."""
         self._mark_run_process()
         data = self.get_run(run) if isinstance(run, str) else run
         armed_by_attach, reopened_from = False, None
@@ -87,10 +91,8 @@ class RunAttachMixin:
             session_id = session_id or str(uuid.uuid4())
             # ``writer``: the lease a reopen this process made already sent (a
             # resume keeps the role it reopened under, a launcher's included).
-            lease = writer or _writer_lease(
-                "rank" if is_producer or (attached and not self._attached_owns_verdict(data)) else "owner",
-                session_id,
-            )
+            role = "rank" if is_producer or (attached and not self._attached_owns_verdict(data)) else "owner"
+            lease = writer or _writer_lease("launcher" if is_launcher else role, session_id)
             if is_producer and writer is None:
                 lease.pop("world_size", None)
         if reopen_if_dead:
@@ -124,6 +126,7 @@ class RunAttachMixin:
         handle = self._wrap_run(
             data, heartbeat=heartbeat, attached=attached, session_id=session_id, lease=lease
         )
+        handle._is_producer = is_producer
         if reopened_from is not None:
             handle._reopened_from = reopened_from
         if lease is not None:
@@ -141,10 +144,11 @@ class RunAttachMixin:
                 body = {**lease, "write_epoch": handle.write_epoch or 1}
                 if attached:
                     body["attached"] = True
-                if writer is not None or reopened_from is not None:
+                if writer is not None or reopened_from is not None or is_producer:
                     # A reopen registered this lease: this beat refreshes it, so it says what the script can
                     # be asked (none yet); a beat without it reads as an SDK older than run commands. A first
-                    # attach registers the lease and says nothing, so an ask waits for `run.on` (agentic W&B W16).
+                    # attach registers the lease and says nothing, so an ask waits for `run.on` (agentic W&B W16). A
+                    # producer says at once that it is one: it may be over before its next beat.
                     body["capabilities"] = handle._get_command_capabilities()
                 answer = self.beat_writer(handle.id, session_id, body)
                 handle._note_lease_answer(answer)
@@ -206,6 +210,7 @@ class RunAttachMixin:
         session_id = str(writer["session_id"]) if writer is not None else str(uuid.uuid4())
         handle = self._wrap_run(data, heartbeat=True, attached=True, session_id=session_id, should_start_beat=False)
         handle._sends_terminal_status = False  # a producer's close is its lease release, never a status
+        handle._is_producer = writer is None
         registration = threading.Thread(target=_register_lease, args=(self, weakref.ref(handle), session_id, writer),
                                         name=f"probe-producer-lease-{run_id[:8]}", daemon=True)
         handle._lease_registration = registration  # a close can wait on it (`samples.producer.wait_for_lease`)
@@ -397,9 +402,10 @@ def _register_lease(client, handle_ref: weakref.ref, session_id: str, writer: di
             lease = _writer_lease("rank", session_id)
             lease.pop("world_size", None)  # a producer is no torch rank (review C4)
         handle._lease = lease
+        # What it is, at once: a producer that does not say so reads as a restart of a job that went quiet, for good.
+        body = {**lease, "write_epoch": handle.write_epoch or 1, "attached": True, "capabilities": handle._get_command_capabilities()}
         try:
-            handle._note_lease_answer(client.beat_writer(
-                handle.id, session_id, {**lease, "write_epoch": handle.write_epoch or 1, "attached": True}))
+            handle._note_lease_answer(client.beat_writer(handle.id, session_id, body))
         except Exception:  # noqa: BLE001 -- the beat loop's next beat registers it
             pass
     if getattr(handle, "_closed_status", None) is None and (is_leased or writer is None):

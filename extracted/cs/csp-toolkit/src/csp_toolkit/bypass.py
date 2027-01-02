@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
+from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import Path
 
 import httpx
 
-from .models import Finding, Policy, Severity, SourceType
+from .models import Finding, Policy, Severity, SourceScope, SourceType, parse_host_source
 from .parser import parse
 
 logger = logging.getLogger(__name__)
@@ -34,6 +36,33 @@ def _load_cdn_gadgets() -> dict:
 def _load_bypass_patterns() -> dict:
     with open(_DATA_DIR / "bypass_patterns.json") as f:
         return json.load(f)
+
+
+@lru_cache(maxsize=1)
+def _load_verification() -> dict:
+    with open(_DATA_DIR / "verification.json") as f:
+        return json.load(f)
+
+
+def _verification_note(key: str) -> str:
+    """When the maintainers last saw a database entry work.
+
+    Written by tools/check_bypass_db.py. Keys are ``domain/path`` for JSONP
+    endpoints and ``domain#library`` for gadgets.
+    """
+    entry = _load_verification().get(key)
+    if entry is None:
+        return "Database entry never verified."
+    if entry["status"] == "live":
+        return f"Database entry last verified: {entry['checked']}."
+    reason = {
+        "unreachable": "the host did not respond",
+        "unconfirmed": "the host responded, but not with the expected script",
+    }[entry["status"]]
+    note = f"Database entry not confirmed on {entry['checked']}: {reason}."
+    if entry.get("verified"):
+        note += f" It last worked on {entry['verified']}."
+    return note
 
 
 def find_bypasses(
@@ -76,7 +105,15 @@ def find_bypasses_header(
     header: str, *, check_live: bool = False, probe_delay: float = 0.0
 ) -> list[Finding]:
     """Convenience: parse a raw CSP header and find bypasses."""
-    return find_bypasses(parse(header), check_live=check_live, probe_delay=probe_delay)
+    from .parser import parse_list
+
+    policies = parse_list(header)
+    if not policies:
+        return find_bypasses(parse(header), check_live=check_live, probe_delay=probe_delay)
+    findings: list[Finding] = []
+    for policy in policies:
+        findings.extend(find_bypasses(policy, check_live=check_live, probe_delay=probe_delay))
+    return findings
 
 
 def check_domain_jsonp(domain: str) -> list[dict]:
@@ -93,49 +130,118 @@ def check_domain_gadgets(domain: str) -> list[dict]:
     return gadgets.get(domain, [])
 
 
+_DEFAULT_PORTS = (None, "*", "80", "443")
+
+
 def _domain_matches(source_host: str, db_domain: str) -> bool:
-    """Check if a CSP host source matches a database domain.
+    """Check if a CSP host source matches a database domain on the default port.
 
-    Handles wildcard matching: *.googleapis.com matches maps.googleapis.com
-    and also googleapis.com itself.
+    ``*.googleapis.com`` matches ``maps.googleapis.com`` but, as CSP specifies,
+    not ``googleapis.com`` itself. Paths are not considered here.
     """
-    source_lower = source_host.lower()
-    db_lower = db_domain.lower()
+    parts = parse_host_source(source_host)
+    if parts is None or parts.port not in _DEFAULT_PORTS:
+        return False
+    domain = db_domain.lower()
+    if parts.host.startswith("*."):
+        return domain.endswith(parts.host[1:])
+    return parts.host == domain
 
-    # Strip scheme if present
-    for prefix in ("https://", "http://"):
-        if source_lower.startswith(prefix):
-            source_lower = source_lower[len(prefix) :]
 
-    # Strip port if present
-    if ":" in source_lower:
-        source_lower = source_lower.rsplit(":", 1)[0]
+def _version(text: str) -> tuple[int, ...] | None:
+    match = re.search(r"\d+(?:\.\d+)+", text)
+    return tuple(int(n) for n in match.group().split(".")) if match else None
 
-    # Exact match
-    if source_lower == db_lower:
+
+def _path_allows(source: str, db_path: str | None, max_safe_version: str | None = None) -> bool:
+    """Check if the path in a CSP host source, if any, still admits *db_path*.
+
+    CSP ignores query strings, treats a trailing slash as a prefix, and anything
+    else as one exact file. Database paths may have ``*`` where a version goes.
+    A source pinned to a version at or above *max_safe_version* does not match.
+    """
+    parts = parse_host_source(source)
+    path = parts.path if parts else None
+    if path is None or path == "/":
         return True
+    if db_path is None:
+        return False
 
-    # Wildcard source (*.example.com) matches db domain (sub.example.com)
-    if source_lower.startswith("*."):
-        base = source_lower[2:]
-        if db_lower == base or db_lower.endswith("." + base):
-            return True
+    wanted = db_path.split("?", 1)[0].split("/")
+    allowed = path.split("/")
+    if path.endswith("/"):
+        allowed.pop()
+        if len(allowed) >= len(wanted):
+            return False
+    elif len(allowed) != len(wanted):
+        return False
 
-    # Exact source matches db domain that is a parent — e.g. source "maps.googleapis.com"
-    # should match db key "maps.googleapis.com" (handled above) but also we should check
-    # if source is a subdomain of a broader wildcard pattern in our matching logic.
-    # This is handled by the caller iterating all db keys.
+    for have, pattern in zip(allowed, wanted):
+        if not fnmatchcase(have, pattern):
+            return False
+        if "*" in pattern and max_safe_version:
+            pinned = _version(have)
+            if pinned is not None and pinned >= (_version(max_safe_version) or ()):
+                return False
+    return True
 
-    # Broader match: source "googleapis.com" covers db "maps.googleapis.com"
-    # (unlikely in practice but correct)
 
-    return False
+def _script_load_scopes(policy: Policy) -> list[SourceScope]:
+    """Source lists that can govern <script src>, the one CSP3 enforces first.
+
+    Lists with ``'strict-dynamic'`` are left out: browsers ignore their hosts and
+    schemes, so nothing in them can be used as a bypass.
+    """
+    return sorted(
+        (
+            scope
+            for scope in policy.source_scopes("script-src", "script-src-elem")
+            if not scope.has("'strict-dynamic'")
+        ),
+        key=lambda scope: bool(scope.overridden_by),
+    )
 
 
-def _get_script_host_sources(policy: Policy) -> list[str]:
-    """Extract all host source values from script-src (with default-src fallback)."""
-    sources = policy.effective_sources("script-src")
-    return [s.raw for s in sources if s.source_type == SourceType.HOST]
+def _get_script_host_sources(policy: Policy) -> list[tuple[SourceScope, str]]:
+    """Host sources that can load scripts, each with the directive it came from.
+
+    A host listed in both script-src and script-src-elem is returned once, for
+    the directive that governs, so it is neither reported nor probed twice.
+    """
+    hosts: dict[str, tuple[SourceScope, str]] = {}
+    for scope in _script_load_scopes(policy):
+        for source in scope.sources:
+            if source.source_type == SourceType.HOST:
+                hosts.setdefault(source.raw.lower(), (scope, source.raw))
+    return list(hosts.values())
+
+
+def _open_https_script_scopes(policy: Policy) -> list[tuple[SourceScope, str]]:
+    """Script-load scopes that allow every HTTPS origin, with the token that does so.
+
+    ``https:``, ``http:`` (which also matches HTTPS URLs), ``*``, and host
+    wildcards such as ``https://*`` admit every host in the JSONP/CDN databases.
+    """
+    opened: list[tuple[SourceScope, str]] = []
+    for scope in _script_load_scopes(policy):
+        token = None
+        for source in scope.sources:
+            raw = source.raw.lower()
+            if source.source_type == SourceType.WILDCARD or raw == "*":
+                token = source.raw
+                break
+            parts = parse_host_source(source.raw)
+            if raw in ("https:", "http:") or (
+                parts is not None
+                and parts.host == "*"
+                # The database endpoints are all served on the default HTTPS port.
+                and parts.port in _DEFAULT_PORTS
+                and parts.path in (None, "/")
+            ):
+                token = source.raw
+        if token is not None:
+            opened.append((scope, token))
+    return opened
 
 
 # --- Individual bypass checks ---
@@ -146,25 +252,38 @@ def _check_jsonp_bypasses(policy: Policy) -> list[Finding]:
     findings = []
     endpoints_db = _load_jsonp_endpoints()
     hosts = _get_script_host_sources(policy)
+    seen: set[tuple[str, str, str]] = set()
 
-    for host in hosts:
+    def add_jsonp(scope: SourceScope, host: str, db_domain: str, endpoints: list) -> None:
+        for ep in endpoints:
+            key = (scope.directive, db_domain, ep["path"])
+            if key in seen:
+                continue
+            seen.add(key)
+            findings.append(
+                scope.finding(
+                    severity=Severity.HIGH,
+                    title=f"JSONP bypass via {db_domain}",
+                    description=(
+                        f"The whitelisted source '{host}' matches {db_domain} which has "
+                        f"a known JSONP endpoint: {ep['path']}\n"
+                        f"Notes: {ep['notes']}\n\n"
+                        f"Payload: <script src='https://{db_domain}{ep['path'].replace('CALLBACK', 'alert(document.domain)//')}'></script>\n\n"
+                        f"{_verification_note(db_domain + ep['path'])}"
+                    ),
+                    bypass_type="jsonp",
+                )
+            )
+
+    for scope, host in hosts:
         for db_domain, endpoints in endpoints_db.items():
             if _domain_matches(host, db_domain):
-                for ep in endpoints:
-                    findings.append(
-                        Finding(
-                            severity=Severity.HIGH,
-                            title=f"JSONP bypass via {db_domain}",
-                            description=(
-                                f"The whitelisted source '{host}' matches {db_domain} which has "
-                                f"a known JSONP endpoint: {ep['path']}\n"
-                                f"Notes: {ep['notes']}\n\n"
-                                f"Payload: <script src='https://{db_domain}{ep['path'].replace('CALLBACK', 'alert(document.domain)//')}'></script>"
-                            ),
-                            directive="script-src",
-                            bypass_type="jsonp",
-                        )
-                    )
+                reachable = [ep for ep in endpoints if _path_allows(host, ep["path"])]
+                add_jsonp(scope, host, db_domain, reachable)
+
+    for scope, token in _open_https_script_scopes(policy):
+        for db_domain, endpoints in endpoints_db.items():
+            add_jsonp(scope, token, db_domain, endpoints)
     return findings
 
 
@@ -173,50 +292,67 @@ def _check_cdn_gadgets(policy: Policy) -> list[Finding]:
     findings = []
     gadgets_db = _load_cdn_gadgets()
     hosts = _get_script_host_sources(policy)
+    seen: set[tuple[str, str, str]] = set()
 
-    for host in hosts:
+    def add_gadgets(scope: SourceScope, host: str, db_domain: str, gadgets: list) -> None:
+        for gadget in gadgets:
+            key = (scope.directive, db_domain, gadget["library"])
+            if key in seen:
+                continue
+            seen.add(key)
+            version_info = ""
+            if gadget.get("max_safe_version"):
+                version_info = f" (versions < {gadget['max_safe_version']})"
+
+            findings.append(
+                scope.finding(
+                    severity=Severity.HIGH,
+                    title=f"Script gadget: {gadget['library']} on {db_domain}{version_info}",
+                    description=(
+                        f"The whitelisted source '{host}' matches {db_domain} which hosts "
+                        f"{gadget['library']}.\n"
+                        f"Technique: {gadget['technique']}\n"
+                        f"Payload: {gadget['payload']}\n"
+                        f"Notes: {gadget['notes']}\n\n"
+                        f"{_verification_note(db_domain + '#' + gadget['library'])}"
+                    ),
+                    bypass_type="cdn_gadget",
+                    references=gadget.get("references", []),
+                )
+            )
+
+    for scope, host in hosts:
         for db_domain, gadgets in gadgets_db.items():
             if _domain_matches(host, db_domain):
-                for gadget in gadgets:
-                    version_info = ""
-                    if gadget.get("max_safe_version"):
-                        version_info = f" (versions < {gadget['max_safe_version']})"
+                reachable = [
+                    g
+                    for g in gadgets
+                    if _path_allows(host, g["vulnerable_path"], g.get("max_safe_version"))
+                ]
+                add_gadgets(scope, host, db_domain, reachable)
 
-                    findings.append(
-                        Finding(
-                            severity=Severity.HIGH,
-                            title=f"Script gadget: {gadget['library']} on {db_domain}{version_info}",
-                            description=(
-                                f"The whitelisted source '{host}' matches {db_domain} which hosts "
-                                f"{gadget['library']}.\n"
-                                f"Technique: {gadget['technique']}\n"
-                                f"Payload: {gadget['payload']}\n"
-                                f"Notes: {gadget['notes']}"
-                            ),
-                            directive="script-src",
-                            bypass_type="cdn_gadget",
-                            references=gadget.get("references", []),
-                        )
-                    )
+    for scope, token in _open_https_script_scopes(policy):
+        for db_domain, gadgets in gadgets_db.items():
+            add_gadgets(scope, token, db_domain, gadgets)
     return findings
 
 
 def _check_data_uri_bypass(policy: Policy) -> list[Finding]:
-    """Provide concrete bypass payloads if data: is in script-src."""
-    sources = policy.effective_sources("script-src")
-    if any(s.raw.lower() == "data:" for s in sources):
+    """Provide concrete bypass payloads if data: can load scripts."""
+    for scope in _script_load_scopes(policy):
+        if not scope.has("data:"):
+            continue
         patterns = _load_bypass_patterns()
         pattern = patterns.get("data_uri_script", {})
         payloads = pattern.get("payloads", [])
         return [
-            Finding(
+            scope.finding(
                 severity=Severity.CRITICAL,
                 title="data: URI script injection bypass",
                 description=(
-                    "data: in script-src allows direct script injection.\n\n"
+                    f"data: in {scope.directive} allows direct script injection.\n\n"
                     "Payloads:\n" + "\n".join(f"  {p}" for p in payloads)
                 ),
-                directive="script-src",
                 bypass_type="data_uri",
             )
         ]
@@ -224,21 +360,21 @@ def _check_data_uri_bypass(policy: Policy) -> list[Finding]:
 
 
 def _check_blob_uri_bypass(policy: Policy) -> list[Finding]:
-    """Provide concrete bypass payloads if blob: is in script-src."""
-    sources = policy.effective_sources("script-src")
-    if any(s.raw.lower() == "blob:" for s in sources):
+    """Provide concrete bypass payloads if blob: can load scripts."""
+    for scope in _script_load_scopes(policy):
+        if not scope.has("blob:"):
+            continue
         patterns = _load_bypass_patterns()
         pattern = patterns.get("blob_uri_script", {})
         payloads = pattern.get("payloads", [])
         return [
-            Finding(
+            scope.finding(
                 severity=Severity.HIGH,
                 title="blob: URI script injection bypass",
                 description=(
-                    "blob: in script-src allows blob-based script creation (requires existing JS execution).\n\n"
+                    f"blob: in {scope.directive} allows blob-based script creation (requires existing JS execution).\n\n"
                     "Payloads:\n" + "\n".join(f"  {p}" for p in payloads)
                 ),
-                directive="script-src",
                 bypass_type="blob_uri",
             )
         ]
@@ -311,10 +447,6 @@ def _check_unsafe_inline_csp2_bypass(policy: Policy) -> list[Finding]:
 
 _ARBITRARY_HOSTING_DOMAINS = frozenset(
     {
-        "raw.githubusercontent.com",
-        "cdn.rawgit.com",
-        "rawgit.com",
-        "gist.githubusercontent.com",
         "pastebin.com",
         "paste.ee",
         "ideone.com",
@@ -337,19 +469,20 @@ def _check_arbitrary_hosting_bypass(policy: Policy) -> list[Finding]:
     """Flag domains where anyone can host arbitrary JS."""
     findings = []
     hosts = _get_script_host_sources(policy)
+    seen: set[tuple[str, str]] = set()
 
-    for host in hosts:
-        host_lower = host.lower()
-        for prefix in ("https://", "http://"):
-            if host_lower.startswith(prefix):
-                host_lower = host_lower[len(prefix) :]
-        if ":" in host_lower:
-            host_lower = host_lower.rsplit(":", 1)[0]
+    for scope, host in hosts:
+        parts = parse_host_source(host)
+        # A path limits the source to one project, which others cannot publish to.
+        if parts is None or parts.path not in (None, "/"):
+            continue
+        host_lower = parts.host
 
         for domain in _ARBITRARY_HOSTING_DOMAINS:
             if host_lower == domain or host_lower.endswith("." + domain):
+                seen.add((scope.directive, domain))
                 findings.append(
-                    Finding(
+                    scope.finding(
                         severity=Severity.CRITICAL,
                         title=f"Arbitrary JS hosting on {domain}",
                         description=(
@@ -357,32 +490,49 @@ def _check_arbitrary_hosting_bypass(policy: Policy) -> list[Finding]:
                             f"where anyone can host arbitrary content. An attacker can host malicious "
                             f"JS on this domain and load it via the CSP whitelist."
                         ),
-                        directive="script-src",
                         bypass_type="arbitrary_hosting",
                     )
                 )
                 break  # One finding per host
 
     # Also check wildcard patterns
-    for host in hosts:
-        host_lower = host.lower()
-        if host_lower.startswith("*."):
-            base = host_lower[2:]
+    for scope, host in hosts:
+        parts = parse_host_source(host)
+        if parts is not None and parts.host.startswith("*.") and parts.path in (None, "/"):
+            base = parts.host[2:]
             for domain in _ARBITRARY_HOSTING_DOMAINS:
                 if domain == base or domain.endswith("." + base):
+                    seen.add((scope.directive, domain))
                     findings.append(
-                        Finding(
+                        scope.finding(
                             severity=Severity.CRITICAL,
                             title=f"Wildcard '{host}' covers arbitrary hosting domain {domain}",
                             description=(
-                                f"The wildcard source '{host}' in script-src covers {domain}, "
+                                f"The wildcard source '{host}' in {scope.directive} covers {domain}, "
                                 f"where anyone can host arbitrary content."
                             ),
-                            directive="script-src",
                             bypass_type="arbitrary_hosting",
                         )
                     )
                     break
+
+    for scope, token in _open_https_script_scopes(policy):
+        for domain in sorted(_ARBITRARY_HOSTING_DOMAINS):
+            if (scope.directive, domain) in seen:
+                continue
+            seen.add((scope.directive, domain))
+            findings.append(
+                scope.finding(
+                    severity=Severity.CRITICAL,
+                    title=f"Arbitrary JS hosting on {domain}",
+                    description=(
+                        f"The whitelisted source '{token}' allows loading scripts from {domain}, "
+                        f"where anyone can host arbitrary content. An attacker can host malicious "
+                        f"JS on this domain and load it via the CSP whitelist."
+                    ),
+                    bypass_type="arbitrary_hosting",
+                )
+            )
 
     return findings
 

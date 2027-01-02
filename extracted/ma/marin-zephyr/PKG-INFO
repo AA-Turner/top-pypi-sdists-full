@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: marin-zephyr
-Version: 0.2.590.dev53147639098
+Version: 0.2.594.dev53300372845
 Summary: Lightweight dataset library for distributed data processing
 Requires-Python: <3.14,>=3.12
 Requires-Dist: braceexpand>=0.1.0
@@ -8,9 +8,9 @@ Requires-Dist: click>=8.0
 Requires-Dist: cloudpickle>=3.0
 Requires-Dist: fsspec>=2023.1.0
 Requires-Dist: humanfriendly>=10.0
-Requires-Dist: marin-fray==0.2.590.dev53147639098
-Requires-Dist: marin-iris==0.2.590.dev53147639098
-Requires-Dist: marin-rigging==0.2.590.dev53147639098
+Requires-Dist: marin-fray==0.2.594.dev53300372845
+Requires-Dist: marin-iris==0.2.594.dev53300372845
+Requires-Dist: marin-rigging==0.2.594.dev53300372845
 Requires-Dist: msgspec>=0.18.0
 Requires-Dist: numpy>=2.0
 Requires-Dist: polars>=1.41.0

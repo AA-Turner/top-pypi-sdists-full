@@ -25,9 +25,6 @@ def network_figure(unit_commitment_input: UnitCommitmentInput, results: Results,
     full it is.
     """
     network = unit_commitment_input.network
-    if network is None or results.line_flow is None:
-        msg = "The plan has no network to draw"
-        raise ValueError(msg)
     # The buses are drawn evenly around a circle, the first one at the top.
     around_circle = np.pi / 2 - 2 * np.pi * np.arange(network.n_buses) / network.n_buses
     x, y = np.cos(around_circle), np.sin(around_circle)

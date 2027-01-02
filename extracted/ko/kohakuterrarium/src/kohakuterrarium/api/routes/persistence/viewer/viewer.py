@@ -23,6 +23,7 @@ from fastapi.responses import Response
 
 import kohakuterrarium.studio.persistence.viewer.diff as _diff
 from kohakuterrarium.api.answers.file_answer import attachment, raw_file_answer
+from kohakuterrarium.api.caller.asked_call import asked_call
 from kohakuterrarium.api.caller.session_folders import (
     SessionFolders,
     get_session_folders,
@@ -34,9 +35,13 @@ from kohakuterrarium.api.routes.persistence._executor import (
 from kohakuterrarium.api.routes.persistence.saved_parts import (
     first_that_has,
     member_files_or_404,
+    parts_or_404,
     read_part,
+    read_whole,
+    whole_or_404,
 )
 from kohakuterrarium.api.routes.persistence.viewer.cluster_merge import (
+    as_removed,
     merge_exchanges,
     merge_exports,
     merge_summary,
@@ -44,10 +49,12 @@ from kohakuterrarium.api.routes.persistence.viewer.cluster_merge import (
     merge_turns,
 )
 from kohakuterrarium.api.routing import Router
+from kohakuterrarium.errors import NotFoundError
 from kohakuterrarium.session.machines.holder import MIRROR_FOLDER
 from kohakuterrarium.studio.persistence.session_index import (
     get_session_index_default,
 )
+from kohakuterrarium.studio.persistence.teams.teams import Part, in_removed
 from kohakuterrarium.studio.persistence.viewer.paths import normalize_session_stem
 from kohakuterrarium.terrarium.service.service import TerrariumService
 from kohakuterrarium.utils.deferred import deferred
@@ -56,6 +63,7 @@ known_as = deferred("kohakuterrarium.studio.persistence.files.known_as:known_as"
 raw_file = deferred("kohakuterrarium.studio.persistence.files.raw:raw_file")
 whole_file = deferred("kohakuterrarium.studio.persistence.files.raw:whole_file")
 read_view = deferred("kohakuterrarium.studio.persistence.viewer.views:read_view")
+views_of = deferred("kohakuterrarium.studio.persistence.teams.left:views_of")
 
 router = Router()
 
@@ -69,38 +77,61 @@ async def session_view(
     *,
     merge: Callable[[list[tuple[str, Any]]], Any] | None = None,
     member_args: dict[str, Any] | None = None,
+    removed_args: dict[str, Any] | None = None,
+    with_removed: bool = True,
 ) -> Any:
-    """A view of a running or saved session, of all machines of its team.
+    """A view of a running or saved session, of all machines of its team, and of who was
+    removed from it there.
 
     ``merge`` joins the views of a team, built with ``member_args`` where they
-    differ. A part that cannot be read, or has no such agent, is left out. Without
-    ``merge`` it is the view of one agent, and the first part that has it answers.
+    differ, and ``removed_args`` more for who was removed. A part that cannot be read, or
+    has no such agent, is left out. Without ``merge`` it is the view of one agent, and the
+    first part that has it answers, one that was removed when no other has.
     """
-    members = await member_files_or_404(session_name, service, folders)
-    alone = len(members) == 1
+    look = whole_or_404 if with_removed else parts_or_404
+    every = await look(session_name, service, folders)
+    members = [part for part in every if part.path is not None and not part.removed]
+    removed = [part for part in every if part.removed]
+    key = "parent" if args.get("parent") else "agent"
+    chosen = args.get(key) or ""
+    if (one := in_removed(chosen, removed)) is not None:
+        return await _of_removed(one[0], view, {**args, key: one[1]})
+    if chosen:
+        own = chosen.partition(":")[0]
+        named, removed = [part for part in removed if own in part.creatures], []
+    else:
+        named = []
+    alone, single = len(members) + len(removed) == 1, len(members) == 1
     asked = args if alone or member_args is None else member_args
 
-    def ask(name: str, path: Path) -> Any:
-        read = partial(read_view, path, view, asked)
-        return read_part(
-            service, name, "sessions.view", {"view": view, "args": asked}, path, read
-        )
+    def ask(part: Part) -> Any:
+        name = session_name if single else part.name
+        read = partial(read_view, part.path, view, asked)
+        told = {"view": view, "args": asked}
+        return read_part(service, name, "sessions.view", told, part.path, read)
 
-    if alone:
-        return await ask(session_name, members[0][1])
-    if merge is None:
-        return await first_that_has([partial(ask, *member) for member in members])
-    answers = await asyncio.gather(
-        *(ask(name, path) for name, path in members), return_exceptions=True
-    )
+    if merge is None or alone:
+        return await first_that_has(
+            [partial(ask, part) for part in members]
+            + [partial(_of_removed, part, view, args) for part in reversed(named)]
+        )
+    answers = await asyncio.gather(*map(ask, members), return_exceptions=True)
     found = [
-        (name, answer)
-        for (name, _path), answer in zip(members, answers, strict=True)
+        (part.name, answer)
+        for part, answer in zip(members, answers, strict=True)
         if not isinstance(answer, BaseException)
     ]
     if not found:
         raise answers[0]
-    return merge(found)
+    gone = {**asked, **(removed_args or {})}
+    left = await asyncio.to_thread(views_of, removed, view, gone)
+    return merge(found + [(part.name, as_removed(one, part)) for part, one in left])
+
+
+async def _of_removed(part: Part, view: str, args: dict[str, Any]) -> Any:
+    """A view of who was removed on another machine, with the names it has in the team."""
+    read = partial(read_view, part.path, view, args)
+    return as_removed(await asyncio.to_thread(read_whole, [part.path], read), part)
 
 
 @router.get("/{session_name}/tree")
@@ -130,6 +161,23 @@ async def get_session_tree(
         "nodes": [*tree["nodes"], *merged],
         "edges": [*tree["edges"], *edges],
     }
+
+
+@router.get("/{session_name}/calls/{job_id}")
+async def get_session_call(
+    session_name: str,
+    job_id: str,
+    agent: str,
+    which: dict[str, Any] = Depends(asked_call),
+    service: TerrariumService = Depends(get_service),
+    folders: SessionFolders = Depends(get_session_folders),
+) -> dict[str, Any]:
+    """One call with all of its arguments and its result, or a piece of its whole output."""
+    asked = {"agent": agent, "job_id": job_id, **which}
+    try:
+        return await session_view(service, folders, session_name, "call", asked)
+    except NotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 def _say_titles(folders: SessionFolders, nodes: list[dict[str, Any]]) -> None:
@@ -181,6 +229,7 @@ async def get_session_summary(
         view,
         args,
         merge=lambda parts: merge_summary(parts, session_name),
+        removed_args={"gone": True} if only else None,
     )
 
 
@@ -201,6 +250,7 @@ async def get_session_exchanges(
         "exchanges",
         args,
         merge=lambda parts: merge_exchanges(parts, session_name),
+        with_removed=False,
     )
 
 
@@ -297,19 +347,24 @@ async def _messages(
     agent: str | None,
 ) -> tuple:
     """One side of a comparison: ``(messages, session name, agent)``."""
-    members = await member_files_or_404(session_name, service, folders)
+    parts = await whole_or_404(session_name, service, folders)
+    if (one := in_removed(agent, parts)) is not None:
+        part, own = one
+        read = partial(_diff._load_messages, part.path, own)
+        return await asyncio.to_thread(read_whole, [part.path], read)
+    members = [part for part in parts if part.path is not None and not part.removed]
     return await first_that_has(
         [
             partial(
                 read_part,
                 service,
-                name if len(members) > 1 else session_name,
+                part.name if len(members) > 1 else session_name,
                 "sessions.messages",
                 {"agent": agent},
-                path,
-                partial(_diff._load_messages, path, agent),
+                part.path,
+                partial(_diff._load_messages, part.path, agent),
             )
-            for name, path in members
+            for part in members
         ]
     )
 

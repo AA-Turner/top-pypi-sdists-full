@@ -3,15 +3,23 @@
 from xdsl.ir import Dialect
 from xdsl.irdl import (
     AttrSizedOperandSegments,
+    AttrSizedRegionSegments,
     AttrSizedResultSegments,
+    AttrSizedSuccessorSegments,
     IRDLOperation,
     irdl_op_definition,
     operand_def,
     opt_operand_def,
+    opt_region_def,
     opt_result_def,
+    opt_successor_def,
+    region_def,
     result_def,
+    successor_def,
     var_operand_def,
+    var_region_def,
     var_result_def,
+    var_successor_def,
 )
 from xdsl.utils.dialect_stub import DialectStubGenerator
 
@@ -28,7 +36,20 @@ class VariadicityOp(IRDLOperation):
     optional_result = opt_result_def()
     variadic_result = var_result_def()
 
-    irdl_options = (AttrSizedOperandSegments(), AttrSizedResultSegments())
+    required_region = region_def("single_block")
+    optional_region = opt_region_def("single_block")
+    variadic_region = var_region_def("single_block")
+
+    required_successor = successor_def()
+    optional_successor = opt_successor_def()
+    variadic_successor = var_successor_def()
+
+    irdl_options = (
+        AttrSizedOperandSegments(),
+        AttrSizedResultSegments(),
+        AttrSizedRegionSegments(),
+        AttrSizedSuccessorSegments(),
+    )
 
 
 if __name__ == "__main__":
@@ -42,3 +63,9 @@ if __name__ == "__main__":
 # CHECK-NEXT:      required_result : OpResult
 # CHECK-NEXT:      optional_result : OptOpResult
 # CHECK-NEXT:      variadic_result : VarOpResult
+# CHECK:           required_region : Region
+# CHECK-NEXT:      optional_region : OptRegion
+# CHECK-NEXT:      variadic_region : VarRegion
+# CHECK-NEXT:      required_successor : Successor
+# CHECK-NEXT:      optional_successor : OptSuccessor
+# CHECK-NEXT:      variadic_successor : VarSuccessor

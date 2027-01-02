@@ -11,6 +11,7 @@ from probe.generated.api_paths import (
     SESSION_MEDIA_BY_SHA256,
     SESSION_MEDIA_BY_SHA256_CONTENT,
     SESSION_MESSAGES,
+    SESSION_MESSAGES_SENT,
     SESSION_RUN_ALERTS,
     SESSION_SUBSCRIPTIONS,
     SESSION_TRAJECTORY,
@@ -127,6 +128,12 @@ class SessionsMixin:
         sent once Probe is back and said once however often it is resent
         (None; outbox T9.20). A refusal raises."""
         return self.send("POST", SESSION_MESSAGES.format(session_id=session_id), {"body": body}, raise_permanent=True)
+
+    def list_session_messages(self, session_id: str) -> dict:
+        """``GET /v1/sessions/{id}/messages/sent`` -- the newest 20 messages sent to one of your chats, newest
+        first, by anyone: each with its ``sender``, ``state`` and the agent's ``answer``. A chat you may not read
+        has ``can_send`` false, its ``reason`` and no messages."""
+        return self.transport.get(SESSION_MESSAGES_SENT.format(session_id=session_id))
 
     def delete_session(self, session_id: str, *, dry_run: bool = False) -> dict:
         """``DELETE /v1/sessions/{id}`` -- delete one of your captured sessions

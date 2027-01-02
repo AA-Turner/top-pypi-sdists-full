@@ -4,12 +4,13 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
+from .grid_row_sort_in_by import GridRowSortInBy
 
 
 class GridRowSortIn(UniversalBaseModel):
-    by: str = pydantic.Field()
+    by: GridRowSortInBy = pydantic.Field()
     """
-    A criterion's or column's id, `title`, or `position` for the order rows were found in.
+    `position` for the order rows were found in, a criterion's or column's id, or what the row says of itself: `title`, `row.url` (its address, compared without `https://` and `www.`), `row.description` or, for a person, `row.company` and `row.job_title`, where they work now as far as the search service knows.
     """
 
     descending: typing.Optional[bool] = pydantic.Field(default=None)

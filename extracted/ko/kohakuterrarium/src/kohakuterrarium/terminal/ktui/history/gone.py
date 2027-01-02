@@ -4,7 +4,6 @@ import asyncio
 from collections.abc import Mapping
 from functools import partial
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote
 
 from kohakutui.ui import Node, Scroll
 
@@ -24,6 +23,7 @@ from kohakuterrarium.terminal.ktui.view.transcript import Transcript
 from kohakuterrarium.terminal.ktui.view.view import CreatureView
 from kohakuterrarium.terminal.ktui.words import say
 from kohakuterrarium.utils.logging import get_logger
+from kohakuterrarium.utils.network.address import named
 
 if TYPE_CHECKING:
     from kohakuterrarium.terminal.ktui.shell.shell import KtuiShell
@@ -68,10 +68,25 @@ class Gone:
     async def recall(self) -> None:
         """Read from the record of the session who left it before ktui was there."""
         try:
-            for one in await self._recorded():
-                self._used.setdefault(one["name"], _of_record(one))
+            for one in reversed(await self._recorded()):
+                self._used.setdefault(self._name_of(one), _of_record(one))
         except Exception as e:
             logger.debug("creatures that left could not be read", error=str(e))
+
+    def _name_of(self, one: Mapping[str, Any]) -> str:
+        """What to call one of the record, the newest first: one that worked on another
+        machine is recorded apart, and others may have had its name before it."""
+        shown = one.get("shown") or one["name"]
+        if shown == one["name"]:
+            return shown
+        name, number = shown, 1
+        here = {entry.view.name for entry in self.shell.entries.values()}
+        known = self._recorded_as
+        while name in here or known.get(name, shown) not in (shown, one["name"]):
+            number += 1
+            name = f"{shown} ({number})"
+        known[name] = one["name"]
+        return name
 
     async def read(self, name: str) -> None:
         """Show the conversation of one that left over the input; esc closes it."""
@@ -113,7 +128,7 @@ class Gone:
         engine = self.shell.engine
         if getattr(engine, "keeps_running", False):
             session, held = engine.session, RemoteHistory()
-            path = f"/api/sessions/{session.session_id}/history/{quote(name, safe='')}"
+            path = f"/api/sessions/{named(session.session_id)}/history/{named(name)}"
 
             async def ask(before: str | None) -> dict:
                 where = {"before": before} if before else {}
@@ -131,7 +146,7 @@ class Gone:
         engine = self.shell.engine
         if getattr(engine, "keeps_running", False):
             session = engine.session
-            path = f"/api/sessions/{session.session_id}/summary"
+            path = f"/api/sessions/{named(session.session_id)}/summary"
             return (await session.get(path, only="subagents") or {}).get("left") or []
         store = getattr(self.shell.focused.agent, "session_store", None)
         if store is None:

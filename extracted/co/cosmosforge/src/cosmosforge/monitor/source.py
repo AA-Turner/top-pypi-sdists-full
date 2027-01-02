@@ -5,12 +5,15 @@ import subprocess
 import time
 from contextlib import contextmanager
 
+from cosmosforge.core.internal_analysis import EVIDENCE_CHECKS
+
 ACTIVE_LIMIT = 150
 HISTORY_LIMIT = 250
 TERMINAL = "state IN ('done', 'error', 'cancelled')"
-WORKLOAD = """CASE WHEN kind = 'rollout' THEN 'rollout'
-    WHEN settings->'checks' ? 'trace-audit' THEN 'trace-audit'
-    WHEN settings->'checks' ? 'tbs-analyze' THEN 'tbs-analyze' ELSE 'review' END"""
+WORKLOADS = ("review", "rollout", *EVIDENCE_CHECKS)
+WORKLOAD = "CASE WHEN kind = 'rollout' THEN 'rollout' " + " ".join(
+    f"WHEN settings->'checks' ? '{name}' THEN '{name}'" for name in reversed(EVIDENCE_CHECKS)
+) + " ELSE 'review' END"
 COLUMNS = f"""
     run_id, task_id, owner, kind, state, {WORKLOAD} AS workload,
     settings->>'backend' AS backend, settings->>'k8s' AS k8s,

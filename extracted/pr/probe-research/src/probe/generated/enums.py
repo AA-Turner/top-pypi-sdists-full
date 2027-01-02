@@ -277,6 +277,17 @@ class AnchorLevel(StrEnum):
     project = 'project'
 
 
+class AnswerReasonState(StrEnum):
+    """
+    What can be said of why an agent answered an `until_read` message as it did.
+    """
+
+    given = 'given'
+    none = 'none'
+    erased = 'erased'
+    unreadable = 'unreadable'
+
+
 class AnswerStyle(StrEnum):
     simple = 'simple'
     verbose = 'verbose'
@@ -1459,6 +1470,18 @@ class EpisodeTrendAxis(StrEnum):
     step = 'step'
 
 
+class EvalColumn(StrEnum):
+    """
+    Sortable columns of an evaluation list.
+    """
+
+    name = 'name'
+    version = 'version'
+    dataset = 'dataset'
+    runs = 'runs'
+    updated = 'updated'
+
+
 class ContentType(StrEnum):
     string = 'string'
     object = 'object'
@@ -1907,6 +1930,10 @@ class InviteStatus(StrEnum):
 
 
 class JobEndKind(StrEnum):
+    """
+    How a job on a machine ended. One the machine took with it has `SilenceReason`'s word for what ended the machine.
+    """
+
     finished = 'finished'
     failed = 'failed'
     out_of_ram = 'out_of_ram'
@@ -1917,6 +1944,8 @@ class JobEndKind(StrEnum):
     requeued = 'requeued'
     canceled = 'canceled'
     machine_failed = 'machine_failed'
+    taken_back = 'taken_back'
+    machine_shut_down = 'machine_shut_down'
     machine_restarted = 'machine_restarted'
     other = 'other'
     unknown = 'unknown'
@@ -2371,16 +2400,6 @@ class MatchSource(StrEnum):
     structured = 'structured'
 
 
-class MessageAnswer(StrEnum):
-    """
-    A session's answer to an agent's message (`agent_session_messages.answer`, 0559).
-    """
-
-    accept = 'accept'
-    decline = 'decline'
-    done = 'done'
-
-
 class MessageCode(StrEnum):
     """
     The wire `code`s a client may key on. OPEN on the wire: an unknown code still shows its text.
@@ -2396,6 +2415,16 @@ class MessageCode(StrEnum):
     maintenance = 'maintenance'
     incident = 'incident'
     announcement = 'announcement'
+
+
+class MessageDecision(StrEnum):
+    """
+    What the agent says it does with a message (`probe session answer`). The first answer stands.
+    """
+
+    accept = 'accept'
+    decline = 'decline'
+    done = 'done'
 
 
 class MessageLevel(StrEnum):
@@ -2602,6 +2631,15 @@ class NoteSource(StrEnum):
     daemon = 'daemon'
 
 
+class NoticeDelivery(StrEnum):
+    """
+    How a staff message reaches people.
+    """
+
+    shown = 'shown'
+    until_read = 'until_read'
+
+
 class NoticeSource(StrEnum):
     """
     The cloud whose metadata server gave the preemption notice.
@@ -2610,6 +2648,16 @@ class NoticeSource(StrEnum):
     gcp = 'gcp'
     aws = 'aws'
     azure = 'azure'
+
+
+class NoticeState(StrEnum):
+    """
+    Where a staff message is in its time.
+    """
+
+    scheduled = 'scheduled'
+    running = 'running'
+    ended = 'ended'
 
 
 class NoticeSurface(StrEnum):
@@ -3858,6 +3906,7 @@ class SenderKind(StrEnum):
     compute = 'compute'
     supervisor = 'supervisor'
     thread = 'thread'
+    probe = 'probe'
 
 
 class Smoothing(StrEnum):
@@ -3875,12 +3924,6 @@ class XAxis(StrEnum):
     step = 'step'
     wall_clock = 'wall_clock'
     relative = 'relative'
-
-
-class Decision2(StrEnum):
-    accept = 'accept'
-    decline = 'decline'
-    done = 'done'
 
 
 class SessionOrder(StrEnum):
@@ -4121,8 +4164,8 @@ class SummaryState(StrEnum):
 
 class SwitchedBy(StrEnum):
     """
-    Who turned transcripts off: a person at a terminal, a coding agent (no terminal), an old desktop app
-    (`app`, still readable on stored rows).
+    Who turned transcripts off, on the rows and markers older CLIs wrote (nothing turns only that off any more): a
+    person at a terminal, a coding agent, an old desktop app (`app`).
     """
 
     person = 'person'
@@ -4309,7 +4352,8 @@ class TokenEndResult(StrEnum):
 
 class TranscriptState(StrEnum):
     """
-    One agent's (or the machine's) session transcripts. `off` is a choice, never a fault.
+    One agent's (or the machine's) session transcripts. `off`: signed out,
+    uninstalled, Runs only, or switched off by an older CLI until this computer's Probe updates; never a fault.
     """
 
     on = 'on'

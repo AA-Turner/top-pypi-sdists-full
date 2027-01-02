@@ -29,10 +29,10 @@ def router(monkeypatch):
         if os.environ.get("CI"):
             pytest.fail("KREPIS_TEST_DSN is unset in CI")
         pytest.skip("set KREPIS_TEST_DSN to a scratch PostgreSQL database")
-    psycopg2 = pytest.importorskip("psycopg2")
-    monkeypatch.setattr(cli, "connect_store", lambda *_, **__: psycopg2.connect(
+    psycopg = pytest.importorskip("psycopg")
+    monkeypatch.setattr(cli, "connect_store", lambda *_, **__: psycopg.connect(
         dsn, options="-c timezone=Asia/Tokyo -c lock_timeout=1s"))
-    with closing(psycopg2.connect(dsn)) as conn:
+    with closing(psycopg.connect(dsn)) as conn:
         conn.autocommit = True
         # One database for every pytest worker: a test waits here until the one before it has closed.
         conn.cursor().execute("SELECT pg_advisory_lock(1)")
@@ -363,6 +363,7 @@ def test_a_local_router_database_is_read_through_the_secret_store(router, run, m
 
 @pytest.mark.parametrize("settings", [
     {"source_dsn_parameter": None}, {"source_dsn": LOCAL},
+    {"source_dsn_parameter": None, "gateway_unit": "gateway.service", "clear_after_days": 7},
     {"source_dsn_parameter": None, "source_dsn": LOCAL.replace("@", ":SECRET@")},
     {"clear_after_days": 0}, {"clear_after_days": -1}])
 def test_a_config_that_names_no_or_two_routers_a_password_or_no_age_is_accepted(router, run, settings):
@@ -441,12 +442,86 @@ def test_one_line_that_cannot_be_read_keeps_the_others_out_or_goes_unseen(router
     assert "could not be kept" in run(gateway_unit="gateway.service")[1]
 
 
-def test_a_table_from_before_a_column_stops_the_copy(router, run):
+@pytest.mark.parametrize("column", ["failure", "instructions"])
+def test_a_table_from_before_a_column_stops_the_copy(router, run, column):
     serve(router, "a")
     assert run()[0] == 0
-    router.cursor().execute("ALTER TABLE calls.call DROP COLUMN failure")
+    router.cursor().execute(f"ALTER TABLE calls.call DROP COLUMN {column}")
     serve(router, "b")
-    assert run()[0] == 0 and ours(router, "failure") == [(None,), (None,)]
+    for _ in range(2):
+        assert run()[0] == 0 and ours(router, column) == [(None,), (None,)]
+
+
+def test_the_version_of_the_instructions_is_lost_or_is_any_text(router, run, journal):
+    serve(router, "a")
+    journal(*(at(GATEWAY[0], instructions=said) for said in ("0123456789ab", "none", "<script>", "0123456789ab\n", 12, None)))
+    assert run(gateway_unit="gateway.service")[0] == 0
+    assert ours(router, "instructions")[1:] == [("0123456789ab",), ("none",), (None,), (None,), (None,), (None,)]
+
+
+NEW, OLD = "0123456789ab", "ba9876543210"
+
+
+@pytest.fixture
+def told(router, run, journal, tmp_path):
+    """Run the check over calls: the hours since then, the part and the task, and what the line says of the instructions."""
+    serve(router, "a")
+    file = tmp_path / "instructions.md"
+
+    def once(*calls, changed=10, text=f"# For all\nInstructions version: {NEW}\n", app="shipru", **settings):
+        file.write_text(text)
+        since = (datetime.now(UTC) - timedelta(hours=changed)).timestamp()
+        os.utime(file, (since, since))
+        journal(at(GATEWAY[0]), *(at(GATEWAY[0], hours, call_site=site, instructions=said, **{"agentgateway.user": app})
+                                  for hours, site, said in calls))
+        return run(gateway_unit="gateway.service", instructions={"file": str(file), "callsites": {"shipru": ["writer"]}}, **settings)
+    return once
+
+
+def test_an_agent_works_without_its_instructions_or_a_helper_looks_like_one(told):
+    fine = [(3, "writer example#1", "none"), (2, "writer example#1", NEW), (1, "writer example#1", "none"),
+            (1, "reviewer example#2", "none"), (1, "writer example#3", None), (30, "writer example#4", "none")]
+    code, error, summary = told(*fine)
+    assert (code, error) == (0, None) and summary.endswith("; 1 session(s) of the last day had the instructions")
+    code, error, _ = told(*fine, (5, "writer example#5", "none"), (4, "writer <b>example#12", "none"), (3, "writer example#1", OLD),
+                          (6, "writer", "none"), (6, "writer", "none"), (1, "writer example#13", OLD))
+    assert code == 2 and error.startswith(
+        "3 session(s) of the last day without the instructions, 1 with an old version, the newest shipru writer example#13; sent ")
+    assert "For all" not in error
+
+
+def test_a_session_from_before_a_change_of_the_instructions_has_an_old_version(told):
+    assert told((4, "writer example#1", OLD), (1, "writer example#1", OLD), changed=5)[0] == 0
+    assert told((4, "writer example#1", OLD), changed=7)[0] == 2
+
+
+@pytest.mark.parametrize("text", ["", f"Instructions version: {NEW}0\n", f"See Instructions version: {NEW}\n"])
+def test_instructions_without_a_version_are_taken_for_the_right_ones(told, text):
+    assert told((1, "writer example#1", NEW), text=text)[:2] == (2, "the instructions file names no version")
+
+
+def test_no_call_that_was_looked_at_reads_as_all_had_them(told, tmp_path, run):
+    assert told((1, "writer example#1", None))[2].endswith("; no session was looked at for the instructions")
+    missing = {"file": str(tmp_path / "none"), "callsites": {"shipru": ["writer"]}}
+    assert run(gateway_unit="gateway.service", instructions=missing)[:2] == (2, "the instructions file can't be read: FileNotFoundError")
+
+
+def test_the_copy_runs_without_litellm(router, run, journal):
+    router.cursor().execute('DROP TABLE "LiteLLM_SpendLogs"')
+    journal(*map(at, GATEWAY))
+    for _ in range(2):
+        assert run(source_dsn_parameter=None, gateway_unit="gateway.service") == (
+            0, None, "9 call(s) of the router in the last 3 days")
+    assert len(ours(router)) == 9
+
+
+def test_an_empty_journal_is_not_healthy(router, run, journal):
+    for message in "Started The model gateway.", at(GATEWAY[0], **{"http.method": "GET"}):
+        journal(message)
+        code, error, _ = run(source_dsn_parameter=None, gateway_unit="gateway.service")
+        assert (code, error) == (2, "no call of the router in the journal; nothing was measured")
+    journal(at(GATEWAY[0]), code=1)
+    assert run(source_dsn_parameter=None, gateway_unit="gateway.service")[:2] == (2, ANY)
 
 
 def test_a_journal_without_the_requests_of_today_reads_as_healthy(router, run, journal):

@@ -30,20 +30,13 @@ import json2xml.dicttoxml_fast as fast_module
 from json2xml import dicttoxml as py_dicttoxml
 from json2xml.backend_selector import rust_renders_identically
 from json2xml.dicttoxml import SerializerConfig, default_item_func
-from json2xml.dicttoxml_fast import (
-    _RustBackendAdapter,
-    get_backend,
-    is_rust_available,
-)
-from json2xml.dicttoxml_fast import (
-    dicttoxml as fast_dicttoxml,
-)
-from json2xml.dicttoxml_fast import (
-    escape_xml as fast_escape_xml,
-)
-from json2xml.dicttoxml_fast import (
-    wrap_cdata as fast_wrap_cdata,
-)
+
+_RustBackendAdapter = fast_module._RustBackendAdapter
+get_backend = fast_module.get_backend
+is_rust_available = fast_module.is_rust_available
+fast_dicttoxml = fast_module.dicttoxml
+fast_escape_xml = fast_module.escape_xml
+fast_wrap_cdata = fast_module.wrap_cdata
 
 # Skip all tests if Rust is not available
 pytestmark = pytest.mark.skipif(
@@ -139,6 +132,17 @@ class TestRustDicttoxml:
         result = rust_dicttoxml(data)
         assert b">42</count>" in result
         assert b'type="int"' in result
+
+    # @lat: [[tests#Conversion behavior#Rust backend parity#Direct key conversion]]
+    def test_non_exact_string_keys_still_use_str(self):
+        class Key(str):
+            def __str__(self) -> str:
+                return "converted"
+
+        data = {Key("original"): 1, 2: 3}
+        assert rust_dicttoxml(data, root=False, attr_type=False) == (
+            b"<converted>1</converted><n2>3</n2>"
+        )
 
     def test_float_value(self):
         data = {"price": 19.99}
@@ -287,6 +291,13 @@ class TestRustVsPythonCompatibility:
     def test_simple_dict_matches(self):
         data = {"name": "John", "age": 30}
         rust, python = self.compare_outputs(data)
+        assert rust == python
+
+    # @lat: [[tests#Conversion behavior#Rust backend parity#Signed integer boundaries]]
+    @pytest.mark.parametrize("cdata", [False, True])
+    def test_integer_boundaries_match(self, cdata: bool):
+        data = [-(2**63) - 1, -(2**63), -1, 0, 2**63 - 1, 2**63]
+        rust, python = self.compare_outputs(data, cdata=cdata)
         assert rust == python
 
     def test_nested_dict_matches(self):

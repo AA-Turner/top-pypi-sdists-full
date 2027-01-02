@@ -7,8 +7,10 @@ one. All of them start the host first if no host is listening.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -20,7 +22,7 @@ import time
 import tty
 from collections.abc import Callable, Mapping, Sequence
 
-from . import host, start_command, store
+from . import config, context, host, start_command, store
 
 #: Variables a running Claude sets for the processes it starts. They name that Claude's own
 #: session, channel and token. A Claude started with them thinks it is a child of the first one:
@@ -179,6 +181,41 @@ def request(op: str, *, fds: Sequence[int] = (), start: bool = True, **params: o
     return reply
 
 
+ROLE_VAR = "CABILDO_ROLE"  # the SessionStart hook gives the new session this role
+
+
+def _conversation(command: Sequence[str], session_id: str) -> str:
+    """The conversation id a ``claude`` command resumes or creates, else ``session_id``."""
+    for flag, value in itertools.pairwise(command):
+        if flag in ("--resume", "-r", "--session-id"):
+            return value
+    return session_id
+
+
+def role_mode(
+    env: Mapping[str, str] | None, cwd: str, command: Sequence[str], session_id: str
+) -> str:
+    """The ``permission_mode`` of the role the new session holds, or "" (ROLES-16).
+
+    The role is the one ``env`` gives (a sibling, a kept role, a restart), else the first role
+    with a mode that the conversation being resumed already holds (a resume, a wake, the
+    workspace).
+    """
+    where = os.path.abspath(cwd or os.getcwd())
+    project = context.git_project(where)[1]
+    role = ((env or {}).get(ROLE_VAR) or "").strip()
+    if role:
+        return config.role_permission_mode(role, where, project)
+    conversation = _conversation(command, session_id)
+    if not conversation:
+        return ""
+    with store.connect() as conn:
+        held = store.held_roles(conn, conversation)
+    return next(
+        (m for r in sorted(held) if (m := config.role_permission_mode(r, where, project))), ""
+    )
+
+
 def start_session(
     command: Sequence[str],
     *,
@@ -204,7 +241,9 @@ def start_session(
     """
     reply = request(
         "start",
-        command=start_command.command(command),
+        command=start_command.command(
+            command, role_mode=role_mode(env, cwd, command, session_id), cwd=cwd
+        ),
         cwd=cwd,
         env=terminal_env(clean_env(env)),
         rows=rows,
@@ -272,6 +311,96 @@ def stop_host(*, force: bool = False) -> int:
 def kill_session(host_id: str) -> None:
     """Hang a hosted session up."""
     request("kill", id=host_id, start=False)
+
+
+_CSI = re.compile(rb"\x1b\[([0-9;?]*)([ -/]*)([@-~])")
+_OSC = re.compile(rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+
+
+def render(data: bytes, rows: int = 50) -> list[str]:
+    """The text rows that terminal output ``data`` leaves, with no colours or styles.
+
+    It follows line feeds, carriage returns and cursor positions and ignores the rest of the
+    escapes. Enough to read a dialog; not a terminal emulator.
+    """
+    grid: dict[int, dict[int, str]] = {}
+    row = col = 0
+    data = _OSC.sub(b"", data)
+    raw = data
+    i = 0
+    while i < len(raw):
+        match = _CSI.match(raw, i)
+        if match:
+            i = match.end()
+            args, final = match.group(1).decode().replace("?", ""), match.group(3)
+            nums = [int(n) if n else 0 for n in args.split(";")] if args else []
+            if final in (b"H", b"f"):
+                row = max(0, (nums[0] if nums else 1) - 1)
+                col = max(0, (nums[1] if len(nums) > 1 else 1) - 1)
+            elif final == b"A":
+                row = max(0, row - max(1, nums[0] if nums else 1))
+            elif final == b"B":
+                row += max(1, nums[0] if nums else 1)
+            elif final == b"G":
+                col = max(0, (nums[0] if nums else 1) - 1)
+            elif final == b"J" and nums[:1] in ([2], [3]):
+                grid.clear()
+            elif final == b"K":
+                cells = grid.get(row, {})
+                for c in [c for c in cells if nums[:1] == [2] or c >= col]:
+                    del cells[c]
+            continue
+        byte = raw[i : i + 1]
+        if byte == b"\x1b":
+            i += 2
+        elif byte == b"\r":
+            col, i = 0, i + 1
+        elif byte == b"\n":
+            row, i = row + 1, i + 1
+        elif byte < b" ":
+            i += 1
+        else:
+            end = i + 1
+            while end < len(raw) and raw[end] & 0xC0 == 0x80:
+                end += 1
+            grid.setdefault(row, {})[col] = raw[i:end].decode("utf-8", "replace")
+            col, i = col + 1, end
+    lines = [
+        "".join(c.get(k, " ") for k in range(max(c) + 1)).rstrip()
+        for _, c in sorted(grid.items())
+        if c
+    ]
+    return lines[-rows:]
+
+
+def capture(host_id: str, *, wait: float = 2.0, lines: int = 15) -> list[str]:
+    """The last text lines on the screen of a hosted session, for a report. Read-only: it types
+    nothing. The host redraws the session when a viewer attaches, so the screen is sent again.
+    Returns ``[]`` when the host cannot give it.
+    """
+    try:
+        sock = _connect()
+        sock.sendall(
+            json.dumps({"op": "attach", "id": host_id, "rows": 50, "cols": 120}).encode() + b"\n"
+        )
+        if not _read_line(sock).get("ok"):
+            return []
+        sock.settimeout(0.3)
+        out = bytearray()
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
+            try:
+                frame = host.read_frame(sock)
+            except TimeoutError:
+                continue
+            if frame is None:
+                break
+            if frame[0] == host.DATA:
+                out += frame[1]
+        sock.close()
+    except (OSError, ClientError, ValueError):
+        return []
+    return render(bytes(out))[-lines:]
 
 
 def attach_command(host_id: str) -> tuple[str, ...]:

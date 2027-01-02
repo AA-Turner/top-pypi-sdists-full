@@ -11,11 +11,14 @@ from pydantic import BaseModel
 from .analytics import EventCatalog, SurfaceCatalog
 from .client_messages import (
     Action,
+    AnswerReasonState,
     Audience,
-    ClientMessage,
     ClientMessageList,
+    ClientMessageOut,
     ClientRefusalBody,
     MessageCode,
+    NoticeDelivery,
+    NoticeState,
     Severity,
 )
 from .compute import (
@@ -108,7 +111,7 @@ from .records.experiment import ExperimentStatus, ParentVia
 from .records.file.wire import Artifact
 from .records.metric import ValueSource
 from .records.samples import Sample
-from .settings import SetBy, SettingKey
+from .settings import RetiredSettingKey, SetBy, SettingKey
 from .trainer_metrics import TrainerMetrics
 from .transcript_switch import SwitchedBy, TranscriptState
 
@@ -215,9 +218,12 @@ CONTRACTS = Contracts(
     ),
     events=EventCatalog.load(),
     surfaces=SurfaceCatalog.load(),
-    messages=(Severity, Action, Audience, MessageCode, ClientMessage, ClientRefusalBody, ClientMessageList),
+    messages=(
+        Severity, Action, Audience, MessageCode, NoticeDelivery, NoticeState, AnswerReasonState, ClientMessageOut, ClientRefusalBody,
+        ClientMessageList,
+    ),
     transcript_switch=(TranscriptState, SwitchedBy),
-    settings=(SettingKey, SetBy),
+    settings=(SettingKey, RetiredSettingKey, SetBy),
     pane_api=PaneApi.load(),
     pins=Pins.load(),
     trainer_metrics=TrainerMetrics.load(),

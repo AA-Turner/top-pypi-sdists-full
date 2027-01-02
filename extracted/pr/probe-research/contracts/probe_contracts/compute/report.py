@@ -163,7 +163,7 @@ class MachineReportIn(BaseModel):
     health: DaemonHealth = Field(default_factory=DaemonHealth)
     #: Experiment (agent-monitoring-spec 2a): absent from daemons that do not read it.
     activity: MachineActivity | None = None
-    #: Plain servers only: whether this install can update itself, and an update that failed.
+    #: Plain servers and clusters: whether this install can update itself, and an update that failed.
     self_update: SelfUpdate | None = None
     #: Sent only to a server whose last ack listed `events`, `jobs` (ReportFeature).
     events: list[MachineEventIn] = Field(default_factory=list, max_length=MAX_EVENTS_PER_REPORT)
@@ -213,7 +213,7 @@ class UninstallOrder(BaseModel):
 
 
 class UpdateOrder(BaseModel):
-    """The server offers this machine a newer probe-node (host mode only, D11-D13)."""
+    """The server offers this machine a newer probe-node (host and cluster mode)."""
 
     model_config = ConfigDict(extra="forbid")
 

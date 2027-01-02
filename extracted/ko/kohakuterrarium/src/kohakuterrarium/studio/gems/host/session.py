@@ -1,6 +1,7 @@
 """The session a Gem lives in: made, loaded again, made anew when it is lost."""
 
 import asyncio
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -457,6 +458,7 @@ class GemSession:
 
     async def _equip(self, agent: Any) -> None:
         self._desk.agent = agent
+        agent.open_places = self._desk.open_places
         await self._desk.look_at_folders()
         self._desk.rooms.open()
         agent.reads_later.is_resting = self._is_resting
@@ -507,7 +509,7 @@ class GemSession:
     def _folder(self) -> str:
         """Where it starts: what its user named first, the account's folder, or its own."""
         for place in self._gem.looks_after:
-            if Path(place).is_dir():
+            if os.path.isdir(place):
                 return place
         if self._reach.folder:
             return self._reach.folder

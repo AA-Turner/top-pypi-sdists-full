@@ -11,7 +11,8 @@ from tests import helpers as h
         (h._make_store(fields=("name", "age")), ("name", "age")),
         (
             h._make_store(
-                fields=("name", "age"), inst_hints=dict(name=str, age=int)
+                fields=("name", "age"),
+                inst_hints=dict(name=str, age=int),
             ),
             ("name", "age"),
         ),
@@ -60,13 +61,15 @@ from tests import helpers as h
         ),
         (
             h._make_store(
-                fields=("name", "ENTITY"), consts=dict(ENTITY="THING")
+                fields=("name", "ENTITY"),
+                consts=dict(ENTITY="THING"),
             ),
             ("name",),
         ),
         (
             h._make_store(
-                inst_hints=dict(name=str, age=int), defaults=dict(age=42)
+                inst_hints=dict(name=str, age=int),
+                defaults=dict(age=42),
             ),
             ("name",),
         ),
@@ -87,7 +90,8 @@ def test_check_missing_fields_ok(store, kws):
         (h._make_store(fields=("name", "age")), ("age",)),
         (
             h._make_store(
-                fields=("name",), inst_hints=dict(name=str, age=int)
+                fields=("name",),
+                inst_hints=dict(name=str, age=int),
             ),
             ("name",),
         ),
@@ -106,7 +110,8 @@ def test_check_missing_fields_ok(store, kws):
         ),
         (
             h._make_store(
-                fields=("name", "ENTITY"), consts=dict(ENTITY="THING")
+                fields=("name", "ENTITY"),
+                consts=dict(ENTITY="THING"),
             ),
             ("age",),
         ),

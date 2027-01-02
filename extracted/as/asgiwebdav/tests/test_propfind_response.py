@@ -11,6 +11,8 @@ from xml.etree import ElementTree
 import pytest
 
 from asgi_webdav.constants import (
+    DAV_SYMLINK_CONTENT_TYPE,
+    DAV_SYMLINK_RESOURCETYPE_NS,
     DAVCreationDatePrecision,
     DAVDepth,
     DAVLockObj,
@@ -55,6 +57,7 @@ def _make_entry(
     extra_not_found: list[DAVPropertyIdentity] | None = None,
     lock_objs: tuple[DAVLockObj, ...] = (),
     creation_date: DAVTime | None = None,
+    is_symlink: bool = False,
 ) -> PropfindEntry:
     dav_property = DAVProperty(
         href_path=DAVPath(href),
@@ -69,6 +72,7 @@ def _make_entry(
         ),
         extra_data=extra_data if extra_data is not None else {},
         extra_not_found=extra_not_found if extra_not_found is not None else [],
+        is_symlink=is_symlink,
     )
     return PropfindEntry(dav_property=dav_property, lock_objs=lock_objs)
 
@@ -662,6 +666,57 @@ def test_render_options_resourcetype_is_available_for_named_and_include() -> Non
     assert included.count(b"<D:resourcetype/>") == 1
     assert b"404 Not Found" not in included
     _parse(included)
+
+
+def test_render_symlink_resourcetype_marker_in_all_render_paths() -> None:
+    expected = (
+        f'<D:resourcetype><A:symlink xmlns:A="{DAV_SYMLINK_RESOURCETYPE_NS}"/></D:resourcetype>'
+    ).encode()
+    entry = _make_entry(
+        "/fs/link",
+        display_name="link",
+        content_type=DAV_SYMLINK_CONTENT_TYPE,
+        is_symlink=True,
+    )
+
+    allprop = render_propfind_multistatus([entry], None)
+    assert expected in allprop
+    assert b"<D:collection/>" not in allprop
+    assert DAV_SYMLINK_CONTENT_TYPE.encode() in allprop
+    _parse(allprop)
+
+    named = render_propfind_multistatus(
+        [entry],
+        None,
+        options=PropfindRenderOptions(
+            mode=PropfindMode.NAMED,
+            basic_keys=frozenset({"resourcetype"}),
+        ),
+    )
+    assert named.count(expected) == 1
+    _parse(named)
+
+    included = render_propfind_multistatus(
+        [entry],
+        None,
+        options=PropfindRenderOptions(
+            mode=PropfindMode.ALLPROP,
+            include_basic_keys=frozenset({"resourcetype"}),
+        ),
+    )
+    assert included.count(expected) == 1
+    _parse(included)
+
+    without = render_propfind_multistatus(
+        [entry],
+        None,
+        options=PropfindRenderOptions(
+            mode=PropfindMode.NAMED,
+            basic_keys=frozenset({"displayname"}),
+        ),
+    )
+    assert b"<D:resourcetype" not in without
+    _parse(without)
 
 
 def test_select_propfind_extra_policy_modes_and_immutability() -> None:

@@ -6,8 +6,7 @@ from __future__ import annotations
 from probe.foundation.agent_command import SIGN_IN_HINT
 from probe.sdk import errors
 from probe.sdk.delivery.outbox.drain.credentials import render_job_key
-from probe.sdk.delivery.outbox.waiter.outcome import SET_ASIDE_WHY, WaitOutcome, WaitResult
-from probe.sdk.settings.settings import TOKEN_ENV
+from probe.sdk.delivery.outbox.waiter.outcome import REFUSED_OUTCOMES, SET_ASIDE_WHY, WaitOutcome, WaitResult
 
 #: What to do next, per outcome (the message's last sentence).
 _NEXT = {
@@ -73,6 +72,8 @@ class DeliveryIncomplete(errors.RosError):
 
 def describe(result: WaitResult, *, minutes: int = 10) -> str:
     """One plain sentence a researcher can act on."""
+    from probe.sdk.settings.settings import TOKEN_ENV  # at use: the service loads this module, not the settings
+
     if result.outcome == WaitOutcome.DATA_REFUSED:
         return _describe_refusals(result)
     left = result.pending + result.held + result.failed + result.set_aside
@@ -137,15 +138,23 @@ def _is_plain_url(url: str) -> bool:
 def _describe_refusals(result: WaitResult) -> str:
     """Which kinds of refusal the server recorded, in its own words (I15d)."""
     points = sum(int(r.get("points") or 0) for r in result.refusals)
-    reasons = []
-    for refusal in result.refusals:
-        text = (refusal.get("message") or {}).get("text") or str(refusal.get("kind") or "refused")
-        if text not in reasons:
-            reasons.append(text)
     return (
         f"run {result.run_ref}: the server did not store {points:,} point(s) "
-        f"({'; '.join(reasons)}). {_NEXT[WaitOutcome.DATA_REFUSED].format(run=result.run_ref)}."
+        f"({'; '.join(_get_refusal_texts(result))}). {_NEXT[WaitOutcome.DATA_REFUSED].format(run=result.run_ref)}."
     )
+
+
+def describe_refusals(error: DeliveryIncomplete) -> str | None:
+    """What the server said of the writes it refused, in its own words; None when it refused none."""
+    if error.result.refusals:
+        return "; ".join(_get_refusal_texts(error.result))
+    return (error.result.first_error or "no reason given") if error.outcome in REFUSED_OUTCOMES else None
+
+
+def _get_refusal_texts(result: WaitResult) -> list[str]:
+    """Each kind of refusal's sentence, once."""
+    return list(dict.fromkeys((refusal.get("message") or {}).get("text") or str(refusal.get("kind") or "refused")
+                              for refusal in result.refusals))
 
 
 def _get_newer_service_advice() -> str:

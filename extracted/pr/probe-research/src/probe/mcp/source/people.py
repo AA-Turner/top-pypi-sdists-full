@@ -7,6 +7,7 @@ from typing import Any
 from dataclasses import dataclass, fields
 
 from probe.generated.api_paths import PEOPLE
+from probe.generated.member_order import BROWSE_NAME_HEADER
 
 from ...sdk import errors
 from ...sdk.client import PEOPLE_FILTERS_FEATURE, SEARCH_PEOPLE_FILTERS_FEATURE
@@ -69,14 +70,28 @@ def read_owner_headers(headers: Any) -> dict[str, Any]:
     return echo
 
 
+def get_directory_page(
+    transport, path: str, limit: int, after: tuple[str, str] | None, query: str | None = None,
+) -> Any:
+    """Keep names and fallback emails out of URLs and access logs. Old servers ignore the window."""
+    parameters: dict[str, Any] = {"browse_limit": limit + (2 if after else 1)}
+    if query:
+        parameters["query"] = query
+    if after is None:
+        return transport.get(path, params=parameters)
+    name, parameters["browse_id"] = after
+    return transport.request(
+        "GET", path, params=parameters, idempotent=True, extra_headers={BROWSE_NAME_HEADER: json.dumps(name)},
+    ).json()
+
+
 class PeopleReadsMixin:
     """Part of ResearchOSSource: its methods run with `self` the ResearchOSSource; compose() folds them into ResearchOSSource."""
 
-    def fetch_people(self, query: str | None = None) -> list[dict]:
-        """``GET /v1/people``: every active teammate, `{user_id, name, email, role, joined_at}`; with `query`,
-        the ones it names, best first. No feature switch: an older server ignores `query` and lists everyone."""
-        answer = self.client.transport.get(PEOPLE, params={"query": query} if query else None)
-        return [row for row in (answer or {}).get("people") or [] if isinstance(row, dict)]
+    def fetch_people(self, query: str | None, *, limit: int, after: tuple[str, str] | None) -> list[dict]:
+        """One name or ranked window. An old server ignores the window and returns the complete answer."""
+        answer = get_directory_page(self.client.transport, PEOPLE, limit, after, query)
+        return [row for row in (answer or {}).get("people") or [] if isinstance(row, dict) and row.get("user_id")]
 
     def has_feature(self, name: str) -> bool:
         """Whether the server declares `name` in `GET /v1/server/features`. A "no" is asked again after

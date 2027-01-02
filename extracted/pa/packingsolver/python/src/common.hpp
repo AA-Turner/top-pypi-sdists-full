@@ -230,8 +230,8 @@ nb::class_<OutputHandle<Instance, Output>> bind_output(
     cls.def_prop_ro("time", [](const Handle& handle) { return handle.output.time; });
     cls.def_prop_ro(
             "maximum_memory_megabytes",
-            [](const Handle& handle) { return handle.output.maximum_memory_megabytes; },
-            "Maximum memory used by the process during the optimization, in mebibytes: measured once per second while the main algorithms run, only if 'memory_limit_megabytes' is set (0 otherwise). The optimization has been stopped because of the memory limit iff this limit is set and this value is greater than or equal to it.");
+            [](const Handle& handle) { return handle.output.maximum_memory_megabytes.load(); },
+            "Maximum memory used by the process during the optimization, in mebibytes: measured once per second, only if 'memory_limit_megabytes' is set (0 otherwise). The optimization has been stopped because of the memory limit iff this limit is set and this value is greater than or equal to it.");
     cls.def("is_proven_optimal", [](const Handle& handle) { return handle.output.is_proven_optimal(); });
     cls.def(
             "to_json",
@@ -340,6 +340,9 @@ nb::class_<OptimizeParameters> bind_parameters_base(nb::module_& m)
     cls.def_rw("maximum_size_of_the_solution_pool", &OptimizeParameters::maximum_size_of_the_solution_pool);
     cls.def_rw("json_search_tree_path", &OptimizeParameters::json_search_tree_path);
     cls.def_rw("mps_prefix", &OptimizeParameters::mps_prefix);
+    cls.def_rw("milp_logs_prefix", &OptimizeParameters::milp_logs_prefix);
+    cls.def_rw("dual_pricing_instances_prefix", &OptimizeParameters::dual_pricing_instances_prefix);
+    cls.def_rw("column_generation_messages_path", &OptimizeParameters::column_generation_messages_path);
     cls.def_prop_rw(
             "new_solution_callback",
             [](const OptimizeParameters& p) -> nb::object {
@@ -356,7 +359,7 @@ nb::class_<OptimizeParameters> bind_parameters_base(nb::module_& m)
                 p.new_solution_callback = PythonNewSolutionCallback<Output>(function);
             },
             nb::for_setter(nb::arg("function").none()),
-            "Callable 'f(output)' called each time a new best solution is found.");
+            "Callable 'f(output)' called each time a better solution or a better bound is found. The calls never overlap, and may come from another thread. An exception raised by the callable stops the optimization and is raised again by 'optimize'.");
     return cls;
 }
 

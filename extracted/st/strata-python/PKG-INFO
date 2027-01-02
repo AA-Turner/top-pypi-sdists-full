@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: strata-python
-Version: 1.18.3
+Version: 1.18.10
 Summary: Common code for Python web server apps: OS helpers, settings, FastAPI serving, CLI commands, test fixtures and the strata-check gate
 Project-URL: Homepage, https://github.com/jburnhams/strata-python
 Project-URL: Source, https://github.com/jburnhams/strata-python

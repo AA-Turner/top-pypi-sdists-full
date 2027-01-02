@@ -19,6 +19,36 @@ from loguru import logger
 # no model on its command line (the session's model option sets it), `mcp_file` where it starts none of the servers session/new hands it
 # (agenttools.acp_servers): the file of its own, under the session's folder, that it reads them from instead - an `mcpServers` object whose
 # ${VAR}s it expands from its own environment (agenttools.own_file). A CLI with neither answers in words.
+# ...`acp_meta` is what its session/new is told in `_meta`, `prompt_file` the option its headless run reads its prompt from (one that reads no
+# stdin), and `home_files` the settings files its agents start on, {name: text}, in a home of their own (sandbox._HOMES) and never in his -
+# written again at every start (sandboxsetup.sync), for a CLI that asks before it acts only where its settings say so.
+# Grok's settings for its agents. Its helpers, workflows and own question tool are off: a helper's edit asked nobody here and was not made, and
+# the question is Taskuary's own tool. What it would borrow from his Claude and Cursor (hooks, servers) stays out: those hooks are wired for
+# their own CLI. Its memory is off as every CLI's is (NO_MEMORY), and it never updates itself in the middle of a task. Our server itself comes with
+# session/new; this entry only lends it its time limit (a call waits at his card for as long as HELD_CALLS says) and needs an address to count.
+GROK_ASKS = '''[permission]
+ask = ["Bash", "Edit", "Write", "MCPTool", "Read", "Grep", "WebFetch", "WebSearch"]
+[features]
+ask_user_question = false
+[subagents]
+enabled = false
+[workflows]
+enabled = false
+[memory]
+enabled = false
+[cli]
+auto_update = false
+[compat.claude]
+hooks = false
+mcps = false
+[compat.cursor]
+hooks = false
+mcps = false
+[mcp_servers.taskuary]
+url = "http://127.0.0.1:9/"
+tool_timeout_sec = 604800
+'''
+
 KNOWN = [
     {'name': 'claude', 'cmd': 'claude', 'label': 'Claude Code',
      # --dangerously-skip-permissions: headless claude otherwise blocks on approvals forever.
@@ -35,6 +65,7 @@ KNOWN = [
     # and finds it): ~/.gemini/tmp/<sha256 of the project root>/chats, and ~/.cursor/chats/**/<id>.
     # Read from their documentation, not from a machine that ran them - see sessionfiles.
     {'name': 'gemini', 'cmd': 'gemini', 'label': 'Gemini CLI',
+     'description': 'For Gemini Code Assist Standard or Enterprise, or a paid API key. Google no longer serves personal accounts here.',
      'args': ['-p', '--yolo'], 'resume_args': ['--resume'], 'acp': ['--acp'],
      # ...its MCP servers start only in a folder it trusts, and a task's own folder is one it was never asked about (gemini 0.62)
      'acp_env': {'GEMINI_CLI_TRUST_WORKSPACE': 'true'}},
@@ -57,13 +88,15 @@ KNOWN = [
      # (its published reference, kimi.com/code/docs .../reference/kimi-acp - read 2026-12-06, not run here: no kimi on this machine)
      'resume_args': ['--session'], 'acp': ['acp'], 'acp_model_arg': ''},
     {'name': 'cursor', 'cmd': 'cursor-agent', 'label': 'Cursor CLI',
-     'args': ['-p', '--force', '--output-format', 'text'], 'resume_args': ['--resume={id}'],
-     'acp': ['acp']},
+     # --trust: headless, it refuses a folder nobody trusted ("Workspace Trust Required"), and a task's own folder is always new
+     'args': ['-p', '--force', '--trust', '--output-format', 'text'], 'resume_args': ['--resume={id}'],
+     'acp': ['--trust', 'acp']},          # ...trusts the folder it is launched in, which is the task's (_acp_open)
     # --resume takes an OPTIONAL value, so the id has to be JOINED to it ({id}); its own help says
     # `copilot --resume=<session-id>`. It also takes --session-id=<uuid> for a NEW session, which is
     # how a pane names its conversation up front rather than learning it later (agents.ASSIGN_ARGS).
     {'name': 'copilot', 'cmd': 'copilot', 'label': 'GitHub Copilot CLI',
-     'args': ['-p', '--allow-all-tools'], 'resume_args': ['--resume={id}'], 'acp': ['--acp']},
+     # NO -p: it takes the prompt as its value now and refuses without one (run here, 1.0.121); a piped prompt needs no flag
+     'args': ['--allow-all-tools'], 'resume_args': ['--resume={id}'], 'acp': ['--acp']},
     # Meta's agent, on Muse Spark. `exec` is its headless verb (codex's shape, not claude's -p) and
     # --yolo is the approval bypass without which a headless run parks on a prompt forever. Its
     # --json emits Meta's own JSONL event schema, which nothing here parses, so it stays off and
@@ -72,7 +105,8 @@ KNOWN = [
     # hands it, and the one file it reads servers from is his own settings (~/.config/muse/settings.json `mcp_servers`) - every session of
     # his, not this one. Wired once one of those is seen to work on a real muse.
     {'name': 'muse', 'cmd': 'muse', 'label': 'Meta Muse Code',
-     'args': ['exec', '--yolo']},
+     'description': 'For sorting and reports only. It cannot work on tasks here yet; choose another AI for those.',
+     'args': ['exec', '--yolo'], 'prompt_file': '--prompt-file'},
     # Cognition's Devin for Terminal - claude's shape (-p is the headless turn), different
     # spellings for the two things a headless run cannot do without:
     #   --permission-mode dangerous  the approval bypass, a MODE here rather than a flag;
@@ -91,7 +125,15 @@ KNOWN = [
      # url and headers from its environment (verified 2026-12-06); its user-scope file is %APPDATA%\devin\mcp_config.json, every session of
      # his, so the folder's is the one this session alone reads. It lists a server's tools on demand (mcp_list_tools), not as it opens
      'args': ['--permission-mode', 'dangerous', '--respect-workspace-trust=false', '-p'], 'acp': ['acp'],
-     'mcp_file': '.devin/mcp_config.local.json'},
+     'mcp_file': '.devin/mcp_config.local.json', 'prompt_file': '--prompt-file'},
+    # xAI's Grok Build, 1.0.46, read from its own documentation and run against a stand-in model (2026-12-31, signed in nowhere).
+    # IT RUNS EVERYTHING UNASKED OVER ACP unless its settings hold `ask` rules: an edit, a push and an outside tool all went with no request.
+    # With GROK_ASKS and `yoloMode: false` each of them asked, always-approve and allow rules beside them or not (a deny beats an ask beats an allow).
+    # Headless it has nobody to ask, so a step there is refused; its stream is Claude's. --no-leader: never a process shared with his own terminal
+    {'name': 'grok', 'cmd': 'grok', 'label': 'Grok Build (xAI)',
+     'description': 'Sign in with your Grok account. Task execution only; choose another provider for triage and reports.',
+     'args': ['--output-format', 'streaming-messages-json'], 'resume_args': ['--resume'], 'prompt_file': '--prompt-file',
+     'acp': ['agent', '--no-leader', 'stdio'], 'acp_model_arg': '', 'acp_meta': {'yoloMode': False}, 'home_files': {'config.toml': GROK_ASKS}},
 ]
 
 # CLAUDE AND CODEX SPEAK ACP THROUGH AN ADAPTER, not natively (docs/acp-transport.md): an npm package that drives the CLI the

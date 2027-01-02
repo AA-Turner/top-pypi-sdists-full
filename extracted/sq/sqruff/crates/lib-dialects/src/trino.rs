@@ -50,9 +50,28 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
         vec![
             Matcher::string("right_arrow", "->", SyntaxKind::RightArrow),
             Matcher::string("fat_right_arrow", "=>", SyntaxKind::FatRightArrow),
+            // MATCH_RECOGNIZE PATTERN: the `$` end anchor (no other Trino
+            // construct uses a bare `$`, unlike `^`, which ansi already lexes),
+            // the reluctant-quantifier `?`, and the `{- -}` exclusion brackets.
+            // https://trino.io/docs/current/sql/match-recognize.html
+            Matcher::string("dollar", "$", SyntaxKind::Dollar),
+            Matcher::string("question_mark", "?", SyntaxKind::QuestionMark),
+            Matcher::string("exclude_bracket_open", "{-", SyntaxKind::ExcludeBracketOpen),
+            Matcher::string(
+                "exclude_bracket_close",
+                "-}",
+                SyntaxKind::ExcludeBracketClose,
+            ),
         ],
         "like_operator",
     );
+
+    trino_dialect.bracket_sets_mut("bracket_pairs").insert((
+        "exclude",
+        "StartExcludeBracketSegment",
+        "EndExcludeBracketSegment",
+        true,
+    ));
 
     // Trino supports CTEs with DML statements (INSERT, UPDATE, DELETE, MERGE)
     // We add these to NonWithSelectableGrammar so WithCompoundStatementSegment can use them
@@ -118,6 +137,175 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
             ])
             .to_matchable()
             .into(),
+        ),
+        // MATCH_RECOGNIZE PATTERN symbols.
+        // https://trino.io/docs/current/sql/match-recognize.html
+        (
+            "CaretSegment".into(),
+            StringParser::new("^", SyntaxKind::Caret)
+                .to_matchable()
+                .into(),
+        ),
+        (
+            "DollarSegment".into(),
+            StringParser::new("$", SyntaxKind::Dollar)
+                .to_matchable()
+                .into(),
+        ),
+        (
+            "QuestionMarkSegment".into(),
+            StringParser::new("?", SyntaxKind::QuestionMark)
+                .to_matchable()
+                .into(),
+        ),
+        (
+            "StartExcludeBracketSegment".into(),
+            StringParser::new("{-", SyntaxKind::StartExcludeBracket)
+                .to_matchable()
+                .into(),
+        ),
+        (
+            "EndExcludeBracketSegment".into(),
+            StringParser::new("-}", SyntaxKind::EndExcludeBracket)
+                .to_matchable()
+                .into(),
+        ),
+        (
+            "PatternQuantifierGrammar".into(),
+            Sequence::new(vec![
+                one_of(vec![
+                    Ref::new("PositiveSegment").to_matchable(),
+                    Ref::new("StarSegment").to_matchable(),
+                    Ref::new("QuestionMarkSegment").to_matchable(),
+                    Bracketed::new(vec![
+                        one_of(vec![
+                            Ref::new("NumericLiteralSegment").to_matchable(),
+                            // `{,}` is the same as `*`.
+                            Ref::new("CommaSegment").to_matchable(),
+                            Sequence::new(vec![
+                                Ref::new("NumericLiteralSegment").to_matchable(),
+                                Ref::new("CommaSegment").to_matchable(),
+                            ])
+                            .to_matchable(),
+                            Sequence::new(vec![
+                                Ref::new("CommaSegment").to_matchable(),
+                                Ref::new("NumericLiteralSegment").to_matchable(),
+                            ])
+                            .to_matchable(),
+                            Sequence::new(vec![
+                                Ref::new("NumericLiteralSegment").to_matchable(),
+                                Ref::new("CommaSegment").to_matchable(),
+                                Ref::new("NumericLiteralSegment").to_matchable(),
+                            ])
+                            .to_matchable(),
+                        ])
+                        .to_matchable(),
+                    ])
+                    .config(|this| {
+                        this.bracket_type = "curly";
+                        this.bracket_pairs_set = "bracket_pairs";
+                    })
+                    .to_matchable(),
+                ])
+                .to_matchable(),
+                // A trailing `?` puts the quantifier into reluctant mode, e.g. `{3,5}?`.
+                Ref::new("QuestionMarkSegment").optional().to_matchable(),
+            ])
+            .config(|this| {
+                this.allow_gaps = false;
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            "PatternSymbolGrammar".into(),
+            Sequence::new(vec![
+                Ref::new("SingleIdentifierGrammar").to_matchable(),
+                Ref::new("PatternQuantifierGrammar")
+                    .optional()
+                    .to_matchable(),
+            ])
+            .config(|this| {
+                this.allow_gaps = false;
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            "PatternOperatorGrammar".into(),
+            one_of(vec![
+                Ref::new("PatternSymbolGrammar").to_matchable(),
+                Sequence::new(vec![
+                    one_of(vec![
+                        // `{- ... -}`: exclude the matched portion from ALL ROWS output.
+                        Bracketed::new(vec![
+                            // One or more `|`-delimited alternatives, each itself
+                            // a concatenation of one or more operators (not a bare
+                            // OneOf of "all concatenation" vs "all alternation":
+                            // that can't represent `a b | c`, a concatenation on
+                            // one side of `|`).
+                            Delimited::new(vec![
+                                AnyNumberOf::new(vec![
+                                    Ref::new("PatternOperatorGrammar").to_matchable(),
+                                ])
+                                .config(|this| this.min_times(1))
+                                .to_matchable(),
+                            ])
+                            .config(|this| this.delimiter(Ref::new("PipeSegment")))
+                            .to_matchable(),
+                        ])
+                        .config(|this| {
+                            this.bracket_type = "exclude";
+                            this.bracket_pairs_set = "bracket_pairs";
+                        })
+                        .to_matchable(),
+                        // A parenthesised group, concatenation or `|`-delimited
+                        // alternation. `()` on its own is the empty pattern.
+                        Bracketed::new(vec![
+                            Delimited::new(vec![
+                                AnyNumberOf::new(vec![
+                                    Ref::new("PatternOperatorGrammar").to_matchable(),
+                                ])
+                                .config(|this| this.min_times(1))
+                                .to_matchable(),
+                            ])
+                            .config(|this| {
+                                this.delimiter(Ref::new("PipeSegment"));
+                                this.optional();
+                            })
+                            .to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Sequence::new(vec![
+                            Ref::keyword("PERMUTE").to_matchable(),
+                            Bracketed::new(vec![
+                                Delimited::new(vec![
+                                    Ref::new("PatternSymbolGrammar").to_matchable(),
+                                ])
+                                .to_matchable(),
+                            ])
+                            .to_matchable(),
+                        ])
+                        .to_matchable(),
+                    ])
+                    .to_matchable(),
+                    Ref::new("PatternQuantifierGrammar")
+                        .optional()
+                        .to_matchable(),
+                ])
+                .config(|this| {
+                    this.allow_gaps = false;
+                })
+                .to_matchable(),
+            ])
+            .to_matchable()
+            .into(),
+        ),
+        (
+            "JoinLikeClauseGrammar".into(),
+            Ref::new("MatchRecognizeClauseSegment")
+                .to_matchable()
+                .into(),
         ),
     ]);
 
@@ -833,6 +1021,7 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
             Ref::new("MergeStatementSegment").to_matchable(),
             Ref::new("SelectableGrammar").to_matchable(),
             Ref::new("SetSchemaStatementSegment").to_matchable(),
+            Ref::new("ShowStatementSegment").to_matchable(),
             Ref::new("TransactionStatementSegment").to_matchable(),
             Ref::new("UpdateStatementSegment").to_matchable(),
             Ref::new("UseStatementSegment").to_matchable(),
@@ -1211,6 +1400,252 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
     )]);
 
     trino_dialect.add([
+        (
+            "DescribeStatementSegment".into(),
+            NodeMatcher::new(SyntaxKind::DescribeStatement, |_| {
+                one_of(vec![
+                    Sequence::new(vec![
+                        Ref::keyword("DESCRIBE").to_matchable(),
+                        one_of(vec![
+                            Ref::keyword("INPUT").to_matchable(),
+                            Ref::keyword("OUTPUT").to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Ref::new("SingleIdentifierGrammar").to_matchable(),
+                    ])
+                    .to_matchable(),
+                    Sequence::new(vec![
+                        one_of(vec![
+                            Ref::keyword("DESCRIBE").to_matchable(),
+                            Ref::keyword("DESC").to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Ref::new("TableReferenceSegment").to_matchable(),
+                    ])
+                    .to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            "ExplainStatementSegment".into(),
+            NodeMatcher::new(SyntaxKind::ExplainStatement, |_| {
+                Sequence::new(vec![
+                    Ref::keyword("EXPLAIN").to_matchable(),
+                    one_of(vec![
+                        Sequence::new(vec![
+                            Ref::keyword("ANALYZE").to_matchable(),
+                            Ref::keyword("VERBOSE").optional().to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Bracketed::new(vec![
+                            Delimited::new(vec![
+                                one_of(vec![
+                                    Sequence::new(vec![
+                                        Ref::keyword("FORMAT").to_matchable(),
+                                        one_of(vec![
+                                            Ref::keyword("TEXT").to_matchable(),
+                                            Ref::keyword("GRAPHVIZ").to_matchable(),
+                                            Ref::keyword("JSON").to_matchable(),
+                                        ])
+                                        .to_matchable(),
+                                    ])
+                                    .to_matchable(),
+                                    Sequence::new(vec![
+                                        Ref::keyword("TYPE").to_matchable(),
+                                        one_of(vec![
+                                            Ref::keyword("LOGICAL").to_matchable(),
+                                            Ref::keyword("DISTRIBUTED").to_matchable(),
+                                            Ref::keyword("VALIDATE").to_matchable(),
+                                            Ref::keyword("IO").to_matchable(),
+                                        ])
+                                        .to_matchable(),
+                                    ])
+                                    .to_matchable(),
+                                ])
+                                .to_matchable(),
+                            ])
+                            .to_matchable(),
+                        ])
+                        .to_matchable(),
+                    ])
+                    .config(|config| {
+                        config.optional();
+                    })
+                    .to_matchable(),
+                    one_of(vec![
+                        super::ansi::explainable_stmt().to_matchable(),
+                        Ref::new("MergeStatementSegment").to_matchable(),
+                    ])
+                    .to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            "ShowStatementSegment".into(),
+            NodeMatcher::new(SyntaxKind::ShowStatement, |_| {
+                let like_clause = Sequence::new(vec![
+                    Ref::keyword("LIKE").to_matchable(),
+                    Ref::new("QuotedLiteralSegment").to_matchable(),
+                    Sequence::new(vec![
+                        Ref::keyword("ESCAPE").to_matchable(),
+                        Ref::new("QuotedLiteralSegment").to_matchable(),
+                    ])
+                    .config(|config| {
+                        config.optional();
+                    })
+                    .to_matchable(),
+                ])
+                .config(|config| {
+                    config.optional();
+                })
+                .to_matchable();
+                let from_or_in = one_of(vec![
+                    Ref::keyword("FROM").to_matchable(),
+                    Ref::keyword("IN").to_matchable(),
+                ])
+                .to_matchable();
+                let from_schema = Sequence::new(vec![
+                    from_or_in.clone(),
+                    Ref::new("SchemaReferenceSegment").to_matchable(),
+                ])
+                .config(|config| {
+                    config.optional();
+                })
+                .to_matchable();
+                // Catalog operands are single identifiers; a quoted dot is allowed.
+                let from_catalog = Sequence::new(vec![
+                    from_or_in.clone(),
+                    Ref::new("SingleIdentifierGrammar").to_matchable(),
+                ])
+                .config(|config| {
+                    config.optional();
+                })
+                .to_matchable();
+                Sequence::new(vec![
+                    Ref::keyword("SHOW").to_matchable(),
+                    one_of(vec![
+                        Sequence::new(vec![
+                            Ref::keyword("CATALOGS").to_matchable(),
+                            like_clause.clone(),
+                        ])
+                        .to_matchable(),
+                        Sequence::new(vec![
+                            Ref::keyword("SESSION").to_matchable(),
+                            like_clause.clone(),
+                        ])
+                        .to_matchable(),
+                        Sequence::new(vec![
+                            Ref::keyword("COLUMNS").to_matchable(),
+                            from_or_in,
+                            Ref::new("TableReferenceSegment").to_matchable(),
+                            like_clause.clone(),
+                        ])
+                        .to_matchable(),
+                        Sequence::new(vec![
+                            Ref::keyword("CREATE").to_matchable(),
+                            one_of(vec![
+                                Sequence::new(vec![
+                                    one_of(vec![
+                                        Ref::keyword("TABLE").to_matchable(),
+                                        Ref::keyword("VIEW").to_matchable(),
+                                        Sequence::new(vec![
+                                            Ref::keyword("MATERIALIZED").to_matchable(),
+                                            Ref::keyword("VIEW").to_matchable(),
+                                        ])
+                                        .to_matchable(),
+                                    ])
+                                    .to_matchable(),
+                                    Ref::new("TableReferenceSegment").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                Sequence::new(vec![
+                                    Ref::keyword("SCHEMA").to_matchable(),
+                                    Ref::new("SchemaReferenceSegment").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                Sequence::new(vec![
+                                    Ref::keyword("FUNCTION").to_matchable(),
+                                    Ref::new("FunctionNameSegment").to_matchable(),
+                                ])
+                                .to_matchable(),
+                            ])
+                            .to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Sequence::new(vec![
+                            Ref::keyword("FUNCTIONS").to_matchable(),
+                            from_schema.clone(),
+                            like_clause.clone(),
+                        ])
+                        .to_matchable(),
+                        Sequence::new(vec![
+                            Ref::keyword("GRANTS").to_matchable(),
+                            Sequence::new(vec![
+                                Ref::keyword("ON").to_matchable(),
+                                Ref::keyword("TABLE").optional().to_matchable(),
+                                Ref::new("TableReferenceSegment").to_matchable(),
+                            ])
+                            .config(|config| {
+                                config.optional();
+                            })
+                            .to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Sequence::new(vec![
+                            one_of(vec![
+                                Ref::keyword("ROLES").to_matchable(),
+                                Sequence::new(vec![
+                                    Ref::keyword("CURRENT").to_matchable(),
+                                    Ref::keyword("ROLES").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                Sequence::new(vec![
+                                    Ref::keyword("ROLE").to_matchable(),
+                                    Ref::keyword("GRANTS").to_matchable(),
+                                ])
+                                .to_matchable(),
+                            ])
+                            .to_matchable(),
+                            from_catalog.clone(),
+                        ])
+                        .to_matchable(),
+                        Sequence::new(vec![
+                            Ref::keyword("SCHEMAS").to_matchable(),
+                            from_catalog,
+                            like_clause.clone(),
+                        ])
+                        .to_matchable(),
+                        Sequence::new(vec![
+                            Ref::keyword("STATS").to_matchable(),
+                            Ref::keyword("FOR").to_matchable(),
+                            one_of(vec![
+                                Ref::new("TableReferenceSegment").to_matchable(),
+                                Bracketed::new(vec![Ref::new("SelectableGrammar").to_matchable()])
+                                    .to_matchable(),
+                            ])
+                            .to_matchable(),
+                        ])
+                        .to_matchable(),
+                        Sequence::new(vec![
+                            Ref::keyword("TABLES").to_matchable(),
+                            from_schema,
+                            like_clause,
+                        ])
+                        .to_matchable(),
+                    ])
+                    .to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
         // An 'ANALYZE' statement.
         // As per docs https://trino.io/docs/current/sql/analyze.html
         (
@@ -1426,24 +1861,18 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
             NodeMatcher::new(SyntaxKind::SetOperator, |_| {
                 one_of(vec![
                     Sequence::new(vec![
-                        Ref::keyword("UNION").to_matchable(),
                         one_of(vec![
-                            Ref::keyword("DISTINCT").to_matchable(),
-                            Ref::keyword("ALL").to_matchable(),
-                        ])
-                        .config(|config| {
-                            config.optional();
-                        })
-                        .to_matchable(),
-                    ])
-                    .to_matchable(),
-                    Sequence::new(vec![
-                        one_of(vec![
+                            Ref::keyword("UNION").to_matchable(),
                             Ref::keyword("INTERSECT").to_matchable(),
                             Ref::keyword("EXCEPT").to_matchable(),
                         ])
                         .to_matchable(),
-                        Ref::keyword("ALL").optional().to_matchable(),
+                        one_of(vec![
+                            Ref::keyword("DISTINCT").to_matchable(),
+                            Ref::keyword("ALL").to_matchable(),
+                        ])
+                        .config(|config| config.optional())
+                        .to_matchable(),
                     ])
                     .to_matchable(),
                 ])
@@ -1475,6 +1904,180 @@ pub fn dialect(config: Option<&Value>) -> Dialect {
                     .to_matchable(),
                     Ref::new("LambdaArrowSegment").to_matchable(),
                     Ref::new("ExpressionSegment").to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            // A `PATTERN` row-pattern expression inside `MATCH_RECOGNIZE`.
+            // https://trino.io/docs/current/sql/match-recognize.html
+            "PatternSegment".into(),
+            NodeMatcher::new(SyntaxKind::PatternExpression, |_| {
+                Sequence::new(vec![
+                    Ref::new("CaretSegment").optional().to_matchable(),
+                    // One or more `|`-delimited alternatives, each itself a
+                    // concatenation of one or more operators, e.g.
+                    // `A B+ C+ D+ | X Y` (a bare OneOf of "all concatenation"
+                    // vs "all alternation" can't parse a concatenation on one
+                    // side of a `|`).
+                    Delimited::new(vec![
+                        AnyNumberOf::new(vec![Ref::new("PatternOperatorGrammar").to_matchable()])
+                            .config(|this| this.min_times(1))
+                            .to_matchable(),
+                    ])
+                    .config(|this| this.delimiter(Ref::new("PipeSegment")))
+                    .to_matchable(),
+                    Ref::new("DollarSegment").optional().to_matchable(),
+                ])
+                .to_matchable()
+            })
+            .to_matchable()
+            .into(),
+        ),
+        (
+            // A `MATCH_RECOGNIZE` clause.
+            // https://trino.io/docs/current/sql/match-recognize.html
+            "MatchRecognizeClauseSegment".into(),
+            NodeMatcher::new(SyntaxKind::MatchRecognizeClause, |_| {
+                Sequence::new(vec![
+                    Ref::keyword("MATCH_RECOGNIZE").to_matchable(),
+                    Bracketed::new(vec![
+                        Ref::new("PartitionClauseSegment").optional().to_matchable(),
+                        Ref::new("OrderByClauseSegment").optional().to_matchable(),
+                        Sequence::new(vec![
+                            Ref::keyword("MEASURES").to_matchable(),
+                            Delimited::new(vec![
+                                Sequence::new(vec![
+                                    one_of(vec![
+                                        Ref::keyword("FINAL").to_matchable(),
+                                        Ref::keyword("RUNNING").to_matchable(),
+                                    ])
+                                    .config(|this| this.optional())
+                                    .to_matchable(),
+                                    Ref::new("ExpressionSegment").to_matchable(),
+                                    Ref::new("AliasExpressionSegment").to_matchable(),
+                                ])
+                                .to_matchable(),
+                            ])
+                            .to_matchable(),
+                        ])
+                        .config(|this| this.optional())
+                        .to_matchable(),
+                        one_of(vec![
+                            Sequence::new(vec![
+                                Ref::keyword("ONE").to_matchable(),
+                                Ref::keyword("ROW").to_matchable(),
+                                Ref::keyword("PER").to_matchable(),
+                                Ref::keyword("MATCH").to_matchable(),
+                            ])
+                            .to_matchable(),
+                            Sequence::new(vec![
+                                Ref::keyword("ALL").to_matchable(),
+                                Ref::keyword("ROWS").to_matchable(),
+                                Ref::keyword("PER").to_matchable(),
+                                Ref::keyword("MATCH").to_matchable(),
+                                one_of(vec![
+                                    Sequence::new(vec![
+                                        Ref::keyword("SHOW").to_matchable(),
+                                        Ref::keyword("EMPTY").to_matchable(),
+                                        Ref::keyword("MATCHES").to_matchable(),
+                                    ])
+                                    .to_matchable(),
+                                    Sequence::new(vec![
+                                        Ref::keyword("OMIT").to_matchable(),
+                                        Ref::keyword("EMPTY").to_matchable(),
+                                        Ref::keyword("MATCHES").to_matchable(),
+                                    ])
+                                    .to_matchable(),
+                                    Sequence::new(vec![
+                                        Ref::keyword("WITH").to_matchable(),
+                                        Ref::keyword("UNMATCHED").to_matchable(),
+                                        Ref::keyword("ROWS").to_matchable(),
+                                    ])
+                                    .to_matchable(),
+                                ])
+                                .config(|this| this.optional())
+                                .to_matchable(),
+                            ])
+                            .to_matchable(),
+                        ])
+                        .config(|this| this.optional())
+                        .to_matchable(),
+                        Sequence::new(vec![
+                            Ref::keyword("AFTER").to_matchable(),
+                            Ref::keyword("MATCH").to_matchable(),
+                            Ref::keyword("SKIP").to_matchable(),
+                            one_of(vec![
+                                Sequence::new(vec![
+                                    Ref::keyword("PAST").to_matchable(),
+                                    Ref::keyword("LAST").to_matchable(),
+                                    Ref::keyword("ROW").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                Sequence::new(vec![
+                                    Ref::keyword("TO").to_matchable(),
+                                    Ref::keyword("NEXT").to_matchable(),
+                                    Ref::keyword("ROW").to_matchable(),
+                                ])
+                                .to_matchable(),
+                                Sequence::new(vec![
+                                    Ref::keyword("TO").to_matchable(),
+                                    one_of(vec![
+                                        Ref::keyword("FIRST").to_matchable(),
+                                        Ref::keyword("LAST").to_matchable(),
+                                    ])
+                                    .config(|this| this.optional())
+                                    .to_matchable(),
+                                    Ref::new("SingleIdentifierGrammar").to_matchable(),
+                                ])
+                                .to_matchable(),
+                            ])
+                            .to_matchable(),
+                        ])
+                        .config(|this| this.optional())
+                        .to_matchable(),
+                        Ref::keyword("PATTERN").to_matchable(),
+                        Bracketed::new(vec![Ref::new("PatternSegment").to_matchable()])
+                            .to_matchable(),
+                        // SUBSET names a union of pattern variables for use in
+                        // DEFINE/MEASURES, e.g. `SUBSET U = (C, D)`.
+                        Sequence::new(vec![
+                            Ref::keyword("SUBSET").to_matchable(),
+                            Delimited::new(vec![
+                                Sequence::new(vec![
+                                    Ref::new("SingleIdentifierGrammar").to_matchable(),
+                                    Ref::new("EqualsSegment").to_matchable(),
+                                    Bracketed::new(vec![
+                                        Delimited::new(vec![
+                                            Ref::new("SingleIdentifierGrammar").to_matchable(),
+                                        ])
+                                        .to_matchable(),
+                                    ])
+                                    .to_matchable(),
+                                ])
+                                .to_matchable(),
+                            ])
+                            .to_matchable(),
+                        ])
+                        .config(|this| this.optional())
+                        .to_matchable(),
+                        Ref::keyword("DEFINE").to_matchable(),
+                        Delimited::new(vec![
+                            Sequence::new(vec![
+                                Ref::new("SingleIdentifierGrammar").to_matchable(),
+                                Ref::keyword("AS").to_matchable(),
+                                Ref::new("ExpressionSegment").to_matchable(),
+                            ])
+                            .to_matchable(),
+                        ])
+                        .to_matchable(),
+                    ])
+                    .to_matchable(),
+                    // `MATCH_RECOGNIZE (...) AS m` or
+                    // `MATCH_RECOGNIZE (...) m (x, y)`.
+                    Ref::new("AliasExpressionSegment").optional().to_matchable(),
                 ])
                 .to_matchable()
             })

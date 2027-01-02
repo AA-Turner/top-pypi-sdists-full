@@ -8,10 +8,13 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import signal
+import sqlite3
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 from oc_box import oc_box as box
@@ -1057,7 +1060,7 @@ class WorkspaceTests(unittest.TestCase):
                 self.remove.assert_called_once()
                 self.assertIn("There was no final history sync", output)
 
-    def purge_with_container(self, sync, **options):
+    def purge_with_container(self, sync, *, left=(), **options):
         args = argparse.Namespace(
             yes=True, all=False, delete_sessions=False, discard_unsynced=False
         )
@@ -1069,6 +1072,15 @@ class WorkspaceTests(unittest.TestCase):
                 box, "inspect_owned", return_value={"State": {"Running": True}}
             ),
             patch.object(box, "sync_sessions", side_effect=sync) as synced,
+            patch.object(
+                box,
+                "_uncopied_conversations",
+                **(
+                    {"side_effect": left}
+                    if isinstance(left, BaseException)
+                    else {"return_value": list(left)}
+                ),
+            ),
             patch.object(box, "podman", return_value=self.completed(0)),
             patch.object(box, "stop_container"),
             patch.object(box, "remove_resources") as remove,
@@ -1081,6 +1093,17 @@ class WorkspaceTests(unittest.TestCase):
                 self.remove, self.synced = remove, synced
                 self.output = output.getvalue() + errors.getvalue()
         return self.output
+
+    def test_purge_says_how_to_finish_an_interrupted_container_setup(self):
+        # Ctrl+C during the package installation leaves no OpenCode to ask.
+        self.record(ready=False)
+        with self.assertRaisesRegex(
+            box.BoxError,
+            "setup did not finish.*oc-box sync --workspace.*--discard-unsynced",
+        ):
+            self.purge_with_container(box.BoxError("podman failed (exit 1)"))
+        self.synced.assert_not_called()
+        self.remove.assert_not_called()
 
     def test_purge_keeps_a_moved_project_even_with_its_container_present(self):
         self.record(ready=True)
@@ -1196,11 +1219,362 @@ class WorkspaceTests(unittest.TestCase):
             self.purge_without_container(volume=0)
         self.remove.assert_not_called()
 
+    def test_purge_keeps_conversations_that_sync_does_not_cover(self):
+        self.record(ready=True)
+        left = ["ses_elsewhere", "ses_other"]
+        with self.assertRaises(box.BoxError) as refused:
+            self.purge_with_container(None, left=left)
+        message = str(refused.exception)
+        for expected in ("2 conversation", *left, "nothing was deleted", "--discard-unsynced"):
+            self.assertIn(expected.lower(), message.lower())
+        self.synced.assert_called_once()
+        self.remove.assert_not_called()
+        output = self.purge_with_container(None, left=left, discard_unsynced=True)
+        self.remove.assert_called_once()
+        self.assertIn("ses_elsewhere", output)
+        self.assertNotIn("history retained", output)
+        self.assertNotIn("no final history sync", output)
+
+    def test_export_advice_matches_when_each_major_opens_a_terminal(self):
+        for version, command, when in (
+            ("1.19.5", "'opencode export ID", "with the workspace closed"),
+            ("2.7.0", "'opencode session export ID", "with the workspace open"),
+        ):
+            with self.subTest(version=version):
+                self.data["opencode_version"] = version
+                self.record(ready=True)
+                with (
+                    patch.object(box, "detect_opencode_release", return_value=version),
+                    self.assertRaises(box.BoxError) as refused,
+                ):
+                    self.purge_with_container(None, left=["ses_elsewhere"])
+                self.assertIn(command, str(refused.exception))
+                self.assertIn(when, str(refused.exception))
+
+    def test_purge_keeps_everything_when_it_cannot_check_what_sync_covered(self):
+        self.record(ready=True)
+        failure = box.BoxError("unreadable")
+        with self.assertRaisesRegex(box.BoxError, "Nothing was deleted"):
+            self.purge_with_container(None, left=failure)
+        self.remove.assert_not_called()
+        output = self.purge_with_container(None, left=failure, discard_unsynced=True)
+        self.remove.assert_called_once()
+        self.assertIn("could not be checked", output)
+        self.assertNotIn("history retained", output)
+
+    def conversations(self, major, rows):
+        """A container database: (id, parent, message type or None)."""
+        home = self.root / f"home-{major}"
+        name = "oc-box-v2.db" if major == 2 else "opencode.db"
+        database = home / ".local/share/opencode" / name
+        database.parent.mkdir(parents=True)
+        sessions, messages = (
+            ("session_v2", "session_message") if major == 2 else ("session", "message")
+        )
+        with contextlib.closing(sqlite3.connect(database)) as db, db:
+            db.execute(f"CREATE TABLE {sessions} (id TEXT, parent_id TEXT)")
+            db.execute(f"CREATE TABLE {messages} (session_id TEXT, type TEXT)")
+            for ident, parent, kind in rows:
+                db.execute(f"INSERT INTO {sessions} VALUES (?, ?)", (ident, parent))
+                if kind:
+                    db.execute(f"INSERT INTO {messages} VALUES (?, ?)", (ident, kind))
+        self.data.update(home=str(home), opencode_version=f"{major}.9.0")
+
+    def uncopied(self):
+        with patch.object(
+            box,
+            "exec_command",
+            side_effect=lambda data, command: [sys.executable, *command[1:]],
+        ):
+            return box._uncopied_conversations(self.path, self.data)
+
+    def test_uncovered_conversations_are_main_ones_with_something_in_them(self):
+        for major in (1, 2):
+            with self.subTest(major=major):
+                self.conversations(
+                    major,
+                    [
+                        ("ses_copied", None, "user"),
+                        ("ses_elsewhere", None, "user"),
+                        ("ses_shell", None, "shell"),
+                        ("ses_agent", "ses_copied", "user"),
+                        ("ses_empty", None, None),
+                        ("ses_only_settings", None, "model-switched"),
+                    ],
+                )
+                box.atomic_json(
+                    box.session_file(self.path),
+                    {"sessions": ["ses_copied"], "last": None},
+                )
+                expected = ["ses_elsewhere", "ses_shell"]
+                if major == 1:
+                    # 1.x has no bookkeeping messages: any message counts.
+                    expected = ["ses_elsewhere", "ses_only_settings", "ses_shell"]
+                self.assertEqual(self.uncopied(), expected)
+
+    def test_uncovered_conversations_cannot_be_checked_without_a_database(self):
+        self.data.update(home=str(self.root / "nowhere"), opencode_version="2.9.0")
+        with self.assertRaisesRegex(box.BoxError, "Could not check"):
+            self.uncopied()
+
+    def other_database(self, major, rows):
+        """The database the workspace used with the other OpenCode major."""
+        name = "opencode.db" if major == 2 else "oc-box-v2.db"
+        database = Path(self.data["home"]) / ".local/share/opencode" / name
+        sessions, messages = (
+            ("session", "message") if major == 2 else ("session_v2", "session_message")
+        )
+        with contextlib.closing(sqlite3.connect(database)) as db, db:
+            db.execute(f"CREATE TABLE {sessions} (id TEXT, parent_id TEXT)")
+            db.execute(f"CREATE TABLE {messages} (session_id TEXT, type TEXT)")
+            for ident in rows:
+                db.execute(f"INSERT INTO {sessions} VALUES (?, NULL)", (ident,))
+                db.execute(f"INSERT INTO {messages} VALUES (?, 'user')", (ident,))
+
+    def test_conversations_only_in_the_other_majors_database_are_found(self):
+        for major in (1, 2):
+            with self.subTest(major=major):
+                # ses_shared was carried over; ses_synced was copied and removed.
+                self.conversations(major, [("ses_shared", None, "user")])
+                self.other_database(major, ["ses_shared", "ses_synced", "ses_only"])
+                box.atomic_json(
+                    box.session_file(self.path),
+                    {
+                        "sessions": ["ses_shared"],
+                        "synced": {"ses_synced": "digest"},
+                        "last": None,
+                    },
+                )
+                self.assertEqual(self.uncopied(), ["ses_only"])
+
+    def test_an_empty_other_database_is_ignored_and_a_broken_one_is_not(self):
+        self.conversations(2, [])
+        other = Path(self.data["home"]) / ".local/share/opencode/opencode.db"
+        sqlite3.connect(other).close()
+        self.assertEqual(self.uncopied(), [])
+        other.write_bytes(b"not a database" * 100)
+        with self.assertRaisesRegex(box.BoxError, "Could not check"):
+            self.uncopied()
+
     def test_purge_of_sessions_does_not_need_the_container(self):
         self.record(ready=True)
         output = self.purge_without_container(volume=0, delete_sessions=True)
         self.remove.assert_called_once()
         self.assertNotIn("final history sync", output)
+
+
+class HalfStartedContainerTests(unittest.TestCase):
+    """Ctrl+C while podman starts or removes a container must not wedge it."""
+
+    data = {"id": "a" * 32, "container": "oc-box-" + "a" * 32}
+
+    def setUp(self):
+        # A test run started in the background inherits an ignored SIGINT.
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
+
+    def podman_calls(self, action, *args, **kwargs):
+        calls = []
+
+        def podman(*argv, **options):
+            calls.append((argv, box._UNINTERRUPTIBLE.get()))
+            return subprocess.CompletedProcess([], 0, "", "")
+
+        with patch.object(box, "podman", side_effect=podman):
+            action(*args, **kwargs)
+        return calls
+
+    def info(self, status, running=False):
+        return {"State": {"Status": status, "Running": running}}
+
+    def test_stop_also_stops_a_container_whose_start_was_cut_off(self):
+        for status, stopped in (("initialized", True), ("exited", False)):
+            with (
+                self.subTest(status=status),
+                patch.object(box, "inspect_owned", return_value=self.info(status)),
+            ):
+                calls = self.podman_calls(box.stop_container, dict(self.data))
+                self.assertEqual([c[0][0] for c in calls], ["stop"] * stopped)
+
+    def test_a_cut_off_start_is_cleared_before_starting_again(self):
+        name = self.data["container"]
+        calls = self.podman_calls(
+            box._start_existing_container, self.data, self.info("initialized")
+        )
+        self.assertEqual(
+            calls,
+            [(("stop", "--time", "10", name), False), (("start", name), True)],
+        )
+        calls = self.podman_calls(
+            box._start_existing_container, self.data, self.info("exited"), "other"
+        )
+        self.assertEqual(calls, [(("start", "other"), True)])
+
+    def test_containers_are_removed_without_interruption(self):
+        labels = json.dumps([{"Config": {"Labels": {box.LABEL: self.data["id"]}}}])
+        calls = []
+
+        def podman(*argv, **options):
+            calls.append((argv[:2], box._UNINTERRUPTIBLE.get()))
+            return subprocess.CompletedProcess([], 0, labels, "")
+
+        with (
+            patch.object(box, "podman", side_effect=podman),
+            patch.object(
+                box,
+                "resource_ids",
+                side_effect=lambda kind, ident: ["x"] if kind == "container" else [],
+            ),
+        ):
+            box.remove_resources(dict(self.data))
+        self.assertIn((("container", "rm"), True), calls)
+
+    def test_an_interrupted_removal_says_how_to_finish_it(self):
+        def podman(*argv, **options):
+            if argv[:2] == ("container", "inspect"):
+                return subprocess.CompletedProcess([], 125, "", "container not known")
+            out = listed if argv[0] == "ps" else ""
+            return subprocess.CompletedProcess([], 0, out, "")
+
+        with patch.object(box, "podman", side_effect=podman):
+            listed = "removing\n"
+            with self.assertRaises(box.BoxError) as refused:
+                box.inspect_owned(self.data)
+            for expected in (
+                f"podman rm --force {self.data['container']}",
+                f"oc-box sync --workspace {self.data['id']}",
+            ):
+                self.assertIn(expected, str(refused.exception))
+            with self.assertRaisesRegex(box.BoxError, "Cannot inspect container"):
+                box.inspect_owned(self.data, private=True)
+            listed = "exited\n"
+            with self.assertRaisesRegex(box.BoxError, "Cannot inspect container"):
+                box.inspect_owned(self.data)
+
+    def test_a_hangup_while_the_step_ends_is_held_and_delivered(self):
+        seen, fired = [], []
+        previous = signal.signal(signal.SIGHUP, lambda n, frame: seen.append(n))
+        self.addCleanup(signal.signal, signal.SIGHUP, previous)
+
+        class Timer(box.threading.Timer):
+            def cancel(self):
+                if not fired:
+                    fired.append(True)
+                    signal.raise_signal(signal.SIGHUP)
+                super().cancel()
+
+        with (
+            patch.object(box.threading, "Timer", Timer),
+            patch.object(box.os, "write"),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            with box._finish_despite_interrupt():
+                signal.raise_signal(signal.SIGINT)
+        self.assertEqual(seen, [signal.SIGHUP])
+
+    def test_a_guarded_workspace_is_never_told_to_remove_by_hand(self):
+        def podman(*argv, **options):
+            if argv[:2] == ("container", "inspect"):
+                return subprocess.CompletedProcess([], 125, "", "container not known")
+            out = "removing\n" if argv[0] == "ps" else ""
+            return subprocess.CompletedProcess([], 0, out, "")
+
+        receipt = box.runtime_safeguard.entrypoint_migration.RECEIPT
+        with (
+            tempfile.TemporaryDirectory() as state,
+            patch.dict(os.environ, {"OC_BOX_STATE_HOME": state}),
+            patch.object(box, "podman", side_effect=podman),
+        ):
+            folder = box.state_root() / "workspaces" / self.data["id"]
+            folder.mkdir(parents=True)
+            for case, data in (
+                ("converted", {**self.data, receipt: {}}),
+                ("guard record", self.data),
+            ):
+                with self.subTest(case):
+                    if case == "guard record":
+                        (folder / "native-runtime-guard.json").write_text("{}")
+                    with self.assertRaisesRegex(
+                        box.BoxError, "Cannot inspect container"
+                    ) as refused:
+                        box.inspect_owned(data)
+                    self.assertNotIn("podman rm", str(refused.exception))
+
+    def test_signals_wait_for_the_step_to_finish(self):
+        for number in (signal.SIGINT, signal.SIGHUP):
+            seen, done = [], []
+            previous = signal.signal(number, lambda n, frame: seen.append(n))
+            try:
+                with box._finish_despite_interrupt():
+                    signal.raise_signal(number)
+                    self.assertEqual(seen, [])
+                    done.append(True)
+                self.assertEqual((seen, done), ([number], [True]))
+            finally:
+                signal.signal(number, previous)
+        with self.assertRaises(KeyboardInterrupt):
+            with box._finish_despite_interrupt():
+                signal.raise_signal(signal.SIGINT)
+        self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
+
+    def test_a_step_that_never_finishes_can_still_be_interrupted(self):
+        started = time.monotonic()
+        with self.assertRaises(KeyboardInterrupt):
+            with box._finish_despite_interrupt(limit=0.2):
+                signal.raise_signal(signal.SIGINT)
+                time.sleep(20)
+        self.assertLess(time.monotonic() - started, 10)
+
+    @contextlib.contextmanager
+    def stderr_at(self, descriptor):
+        saved = os.dup(2)
+        try:
+            os.dup2(descriptor, 2)
+            yield
+        finally:
+            os.dup2(saved, 2)
+            os.close(saved)
+            os.close(descriptor)
+
+    def test_a_held_interrupt_is_announced_once(self):
+        read, write = os.pipe()
+        self.addCleanup(os.close, read)
+        done = []
+        with self.stderr_at(write), self.assertRaises(KeyboardInterrupt):
+            with box._finish_despite_interrupt():
+                signal.raise_signal(signal.SIGINT)
+                signal.raise_signal(signal.SIGINT)
+                done.append(True)
+        self.assertEqual(done, [True])
+        self.assertRegex(os.read(read, 4096), rb"\A\noc-box: [^\n]*Podman[^\n]*\n\Z")
+
+    def test_a_closed_terminal_does_not_break_the_held_step(self):
+        master, slave = os.openpty()
+        os.close(master)
+        done = []
+        with self.stderr_at(slave), self.assertRaises(KeyboardInterrupt):
+            with box._finish_despite_interrupt():
+                signal.raise_signal(signal.SIGINT)
+                done.append(True)
+        self.assertEqual(done, [True])
+
+    def test_an_interrupt_after_a_hangup_is_also_delivered_at_the_limit(self):
+        previous = signal.signal(signal.SIGHUP, lambda *_: None)
+        self.addCleanup(signal.signal, signal.SIGHUP, previous)
+        started = time.monotonic()
+        with self.assertRaises(KeyboardInterrupt):
+            with box._finish_despite_interrupt(limit=0.2):
+                signal.raise_signal(signal.SIGHUP)
+                signal.raise_signal(signal.SIGINT)
+                time.sleep(20)
+        self.assertLess(time.monotonic() - started, 10)
+
+    def test_the_step_runs_where_the_terminal_cannot_signal_it(self):
+        command = [sys.executable, "-c", "import os; print(os.getsid(0))"]
+        with box._finish_despite_interrupt():
+            shielded = int(box.run(command, capture=True).stdout)
+        self.assertNotEqual(shielded, os.getsid(0))
+        self.assertEqual(int(box.run(command, capture=True).stdout), os.getsid(0))
 
 
 if __name__ == "__main__":

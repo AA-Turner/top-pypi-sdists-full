@@ -21,14 +21,16 @@ from kohakuterrarium.hosting.at_login.entries import PREFIX, login_entries
 from kohakuterrarium.hosting.ending import END_SECONDS
 from kohakuterrarium.launcher.runtimes import is_replaced
 from kohakuterrarium.launcher.terminal import TERMINAL_ENV
-from kohakuterrarium.utils.file.atomic import remove_file
-from kohakuterrarium.utils.file.private import write_private_text
+from kohakuterrarium.utils.file.atomic import read_all, read_json, remove_file
+from kohakuterrarium.utils.file.private import read_private_text, write_private_text
 from kohakuterrarium.utils.logging import get_logger
+from kohakuterrarium.utils.platform.system_program import system_program
 from kohakuterrarium.utils.process.identity import Match, match
 from kohakuterrarium.utils.process.interpreter import (
     bundled_runtime,
     drop_verbatim_prefix,
     is_briefcase_runtime,
+    own_module,
     python_command,
 )
 
@@ -94,10 +96,7 @@ class LoginStart:
 
     def settings(self) -> dict[str, Any]:
         """What the worker's settings file holds; empty when there is none."""
-        path = self.home / SETTINGS
-        if not path.is_file():
-            return {}
-        return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        return yaml.safe_load(read_private_text(self.home / SETTINGS)) or {}
 
     def keep_settings(self, settings: Mapping[str, Any]) -> None:
         """Put ``settings`` into the settings file and leave the rest of it as it is."""
@@ -105,9 +104,7 @@ class LoginStart:
         merged = {**present, **settings}
         if merged != present:
             text = yaml.safe_dump(merged, allow_unicode=True, sort_keys=False)
-            fresh = self.home / f"{SETTINGS}.new"
-            write_private_text(fresh, text)
-            fresh.replace(self.home / SETTINGS)
+            write_private_text(self.home / SETTINGS, text)
 
     def on(self, settings: Mapping[str, Any], environment: Mapping[str, str]) -> None:
         """Keep the settings in the folder and add the entry of this folder."""
@@ -130,9 +127,8 @@ class LoginStart:
         self.files.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(keeper.__file__, self._script)
         # What a server needs can be a secret.
-        fresh = self.files / f"{keeper.ORDER}.new"
-        write_private_text(fresh, json.dumps(order, ensure_ascii=False, indent=2))
-        fresh.replace(self.order_file)
+        text = json.dumps(order, ensure_ascii=False, indent=2)
+        write_private_text(self.order_file, text)
         self._name_program()
 
     def off(self) -> None:
@@ -156,10 +152,7 @@ class LoginStart:
 
     def order(self) -> dict[str, Any]:
         """What the keeper starts; empty when that cannot be read."""
-        try:
-            return json.loads(self.order_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
+        return read_json(self.order_file) or {}
 
     def programs(self) -> list[str]:
         """The program of the entry and the one that the keeper starts."""
@@ -171,12 +164,14 @@ class LoginStart:
         this one took its place; False when nothing had to change."""
         order = self.order()
         command = order.get("command", [])
-        if not self.is_on() or "-m" not in command:
-            return False
-        if all(os.path.exists(p) and not is_replaced(p) for p in self.programs()):
+        at = keeper.module_at(command)
+        if not self.is_on() or not at:
             return False
         environment = order.get("env", {})
-        fresh = start_order(command[command.index("-m") + 2 :], environment)
+        fresh = start_order(command[at + 1 :], environment)
+        stays = all(os.path.exists(p) and not is_replaced(p) for p in self.programs())
+        if stays and not _is_older_way(command, fresh["command"]):
+            return False
         self.add({**order, **fresh, "env": {**environment, **fresh["env"]}})
         return True
 
@@ -193,7 +188,7 @@ class LoginStart:
         """The process that keeps the worker running, or 0."""
         path = self.files / keeper.PID
         try:
-            pid = int(path.read_text(encoding="utf-8"))
+            pid = int(read_all(path, encoding="utf-8"))
             written = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
         except (OSError, ValueError):
             return 0
@@ -226,7 +221,7 @@ class LoginStart:
             return False
         if sys.platform == "win32":
             if not self._ended_when_asked():
-                kill = ["taskkill", "/PID", str(pid), "/T", "/F"]
+                kill = [system_program("taskkill"), "/PID", str(pid), "/T", "/F"]
                 subprocess.run(kill, capture_output=True, check=False)
         else:
             os.killpg(pid, signal.SIGTERM)
@@ -236,7 +231,7 @@ class LoginStart:
     def _ended_when_asked(self) -> bool:
         """Whether the worker ended by itself, and its keeper with it."""
         try:
-            asked = ask_to_stop((self.files / STOP).read_text(encoding="utf-8"))
+            asked = ask_to_stop(read_all(self.files / STOP, encoding="utf-8"))
         except OSError:
             return False
         until = time.monotonic() + END_SECONDS
@@ -305,6 +300,13 @@ def started_from(folders: list[Path], starts: Iterable[LoginStart]) -> list[Logi
     return found
 
 
+def _is_older_way(command: list[str], fresh: list[str]) -> bool:
+    """Whether ``command`` runs the same module of the same Python as ``fresh``, but with
+    other options."""
+    at, now = keeper.module_at(command), keeper.module_at(fresh)
+    return (command[0], command[at]) == (fresh[0], fresh[now]) and command != fresh
+
+
 def _real(folder: Path) -> Path:
     return Path(os.path.normcase(os.path.realpath(folder)))
 
@@ -335,7 +337,7 @@ def _venv_of(program: str) -> Path | None:
 def _base_of(settings: Path) -> str:
     """The folder of the Python that a venv with these ``settings`` runs."""
     try:
-        lines = settings.read_text(encoding="utf-8").splitlines()
+        lines = read_all(settings, encoding="utf-8").splitlines()
     except (OSError, ValueError):
         return str(settings)
     pairs = (line.partition("=") for line in lines)
@@ -363,7 +365,7 @@ def start_order(words: list[str], environment: Mapping[str, str]) -> dict[str, A
             "KT_BOOTSTRAP_DIR": bootstrap,
             TERMINAL_ENV: "1",
         }
-    command = [*_python(), "-m", module, *words]
+    command = [*_python(), *own_module(module, *words)]
     return {"command": command, "env": env, "without": list(SETTING_NAMES)}
 
 

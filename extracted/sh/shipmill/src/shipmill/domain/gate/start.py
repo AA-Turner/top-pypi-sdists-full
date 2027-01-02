@@ -19,7 +19,9 @@ from shipmill.domain.grammar import OPEN_LISTED, PULL_LIST, STACK_BRANCH
 from shipmill.domain.items.clause import Clause, HoldState, Kind
 from shipmill.domain.items.graph import Action, Answer, Because, Take
 from shipmill.domain.items.holder import Holder
+from shipmill.domain.items.issue_origin import AUTHOR_UNKNOWN
 from shipmill.domain.items.listing import Blocker
+from shipmill.domain.items.state import state_needs
 from shipmill.domain.reference import ItemRef
 
 
@@ -505,7 +507,7 @@ def own_clears(subject: IssueTake) -> tuple[str, ItemRef | None]:
     """Spec 162 section 3, #3119: an issue's own clears before the chain places it: its walk
     reading's reason, else its state's note, else its condition's why; a note that lists its
     linked pull requests is never one: in progress, its open pull request merging (on it when it
-    closes the issue), else its why"""
+    closes the issue), else its why, else its state's own words (#4045: no shared fallback)"""
     if subject.reason:
         return subject.reason, None
     note = (subject.note or "").strip()
@@ -516,7 +518,7 @@ def own_clears(subject: IssueTake) -> tuple[str, ItemRef | None]:
         if found is not None:
             pull = ItemRef(subject.ref.repo, int(found["number"]))
             return f"{pull} merging", pull if pull in subject.closes else None
-    return subject.why or "its next step", None
+    return subject.why or state_needs(subject.state), None
 
 
 def earliest(*found: dt.datetime | None) -> dt.datetime | None:
@@ -530,6 +532,9 @@ def issue_take(subject: IssueTake, now: dt.datetime, holders: Mapping[ItemRef, H
     ref = subject.ref
     if not subject.open:
         return Take(Answer.NO, Action.NONE, None, (Because("state", None, "closed", CLOSED_CLEARS, Holder.NOBODY),))
+    if subject.state == AUTHOR_UNKNOWN:  # #4027: no clause is judged while nobody knows whose issue it is
+        why = Because("unread", None, subject.note or "", "a read that knows the App's login", Holder.NOBODY)
+        return Take(Answer.UNKNOWN, Action.NONE, None, (why,))
     if subject.unread:
         found = tuple(
             Because("unread", on, why, f"a read of {on if on is not None else ref}", Holder.NOBODY)

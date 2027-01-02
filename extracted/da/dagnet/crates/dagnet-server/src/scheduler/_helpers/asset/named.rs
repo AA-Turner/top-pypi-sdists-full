@@ -17,9 +17,10 @@ use crate::scheduler::_helpers::asset::manual::{
 };
 use crate::scheduler::constants::{JOINED_JOB_AUDIT_TAG, PRINCIPAL_ACTOR};
 use crate::scheduler::models::{AssetJobRunRequest, AssetRun, JobRunResponse, NamedPublication};
-use dagnet_auth::access::main::decisions::decide_grant::decide_grant;
+use dagnet_auth::access::main::decisions::decide_with_resolver::decide_with_resolver;
 use dagnet_auth::access::main::decisions::person_role_rows::person_role_rows;
 use dagnet_auth::access::models::{GrantDecision, PermissionScope};
+use dagnet_auth::access::types::GrantResolver;
 use dagnet_auth::credentials::main::audit::append_audit::append_audit;
 use dagnet_auth::credentials::models::AuditContext;
 use dagnet_store::snapshots::constants::DEFAULT;
@@ -54,7 +55,7 @@ pub(crate) async fn named_job(
     Ok((transaction, Some((publication.snapshot_id, job))))
 }
 
-/// The run still waiting on the same named snapshot that `request` asks for again: the same job, narrowed by the same selectors, at the same priority. `dgn server` runs take no variables or resources, so nothing else can tell two such requests apart. None for a request on `default`.
+/// The run still waiting on the same named snapshot that `request` asks for again: the same job, narrowed by the same selectors, at the same priority. Ordered resource overrides and job settings must agree too. None for a request on `default`.
 pub(crate) async fn waiting_twin(
     transaction: ControlTransaction,
     request: &AssetJobRunRequest,
@@ -90,8 +91,12 @@ pub(crate) async fn waiting_twin(
         let queued_at = time_of(&row, "queued_at")?;
         let held = pinned_at.is_some_and(|pinned_at| pinned_at > queued_at);
         if run.snapshot.as_deref() == Some(name)
+            && run.rerun_of_run_id.is_none()
             && selectors(&run.select, &run.exclude) == asked
             && run.priority == request.priority
+            && run.resource_overrides == request.resource_overrides
+            && run.no_job_settings == request.no_job_settings
+            && run.reuse == request.reuse
             && !held
         {
             return Ok((transaction, Some(run.run_id)));
@@ -189,7 +194,10 @@ async fn refit(
             Err(("selection_removed", "selects nothing".into())),
         ));
     }
-    let (transaction, allowed) = may_run(transaction, run, &selection).await?;
+    let (transaction, allowed) = may_run(transaction, run, &selection, &|selector| {
+        super::manual::grant_nodes((&nodes, &jobs), selector)
+    })
+    .await?;
     if !allowed {
         return Ok((
             transaction,
@@ -199,14 +207,14 @@ async fn refit(
             )),
         ));
     }
-    let (transaction, missing) = super::manual::unsupported(
+    let (transaction, resolved) = super::resources::fit(
         transaction,
-        (run.location_id, &run.target),
-        (publication.snapshot_id, run.kind, &run.job_key),
-        selected_resources(nodes, &selection),
+        run,
+        (publication.snapshot_id, &job.settings),
+        (&selection, selected_resources(nodes, &selection)),
     )
     .await?;
-    if missing.is_some() {
+    let Ok(resolved_resources) = resolved else {
         return Ok((
             transaction,
             Err((
@@ -214,8 +222,9 @@ async fn refit(
                 "requires resource placement".into(),
             )),
         ));
-    }
+    };
     let moved = AssetRun {
+        resolved_resources,
         snapshot_id: publication.snapshot_id,
         write_set: selection
             .iter()
@@ -223,7 +232,11 @@ async fn refit(
             .cloned()
             .collect(),
         selection,
-        settings: job.settings,
+        settings: if run.no_job_settings {
+            Default::default()
+        } else {
+            job.settings
+        },
         job_concurrency_limits: job.job_concurrency_limits,
         ..run.clone()
     };
@@ -235,6 +248,7 @@ async fn may_run(
     transaction: ControlTransaction,
     run: &AssetRun,
     selection: &BTreeSet<String>,
+    resolve: GrantResolver<'_>,
 ) -> Result<(ControlTransaction, bool), ControlError> {
     let Some(id) = run
         .requested_by
@@ -255,7 +269,7 @@ async fn may_run(
         ..PermissionScope::action(Action::JobRun, Some((run.location_id, &run.target)))
     };
     let granted = matches!(
-        decide_grant(&rows, &scope, DefaultRole::None),
+        decide_with_resolver(&rows, &scope, DefaultRole::None, Some(resolve)),
         GrantDecision::Granted(_)
     );
     Ok((transaction, granted))
